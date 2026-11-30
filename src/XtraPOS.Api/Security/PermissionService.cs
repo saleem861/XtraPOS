@@ -3,7 +3,7 @@ using XtraPOS.Api.Data;
 
 namespace XtraPOS.Api.Security;
 
-public sealed class PermissionService(BranchDbContext db)
+public sealed class PermissionService(BranchDbContext db, XtraPOS.Api.CentralHost.CentralHostIdentity? centralHost = null)
 {
     public async Task<bool> HasPermissionAsync(Guid userId, string permissionCode, CancellationToken cancellationToken)
     {
@@ -14,6 +14,7 @@ public sealed class PermissionService(BranchDbContext db)
 
     public async Task<IReadOnlyList<string>> GetPermissionCodesAsync(Guid userId, CancellationToken cancellationToken)
     {
+        if (centralHost is not null) return await centralHost.GetPermissionCodesAsync(userId, cancellationToken);
         return await db.UserRoles
             .Where(item => item.UserId == userId && item.Role.IsActive)
             .SelectMany(item => item.Role.RolePermissions)

@@ -6934,3 +6934,22 @@ html.pos-fit .app:has(.pos-workspace) {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* الملاحظة 21: الموبايل جهاز تابع، وخادم المركز */
+.follower-question {
+  font-weight: 700;
+  margin: 0.5rem 0 0.75rem;
+}
+
+.central-host-qr {
+  display: block;
+  margin: 1rem auto;
+  border-radius: 12px;
+  background: #fff;
+  padding: 8px;
+}
+
+.central-host-app .workspace {
+  max-width: 720px;
+  margin-inline: auto;
+}

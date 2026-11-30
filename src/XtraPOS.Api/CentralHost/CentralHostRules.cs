@@ -1,0 +1,138 @@
+using System.Security.Cryptography;
+using System.Text;
+using XtraPOS.Api.Data;
+
+namespace XtraPOS.Api.CentralHost;
+
+/// <summary>
+/// الملاحظة 21 (30 نوفمبر 2026): خادم XtraPOS المركزي الذي يتصل به الموبايل «الجهاز التابع» مباشرة.
+/// القواعد هنا بلا قاعدة بيانات، فتُختبر وحدها.
+/// </summary>
+public static class CentralHostRules
+{
+    public const int MaxDeviceName = 150;
+    public const int PairingMinutes = 10;
+    public const int FailuresBeforeBlock = 5;
+    public static readonly TimeSpan BlockFor = TimeSpan.FromMinutes(5);
+
+    /// <summary>عنوان المركز كما يُدخله المستخدم: https://host[:port] بلا مسار. يُقبل http لـ localhost فقط.</summary>
+    public static string? NormalizeOrigin(string? value)
+    {
+        var text = value?.Trim() ?? "";
+        if (text.Length == 0) return null;
+        if (!text.Contains("://", StringComparison.Ordinal)) text = "https://" + text;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)) return null;
+        if (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) return null;
+        if (string.IsNullOrWhiteSpace(uri.Host)) return null;
+        if (uri.Scheme == Uri.UriSchemeHttp && !uri.IsLoopback) return null;
+        if (!string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)) return null;
+        if (uri.AbsolutePath is not ("/" or "")) return null;
+        return uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
+    }
+
+    /// <summary>اسم قاعدة المركز متغير يحدده المستخدم، لكنه معرّف SQL آمن، وليس قاعدة فرع.</summary>
+    public static bool IsAcceptableDatabaseName(string? name) =>
+        BranchDatabase.IsSafeIdentifier(name)
+        && !string.Equals(name, BranchDatabase.Name, StringComparison.OrdinalIgnoreCase)
+        && !name!.StartsWith(BranchDatabase.Name + "_", StringComparison.OrdinalIgnoreCase);
+
+    public static bool TokenMatches(string? expected, string? supplied)
+    {
+        if (string.IsNullOrWhiteSpace(expected) || string.IsNullOrWhiteSpace(supplied)) return false;
+        var left = SHA256.HashData(Encoding.UTF8.GetBytes(expected.Trim()));
+        var right = SHA256.HashData(Encoding.UTF8.GetBytes(supplied.Trim()));
+        return CryptographicOperations.FixedTimeEquals(left, right);
+    }
+
+    public static string NewToken(int bytes = 24) =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(bytes)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>اسم افتراضي للموبايل: «موبايل 7».</summary>
+    public static string DefaultDeviceName(int posNumber) => $"موبايل {posNumber}";
+
+    public static string? NormalizeDeviceName(string? value, int posNumber)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0) return DefaultDeviceName(posNumber);
+        return text.Length > MaxDeviceName ? null : text;
+    }
+
+    public static string NormalizePlatform(string? value) => (value ?? "").Trim().ToLowerInvariant() switch
+    {
+        "android" => "Android",
+        "ios" => "iOS",
+        _ => "Other",
+    };
+
+    /// <summary>
+    /// قاعدة المالك: لا يتكرر اسم في أي قائمة. الفروع المكررة على المركز (3 × Labtop) تظهر مرة واحدة،
+    /// ويُختار الصف الذي أرسل آخر نسخة (الفرع الحي)، ثم الأقدم رقماً لثبات الاختيار.
+    /// </summary>
+    public static IReadOnlyList<HostBranch> DistinctBranches(IEnumerable<HostBranch> rows) =>
+        rows
+            .GroupBy(row => row.BranchName.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group
+                .OrderByDescending(row => row.LastPushAt ?? DateTime.MinValue)
+                .ThenBy(row => row.BranchId)
+                .First())
+            .OrderBy(row => row.BranchName, StringComparer.CurrentCulture)
+            .ToList();
+}
+
+public sealed record HostBranch(
+    Guid BranchId,
+    string BranchName,
+    string BranchType,
+    Guid BusinessId,
+    string BusinessName,
+    string? BusinessDisplayName,
+    DateTime? LastPushAt);
+
+/// <summary>منع التخمين: 5 محاولات خاطئة لنفس الاسم من نفس العنوان توقفه 5 دقائق.</summary>
+public sealed class CentralHostThrottle
+{
+    private readonly Dictionary<string, (int Failures, DateTime Since, DateTime? BlockedUntil)> entries = new(StringComparer.Ordinal);
+    private readonly object gate = new();
+
+    public bool IsBlocked(string key, DateTime now)
+    {
+        lock (gate)
+        {
+            return entries.TryGetValue(key, out var entry) && entry.BlockedUntil is DateTime until && until > now;
+        }
+    }
+
+    public void Fail(string key, DateTime now)
+    {
+        lock (gate)
+        {
+            if (!entries.TryGetValue(key, out var entry) || now - entry.Since > CentralHostRules.BlockFor)
+            {
+                entry = (0, now, null);
+            }
+
+            var failures = entry.Failures + 1;
+            entries[key] = failures >= CentralHostRules.FailuresBeforeBlock
+                ? (0, now, now + CentralHostRules.BlockFor)
+                : (failures, entry.Since, entry.BlockedUntil);
+            if (entries.Count > 5000)
+            {
+                foreach (var stale in entries.Where(item => now - item.Value.Since > TimeSpan.FromHours(1)).Select(item => item.Key).ToList())
+                {
+                    entries.Remove(stale);
+                }
+            }
+        }
+    }
+
+    public void Succeed(string key)
+    {
+        lock (gate)
+        {
+            entries.Remove(key);
+        }
+    }
+
+    public static string Key(string? username, string? address) =>
+        $"{(username ?? "").Trim().ToUpperInvariant()}|{address ?? ""}";
+}

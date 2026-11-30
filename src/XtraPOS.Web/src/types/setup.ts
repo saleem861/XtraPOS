@@ -204,7 +204,7 @@ export interface DeviceSession {
 }
 
 export interface SetupStatusResponse {
-  status: "NotConfigured" | "Configuring" | "Configured" | "ConfiguredButAdminMissing" | "Error" | "ConfigurationError" | "DatabaseUnavailable";
+  status: "CentralHost" | "NotConfigured" | "Configuring" | "Configured" | "ConfiguredButAdminMissing" | "Error" | "ConfigurationError" | "DatabaseUnavailable";
   message?: string;
   businessId?: string;
   businessName?: string;

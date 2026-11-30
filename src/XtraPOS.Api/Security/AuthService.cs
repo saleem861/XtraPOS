@@ -17,7 +17,8 @@ public sealed class AuthService(
     PermissionService permissions,
     UserAdministrationService users,
     IOptions<LoginProtectionOptions> protection,
-    ILogger<AuthService> logger)
+    ILogger<AuthService> logger,
+    XtraPOS.Api.CentralHost.CentralHostIdentity? centralHost = null)
 {
     public const string InvalidCredentialsMessage = "اسم المستخدم أو كلمة المرور غير صحيحة.";
     public const string LockedMessage = "تعذر تسجيل الدخول حالياً. حاول مرة أخرى لاحقاً.";
@@ -195,6 +196,8 @@ public sealed class AuthService(
 
     public async Task<CurrentUserResponse?> GetCurrentAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        // خادم المركز (الملاحظة 21): المستخدم والموبايل من قاعدة المركز مباشرة.
+        if (centralHost is not null) return await centralHost.GetCurrentAsync(http, cancellationToken);
         var session = await RequireSessionAsync(http, cancellationToken);
         return session is null ? null : await BuildProfileAsync(session.Value.User, session.Value.Device, cancellationToken);
     }
@@ -235,6 +238,7 @@ public sealed class AuthService(
 
     public async Task<PosDeviceContext?> GetPosDeviceContextAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        if (centralHost is not null) return await centralHost.GetPosDeviceContextAsync(http, cancellationToken);
         var session = await RequireSessionAsync(http, cancellationToken);
         if (session is null
             || session.Value.Device.StationId is not Guid stationId

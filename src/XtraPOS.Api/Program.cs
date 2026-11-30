@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using XtraPOS.Api.Catalog;
+using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Configuration;
 using XtraPOS.Api.Credit;
 using XtraPOS.Api.Customers;
@@ -56,6 +57,12 @@ if (isBranchAgent)
     });
 }
 
+// الملاحظة 21: خادم المركز للموبايل (pos.sharbelfashion.com). بلا قاعدة فرع؛ قاعدة المركز يُدخلها المستخدم في الإعداد الأول.
+var isCentralHost = !isBranchAgent && CentralHostMode.IsRequested(args, builder.Configuration);
+var centralHostMode = isCentralHost
+    ? new CentralHostMode(CentralHostMode.ResolveDataDirectory(builder.Configuration, builder.Environment.ContentRootPath))
+    : null;
+
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
@@ -86,6 +93,13 @@ builder.Services.AddSingleton<MigrationRunner>();
 builder.Services.AddSingleton<SetupCoordinator>();
 builder.Services.AddDbContext<BranchDbContext>((services, options) =>
 {
+    if (centralHostMode is not null)
+    {
+        // خادم المركز لا يفتح قاعدة فرع أبداً؛ السياق يُنشأ فقط لأن خدمات مشتركة تطلبه.
+        options.UseSqlServer("Server=127.0.0.1;Database=master;Encrypt=True;TrustServerCertificate=True;Connect Timeout=1");
+        return;
+    }
+
     var sql = services.GetRequiredService<SqlConnectionFactory>();
     var branchConnection = sql.TryCreateBranchConnectionString();
     options.UseSqlServer(branchConnection ?? (isBranchAgent
@@ -205,7 +219,22 @@ builder.Services.AddDataProtection()
 builder.Services.AddSingleton<CentralMigrationRunner>();
 builder.Services.AddScoped<CentralDatabaseService>();
 builder.Services.AddScoped<CentralSetupExecutor>();
-builder.Services.AddSingleton<CentralConnectionFileStore>();
+if (centralHostMode is not null)
+{
+    builder.Services.AddSingleton(centralHostMode);
+    builder.Services.AddSingleton(services => new CentralConnectionFileStore(
+        services.GetRequiredService<IDataProtectionProvider>(),
+        centralHostMode.DataDirectory));
+    builder.Services.AddSingleton<CentralHostSettingsStore>();
+    builder.Services.AddSingleton<CentralHostPairings>();
+    builder.Services.AddSingleton<CentralHostThrottle>();
+    builder.Services.AddScoped<CentralHostIdentity>();
+    builder.Services.AddHttpContextAccessor();
+}
+else
+{
+    builder.Services.AddSingleton<CentralConnectionFileStore>();
+}
 builder.Services.AddSingleton<SyncStatusStore>();
 builder.Services.AddSingleton<CentralPosRegistryService>();
 builder.Services.AddSingleton<CentralPosReplicaSync>();
@@ -277,6 +306,19 @@ builder.Services.AddHostedService<XtraPOS.Api.Catalog.StockCentralRelayWorker>()
 builder.Services.AddHostedService<FinancialInboxWorker>();
 builder.Services.AddHostedService<CustomerReplicaSyncWorker>();
 builder.Services.AddHostedService<BranchDatabaseHostedService>();
+if (isCentralHost)
+{
+    // خادم المركز لا يملك قاعدة فرع: يبقى فقط عامل ترحيل الجرد (يكتب الفروق على المركز في الخلفية).
+    var branchWorkers = builder.Services
+        .Where(descriptor => descriptor.ServiceType == typeof(IHostedService)
+            && descriptor.ImplementationType != typeof(XtraPOS.Api.Inventory.InventoryFinalizeWorker))
+        .ToList();
+    foreach (var worker in branchWorkers)
+    {
+        builder.Services.Remove(worker);
+    }
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("LocalWeb", policy =>
@@ -915,7 +957,24 @@ if (savedBranch is not null && OperationalDatabaseGuard.IsProductionCatalog(save
     }
 }
 
-try
+if (centralHostMode is not null)
+{
+    try
+    {
+        var hostCentral = await app.Services.GetRequiredService<CentralConnectionFileStore>().ReadAsync(CancellationToken.None);
+        if (hostCentral is not null)
+        {
+            await app.Services.GetRequiredService<CentralMigrationRunner>().ApplyAsync(
+                hostCentral.BuildConnectionString(hostCentral.DatabaseName),
+                CancellationToken.None);
+        }
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogWarning(exception, "Central host: central schema update will retry on the next start.");
+    }
+}
+else try
 {
     await using var startupScope = app.Services.CreateAsyncScope();
     var central = await startupScope.ServiceProvider.GetRequiredService<SyncEndpointStore>()
@@ -932,7 +991,7 @@ catch (Exception exception)
     app.Logger.LogWarning(exception, "Central schema update will retry.");
 }
 
-try
+if (centralHostMode is null) try
 {
     await using var repairScope = app.Services.CreateAsyncScope();
     var repairConnections = repairScope.ServiceProvider.GetRequiredService<SqlConnectionFactory>();
@@ -956,7 +1015,7 @@ catch (Exception exception)
     app.Logger.LogWarning(exception, "Account access repair will retry.");
 }
 
-if (app.Environment.IsStaging())
+if (app.Environment.IsStaging() || isCentralHost)
 {
     var forwarded = new ForwardedHeadersOptions
     {
@@ -1009,6 +1068,29 @@ if (isBranchAgent)
             {
                 var name = context.File.Name;
                 if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "no-cache";
+                }
+            },
+        });
+    }
+}
+
+if (isCentralHost)
+{
+    // الواجهة تُخدم من نفس الخادم (nginx يمرر كل شيء)، فيكفي عنوان واحد https للموبايل.
+    var hostWebRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+    if (Directory.Exists(hostWebRoot))
+    {
+        var hostFiles = new PhysicalFileProvider(hostWebRoot);
+        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = hostFiles });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = hostFiles,
+            OnPrepareResponse = context =>
+            {
+                var name = context.File.Name;
+                if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 {
                     context.Context.Response.Headers.CacheControl = "no-cache";
                 }
@@ -1125,6 +1207,34 @@ if (app.Environment.IsStaging())
         DiagnosticLog.Write(environment, "ui", $"{entry?.Area} {entry?.Action} {entry?.Detail}");
         return Results.NoContent();
     });
+}
+
+if (isCentralHost)
+{
+    // خادم المركز: الإعداد وربط الموبايل ودخوله، ثم الجرد والنواقص على المركز بنفس النقاط.
+    app.MapCentralHostEndpoints();
+    app.MapInventoryEndpoints();
+    app.MapInventoryReviewEndpoints();
+    app.MapShortageEndpoints();
+    var hostIndex = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html");
+    if (File.Exists(hostIndex))
+    {
+        app.MapFallback(async context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            await context.Response.SendFileAsync(hostIndex, context.RequestAborted);
+        });
+    }
+
+    app.Run();
+    return;
 }
 
 app.MapSetupEndpoints();
