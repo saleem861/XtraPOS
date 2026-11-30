@@ -348,11 +348,16 @@ describe("counting rules from the owner's notes", () => {
     await userEvent.click(post);
     await userEvent.click(screen.getByRole("button", { name: "تثبيت" }));
     expect(screen.queryByText(/جاري إرسال \d+ صنف ثم التثبيت/)).toBeNull();
-    // الملاحظة 19: الحفظ الذي في الطريق ينتهي أولاً، فلا يتزامن طلبان على نفس الجلسة، والتثبيت من نقرة واحدة.
+    // التثبيت الفوري: الملخص يظهر من أول نقرة دون انتظار المركز.
+    expect(await screen.findByText("تم التثبيت — تُرحَّل الفروق في الخلفية")).toBeTruthy();
+    expect(screen.getByText("في الخلفية")).toBeTruthy();
+    // الملاحظة 19: الحفظ الذي في الطريق ينتهي أولاً، فلا يتزامن طلبان على نفس الجلسة.
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(calls.some((call) => call.includes("/finalize"))).toBe(false);
+    expect(window.localStorage.getItem(`xtrapos.inventory.finalize.${openSession.sessionId}`)).not.toBeNull();
     release!();
-    expect(await screen.findByText("تم تثبيت جرد فرع نابلس على المركز.")).toBeTruthy();
+    await vi.waitFor(() => expect(calls.some((call) => call.startsWith("POST") && call.includes("/finalize"))).toBe(true));
+    await vi.waitFor(() => expect(window.localStorage.getItem(`xtrapos.inventory.finalize.${openSession.sessionId}`)).toBeNull());
     const order = calls.filter((call) => call.startsWith("PUT") || call.startsWith("POST"));
     expect(order.findIndex((call) => call.includes("/finalize"))).toBeGreaterThan(order.findIndex((call) => call.includes("/counts")));
     expect(calls.filter((call) => call.includes("/finalize") && call.startsWith("POST"))).toHaveLength(1);
