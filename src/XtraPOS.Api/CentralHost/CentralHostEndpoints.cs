@@ -156,8 +156,9 @@ public static class CentralHostEndpoints
                     """
                     SELECT CASE
                         WHEN OBJECT_ID(N'dbo.Branches', N'U') IS NULL OR OBJECT_ID(N'dbo.Users', N'U') IS NULL
-                          OR OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NULL OR OBJECT_ID(N'dbo.CentralPosRegistry', N'U') IS NULL THEN 0
-                        WHEN OBJECT_ID(N'dbo.Sales', N'U') IS NOT NULL OR OBJECT_ID(N'dbo.Devices', N'U') IS NOT NULL THEN -1
+                          OR OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NULL OR OBJECT_ID(N'dbo.CentralPosRegistry', N'U') IS NULL
+                          OR OBJECT_ID(N'dbo.SystemSettings', N'U') IS NULL THEN 0
+                        WHEN NOT EXISTS (SELECT 1 FROM dbo.SystemSettings WHERE SettingKey = N'DatabaseRole' AND SettingValue = N'Central') THEN -1
                         ELSE 1 END;
                     """,
                     test);
