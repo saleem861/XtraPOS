@@ -114,6 +114,8 @@ public sealed class CentralMigrationRunner
     // Owner decision, 27 November 2026: speeds copied from Shop1/Shop2 are not recalculated. Column only. Back up first.
     public const string LegacySalesRateLockMigrationId = "047_CentralLegacySalesRateLock";
     public const string LegacySalesRateLockMigrationName = "Keep original item speeds on the central snapshot";
+    public const string MobileDevicesMigrationId = "048_CentralMobileDevices";
+    public const string MobileDevicesMigrationName = "Phones as follower devices registered on the central database";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -164,6 +166,7 @@ public sealed class CentralMigrationRunner
         (AuditByTasksMigrationId, AuditByTasksMigrationName, "XtraPOS.Api.Data.Central.Migrations.045_CentralAuditByTasks.sql"),
         (ShortageShowAllMigrationId, ShortageShowAllMigrationName, "XtraPOS.Api.Data.Central.Migrations.046_CentralShortageShowAll.sql"),
         (LegacySalesRateLockMigrationId, LegacySalesRateLockMigrationName, "XtraPOS.Api.Data.Central.Migrations.047_CentralLegacySalesRateLock.sql"),
+        (MobileDevicesMigrationId, MobileDevicesMigrationName, "XtraPOS.Api.Data.Central.Migrations.048_CentralMobileDevices.sql"),
     ];
 
     private static readonly string ApplicationVersion =

@@ -1,3 +1,4 @@
+using XtraPOS.Api.Configuration;
 using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -190,7 +191,7 @@ public sealed class SetupService(
                 catalogReady = true;
                 await emit(SetupEvent.Progress(SetupSteps.CreateDatabase, "succeeded"), cancellationToken);
             }
-            else if (environment.IsStaging())
+            else if (environment.IsHostedSite())
             {
                 throw new SetupRejectedException("اسم قاعدة البيانات غير صالح.");
             }
@@ -1186,7 +1187,7 @@ public sealed class SetupService(
         {
             await grant.ExecuteNonQueryAsync(cancellationToken);
         }
-        catch (SqlException exception) when (environment.IsStaging() && exception.Number == 229)
+        catch (SqlException exception) when (environment.IsHostedSite() && exception.Number == 229)
         {
             logger.LogWarning("Staging did not grant central branch access because INSERT on UserBranchAccess is not granted.");
         }
@@ -1399,7 +1400,7 @@ public sealed class SetupService(
             await BranchAccessGrant.ApplyAsync(connection, null, cancellationToken);
             await AccountAccessRepair.ApplyAsync(connection, null, cancellationToken);
         }
-        catch (SqlException exception) when (environment.IsStaging() && exception.Number == 229)
+        catch (SqlException exception) when (environment.IsHostedSite() && exception.Number == 229)
         {
             logger.LogWarning("Staging did not register its branch in the existing central database because INSERT on Branches is not granted.");
         }

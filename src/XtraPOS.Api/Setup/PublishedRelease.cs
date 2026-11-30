@@ -50,7 +50,7 @@ public static class PublishedRelease
             return false;
         }
 
-        if (uri.Host.Equals("test-pos.sharbelfashion.com", StringComparison.OrdinalIgnoreCase)
+        if (XtraPOS.Api.Configuration.HostedSite.IsKnownHost(uri.Host)
             && uri.AbsolutePath.Equals("/downloads/branch-agent.zip", StringComparison.OrdinalIgnoreCase))
         {
             return true;

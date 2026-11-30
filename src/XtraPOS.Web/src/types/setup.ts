@@ -201,10 +201,12 @@ export interface DeviceSession {
   branchType: BranchType;
   stationName: string;
   stationNumber: number;
+  /** الملاحظة 21: جهاز تابع يعمل على المركز مباشرة (حاسوب أو موبايل مربوط من الموقع). */
+  follower?: boolean;
 }
 
 export interface SetupStatusResponse {
-  status: "NotConfigured" | "Configuring" | "Configured" | "ConfiguredButAdminMissing" | "Error" | "ConfigurationError" | "DatabaseUnavailable";
+  status: "CentralHost" | "NotConfigured" | "Configuring" | "Configured" | "ConfiguredButAdminMissing" | "Error" | "ConfigurationError" | "DatabaseUnavailable";
   message?: string;
   businessId?: string;
   businessName?: string;

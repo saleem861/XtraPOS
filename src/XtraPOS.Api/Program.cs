@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using XtraPOS.Api.Catalog;
+using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Configuration;
 using XtraPOS.Api.Credit;
 using XtraPOS.Api.Customers;
@@ -56,6 +57,12 @@ if (isBranchAgent)
     });
 }
 
+// الملاحظة 21: خادم المركز للموبايل (pos.sharbelfashion.com). بلا قاعدة فرع؛ قاعدة المركز يُدخلها المستخدم في الإعداد الأول.
+var isCentralHost = !isBranchAgent && CentralHostMode.IsRequested(args, builder.Configuration);
+var centralHostMode = isCentralHost
+    ? new CentralHostMode(CentralHostMode.ResolveDataDirectory(builder.Configuration, builder.Environment.ContentRootPath))
+    : null;
+
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 
@@ -86,6 +93,13 @@ builder.Services.AddSingleton<MigrationRunner>();
 builder.Services.AddSingleton<SetupCoordinator>();
 builder.Services.AddDbContext<BranchDbContext>((services, options) =>
 {
+    if (centralHostMode is not null)
+    {
+        // خادم المركز لا يفتح قاعدة فرع أبداً؛ السياق يُنشأ فقط لأن خدمات مشتركة تطلبه.
+        options.UseSqlServer("Server=127.0.0.1;Database=master;Encrypt=True;TrustServerCertificate=True;Connect Timeout=1");
+        return;
+    }
+
     var sql = services.GetRequiredService<SqlConnectionFactory>();
     var branchConnection = sql.TryCreateBranchConnectionString();
     options.UseSqlServer(branchConnection ?? (isBranchAgent
@@ -121,7 +135,7 @@ builder.Services.AddScoped<NewTestBranchService>();
 builder.Services.AddScoped<PermissionService>();
 builder.Services.AddScoped<UserAdministrationService>();
 builder.Services.Configure<MembershipOptions>(builder.Configuration.GetSection(MembershipOptions.SectionName));
-if (builder.Environment.IsStaging() || isBranchAgent)
+if (builder.Environment.IsHostedSite() || isBranchAgent)
 {
     builder.Services.PostConfigure<MembershipOptions>(options =>
     {
@@ -205,7 +219,31 @@ builder.Services.AddDataProtection()
 builder.Services.AddSingleton<CentralMigrationRunner>();
 builder.Services.AddScoped<CentralDatabaseService>();
 builder.Services.AddScoped<CentralSetupExecutor>();
-builder.Services.AddSingleton<CentralConnectionFileStore>();
+if (centralHostMode is null && builder.Environment.IsHostedSite())
+{
+    // الموقع العام (app.xtrapos.uk وموقع التجربة): الحاسوب والموبايل «جهاز تابع» على المركز مباشرة.
+    builder.Services.AddSingleton<CentralHostPairings>();
+    builder.Services.AddSingleton<CentralHostThrottle>();
+    builder.Services.AddScoped<CentralHostIdentity>();
+    builder.Services.AddHttpContextAccessor();
+}
+
+if (centralHostMode is not null)
+{
+    builder.Services.AddSingleton(centralHostMode);
+    builder.Services.AddSingleton(services => new CentralConnectionFileStore(
+        services.GetRequiredService<IDataProtectionProvider>(),
+        centralHostMode.DataDirectory));
+    builder.Services.AddSingleton<CentralHostSettingsStore>();
+    builder.Services.AddSingleton<CentralHostPairings>();
+    builder.Services.AddSingleton<CentralHostThrottle>();
+    builder.Services.AddScoped<CentralHostIdentity>();
+    builder.Services.AddHttpContextAccessor();
+}
+else
+{
+    builder.Services.AddSingleton<CentralConnectionFileStore>();
+}
 builder.Services.AddSingleton<SyncStatusStore>();
 builder.Services.AddSingleton<CentralPosRegistryService>();
 builder.Services.AddSingleton<CentralPosReplicaSync>();
@@ -277,6 +315,19 @@ builder.Services.AddHostedService<XtraPOS.Api.Catalog.StockCentralRelayWorker>()
 builder.Services.AddHostedService<FinancialInboxWorker>();
 builder.Services.AddHostedService<CustomerReplicaSyncWorker>();
 builder.Services.AddHostedService<BranchDatabaseHostedService>();
+if (isCentralHost)
+{
+    // خادم المركز لا يملك قاعدة فرع: يبقى فقط عامل ترحيل الجرد (يكتب الفروق على المركز في الخلفية).
+    var branchWorkers = builder.Services
+        .Where(descriptor => descriptor.ServiceType == typeof(IHostedService)
+            && descriptor.ImplementationType != typeof(XtraPOS.Api.Inventory.InventoryFinalizeWorker))
+        .ToList();
+    foreach (var worker in branchWorkers)
+    {
+        builder.Services.Remove(worker);
+    }
+}
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("LocalWeb", policy =>
@@ -322,6 +373,94 @@ if (DevelopmentDatabaseReset.IsRequested(args))
         resetHost.Services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
         CancellationToken.None);
     Console.WriteLine("Development database was dropped. Startup will not recreate it until setup runs.");
+    return;
+}
+
+if (args.Any(arg => string.Equals(arg, "--write-public-central-connection", StringComparison.Ordinal)))
+{
+    // الموقع الحقيقي app.xtrapos.uk: عنوان قاعدة المركز واسمها متغيران يدخلهما المالك عند التفعيل.
+    // كلمة المرور من stdin ولا تُطبع. لا يعمل إلا في بيئة Public، ويرفض قواعد التجربة وقواعد الفروع.
+    if (!builder.Environment.IsPublicSite())
+    {
+        Console.WriteLine("The public central connection can be written only when ASPNETCORE_ENVIRONMENT is Public.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    static string? PublicOption(string[] source, string name)
+    {
+        for (var index = 0; index < source.Length - 1; index++)
+        {
+            if (string.Equals(source[index], name, StringComparison.Ordinal))
+            {
+                return source[index + 1];
+            }
+        }
+
+        return null;
+    }
+
+    var publicServer = PublicOption(args, "--server")?.Trim();
+    var publicUser = PublicOption(args, "--username")?.Trim();
+    var publicDatabase = PublicOption(args, "--database")?.Trim();
+    var publicPortText = PublicOption(args, "--port")?.Trim();
+    int? publicPort = int.TryParse(publicPortText, out var parsedPublicPort) ? parsedPublicPort : null;
+    if (string.IsNullOrWhiteSpace(publicServer)
+        || string.IsNullOrWhiteSpace(publicUser)
+        || (!string.IsNullOrWhiteSpace(publicPortText) && publicPort is null or < 1 or > 65535)
+        || !XtraPOS.Api.CentralHost.CentralHostRules.IsAcceptableDatabaseName(publicDatabase)
+        || StagingSqlDefaults.IsExperimentalCatalog(publicDatabase)
+        || CentralDatabase.IsTestName(publicDatabase))
+    {
+        Console.WriteLine("Required: --server, --database (a real central database), --username, optional --port. The password is read from stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var publicPassword = Console.IsInputRedirected ? Console.In.ReadLine() : null;
+    if (string.IsNullOrWhiteSpace(publicPassword))
+    {
+        Console.WriteLine("A password was not provided on stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    using var publicCentralHost = builder.Build();
+    var publicCentral = new SqlEndpointSettings(
+        DatabaseRole.Central,
+        SqlEndpointSettings.Remote,
+        publicServer,
+        null,
+        publicPort,
+        publicDatabase!,
+        SqlEndpointSettings.SqlLogin,
+        publicUser,
+        publicPassword.Trim(),
+        true,
+        true);
+    try
+    {
+        await using var probe = new SqlConnection(publicCentral.BuildConnectionString(publicDatabase!));
+        await probe.OpenAsync(CancellationToken.None);
+        await using var check = new SqlCommand(
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.Branches', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.Sales', N'U') IS NULL THEN 1 ELSE 0 END;",
+            probe);
+        if (Convert.ToInt32(await check.ExecuteScalarAsync(CancellationToken.None)) != 1)
+        {
+            Console.WriteLine($"'{publicDatabase}' is not an XtraPOS central database. Nothing was saved.");
+            Environment.ExitCode = 1;
+            return;
+        }
+    }
+    catch (SqlException exception)
+    {
+        Console.WriteLine("Could not open the central database: " + SqlEndpointSettings.DescribeConnectionFailure(exception));
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    await publicCentralHost.Services.GetRequiredService<CentralConnectionFileStore>().SaveAsync(publicCentral, CancellationToken.None);
+    Console.WriteLine($"Saved the central connection for database '{publicDatabase}'.");
     return;
 }
 
@@ -915,7 +1054,24 @@ if (savedBranch is not null && OperationalDatabaseGuard.IsProductionCatalog(save
     }
 }
 
-try
+if (centralHostMode is not null)
+{
+    try
+    {
+        var hostCentral = await app.Services.GetRequiredService<CentralConnectionFileStore>().ReadAsync(CancellationToken.None);
+        if (hostCentral is not null)
+        {
+            await app.Services.GetRequiredService<CentralMigrationRunner>().ApplyAsync(
+                hostCentral.BuildConnectionString(hostCentral.DatabaseName),
+                CancellationToken.None);
+        }
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogWarning(exception, "Central host: central schema update will retry on the next start.");
+    }
+}
+else try
 {
     await using var startupScope = app.Services.CreateAsyncScope();
     var central = await startupScope.ServiceProvider.GetRequiredService<SyncEndpointStore>()
@@ -932,7 +1088,7 @@ catch (Exception exception)
     app.Logger.LogWarning(exception, "Central schema update will retry.");
 }
 
-try
+if (centralHostMode is null) try
 {
     await using var repairScope = app.Services.CreateAsyncScope();
     var repairConnections = repairScope.ServiceProvider.GetRequiredService<SqlConnectionFactory>();
@@ -956,7 +1112,7 @@ catch (Exception exception)
     app.Logger.LogWarning(exception, "Account access repair will retry.");
 }
 
-if (app.Environment.IsStaging())
+if (app.Environment.IsHostedSite() || isCentralHost)
 {
     var forwarded = new ForwardedHeadersOptions
     {
@@ -1009,6 +1165,29 @@ if (isBranchAgent)
             {
                 var name = context.File.Name;
                 if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "no-cache";
+                }
+            },
+        });
+    }
+}
+
+if (isCentralHost)
+{
+    // الواجهة تُخدم من نفس الخادم (nginx يمرر كل شيء)، فيكفي عنوان واحد https للموبايل.
+    var hostWebRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+    if (Directory.Exists(hostWebRoot))
+    {
+        var hostFiles = new PhysicalFileProvider(hostWebRoot);
+        app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = hostFiles });
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = hostFiles,
+            OnPrepareResponse = context =>
+            {
+                var name = context.File.Name;
+                if (name.Equals("index.html", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
                 {
                     context.Context.Response.Headers.CacheControl = "no-cache";
                 }
@@ -1127,7 +1306,40 @@ if (app.Environment.IsStaging())
     });
 }
 
+if (isCentralHost)
+{
+    // خادم المركز: الإعداد وربط الموبايل ودخوله، ثم الجرد والنواقص على المركز بنفس النقاط.
+    app.MapCentralHostEndpoints(centralHostOnly: true);
+    app.MapInventoryEndpoints();
+    app.MapInventoryReviewEndpoints();
+    app.MapShortageEndpoints();
+    var hostIndex = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html");
+    if (File.Exists(hostIndex))
+    {
+        app.MapFallback(async context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api"))
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+
+            context.Response.ContentType = "text/html; charset=utf-8";
+            context.Response.Headers.CacheControl = "no-cache";
+            await context.Response.SendFileAsync(hostIndex, context.RequestAborted);
+        });
+    }
+
+    app.Run();
+    return;
+}
+
 app.MapSetupEndpoints();
+if (app.Environment.IsHostedSite())
+{
+    app.MapCentralHostEndpoints(centralHostOnly: false);
+}
+
 app.MapDeviceEndpoints();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();

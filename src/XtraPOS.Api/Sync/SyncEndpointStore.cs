@@ -19,7 +19,7 @@ public sealed record SyncEndpointView(
     DateTime? LastSuccessfulSyncAt,
     string? LastError);
 
-public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataProtectionProvider protection, CentralConnectionFileStore centralFile, IHostEnvironment environment)
+public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataProtectionProvider protection, CentralConnectionFileStore centralFile, IHostEnvironment environment, XtraPOS.Api.CentralHost.CentralHostMode? centralHost = null)
 {
     private const string CredentialPurpose = "XtraPOS.SqlCredentials";
     private readonly IDataProtector _protector = protection.CreateProtector(CredentialPurpose);
@@ -135,6 +135,24 @@ public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataPro
 
     public async Task<SqlEndpointSettings?> ReadSettingsAsync(string databaseRole, CancellationToken cancellationToken)
     {
+        // خادم المركز بلا قاعدة فرع: المركز هو ما أدخله المستخدم في الإعداد الأول (central-connection.json).
+        if (centralHost is not null)
+        {
+            return string.Equals(databaseRole, DatabaseRole.Central, StringComparison.Ordinal)
+                ? await centralFile.ReadAsync(cancellationToken)
+                : null;
+        }
+
+        // الموقع الحقيقي app.xtrapos.uk: قاعدة المركز التي أدخلها المالك عند التفعيل (central-connection.json)
+        // هي المركز، حتى قبل إعداد قاعدة الموقع نفسها.
+        if (XtraPOS.Api.Configuration.HostedSite.IsPublicSite(environment)
+            && string.Equals(databaseRole, DatabaseRole.Central, StringComparison.Ordinal)
+            && await centralFile.ReadAsync(cancellationToken) is { Password: not null } publicCentral
+            && string.Equals(publicCentral.DatabaseRole, DatabaseRole.Central, StringComparison.Ordinal))
+        {
+            return publicCentral;
+        }
+
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(

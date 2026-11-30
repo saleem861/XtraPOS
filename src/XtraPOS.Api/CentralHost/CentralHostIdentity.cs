@@ -1,0 +1,488 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Devices;
+using XtraPOS.Api.Security;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.CentralHost;
+
+public sealed record HostUser(
+    Guid UserId,
+    string Username,
+    string DisplayName,
+    string? FullName,
+    bool MustChangePassword);
+
+public sealed record HostDevice(
+    Guid DeviceId,
+    Guid BusinessId,
+    Guid BranchId,
+    int PosNumber,
+    string DeviceName,
+    string Platform,
+    DateTime RegisteredAt,
+    string BranchName,
+    string BranchType,
+    string BusinessName,
+    string? BusinessDisplayName);
+
+public sealed class CentralHostException(string message, int status = StatusCodes.Status400BadRequest) : Exception(message)
+{
+    public int Status { get; } = status;
+}
+
+/// <summary>طلبات ربط موبايل قصيرة العمر (10 دقائق) بعد دخول مدير على المركز.</summary>
+public sealed class CentralHostPairings
+{
+    private readonly ConcurrentDictionary<string, (Guid UserId, bool Admin, DateTime ExpiresAt)> grants = new(StringComparer.Ordinal);
+
+    public string Issue(Guid userId, bool admin)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var stale in grants.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
+        {
+            grants.TryRemove(stale, out _);
+        }
+
+        var token = CentralHostRules.NewToken(32);
+        grants[token] = (userId, admin, now.AddMinutes(CentralHostRules.PairingMinutes));
+        return token;
+    }
+
+    public (Guid UserId, bool Admin)? Peek(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token) || !grants.TryGetValue(token, out var grant)) return null;
+        if (grant.ExpiresAt <= DateTime.UtcNow)
+        {
+            grants.TryRemove(token, out _);
+            return null;
+        }
+
+        return (grant.UserId, grant.Admin);
+    }
+
+    public void Consume(string? token)
+    {
+        if (!string.IsNullOrWhiteSpace(token)) grants.TryRemove(token, out _);
+    }
+}
+
+/// <summary>
+/// الهوية على خادم المركز: المستخدمون وأدوارهم وصلاحياتهم ووصولهم للفروع من XtraPOS_Central (المركز مرجع المستخدمين)،
+/// والموبايلات من dbo.CentralMobileDevices (ترحيل المركز 048). لا شيء يُنسخ إلى الموبايل.
+/// </summary>
+public sealed class CentralHostIdentity(
+    SyncEndpointStore endpoints,
+    PasswordService passwords,
+    IHttpContextAccessor httpContext,
+    CentralHostMode? centralHostMode = null)
+{
+    public const string CentralUnavailable = "تعذر الاتصال بقاعدة المركز. حاول بعد قليل.";
+    public const string InvalidCredentials = AuthService.InvalidCredentialsMessage;
+
+    /// <summary>
+    /// الجهاز التابع (حاسوب أو موبايل) يرسل هذا الرأس مع كل طلب. على الموقع العام (app.xtrapos.uk) تُعامل
+    /// طلباته وحدها بهوية المركز، وباقي الأجهزة كما هي. على خادم المركز وحده: كل الطلبات.
+    /// </summary>
+    public const string FollowerHeader = "X-Device-Kind";
+    public const string FollowerValue = "Follower";
+
+    public bool Handles(HttpContext? http) =>
+        centralHostMode is not null
+        || (http is not null && string.Equals(http.Request.Headers[FollowerHeader], FollowerValue, StringComparison.Ordinal));
+
+    public bool HandlesCurrent() => Handles(httpContext.HttpContext);
+
+    public Task<SqlEndpointSettings?> ReadSettingsAsync(CancellationToken cancellationToken) =>
+        endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+    private const string CacheKey = "XtraPOS.CentralHost.Session";
+
+    public async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
+    {
+        var settings = await ReadSettingsAsync(cancellationToken)
+            ?? throw new CentralHostException("لم يُربط الموقع بالإدارة المركزية بعد.", StatusCodes.Status503ServiceUnavailable);
+        var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch (SqlException)
+        {
+            await connection.DisposeAsync();
+            throw new CentralHostException(CentralUnavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // المستخدمون
+    // ------------------------------------------------------------------
+
+    /// <summary>يتحقق من اسم المستخدم وكلمة المرور على المركز. null عند الخطأ (رسالة واحدة لكل الحالات).</summary>
+    public async Task<HostUser?> VerifyAsync(SqlConnection central, string? username, string? password, CancellationToken cancellationToken)
+    {
+        var name = (username ?? "").Trim();
+        if (name.Length == 0 || string.IsNullOrEmpty(password) || name.Length > AccountIdentity.UsernameMaxLength) return null;
+        await using var command = new SqlCommand(
+            """
+            SELECT UserID, Username, DisplayName, FullName, PasswordHash, IsActive, MustChangePassword
+            FROM dbo.Users WHERE NormalizedUsername = @name;
+            """,
+            central);
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 100).Value = AccountIdentity.NormalizeUsername(name);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var user = new HostUser(
+            reader.GetGuid(0),
+            reader.GetString(1),
+            reader.GetString(2),
+            reader.IsDBNull(3) ? null : reader.GetString(3),
+            reader.GetBoolean(6));
+        var hash = reader.GetString(4);
+        if (!reader.GetBoolean(5)) return null;
+        var check = passwords.Verify(new AppUser { UserId = user.UserId, Username = user.Username }, hash, password);
+        return check == PasswordVerificationResult.Failed ? null : user;
+    }
+
+    public static async Task<HostUser?> ReadUserAsync(SqlConnection central, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT UserID, Username, DisplayName, FullName, MustChangePassword FROM dbo.Users WHERE UserID = @id AND IsActive = 1;",
+            central);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = userId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return new HostUser(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4));
+    }
+
+    public static async Task<IReadOnlyList<string>> PermissionsAsync(SqlConnection central, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT DISTINCT permission.PermissionCode
+            FROM dbo.UserRoles AS userRole
+            JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+            JOIN dbo.RolePermissions AS rolePermission ON rolePermission.RoleID = role.RoleID
+            JOIN dbo.Permissions AS permission ON permission.PermissionID = rolePermission.PermissionID AND permission.IsActive = 1
+            WHERE userRole.UserID = @user;
+            """,
+            central);
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        var codes = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) codes.Add(reader.GetString(0));
+        return codes;
+    }
+
+    private static async Task<IReadOnlyList<RoleInfo>> RolesAsync(SqlConnection central, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT role.RoleCode, role.RoleName
+            FROM dbo.UserRoles AS userRole
+            JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+            WHERE userRole.UserID = @user;
+            """,
+            central);
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        var roles = new List<RoleInfo>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) roles.Add(new RoleInfo(reader.GetString(0), reader.GetString(1)));
+        return roles;
+    }
+
+    /// <summary>
+    /// وصول المستخدم لفرع الموبايل. الفرع المكرر على المركز (نفس الاسم ونفس المنشأة) يُعدّ فرعاً واحداً،
+    /// كما في «تقرير الجرد». صاحب System.Administer يصل لكل الفروع.
+    /// </summary>
+    public static async Task<bool> HasBranchAccessAsync(SqlConnection central, Guid userId, Guid branchId, IReadOnlyCollection<string> permissions, CancellationToken cancellationToken)
+    {
+        if (permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)) return true;
+        await using var command = new SqlCommand(
+            """
+            SELECT CASE WHEN EXISTS (
+                SELECT 1
+                FROM dbo.UserBranchAccess AS access
+                JOIN dbo.Branches AS granted ON granted.BranchID = access.BranchID
+                JOIN dbo.Branches AS device ON device.BranchID = @branch
+                WHERE access.UserID = @user AND access.IsActive = 1
+                  AND (access.BranchID = @branch
+                       OR (granted.BranchName = device.BranchName AND granted.BusinessID = device.BusinessID))
+            ) THEN 1 ELSE 0 END;
+            """,
+            central);
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    // ------------------------------------------------------------------
+    // الموبايلات
+    // ------------------------------------------------------------------
+
+    public static async Task<HostDevice?> ReadDeviceAsync(SqlConnection central, HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(request.Headers["X-Device-Id"], out var deviceId)) return null;
+        var token = request.Headers["X-Device-Token"].ToString();
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken)) return null;
+        await using var command = new SqlCommand(
+            """
+            SELECT device.DeviceID, device.BusinessID, device.BranchID, device.PosNumber, device.DeviceName, device.Platform,
+                   device.RegisteredAt, branch.BranchName, branch.BranchType, business.BusinessName, business.BusinessDisplayName,
+                   device.DeviceTokenHash,
+                   CASE WHEN device.IsActive = 1 AND branch.IsActive = 1 AND ISNULL(registry.Status, N'Active') = N'Active' THEN 1 ELSE 0 END
+            FROM dbo.CentralMobileDevices AS device
+            JOIN dbo.Branches AS branch ON branch.BranchID = device.BranchID
+            JOIN dbo.Businesses AS business ON business.BusinessID = branch.BusinessID
+            LEFT JOIN dbo.CentralPosRegistry AS registry ON registry.PosNumber = device.PosNumber AND registry.DeviceID = device.DeviceID
+            WHERE device.DeviceID = @id;
+            """,
+            central);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = deviceId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var hash = (byte[])reader.GetValue(11);
+        if (reader.GetInt32(12) != 1 || !DeviceTokenService.Matches(hash, token)) return null;
+        return new HostDevice(
+            reader.GetGuid(0),
+            reader.GetGuid(1),
+            reader.GetGuid(2),
+            reader.GetInt32(3),
+            reader.GetString(4),
+            reader.GetString(5),
+            DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc),
+            reader.GetString(7),
+            reader.GetString(8),
+            reader.GetString(9),
+            reader.IsDBNull(10) ? null : reader.GetString(10));
+    }
+
+    public static async Task<bool> TableExistsAsync(SqlConnection central, string name, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(@name, N'U') IS NULL THEN 0 ELSE 1 END;", central);
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 256).Value = name;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    public static async Task TouchAsync(SqlConnection central, Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("UPDATE dbo.CentralMobileDevices SET LastSeenAt = SYSUTCDATETIME() WHERE DeviceID = @id;", central);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = deviceId;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>الفروع التي يختار منها المدير «الفرع الأصيل»: الفعالة غير المخازن، بلا تكرار أسماء.</summary>
+    public static async Task<IReadOnlyList<HostBranch>> BranchesForAsync(SqlConnection central, Guid userId, bool admin, CancellationToken cancellationToken)
+    {
+        var withStatus = await TableExistsAsync(central, "dbo.BranchSnapshotStatus", cancellationToken);
+        await using var command = new SqlCommand(
+            $"""
+            SELECT branch.BranchID, branch.BranchName, branch.BranchType, branch.BusinessID, business.BusinessName, business.BusinessDisplayName,
+                   {(withStatus ? "status.LastPushAt" : "CAST(NULL AS datetime2(0))")}
+            FROM dbo.Branches AS branch
+            JOIN dbo.Businesses AS business ON business.BusinessID = branch.BusinessID
+            {(withStatus ? "LEFT JOIN dbo.BranchSnapshotStatus AS status ON status.BranchID = branch.BranchID" : "")}
+            WHERE branch.IsActive = 1 AND ISNULL(branch.BranchType, N'') <> N'Warehouse'
+              AND (@admin = 1 OR EXISTS (
+                    SELECT 1 FROM dbo.UserBranchAccess AS access
+                    JOIN dbo.Branches AS granted ON granted.BranchID = access.BranchID
+                    WHERE access.UserID = @user AND access.IsActive = 1
+                      AND (access.BranchID = branch.BranchID
+                           OR (granted.BranchName = branch.BranchName AND granted.BusinessID = branch.BusinessID))));
+            """,
+            central);
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        command.Parameters.Add("@admin", SqlDbType.Bit).Value = admin;
+        var rows = new List<HostBranch>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new HostBranch(
+                reader.GetGuid(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetGuid(3),
+                reader.GetString(4),
+                reader.IsDBNull(5) ? null : reader.GetString(5),
+                reader.IsDBNull(6) ? null : DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)));
+        }
+
+        return CentralHostRules.DistinctBranches(rows);
+    }
+
+    public static async Task<int> SuggestPosNumberAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        var used = new List<int>();
+        await using var command = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry;", central);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
+        return PosNumberAllocator.SuggestNext(used);
+    }
+
+    /// <summary>
+    /// يسجّل الموبايل نقطة جديدة للفرع الأصيل: رقم جديد من سجل النقاط المركزي (لا يتكرر مع أي نقطة بيع)،
+    /// واسم جديد، ورمز جهاز يُعطى مرة واحدة. معاملة واحدة، ولا نسخ بيانات.
+    /// </summary>
+    public static async Task<(HostDevice Device, string Token)> RegisterAsync(
+        SqlConnection central,
+        HostBranch branch,
+        string? deviceName,
+        string platform,
+        Guid registeredBy,
+        CancellationToken cancellationToken)
+    {
+        if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken))
+        {
+            throw new CentralHostException("قاعدة المركز لم تُحدَّث بعد للموبايل (الترحيل 048). أعد تشغيل خادم المركز.", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            var used = new List<int>();
+            await using (var read = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry WITH (UPDLOCK, HOLDLOCK);", central, transaction))
+            await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
+            }
+
+            var number = PosNumberAllocator.SuggestNext(used);
+            var name = CentralHostRules.NormalizeDeviceName(deviceName, number)
+                ?? throw new CentralHostException("اسم الجهاز طويل جداً.");
+            var deviceId = Guid.NewGuid();
+            var token = DeviceTokenService.Generate();
+            await using (var insert = new SqlCommand(
+                """
+                INSERT INTO dbo.CentralPosRegistry (PosNumber, BranchID, DeviceID, PosName, Status)
+                VALUES (@number, @branch, @device, @name, N'Active');
+                INSERT INTO dbo.CentralMobileDevices
+                    (DeviceID, BusinessID, BranchID, PosNumber, DeviceName, Platform, DeviceTokenHash, IsActive, RegisteredByUserID, RegisteredAt)
+                VALUES (@device, @business, @branch, @number, @name, @platform, @hash, 1, @by, SYSUTCDATETIME());
+                """,
+                central,
+                transaction))
+            {
+                insert.Parameters.Add("@number", SqlDbType.Int).Value = number;
+                insert.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch.BranchId;
+                insert.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = branch.BusinessId;
+                insert.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+                insert.Parameters.Add("@name", SqlDbType.NVarChar, CentralHostRules.MaxDeviceName).Value = name;
+                insert.Parameters.Add("@platform", SqlDbType.NVarChar, 20).Value = platform;
+                insert.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = DeviceTokenService.Hash(token);
+                insert.Parameters.Add("@by", SqlDbType.UniqueIdentifier).Value = registeredBy;
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            var device = new HostDevice(
+                deviceId, branch.BusinessId, branch.BranchId, number, name, platform, DateTime.UtcNow,
+                branch.BranchName, branch.BranchType, branch.BusinessName, branch.BusinessDisplayName);
+            return (device, token);
+        }
+        catch
+        {
+            if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // الجلسة (الكوكي + رأسا الجهاز) — تُستعمل من AuthService وPermissionService في وضع خادم المركز
+    // ------------------------------------------------------------------
+
+    public async Task SignInAsync(HttpContext http, HostUser user, HostDevice device)
+    {
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(
+            [
+                new Claim(AuthClaimTypes.UserId, user.UserId.ToString()),
+                new Claim(AuthClaimTypes.Username, user.Username),
+                new Claim(AuthClaimTypes.DeviceId, device.DeviceId.ToString()),
+            ],
+            CookieAuthenticationDefaults.AuthenticationScheme));
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+    }
+
+    private sealed record Session(HostUser User, HostDevice Device, IReadOnlyList<string> Permissions);
+
+    private async Task<Session?> SessionAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        if (http.Items.TryGetValue(CacheKey, out var cached)) return cached as Session;
+        Session? session = null;
+        var principal = http.User;
+        if (principal.Identity?.IsAuthenticated == true
+            && Guid.TryParse(principal.FindFirstValue(AuthClaimTypes.UserId), out var userId)
+            && Guid.TryParse(principal.FindFirstValue(AuthClaimTypes.DeviceId), out var claimedDevice))
+        {
+            await using var central = await OpenAsync(cancellationToken);
+            var device = await ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is not null && device.DeviceId == claimedDevice)
+            {
+                var user = await ReadUserAsync(central, userId, cancellationToken);
+                if (user is not null)
+                {
+                    var permissions = await PermissionsAsync(central, user.UserId, cancellationToken);
+                    if (await HasBranchAccessAsync(central, user.UserId, device.BranchId, permissions, cancellationToken))
+                    {
+                        session = new Session(user, device, permissions);
+                    }
+                }
+            }
+        }
+
+        http.Items[CacheKey] = session;
+        return session;
+    }
+
+    public async Task<CurrentUserResponse?> GetCurrentAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var session = await SessionAsync(http, cancellationToken);
+        if (session is null) return null;
+        await using var central = await OpenAsync(cancellationToken);
+        return await ProfileAsync(central, session.User, session.Device, session.Permissions, cancellationToken);
+    }
+
+    public static async Task<CurrentUserResponse> ProfileAsync(SqlConnection central, HostUser user, HostDevice device, IReadOnlyList<string> permissions, CancellationToken cancellationToken) =>
+        new()
+        {
+            UserId = user.UserId,
+            Username = user.Username,
+            DisplayName = user.DisplayName,
+            FullName = user.FullName,
+            Roles = await RolesAsync(central, user.UserId, cancellationToken),
+            Permissions = permissions,
+            BusinessName = device.BusinessName,
+            BusinessDisplayName = device.BusinessDisplayName,
+            BranchName = device.BranchName,
+            StationName = device.DeviceName,
+            DeviceName = device.DeviceName,
+            MustChangePassword = user.MustChangePassword,
+        };
+
+    public async Task<PosDeviceContext?> GetPosDeviceContextAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var session = await SessionAsync(http, cancellationToken);
+        return session is null
+            ? null
+            : new PosDeviceContext(session.User.UserId, session.User.DisplayName, session.Device.BusinessId, session.Device.BranchId, session.Device.DeviceId, session.Device.DeviceId);
+    }
+
+    /// <summary>صلاحيات المستخدم. داخل طلب مُصادق تُقرأ من الذاكرة المؤقتة للطلب.</summary>
+    public async Task<IReadOnlyList<string>> GetPermissionCodesAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var http = httpContext.HttpContext;
+        if (http is not null && http.Items.TryGetValue(CacheKey, out var cached) && cached is Session session && session.User.UserId == userId)
+        {
+            return session.Permissions;
+        }
+
+        await using var central = await OpenAsync(cancellationToken);
+        return await PermissionsAsync(central, userId, cancellationToken);
+    }
+}

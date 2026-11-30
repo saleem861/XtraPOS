@@ -1,3 +1,4 @@
+using XtraPOS.Api.Configuration;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -31,7 +32,7 @@ public sealed class BranchDestinationRouter(
             throw new SetupRejectedException("اسم قاعدة البيانات غير صالح.");
         }
 
-        if (!environment.IsStaging() && connections.MatchesConfigured(selected))
+        if (!environment.IsHostedSite() && connections.MatchesConfigured(selected))
         {
             return;
         }

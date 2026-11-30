@@ -1,0 +1,206 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CentralHostApp } from "./CentralHostApp";
+import { mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+
+type Call = { url: string; method: string; body: string; headers: Record<string, string> };
+
+function reply(body: unknown, status = 200) {
+  return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+}
+
+const androidAgent = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+const device = {
+  deviceId: "11111111-1111-1111-1111-111111111111",
+  businessId: "22222222-2222-2222-2222-222222222222",
+  branchId: "33333333-3333-3333-3333-333333333333",
+  stationId: "11111111-1111-1111-1111-111111111111",
+  deviceName: "موبايل 9",
+  deviceType: "POS",
+  deviceToken: "phone-token",
+  registeredAt: "2026-11-30T10:00:00Z",
+  businessName: "شربل",
+  branchName: "Labtop",
+  branchType: "Retail",
+  stationName: "موبايل 9",
+  stationNumber: 9,
+};
+
+function stub(handler: (call: Call) => Promise<Response> | undefined) {
+  const calls: Call[] = [];
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    const call = {
+      url: String(url),
+      method: init?.method ?? "GET",
+      body: String(init?.body ?? ""),
+      headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    };
+    calls.push(call);
+    return handler(call) ?? reply({});
+  }));
+  return calls;
+}
+
+function asPhone() {
+  Object.defineProperty(window.navigator, "userAgent", { value: androidAgent, configurable: true });
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  delete (window.navigator as unknown as Record<string, unknown>).userAgent;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("central host (note 21)", () => {
+  it("recognizes Android and iOS phones, and keeps addresses to https origins", () => {
+    expect(mobilePlatform(androidAgent, "Linux armv8l", 5)).toBe("android");
+    expect(mobilePlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "iPhone", 5)).toBe("ios");
+    expect(mobilePlatform("Mozilla/5.0 (Macintosh)", "MacIntel", 5)).toBe("ios");
+    expect(mobilePlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0)).toBeNull();
+    expect(normalizeAddress("app.xtrapos.uk")).toBe("https://app.xtrapos.uk");
+    expect(normalizeAddress("http://app.xtrapos.uk")).toBeNull();
+    expect(normalizeAddress("http://192.168.0.10:47336", true)).toBe("http://192.168.0.10:47336");
+    expect(normalizeAddress("https://app.xtrapos.uk/x")).toBeNull();
+  });
+
+  it("first setup sends the database address and name the user entered, with the setup token", async () => {
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: false, publicOrigin: null, databaseName: null, setupTokenPending: true });
+      if (call.url === "/api/central-host/setup") return reply({ configured: true, publicOrigin: "https://app.xtrapos.uk" });
+      return undefined;
+    });
+    render(<CentralHostApp />);
+    await screen.findByText("إعداد XtraPOS مركزي");
+    await userEvent.type(screen.getByLabelText(/رمز الإعداد/), "token-123");
+    await userEvent.type(screen.getByLabelText("عنوان خادم قاعدة البيانات"), "69.30.235.148");
+    await userEvent.type(screen.getByLabelText("المنفذ"), "10173");
+    const name = screen.getByLabelText("اسم قاعدة المركز");
+    await userEvent.clear(name);
+    await userEvent.type(name, "SharbelCentral");
+    await userEvent.type(screen.getByLabelText("مستخدم قاعدة البيانات"), "central_user");
+    await userEvent.type(screen.getByLabelText("كلمة مرور قاعدة البيانات"), "secret");
+    await userEvent.click(screen.getByRole("button", { name: "اختبار الاتصال وحفظ" }));
+
+    const setup = calls.find((call) => call.url === "/api/central-host/setup");
+    expect(setup).toBeTruthy();
+    expect(JSON.parse(setup!.body)).toMatchObject({
+      setupToken: "token-123",
+      server: "69.30.235.148",
+      port: 10173,
+      databaseName: "SharbelCentral",
+      username: "central_user",
+      password: "secret",
+      publicOrigin: window.location.origin,
+    });
+  });
+
+  it("a phone follows the central system: manager, original branch, new number and name, then the employee works on the central", async () => {
+    asPhone();
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      if (call.url === "/api/central-host/pairing") {
+        return reply({ pairingToken: "pair-1", nextPosNumber: 9, branches: [
+          { branchId: device.branchId, branchName: "Labtop", businessName: "شربل" },
+          { branchId: "44444444-4444-4444-4444-444444444444", branchName: "Asus", businessName: "شربل" },
+        ] });
+      }
+      if (call.url === "/api/central-host/devices") return reply(device);
+      if (call.url === "/api/central-host/auth/login") {
+        return reply({ user: { userId: "u1", username: "cashier", displayName: "كاشير", roles: [], permissions: ["Inventory.Count"], businessName: "شربل", branchName: "Labtop", stationName: "موبايل 9", deviceName: "موبايل 9" } });
+      }
+      if (call.url.startsWith("/api/inventory/configuration")) {
+        return reply({ businessDate: "2026-11-30", periodType: "AM", cutoff: "16:00", pageCount: 12, defaultPage: 1, importantItems: 0, pageItems: [] });
+      }
+      return undefined;
+    });
+    render(<CentralHostApp onNavigate={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ }));
+    expect((screen.getByLabelText("عنوان المركز") as HTMLInputElement).value).toBe(window.location.origin);
+    await userEvent.click(screen.getByRole("button", { name: "متابعة" }));
+
+    await userEvent.type(await screen.findByLabelText("مدير المركز"), "manager");
+    await userEvent.type(screen.getByLabelText("كلمة المرور"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "متابعة" }));
+
+    await screen.findByText("الفرع الأصيل");
+    expect(screen.getByText(/رقم النقطة الجديد: 9/)).toBeTruthy();
+    expect((screen.getByLabelText("اسم هذا الجهاز") as HTMLInputElement).value).toBe("موبايل 9");
+    await userEvent.click(screen.getByRole("button", { name: /Labtop/ }));
+    await userEvent.click(screen.getByRole("button", { name: "إنهاء الإعداد" }));
+
+    const register = calls.find((call) => call.url === "/api/central-host/devices");
+    expect(JSON.parse(register!.body)).toEqual({ pairingToken: "pair-1", branchId: device.branchId, deviceName: "موبايل 9", platform: "android" });
+    expect(JSON.parse(localStorage.getItem("xtrapos.centralHost.device")!).deviceToken).toBe("phone-token");
+
+    await screen.findByText("تسجيل الدخول");
+    await userEvent.type(screen.getByLabelText("اسم المستخدم"), "cashier");
+    await userEvent.type(screen.getByLabelText("كلمة المرور"), "pw");
+    await userEvent.click(screen.getByRole("button", { name: "دخول" }));
+
+    const login = calls.find((call) => call.url === "/api/central-host/auth/login");
+    expect(login!.headers["x-device-id"]).toBe(device.deviceId);
+    expect(login!.headers["x-device-token"]).toBe("phone-token");
+    expect(login!.headers["x-device-kind"]).toBe("Follower");
+    await screen.findByRole("button", { name: /^الجرد/ });
+    const inventory = calls.find((call) => call.url.startsWith("/api/inventory/configuration"));
+    expect(inventory!.headers["x-device-token"]).toBe("phone-token");
+  });
+
+  it("a computer opening the site is also set up as a follower device", async () => {
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp />);
+    await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ });
+    await userEvent.click(screen.getByRole("button", { name: "إعدادات الموقع" }));
+    expect(await screen.findByRole("button", { name: "تغيير إعداد قاعدة المركز" })).toBeTruthy();
+  });
+
+  it("on the public site a phone sees the setup screen with only the follower button enabled", async () => {
+    asPhone();
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp phone />);
+    const follower = await screen.findByRole("button", { name: /جهاز تابع/ });
+    expect((follower as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /فرع مستقل/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /إدارة مركزية/ }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(follower);
+    await userEvent.click(screen.getByRole("button", { name: "البدء بالإعداد" }));
+    expect(await screen.findByText("هل يتبع إدارة مركزية؟")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "إعدادات الموقع" })).toBeNull();
+  });
+
+  it("a phone on a site not yet linked to the central is told to finish setup from a computer", async () => {
+    asPhone();
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: false, publicOrigin: window.location.origin, databaseName: null, setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp phone />);
+    expect(await screen.findByText(/أكمل إعداد الموقع من حاسوب أولاً/)).toBeTruthy();
+  });
+
+  it("a revoked phone starts the follower setup again", async () => {
+    asPhone();
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify(device));
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      if (call.url === "/api/central-host/devices/current") return reply({ message: "أُلغي" }, 401);
+      return undefined;
+    });
+    render(<CentralHostApp />);
+    await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ });
+    expect(localStorage.getItem("xtrapos.centralHost.device")).toBeNull();
+  });
+});

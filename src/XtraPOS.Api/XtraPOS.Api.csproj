@@ -347,6 +347,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\047_CentralLegacySalesRateLock.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.047_CentralLegacySalesRateLock.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\048_CentralMobileDevices.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.048_CentralMobileDevices.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>

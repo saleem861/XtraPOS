@@ -231,7 +231,8 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
             return false;
         }
 
-        if (uri.Host.Equals("test-pos.sharbelfashion.com", StringComparison.OrdinalIgnoreCase) && uri.Scheme == "https")
+        // برنامج الفرع يقبل طلبات موقع التجربة والموقع الحقيقي (app.xtrapos.uk).
+        if (XtraPOS.Api.Configuration.HostedSite.IsKnownHost(uri.Host) && uri.Scheme == "https")
         {
             return true;
         }

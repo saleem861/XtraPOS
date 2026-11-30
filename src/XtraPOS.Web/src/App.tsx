@@ -42,9 +42,13 @@ import { clearSetupProgress, readSetupProgress } from "./setup/setupProgress";
 import { localAppOriginMatches, localPosAfterSetup, probeLocalAgentStatus, type LocalBranchConfiguration } from "./setup/branchAgentLocal";
 import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
+import { CentralHostApp } from "./components/CentralHostApp";
+import { isMobileDevice } from "./centralHost/mobile";
 
 type Phase =
   | { kind: "loading" }
+  | { kind: "centralHost" }
+  | { kind: "phone" }
   | { kind: "offline" }
   | { kind: "error"; message: string }
   | { kind: "choice"; configuredBranch?: LocalBranchConfiguration | null; localAppUrl?: string | null }
@@ -165,6 +169,16 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     setPhase({ kind: "loading" });
     try {
       const status = await getSetupStatus();
+      // الملاحظة 21: هذه الصفحة على خادم المركز (يعمل على قاعدة المركز مباشرة، للموبايل الجهاز التابع).
+      if (status.status === "CentralHost") {
+        setPhase({ kind: "centralHost" });
+        return;
+      }
+      // Android وiOS: الموبايل جهاز تابع فقط، يعمل على المركز مباشرة من نفس الموقع.
+      if (isMobileDevice()) {
+        setPhase({ kind: "phone" });
+        return;
+      }
       const storedEarly = status.status === "DatabaseUnavailable" ? await loadPersistedDevice() : null;
       if (status.status === "DatabaseUnavailable" && storedEarly?.kind === "ready") {
         setPhase({ kind: "offline" });
@@ -493,6 +507,14 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       // The login screen is still the safe destination if the request fails.
     }
     setPhase({ kind: "login", session, pending: false, error: "" });
+  }
+
+  if (phase.kind === "centralHost") {
+    return <CentralHostApp onNavigate={onNavigate} />;
+  }
+
+  if (phase.kind === "phone") {
+    return <CentralHostApp phone onNavigate={onNavigate} />;
   }
 
   const title = phase.kind === "login" || phase.kind === "home" ? "نقاط البيع" : "الإعداد";

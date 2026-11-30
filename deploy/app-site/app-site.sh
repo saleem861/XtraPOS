@@ -1,0 +1,337 @@
+#!/usr/bin/env bash
+# XtraPOS real site (30 November 2026): https://app.xtrapos.uk on the fixed server 69.197.178.239.
+# The same application as test-pos, in the "Public" environment, on the real databases.
+# xtrapos.uk and www.xtrapos.uk redirect to app.xtrapos.uk.
+#
+# Run as root on the server:
+#   sudo bash app-site.sh install <release.tar.gz> xtrapos.uk [certbot-email]
+#   sudo bash app-site.sh update  <release.tar.gz>
+#   sudo bash app-site.sh central          # enter the central database address and name again
+#   sudo bash app-site.sh status
+#
+# It asks for the SQL server, the account, and the database names. Passwords are typed by the owner,
+# never printed, and kept only in /etc/xtrapos/app.env (root only) and the encrypted central file.
+# It never touches xtrapos-api.service (legacy inventory), xtrapos-staging.service (test-pos),
+# or their nginx sites. The test-pos nginx block is only read, to copy its rules.
+set -euo pipefail
+
+SERVICE="xtrapos-app"
+ROOT="/opt/xtrapos-app"
+SHARED="$ROOT/shared"
+APP_DATA="$SHARED/App_Data"
+KEYS="$SHARED/keys"
+USER_NAME="xtrapos-app"
+PORT="5095"
+SITE="/etc/nginx/sites-available/xtrapos-app"
+SITE_LINK="/etc/nginx/sites-enabled/xtrapos-app"
+UNIT="/etc/systemd/system/$SERVICE.service"
+ENV_FILE="/etc/xtrapos/app.env"
+TEST_HOST="test-pos.sharbelfashion.com"
+
+die() { echo "APP_SITE_ERROR: $*" >&2; exit 1; }
+[[ "$(id -u)" -eq 0 ]] || die "run with sudo"
+
+ask() {
+  local prompt="$1" default="${2:-}" value
+  if [[ -n "$default" ]]; then
+    read -r -p "$prompt [$default]: " value
+    printf '%s' "${value:-$default}"
+  else
+    read -r -p "$prompt: " value
+    printf '%s' "$value"
+  fi
+}
+
+ask_secret() {
+  local prompt="$1" value
+  read -r -s -p "$prompt: " value
+  echo >&2
+  [[ -n "$value" ]] || die "empty password"
+  [[ "$value" != *"'"* && "$value" != *$'\n'* ]] || die "the password must not contain a single quote"
+  printf '%s' "$value"
+}
+
+safe_name() { [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_]{0,127}$ ]]; }
+
+unpack() {
+  local archive="$1" version target
+  [[ -f "$archive" ]] || die "release archive not found: $archive"
+  version="$(date -u +%Y%m%d-%H%M%S)"
+  target="$ROOT/releases/$version"
+  mkdir -p "$target"
+  tar -xzf "$archive" -C "$target"
+  [[ -f "$target/api/XtraPOS.Api.dll" ]] || die "the archive has no api/XtraPOS.Api.dll"
+  [[ -f "$target/web/index.html" ]] || die "the archive has no web/index.html"
+  # Setup state and the encrypted central connection live outside the release.
+  rm -rf "$target/api/App_Data"
+  ln -s "$APP_DATA" "$target/api/App_Data"
+  chown -R root:"$USER_NAME" "$target"
+  chmod -R g+rX,o+rX "$target"
+  ln -sfn "$target" "$ROOT/current.new"
+  mv -Tf "$ROOT/current.new" "$ROOT/current"
+  echo "release: $version"
+  ls -1dt "$ROOT"/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf
+}
+
+write_env() {
+  local domain="$1" app="app.$1" server port user password site_db
+  echo
+  echo "The site's own database (like test-pos has its own). The SQL account needs CREATE DATABASE once."
+  server="$(ask "SQL server address" "69.30.235.148")"
+  port="$(ask "SQL server port" "10173")"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "port must be a number"
+  user="$(ask "SQL user")"
+  [[ -n "$user" && "$user" != *"'"* ]] || die "SQL user is required"
+  password="$(ask_secret "SQL password (not shown)")"
+  site_db="$(ask "Site database name" "XtraPOS_Branch_90")"
+  [[ "$site_db" =~ ^XtraPOS_Branch(_[0-9]{2,})?$ ]] || die "the site database must be XtraPOS_Branch or XtraPOS_Branch_<number>"
+
+  mkdir -p /etc/xtrapos
+  umask 077
+  cat >"$ENV_FILE" <<EOF
+ASPNETCORE_ENVIRONMENT='Public'
+ASPNETCORE_URLS='http://127.0.0.1:$PORT'
+DataProtection__KeyPath='$KEYS'
+DataProtection__ApplicationName='XtraPOS.Public'
+SqlServer__Server='$server,$port'
+SqlServer__Database='$site_db'
+SqlServer__User='$user'
+SqlServer__Password='$password'
+Passkey__RpId='$app'
+Passkey__PublicBaseUrl='https://$app'
+Passkey__Origins__0='https://$app'
+Membership__PublicOrigin='https://$app'
+CreditSales__Enabled='true'
+CreditCollections__Enabled='true'
+EOF
+  chmod 600 "$ENV_FILE"
+  umask 022
+  password=""
+}
+
+write_central() {
+  local server port user password database
+  echo
+  echo "The central database (the real one). Its address and name are yours to enter."
+  server="$(ask "Central SQL server address" "69.30.235.148")"
+  port="$(ask "Central SQL server port" "10173")"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "port must be a number"
+  database="$(ask "Central database name" "XtraPOS_Central")"
+  safe_name "$database" || die "database name looks wrong"
+  user="$(ask "Central SQL user")"
+  [[ -n "$user" ]] || die "SQL user is required"
+  password="$(ask_secret "Central SQL password (not shown)")"
+  (
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+    cd "$ROOT/current/api"
+    export HOME="$SHARED"
+    printf '%s\n' "$password" | runuser -u "$USER_NAME" -p -- dotnet XtraPOS.Api.dll \
+      --write-public-central-connection --server "$server" --port "$port" --database "$database" --username "$user"
+  ) || die "the central connection was not saved"
+  password=""
+}
+
+write_unit() {
+  cat >"$UNIT" <<EOF
+[Unit]
+Description=XtraPOS real site (app.xtrapos.uk)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$USER_NAME
+Group=$USER_NAME
+WorkingDirectory=$ROOT/current/api
+EnvironmentFile=$ENV_FILE
+Environment=DOTNET_NOLOGO=1
+ExecStart=/usr/bin/env dotnet $ROOT/current/api/XtraPOS.Api.dll
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=$SHARED
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+}
+
+# Copy the test-pos HTTPS server block exactly, changing only the name, the paths and the port.
+copied_block() {
+  local app="$1"
+  nginx -T 2>/dev/null | awk -v host="$TEST_HOST" '
+    BEGIN { depth = 0; inside = 0 }
+    {
+      line = $0
+      if (!inside && line ~ /^[[:space:]]*server[[:space:]]*\{/) { inside = 1; buffer = ""; depth = 0 }
+      if (inside) {
+        buffer = buffer line "\n"
+        opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line)
+        depth += opens - closes
+        if (depth == 0) {
+          inside = 0
+          if (index(buffer, "server_name " host ";") && index(buffer, "/opt/xtrapos-staging/current/web")) { printf "%s", buffer; exit }
+        }
+      }
+    }' | sed \
+      -e "s#server_name $TEST_HOST;#server_name $app;#" \
+      -e "s#$TEST_HOST#$app#g" \
+      -e "s#/opt/xtrapos-staging/#$ROOT/#g" \
+      -e "s#127\.0\.0\.1:5088#127.0.0.1:$PORT#g" \
+      -e "s#localhost:5088#127.0.0.1:$PORT#g" \
+      -e '/listen[^;]*443/d' \
+      -e '/^[[:space:]]*ssl_/d' \
+      -e '/include \/etc\/letsencrypt/d' \
+      -e '/http2 on;/d' \
+      -e '0,/server[[:space:]]*{/s//server {\n    listen 80;\n    listen [::]:80;/'
+}
+
+fallback_block() {
+  local app="$1"
+  cat <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $app;
+    root $ROOT/current/web;
+    index index.html;
+    client_max_body_size 20m;
+
+    location = /release.json {
+        default_type application/json;
+        add_header Cache-Control "no-store";
+        try_files /release.json =404;
+    }
+
+    location /api/ {
+        proxy_pass http://127.0.0.1:$PORT;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_buffering off;
+        proxy_read_timeout 600s;
+    }
+
+    location /health {
+        proxy_pass http://127.0.0.1:$PORT;
+    }
+
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+}
+EOF
+}
+
+write_site() {
+  local domain="$1" app="app.$1" block backup=""
+  [[ "$domain" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$ ]] || die "domain looks wrong: $domain"
+  if [[ -f "$SITE" ]] && grep -q "ssl_certificate" "$SITE"; then
+    echo "nginx: $SITE already has a certificate; kept as is."
+    return
+  fi
+  block="$(copied_block "$app" || true)"
+  if [[ -z "$block" ]] || ! grep -q "server_name $app;" <<<"$block"; then
+    echo "nginx: the test-pos block was not found; using the standard site layout."
+    block="$(fallback_block "$app")"
+  else
+    echo "nginx: copied the test-pos rules for $app."
+  fi
+  [[ -f "$SITE" ]] && backup="$(mktemp)" && cp "$SITE" "$backup"
+  {
+    echo "# XtraPOS real site. Copied from test-pos; only name, paths and port changed."
+    printf '%s\n\n' "$block"
+    cat <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain www.$domain;
+    return 301 https://$app\$request_uri;
+}
+EOF
+  } >"$SITE"
+  ln -sfn "$SITE" "$SITE_LINK"
+  if ! nginx -t; then
+    if [[ -n "$backup" ]]; then cp "$backup" "$SITE"; else rm -f "$SITE" "$SITE_LINK"; fi
+    die "nginx configuration test failed; the previous configuration was restored"
+  fi
+  systemctl reload nginx
+}
+
+certificate() {
+  local domain="$1" email="${2:-}"
+  local names=(-d "app.$domain" -d "$domain" -d "www.$domain")
+  if ! command -v certbot >/dev/null 2>&1; then
+    echo "certbot is not installed. Run: apt install certbot python3-certbot-nginx"
+    echo "then: sudo certbot --nginx -d app.$domain -d $domain -d www.$domain --redirect"
+    return
+  fi
+  if [[ -n "$email" ]]; then
+    certbot --nginx "${names[@]}" --non-interactive --agree-tos -m "$email" --redirect
+  else
+    certbot --nginx "${names[@]}" --redirect
+  fi
+}
+
+health() {
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; then
+      echo "health: ok"
+      return 0
+    fi
+    sleep 2
+  done
+  echo "health: no answer yet. Logs: journalctl -u $SERVICE -n 80 --no-pager" >&2
+  return 1
+}
+
+case "${1:-}" in
+  install)
+    archive="${2:-}"; domain="${3:-}"; email="${4:-}"
+    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> xtrapos.uk [certbot-email]"
+    command -v dotnet >/dev/null 2>&1 || die "dotnet (ASP.NET Core 8 runtime) is not installed"
+    command -v nginx >/dev/null 2>&1 || die "nginx is not installed"
+    id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT" --shell /usr/sbin/nologin "$USER_NAME"
+    mkdir -p "$ROOT/releases" "$APP_DATA" "$KEYS"
+    chown -R "$USER_NAME":"$USER_NAME" "$SHARED"
+    chmod 700 "$APP_DATA" "$KEYS"
+    unpack "$archive"
+    [[ -f "$ENV_FILE" ]] && echo "settings: $ENV_FILE kept" || write_env "$domain"
+    [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: already saved" || write_central
+    write_unit
+    systemctl enable "$SERVICE" >/dev/null
+    systemctl restart "$SERVICE"
+    health || true
+    write_site "$domain"
+    certificate "$domain" "$email"
+    echo "Open https://app.$domain"
+    ;;
+  update)
+    archive="${2:-}"
+    [[ -n "$archive" ]] || die "usage: update <release.tar.gz>"
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    unpack "$archive"
+    systemctl restart "$SERVICE"
+    health
+    ;;
+  central)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    write_central
+    systemctl restart "$SERVICE"
+    health || true
+    ;;
+  status)
+    systemctl --no-pager status "$SERVICE" | head -n 12 || true
+    readlink -f "$ROOT/current" || true
+    [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: saved" || echo "central: not saved"
+    ;;
+  *)
+    die "usage: install <release.tar.gz> xtrapos.uk [email] | update <release.tar.gz> | central | status"
+    ;;
+esac

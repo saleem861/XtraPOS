@@ -21,8 +21,12 @@ public sealed class InventoryCountService(
     SyncEndpointStore endpoints,
     StockPostingService stock,
     InventoryFinalizeSignal finalizeSignal,
-    ILogger<InventoryCountService> logger)
+    ILogger<InventoryCountService> logger,
+    XtraPOS.Api.CentralHost.CentralHostIdentity? centralHost = null)
 {
+    /// <summary>أدوات تقرأ كتالوج الفرع المحلي (التصنيف، «كمية صنف»، التصحيح) لا تعمل بعد من خادم المركز.</summary>
+    public const string CentralHostLocalTool = "هذه الأداة تعمل من جهاز الفرع حالياً، وليست متاحة على الموبايل بعد.";
+
     private static readonly TimeSpan CentralTimeout = TimeSpan.FromSeconds(6);
     private const string MigrationMissing = "قاعدة هذا الفرع لم تُحدَّث بعد للجرد (الترحيل 054).";
 
@@ -1734,6 +1738,7 @@ public sealed class InventoryCountService(
 
     internal async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
     {
+        if (centralHost?.HandlesCurrent() == true) throw new InventoryException(CentralHostLocalTool, StatusCodes.Status409Conflict);
         var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         return connection;

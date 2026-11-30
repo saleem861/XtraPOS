@@ -10,15 +10,53 @@ namespace XtraPOS.BranchAgent.Setup;
 
 internal static class Program
 {
-    private const string Site = "https://test-pos.sharbelfashion.com";
+    // الموقع الذي نُزّل منه المثبّت (app.xtrapos.uk أو test-pos)، فيرتبط برنامج الفرع به.
+    private static string Site = XtraPOS.Api.Configuration.HostedSite.TestOrigin;
     private const string InstallDirectory = @"C:\Program Files\XtraPOS\BranchAgent";
     private const string ServiceName = "XtraPOSBranchAgent";
 
+    /// <summary>
+    /// 1) --site https://app.xtrapos.uk  2) Zone.Identifier الذي يكتبه المتصفح مع الملف المحمَّل
+    /// 3) موقع التجربة كما كان. يُقبل فقط أحد المواقع المعروفة.
+    /// </summary>
+    private static string ResolveSite(string[] args)
+    {
+        for (var index = 0; index < args.Length - 1; index++)
+        {
+            if (string.Equals(args[index], "--site", StringComparison.OrdinalIgnoreCase)
+                && XtraPOS.Api.Configuration.HostedSite.KnownOrigin(args[index + 1]) is { } explicitSite)
+            {
+                return explicitSite;
+            }
+        }
+
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exe))
+            {
+                var zone = exe + ":Zone.Identifier";
+                if (File.Exists(zone)
+                    && XtraPOS.Api.Configuration.HostedSite.OriginFromZoneIdentifier(File.ReadAllText(zone)) is { } downloaded)
+                {
+                    return downloaded;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // لا توجد بيانات التحميل (نُسخ الملف يدوياً): يبقى الموقع الافتراضي.
+        }
+
+        return XtraPOS.Api.Configuration.HostedSite.TestOrigin;
+    }
+
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
+            Site = ResolveSite(args);
             if (!OperatingSystem.IsWindows())
             {
                 throw new InvalidOperationException("التثبيت متاح على ويندوز فقط.");

@@ -1,0 +1,35 @@
+/** الملاحظة 21: النظام يتعرف على Android أو iOS، فيبدأ إعداد الجهاز بمسار «جهاز تابع». */
+export type MobilePlatform = "android" | "ios" | null;
+
+export function mobilePlatform(
+  userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
+  platform: string = typeof navigator === "undefined" ? "" : navigator.platform,
+  touchPoints: number = typeof navigator === "undefined" ? 0 : navigator.maxTouchPoints ?? 0,
+): MobilePlatform {
+  if (/android/i.test(userAgent)) return "android";
+  if (/iphone|ipad|ipod/i.test(userAgent)) return "ios";
+  // iPadOS يعرّف نفسه كـ Mac، ويُعرف بشاشة اللمس.
+  if (platform === "MacIntel" && touchPoints > 1) return "ios";
+  return null;
+}
+
+export function isMobileDevice(): boolean {
+  return mobilePlatform() !== null;
+}
+
+/** عنوان أدخله المستخدم ← أصل https بلا مسار. http يُقبل فقط لعناوين الشبكة المحلية (خدمة الفرع). */
+export function normalizeAddress(value: string, allowLocalHttp = false): string | null {
+  let text = value.trim();
+  if (!text) return null;
+  if (!/^[a-z]+:\/\//i.test(text)) text = `https://${text}`;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (url.protocol === "http:" && !allowLocalHttp && url.hostname !== "localhost" && url.hostname !== "127.0.0.1") return null;
+  if ((url.pathname && url.pathname !== "/") || url.search || url.hash || url.username) return null;
+  return url.origin.toLowerCase();
+}
