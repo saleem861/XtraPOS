@@ -324,7 +324,7 @@ public static class CentralHostEndpoints
             return user is null ? Results.Unauthorized() : Results.Ok(user);
         });
 
-    private static async Task<IResult> LogoutAsync(HttpContext http)
+    private static async Task<IResult> LogoutAsync(HttpContext http, CancellationToken cancellationToken)
     {
         await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         return Results.NoContent();

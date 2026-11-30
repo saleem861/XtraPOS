@@ -11,7 +11,7 @@ namespace XtraPOS.BranchAgent.Setup;
 internal static class Program
 {
     // الموقع الذي نُزّل منه المثبّت (app.xtrapos.uk أو test-pos)، فيرتبط برنامج الفرع به.
-    private static string Site = XtraPOS.Api.Configuration.HostedSite.TestOrigin;
+    private static string Site = XtraPOS.Api.Configuration.HostedSiteOrigins.TestOrigin;
     private const string InstallDirectory = @"C:\Program Files\XtraPOS\BranchAgent";
     private const string ServiceName = "XtraPOSBranchAgent";
 
@@ -24,7 +24,7 @@ internal static class Program
         for (var index = 0; index < args.Length - 1; index++)
         {
             if (string.Equals(args[index], "--site", StringComparison.OrdinalIgnoreCase)
-                && XtraPOS.Api.Configuration.HostedSite.KnownOrigin(args[index + 1]) is { } explicitSite)
+                && XtraPOS.Api.Configuration.HostedSiteOrigins.KnownOrigin(args[index + 1]) is { } explicitSite)
             {
                 return explicitSite;
             }
@@ -37,7 +37,7 @@ internal static class Program
             {
                 var zone = exe + ":Zone.Identifier";
                 if (File.Exists(zone)
-                    && XtraPOS.Api.Configuration.HostedSite.OriginFromZoneIdentifier(File.ReadAllText(zone)) is { } downloaded)
+                    && XtraPOS.Api.Configuration.HostedSiteOrigins.OriginFromZoneIdentifier(File.ReadAllText(zone)) is { } downloaded)
                 {
                     return downloaded;
                 }
@@ -48,7 +48,7 @@ internal static class Program
             // لا توجد بيانات التحميل (نُسخ الملف يدوياً): يبقى الموقع الافتراضي.
         }
 
-        return XtraPOS.Api.Configuration.HostedSite.TestOrigin;
+        return XtraPOS.Api.Configuration.HostedSiteOrigins.TestOrigin;
     }
 
     [STAThread]

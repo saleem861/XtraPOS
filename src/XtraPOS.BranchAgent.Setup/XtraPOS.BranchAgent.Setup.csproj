@@ -16,6 +16,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <Compile Include="..\XtraPOS.Api\Setup\BranchAgentMembershipFile.cs" Link="BranchAgentMembershipFile.cs" />
+    <Compile Include="..\XtraPOS.Api\Configuration\HostedSiteOrigins.cs" Link="HostedSiteOrigins.cs" />
   </ItemGroup>
 </Project>
 
