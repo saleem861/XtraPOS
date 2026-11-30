@@ -9,12 +9,12 @@ namespace XtraPOS.Api.Configuration;
 public static class HostedSite
 {
     public const string PublicEnvironment = "Public";
-    public const string RealHost = "app.xtrapos.uk";
-    public const string TestHost = "test-pos.sharbelfashion.com";
-    public const string RealOrigin = "https://" + RealHost;
-    public const string TestOrigin = "https://" + TestHost;
+    public const string RealHost = HostedSiteOrigins.RealHost;
+    public const string TestHost = HostedSiteOrigins.TestHost;
+    public const string RealOrigin = HostedSiteOrigins.RealOrigin;
+    public const string TestOrigin = HostedSiteOrigins.TestOrigin;
 
-    public static readonly IReadOnlyList<string> KnownHosts = [RealHost, TestHost];
+    public static IReadOnlyList<string> KnownHosts => HostedSiteOrigins.KnownHosts;
 
     /// <summary>موقع عام (التجربة أو الحقيقي): سلوك الموقع المستضاف خلف nginx.</summary>
     public static bool IsHostedSite(this IHostEnvironment environment) =>
@@ -23,39 +23,9 @@ public static class HostedSite
     public static bool IsPublicSite(this IHostEnvironment environment) =>
         environment.IsEnvironment(PublicEnvironment);
 
-    public static bool IsKnownHost(string? host) =>
-        !string.IsNullOrWhiteSpace(host) && KnownHosts.Contains(host.Trim(), StringComparer.OrdinalIgnoreCase);
+    public static bool IsKnownHost(string? host) => HostedSiteOrigins.IsKnownHost(host);
 
-    /// <summary>https://host لأحد المواقع المعروفة، أو null.</summary>
-    public static string? KnownOrigin(string? url)
-    {
-        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri)) return null;
-        if (uri.Scheme != Uri.UriSchemeHttps || !IsKnownHost(uri.Host) || !uri.IsDefaultPort) return null;
-        return "https://" + uri.Host.ToLowerInvariant();
-    }
+    public static string? KnownOrigin(string? url) => HostedSiteOrigins.KnownOrigin(url);
 
-    /// <summary>
-    /// ويندوز يكتب مع كل ملف محمَّل من المتصفح بيانات Zone.Identifier (HostUrl و ReferrerUrl).
-    /// منها يعرف مثبّت برنامج الفرع الموقع الذي نُزّل منه، فيرتبط به. غير ذلك: null.
-    /// </summary>
-    public static string? OriginFromZoneIdentifier(string? content)
-    {
-        if (string.IsNullOrWhiteSpace(content)) return null;
-        string? referrer = null;
-        foreach (var raw in content.Split('\n'))
-        {
-            var line = raw.Trim();
-            if (line.StartsWith("HostUrl=", StringComparison.OrdinalIgnoreCase))
-            {
-                var host = KnownOrigin(line["HostUrl=".Length..]);
-                if (host is not null) return host;
-            }
-            else if (line.StartsWith("ReferrerUrl=", StringComparison.OrdinalIgnoreCase))
-            {
-                referrer ??= KnownOrigin(line["ReferrerUrl=".Length..]);
-            }
-        }
-
-        return referrer;
-    }
+    public static string? OriginFromZoneIdentifier(string? content) => HostedSiteOrigins.OriginFromZoneIdentifier(content);
 }
