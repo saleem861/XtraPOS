@@ -443,7 +443,9 @@ if (args.Any(arg => string.Equals(arg, "--write-public-central-connection", Stri
         await using var probe = new SqlConnection(publicCentral.BuildConnectionString(publicDatabase!));
         await probe.OpenAsync(CancellationToken.None);
         await using var check = new SqlCommand(
-            "SELECT CASE WHEN OBJECT_ID(N'dbo.Branches', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.Sales', N'U') IS NULL THEN 1 ELSE 0 END;",
+            // المركز موسوم في SystemSettings بـ DatabaseRole = Central (ترحيل 001). مخطط المركز الموحّد (029)
+            // يضم جداول الفروع أيضاً (Sales، Devices)، فلا يُستدل بها.
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.SystemSettings', N'U') IS NULL THEN 0 WHEN EXISTS (SELECT 1 FROM dbo.SystemSettings WHERE SettingKey = N'DatabaseRole' AND SettingValue = N'Central') AND OBJECT_ID(N'dbo.Branches', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
             probe);
         if (Convert.ToInt32(await check.ExecuteScalarAsync(CancellationToken.None)) != 1)
         {

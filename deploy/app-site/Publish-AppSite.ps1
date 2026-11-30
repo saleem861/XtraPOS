@@ -64,7 +64,10 @@ if ($LASTEXITCODE -ne 0) { throw "Packing the release failed." }
 if ($LASTEXITCODE -ne 0) { throw "Could not reach the server as xtrapos-deploy." }
 & scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $archive "${target}:/tmp/xtrapos-app/release.tar.gz"
 if ($LASTEXITCODE -ne 0) { throw "Copying the release failed." }
-& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes (Join-Path $root "deploy\app-site\app-site.sh") "${target}:/tmp/xtrapos-app/app-site.sh"
+# سكربت لينكس بنهايات أسطر LF دائماً (Git على ويندوز قد يحوّلها إلى CRLF).
+$script = Join-Path (Split-Path $release -Parent) "app-site.sh"
+[IO.File]::WriteAllText($script, ((Get-Content (Join-Path $root "deploy\app-site\app-site.sh") -Raw) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
+& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $script "${target}:/tmp/xtrapos-app/app-site.sh"
 if ($LASTEXITCODE -ne 0) { throw "Copying the install script failed." }
 
 Write-Host ""
