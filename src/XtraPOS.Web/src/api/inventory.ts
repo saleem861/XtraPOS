@@ -103,6 +103,8 @@ export function createInventoryClient(session: DeviceSession, branchId = "") {
   };
   return {
     remote: Boolean(remote),
+    /** فرع الجرد حين يكون غير فرع الجهاز ("" لفرع الجهاز)، ليُعاد إنشاء العميل لطلب في الخلفية. */
+    branchId: remote,
     async branches() {
       const response = await fetch("/api/inventory/branches", { headers });
       return readJson<{ branches: InventoryBranch[]; notice: string | null; central?: boolean }>(response, "تعذر تحميل الفروع.");

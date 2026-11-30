@@ -43,6 +43,7 @@ import {
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { FINALIZE_FAILED_EVENT, runFinalizeJob, saveFinalizeJob, storedFinalizeJobs, takeFinalizeFailures, type FinalizeFailure, type FinalizeJob } from "../inventory/finalizeQueue";
 import "./inventory.css";
 
 /**
@@ -85,6 +86,7 @@ export function InventoryScreen({ session, permissions, onBack }: {
   const [centralMode, setCentralMode] = useState(false);
   const [countPending, setCountPending] = useState(0);
   const baseClient = useMemo(() => createInventoryClient(session), [session]);
+
   const client = useMemo(() => createInventoryClient(session, branch?.branchId ?? ""), [session, branch]);
   const reviewClient = useMemo(() => createInventoryReviewClient(session), [session]);
   const shortageClient = useMemo(() => createShortageClient(session), [session]);
@@ -101,6 +103,20 @@ export function InventoryScreen({ session, permissions, onBack }: {
   const [active, setActive] = useState<InventorySession | null>(null);
   const [finished, setFinished] = useState<{ session: InventorySession; posted: number; remote?: boolean; queued?: boolean } | null>(null);
   const [message, setMessage] = useState("");
+  // تثبيت بقي على الجهاز (أُغلقت الشاشة أو انقطع المركز): يُكمَل الآن. ورفضٌ نهائي في الخلفية يظهر هنا.
+  useEffect(() => {
+    for (const job of storedFinalizeJobs()) {
+      const jobClient = createInventoryClient(session, job.branchId);
+      void runFinalizeJob(job, (next) => jobClient.finalize(next.sessionId, next.counts));
+    }
+    const show = (failures: FinalizeFailure[]) => {
+      if (failures.length > 0) setMessage(`لم يُثبَّت جرد على المركز: ${failures.map((failure) => failure.message).join(" · ")} افتح الجرد من «متابعة» وأكمله.`);
+    };
+    show(takeFinalizeFailures());
+    const onFailed = () => show(takeFinalizeFailures());
+    window.addEventListener(FINALIZE_FAILED_EVENT, onFailed);
+    return () => window.removeEventListener(FINALIZE_FAILED_EVENT, onFailed);
+  }, [session]);
   const [busy, setBusy] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const customInventories = useMemo(() => distinctBy(config?.customInventories, (custom) => custom.name), [config]);
@@ -822,44 +838,42 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
     });
   }
 
-  async function acceptFinalize() {
+  /**
+   * التثبيت الفوري (المالك 30 نوفمبر): الملخص يظهر فوراً من عدّ الجهاز، والتثبيت يُرسل في الخلفية
+   * (inventory/finalizeQueue) مع ما بقي على الجهاز، بعد انتهاء حفظ كان في الطريق. الطلب محفوظ على الجهاز
+   * ويُعاد حتى ينجح، والمركز يغلق الجرد فوراً ويكتب الفروق بعامل خلفي. لا يُثبَّت جرد ناقص: الزر لا يُفعَّل قبل عدّ الكل،
+   * والخادم يرفض جرداً ناقصاً ويظهر الرفض عند فتح الجرد.
+   */
+  function acceptFinalize() {
     if (finalizing) return;
     setFinalizing(true);
     onMessage("");
-    // التثبيت لا ينتظر ترحيل الأصناف. العدّ الذي ما زال على الجهاز يُرسل مع طلب التثبيت نفسه.
     sealed.current = true;
-    // الملاحظة 19: طلب حفظ كان في الطريق لحظة النقر كان يتزامن مع التثبيت على نفس الجلسة فيفشل التثبيت
-    // وتبقى الشاشة. ننتظر ذلك الطلب وحده (لا انتظار بين المحاولات)، ثم يُرسل ما بقي مع التثبيت.
-    if (draining.current) {
-      pace.current = "now";
-      hurry.current?.();
-      await drainTask.current.catch(() => undefined);
-      pace.current = "retry";
-    }
+    // طلب حفظ في الطريق يكمل وحده (بلا انتظار بين المحاولات)، والتثبيت ينتظره ثم يُرسل.
+    const inFlight = draining.current ? drainTask.current : Promise.resolve();
+    pace.current = "now";
+    hurry.current?.();
     const pending = queue.current.splice(0);
     storePending(session.sessionId, []);
     setPending(new Map());
     const latest = new Map<string, number>();
     for (const job of pending) latest.set(job.itemId, job.quantity);
-    try {
-      onFinished(await client.finalize(
-        session.sessionId,
-        [...latest.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
-      ));
-    } catch (error) {
-      sealed.current = false;
-      queue.current = pending.concat(queue.current);
-      storePending(session.sessionId, queue.current);
-      setPending(() => {
-        const next = new Map<string, number>();
-        for (const job of queue.current) next.set(job.itemId, (next.get(job.itemId) ?? 0) + 1);
-        return next;
-      });
-      onMessage((error as Error).message);
-      void drain();
-    } finally {
-      setFinalizing(false);
-    }
+    const job: FinalizeJob = {
+      sessionId: session.sessionId,
+      branchId: client.branchId,
+      counts: [...latest.entries()].map(([itemId, quantity]) => ({ itemId, quantity })),
+      createdAt: new Date().toISOString(),
+    };
+    saveFinalizeJob(job);
+    const total = items.length;
+    const countedNow = items.filter((item) => item.isCounted).length;
+    onFinished({
+      session: { ...session, countedItems: countedNow, uncountedItems: Math.max(0, total - countedNow), totalItems: total },
+      posted: 0,
+      remote: true,
+      queued: true,
+    });
+    void runFinalizeJob(job, (next) => client.finalize(next.sessionId, next.counts), inFlight);
   }
 
   function editor(itemId: string, label: string) {

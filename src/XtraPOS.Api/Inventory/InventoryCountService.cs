@@ -1313,7 +1313,6 @@ public sealed class InventoryCountService(
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
         try
         {
-            await CentralStock.RequireReadyAsync(connection, transaction, cancellationToken);
             string? lockedStatus;
             await using (var lockSession = new SqlCommand(
                 "SELECT Status FROM dbo.InventorySessions WITH (UPDLOCK, HOLDLOCK) WHERE SessionID = @id;",
@@ -1322,6 +1321,15 @@ public sealed class InventoryCountService(
             {
                 lockSession.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
                 lockedStatus = await lockSession.ExecuteScalarAsync(cancellationToken) as string;
+            }
+
+            if (lockedStatus == InventorySessionStatuses.Finalizing)
+            {
+                // نقرة ثانية أو إعادة من الجهاز: التثبيت مسجّل ويُرحَّل في الخلفية.
+                var queuedAlready = await SessionSummaryAsync(connection, transaction, sessionId, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                finalizeSignal.Pulse();
+                return new { session = queuedAlready, posted = 0, remote = true, central = true, queued = true };
             }
 
             if (lockedStatus == InventorySessionStatuses.Completed)
@@ -1341,19 +1349,38 @@ public sealed class InventoryCountService(
             var owned = await RequireOwnedAsync(connection, transaction, actor, sessionId, requireOpen: true, cancellationToken);
             await ApplyPendingCountsAsync(connection, transaction, actor, owned, sessionId, target.Remote, counts, cancellationToken);
             await RequireAllCountedAsync(connection, transaction, sessionId, cancellationToken);
-            var posted = await PostCentralDifferencesAsync(connection, transaction, actor, owned.Type, sessionId, cancellationToken);
-            await using (var complete = new SqlCommand(
+            // التثبيت السريع (المالك 30 نوفمبر): الطلب يغلق الجرد فقط — معاملة قصيرة بلا أقفال على أرصدة المركز.
+            // كتابة الفروق (جملة واحدة لكل الأصناف) يقوم بها InventoryFinalizeWorker فوراً في الخلفية،
+            // ويعيدها حتى تنجح، فلا يضيع شيء إن انقطع المركز أو أُعيد تشغيل الخدمة. لا يُعدّ على جلسة Finalizing.
+            // ما كان يرفضه الترحيل يُرفض الآن للمستخدم قبل الإغلاق، لا في الخلفية بصمت.
+            await using (var missing = new SqlCommand(
+                """
+                SELECT TOP (1) line.ItemNumber
+                FROM dbo.InventorySessionItems AS line
+                LEFT JOIN dbo.Items AS item ON item.ItemID = line.ItemID
+                WHERE line.SessionID = @id AND line.IsCounted = 1 AND line.PostedAt IS NULL AND item.ItemID IS NULL;
+                """,
+                connection,
+                transaction))
+            {
+                missing.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+                if (await missing.ExecuteScalarAsync(cancellationToken) is string number)
+                {
+                    throw new InventoryException($"الصنف {number} غير موجود في أصناف المركز، فلا يمكن تثبيت الجرد.", StatusCodes.Status404NotFound);
+                }
+            }
+
+            await using (var seal = new SqlCommand(
                 """
                 UPDATE dbo.InventorySessions
-                SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), LastSavedAt = SYSUTCDATETIME(),
-                    PostedItems = (SELECT COUNT(*) FROM dbo.InventorySessionItems WHERE SessionID = @id AND PostedAt IS NOT NULL)
+                SET Status = N'Finalizing', LastSavedAt = SYSUTCDATETIME()
                 WHERE SessionID = @id AND Status = N'Open';
                 """,
                 connection,
                 transaction))
             {
-                complete.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
-                if (await complete.ExecuteNonQueryAsync(cancellationToken) != 1)
+                seal.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+                if (await seal.ExecuteNonQueryAsync(cancellationToken) != 1)
                 {
                     throw new InventoryException("هذا الجرد يُرحَّل في الخلفية ولا يمكن تعديله.", StatusCodes.Status409Conflict);
                 }
@@ -1363,7 +1390,7 @@ public sealed class InventoryCountService(
             var summary = await SessionSummaryAsync(connection, transaction, sessionId, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             finalizeSignal.Pulse();
-            return new { session = summary, posted, remote = true, central = true, queued = false };
+            return new { session = summary, posted = 0, remote = true, central = true, queued = true };
         }
         catch
         {
@@ -1377,20 +1404,17 @@ public sealed class InventoryCountService(
     /// <see cref="InventoryRelayRules.PlanCentral"/>: الفارق يُضاف للرصيد الحالي، والرصيد غير المعروف يُكتب بالمعدودة.
     /// سطر له طلب تصحيح سابق يُعلَّم منشوراً ولا يُعاد. يرجع عدد الأسطر التي نُشرت في هذه العملية.
     /// </summary>
-    private async Task<int> PostCentralDifferencesAsync(
+    private static async Task<int> PostCentralDifferencesAsync(
         SqlConnection connection,
         SqlTransaction transaction,
-        PosDeviceContext actor,
+        Guid branchId,
+        Guid userId,
+        string? userName,
+        string place,
         string inventoryType,
         Guid sessionId,
         CancellationToken cancellationToken)
     {
-        string place = "الفرع";
-        await using (var branch = new SqlCommand("SELECT BranchName FROM dbo.Branches WHERE BranchID = @branch;", connection, transaction))
-        {
-            branch.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
-            if (await branch.ExecuteScalarAsync(cancellationToken) is string name && name.Length > 0) place = name;
-        }
 
         await using var command = new SqlCommand(
             """
@@ -1494,12 +1518,12 @@ public sealed class InventoryCountService(
         {
             CommandTimeout = 180,
         };
-        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
         command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
         command.Parameters.Add("@source", SqlDbType.NVarChar, 40).Value = StockSourceTypes.InventoryCount;
         command.Parameters.Add("@reason", SqlDbType.NVarChar, 500).Value = Limit(InventoryCountRules.FinalizeReason(inventoryType, place), 500) ?? "جرد";
-        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = actor.UserId;
-        command.Parameters.Add("@userName", SqlDbType.NVarChar, 200).Value = (object?)Limit(actor.DisplayName, 200) ?? DBNull.Value;
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        command.Parameters.Add("@userName", SqlDbType.NVarChar, 200).Value = (object?)Limit(userName, 200) ?? DBNull.Value;
         try
         {
             return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
@@ -1511,8 +1535,8 @@ public sealed class InventoryCountService(
     }
 
     /// <summary>
-    /// يرحّل سطراً واحداً من جلسة حالتها Finalizing، أو يُكمل الجلسة إن لم يبقَ سطر.
-    /// RequestId هو SessionItemID، وPostedAt يمنع ترحيل السطر مرتين. يرجع false حين لا يوجد عمل.
+    /// يرحّل جلسة واحدة حالتها Finalizing: كل فروقها في جملة واحدة ثم Completed، في معاملة واحدة.
+    /// RequestId هو SessionItemID، وPostedAt يمنع ترحيل السطر مرتين، فالإعادة بعد فشل آمنة. يرجع false حين لا يوجد عمل.
     /// </summary>
     internal async Task<bool> PostFinalizingWorkAsync(CancellationToken cancellationToken)
     {
@@ -1521,6 +1545,7 @@ public sealed class InventoryCountService(
         if (central is null) return false;
         await using var connection = central;
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        Guid? pickedSession = null;
         try
         {
             Guid sessionId;
@@ -1533,7 +1558,7 @@ public sealed class InventoryCountService(
                 """
                 SELECT TOP (1) session.SessionID, session.BranchID, session.UserID, session.UserName, session.InventoryType, branch.BranchName
                 FROM dbo.InventorySessions AS session WITH (UPDLOCK, READPAST)
-                INNER JOIN dbo.Branches AS branch ON branch.BranchID = session.BranchID
+                LEFT JOIN dbo.Branches AS branch ON branch.BranchID = session.BranchID
                 WHERE session.Status = N'Finalizing'
                 ORDER BY session.LastSavedAt;
                 """,
@@ -1548,101 +1573,55 @@ public sealed class InventoryCountService(
                 }
 
                 sessionId = reader.GetGuid(0);
+                pickedSession = sessionId;
                 branchId = reader.GetGuid(1);
                 userId = reader.GetGuid(2);
                 userName = reader.IsDBNull(3) ? null : reader.GetString(3);
                 inventoryType = reader.GetString(4);
-                place = reader.GetString(5);
+                place = reader.IsDBNull(5) || reader.GetString(5).Length == 0 ? "الفرع" : reader.GetString(5);
             }
 
-            Guid lineId = Guid.Empty;
-            Guid itemId = Guid.Empty;
-            decimal counted = 0;
-            decimal? system = null;
-            var hasLine = false;
-            await using (var read = new SqlCommand(
-                """
-                SELECT TOP (1) SessionItemID, ItemID, CountedQuantity,
-                       CASE WHEN SystemQuantityKnown = 1 THEN SystemQuantityAtCount END
-                FROM dbo.InventorySessionItems
-                WHERE SessionID = @id AND IsCounted = 1 AND CountedQuantity IS NOT NULL AND PostedAt IS NULL
-                ORDER BY ItemID;
-                """,
-                connection,
-                transaction))
-            {
-                read.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
-                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
-                if (await reader.ReadAsync(cancellationToken))
-                {
-                    hasLine = true;
-                    lineId = reader.GetGuid(0);
-                    itemId = reader.GetGuid(1);
-                    counted = reader.GetDecimal(2);
-                    system = reader.IsDBNull(3) ? null : reader.GetDecimal(3);
-                }
-            }
-
-            if (!hasLine)
-            {
-                await using (var complete = new SqlCommand(
-                    """
-                    UPDATE dbo.InventorySessions
-                    SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), LastSavedAt = SYSUTCDATETIME(),
-                        PostedItems = (SELECT COUNT(*) FROM dbo.InventorySessionItems WHERE SessionID = @id AND PostedAt IS NOT NULL)
-                    WHERE SessionID = @id AND Status = N'Finalizing';
-                    """,
-                    connection,
-                    transaction))
-                {
-                    complete.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
-                    await complete.ExecuteNonQueryAsync(cancellationToken);
-                }
-
-                await UpdateCountersAsync(connection, transaction, sessionId, cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                return true;
-            }
-
+            // كل فروق الجلسة في جملة واحدة على المركز (لا سطراً سطراً)، ثم Completed في نفس المعاملة.
             await CentralStock.RequireReadyAsync(connection, transaction, cancellationToken);
-            var result = await CentralStock.PostCorrectionAsync(
-                connection,
-                transaction,
-                new CentralStock.CorrectionInput(
-                    branchId,
-                    itemId,
-                    lineId,
-                    StockSourceTypes.InventoryCount,
-                    sessionId,
-                    counted,
-                    system,
-                    Limit(InventoryCountRules.FinalizeReason(inventoryType, place), 500)!,
-                    userId,
-                    userName),
-                cancellationToken);
-            await using (var mark = new SqlCommand(
+            await PostCentralDifferencesAsync(connection, transaction, branchId, userId, userName, place, inventoryType, sessionId, cancellationToken);
+            await using (var complete = new SqlCommand(
                 """
-                UPDATE dbo.InventorySessionItems
-                SET StockMovementID = @movement, PostedAt = SYSUTCDATETIME(),
-                    QuantityBeforePosting = @before, QuantityAfterPosting = @after
-                WHERE SessionItemID = @line AND PostedAt IS NULL;
+                UPDATE dbo.InventorySessions
+                SET Status = N'Completed', CompletedAt = SYSUTCDATETIME(), LastSavedAt = SYSUTCDATETIME(),
+                    PostedItems = (SELECT COUNT(*) FROM dbo.InventorySessionItems WHERE SessionID = @id AND PostedAt IS NOT NULL)
+                WHERE SessionID = @id AND Status = N'Finalizing';
                 """,
                 connection,
                 transaction))
             {
-                mark.Parameters.Add("@movement", SqlDbType.UniqueIdentifier).Value = result.MovementId;
-                AddNullableDecimal(mark, "@before", result.Previous);
-                AddNullableDecimal(mark, "@after", result.Resulting);
-                mark.Parameters.Add("@line", SqlDbType.UniqueIdentifier).Value = lineId;
-                await mark.ExecuteNonQueryAsync(cancellationToken);
+                complete.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+                await complete.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            await UpdateCountersAsync(connection, transaction, sessionId, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return true;
         }
         catch
         {
             if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
+            if (pickedSession is Guid failed)
+            {
+                // جلسة فشل ترحيلها تذهب لآخر الطابور، فلا توقف ترحيل غيرها. تُعاد في الدورة التالية.
+                try
+                {
+                    await using var later = new SqlCommand(
+                        "UPDATE dbo.InventorySessions SET LastSavedAt = SYSUTCDATETIME() WHERE SessionID = @id AND Status = N'Finalizing';",
+                        connection);
+                    later.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = failed;
+                    await later.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+                catch (SqlException)
+                {
+                    // المركز غير متاح: تُعاد الجلسة كما هي.
+                }
+            }
+
             throw;
         }
     }
