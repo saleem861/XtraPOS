@@ -521,7 +521,20 @@ public sealed class InventoryCountService(
         var counts = NormalizePending(pending);
         if (await CentralConfiguredAsync(cancellationToken))
         {
-            return await FinalizeCentralAsync(device, branchId, sessionId, counts, cancellationToken);
+            // الملاحظة 19: تثبيت يصادف حفظاً جارياً على نفس الجلسة قد يُختار ضحية قفل (1205)؛ يُعاد مرة واحدة.
+            // الإعادة آمنة: الترحيل مربوط بسطر الجرد، والجلسة المكتملة ترجع ملخصها.
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await FinalizeCentralAsync(device, branchId, sessionId, counts, cancellationToken);
+                }
+                catch (SqlException error) when (error.Number == 1205 && attempt < 3)
+                {
+                    logger.LogWarning(error, "Inventory: finalize of {SessionId} hit a deadlock, retrying ({Attempt}).", sessionId, attempt);
+                    await Task.Delay(200 * attempt, cancellationToken);
+                }
+            }
         }
 
         if (branchId is Guid other && other != Guid.Empty && other != device.BranchId)

@@ -828,6 +828,14 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
     onMessage("");
     // التثبيت لا ينتظر ترحيل الأصناف. العدّ الذي ما زال على الجهاز يُرسل مع طلب التثبيت نفسه.
     sealed.current = true;
+    // الملاحظة 19: طلب حفظ كان في الطريق لحظة النقر كان يتزامن مع التثبيت على نفس الجلسة فيفشل التثبيت
+    // وتبقى الشاشة. ننتظر ذلك الطلب وحده (لا انتظار بين المحاولات)، ثم يُرسل ما بقي مع التثبيت.
+    if (draining.current) {
+      pace.current = "now";
+      hurry.current?.();
+      await drainTask.current.catch(() => undefined);
+      pace.current = "retry";
+    }
     const pending = queue.current.splice(0);
     storePending(session.sessionId, []);
     setPending(new Map());

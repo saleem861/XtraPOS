@@ -58,15 +58,18 @@ public sealed class InventoryReviewService(
         // «الكل» = كل جلسات هذا العمل على المركز بحسب BusinessID الجلسة نفسها، لا بحسب صفوف الفروع:
         // صف فرع مكرر أو أُوقف لاحقاً (تنظيف Labtop/Sharbel) لا يُخفي جرداً تم عليه.
         // الفرع المحدد = كل صفوفه بنفس الاسم في نفس العمل، فعالة أو موقوفة.
+        // ولا يُشترط أن يطابق BusinessID صف الفرع رقم عمل الجهاز: جلسات عمل الجهاز وعمل صف فرعه على المركز.
         var sessionScope = allBranches
-            ? "session.BusinessID = @business"
+            ? """
+              (session.BusinessID = @business
+               OR session.BusinessID IN (SELECT reportDevice.BusinessID FROM dbo.Branches AS reportDevice WHERE reportDevice.BranchID = @device))
+              """
             : """
               session.BranchID IN (
                   SELECT reportSibling.BranchID
                   FROM dbo.Branches AS reportMine
                   INNER JOIN dbo.Branches AS reportSibling
-                      ON reportSibling.BusinessID = reportMine.BusinessID
-                     AND LTRIM(RTRIM(reportSibling.BranchName)) = LTRIM(RTRIM(reportMine.BranchName))
+                      ON LTRIM(RTRIM(reportSibling.BranchName)) = LTRIM(RTRIM(reportMine.BranchName))
                   WHERE reportMine.BranchID = @branch
                   UNION SELECT @branch)
               """;
@@ -100,6 +103,7 @@ public sealed class InventoryReviewService(
         {
             command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
             command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
             command.Parameters.Add("@from", SqlDbType.Date).Value = start.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@to", SqlDbType.Date).Value = end.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@type", SqlDbType.NVarChar, 20).Value = (object?)normalizedType ?? DBNull.Value;
@@ -149,6 +153,7 @@ public sealed class InventoryReviewService(
         {
             command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
             command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
             command.Parameters.Add("@from", SqlDbType.Date).Value = start.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@to", SqlDbType.Date).Value = end.ToDateTime(TimeOnly.MinValue);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
