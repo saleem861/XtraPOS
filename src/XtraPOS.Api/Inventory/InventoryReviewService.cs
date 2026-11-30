@@ -50,15 +50,33 @@ public sealed class InventoryReviewService(
         };
 
         var branch = branchId ?? actor.BranchId;
+        // الجهاز المنفرد لا يرى إلا جرده؛ «الكل» عنده = هذا الفرع (لا خطأ).
+        if (allBranches && !await counting.CentralConfiguredAsync(cancellationToken)) allBranches = false;
         var remote = allBranches || branch != actor.BranchId;
         await using var connection = await OpenSessionsAsync(remote, cancellationToken);
-        var branchScope = allBranches
-            ? "SELECT listed.BranchID FROM dbo.Branches AS listed WHERE listed.IsActive = 1 AND listed.BusinessID = @business"
-            : CustomInventoryScope.SameNameBranches("@branch");
+        // الملاحظة 18 (المالك 28 نوفمبر): جرد أكثر من فرع لم يظهر في التقرير.
+        // «الكل» = كل جلسات هذا العمل على المركز بحسب BusinessID الجلسة نفسها، لا بحسب صفوف الفروع:
+        // صف فرع مكرر أو أُوقف لاحقاً (تنظيف Labtop/Sharbel) لا يُخفي جرداً تم عليه.
+        // الفرع المحدد = كل صفوفه بنفس الاسم في نفس العمل، فعالة أو موقوفة.
+        // ولا يُشترط أن يطابق BusinessID صف الفرع رقم عمل الجهاز: جلسات عمل الجهاز وعمل صف فرعه على المركز.
+        var sessionScope = allBranches
+            ? """
+              (session.BusinessID = @business
+               OR session.BusinessID IN (SELECT reportDevice.BusinessID FROM dbo.Branches AS reportDevice WHERE reportDevice.BranchID = @device))
+              """
+            : """
+              session.BranchID IN (
+                  SELECT reportSibling.BranchID
+                  FROM dbo.Branches AS reportMine
+                  INNER JOIN dbo.Branches AS reportSibling
+                      ON LTRIM(RTRIM(reportSibling.BranchName)) = LTRIM(RTRIM(reportMine.BranchName))
+                  WHERE reportMine.BranchID = @branch
+                  UNION SELECT @branch)
+              """;
         var sessions = new List<object>();
         await using (var command = new SqlCommand(
             $"""
-            SELECT session.SessionID, session.BranchID, branch.BranchName, session.InventoryType, session.Status, session.UserID, session.UserName,
+            SELECT session.SessionID, session.BranchID, ISNULL(branch.BranchName, N'فرع غير معروف'), session.InventoryType, session.Status, session.UserID, session.UserName,
                    session.BusinessDate, session.StartedAt, session.LastSavedAt, session.CompletedAt,
                    session.TotalItems, session.CountedItems, session.PostedItems,
                    (SELECT COUNT(*) FROM dbo.InventorySessionItems AS line
@@ -72,8 +90,8 @@ public sealed class InventoryReviewService(
                           ORDER BY page.InventoryPage
                           FOR XML PATH(N'')), 1, 1, N'') AS Pages
             FROM dbo.InventorySessions AS session
-            INNER JOIN dbo.Branches AS branch ON branch.BranchID = session.BranchID
-            WHERE session.BranchID IN ({branchScope})
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = session.BranchID
+            WHERE {sessionScope}
               AND session.BusinessDate BETWEEN @from AND @to
               AND (@type IS NULL OR session.InventoryType = @type)
               AND (@user IS NULL OR session.UserID = @user)
@@ -85,6 +103,7 @@ public sealed class InventoryReviewService(
         {
             command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
             command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
             command.Parameters.Add("@from", SqlDbType.Date).Value = start.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@to", SqlDbType.Date).Value = end.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@type", SqlDbType.NVarChar, 20).Value = (object?)normalizedType ?? DBNull.Value;
@@ -124,16 +143,17 @@ public sealed class InventoryReviewService(
         var employees = new List<object>();
         await using (var command = new SqlCommand(
             $"""
-            SELECT UserID, MAX(UserName) AS UserName
-            FROM dbo.InventorySessions
-            WHERE BranchID IN ({branchScope}) AND BusinessDate BETWEEN @from AND @to
-            GROUP BY UserID
+            SELECT session.UserID, MAX(session.UserName) AS UserName
+            FROM dbo.InventorySessions AS session
+            WHERE {sessionScope} AND session.BusinessDate BETWEEN @from AND @to
+            GROUP BY session.UserID
             ORDER BY MAX(UserName);
             """,
             connection))
         {
             command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
             command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
             command.Parameters.Add("@from", SqlDbType.Date).Value = start.ToDateTime(TimeOnly.MinValue);
             command.Parameters.Add("@to", SqlDbType.Date).Value = end.ToDateTime(TimeOnly.MinValue);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);

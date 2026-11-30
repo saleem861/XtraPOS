@@ -63,7 +63,7 @@ function DesktopKeyboard() {
 // تقرير الجرد وتدقيق المشرف
 // ======================================================================
 
-type ReportView = { kind: "list" } | { kind: "session"; sessionId: string; branchId: string } | { kind: "audit"; auditId: string; sessionId: string };
+type ReportView = { kind: "list" } | { kind: "session"; sessionId: string; branchId: string } | { kind: "audit"; auditId: string; sessionId: string; branchId: string };
 
 export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onRegisterBack }: {
   client: InventoryReviewClient;
@@ -73,7 +73,8 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
   onRegisterBack: (handler: BackHandler | null) => void;
 }) {
   const [view, setView] = useState<ReportView>({ kind: "list" });
-  const [filter, setFilter] = useState<ReportFilter>(() => ({ branchId: "", ...defaultReportRange(new Date()), type: "", userId: "", status: "" }));
+  // الملاحظة 18: التقرير يفتح على «الكل» فيظهر جرد كل الفروع؛ الجهاز المنفرد يرجع جرده فقط.
+  const [filter, setFilter] = useState<ReportFilter>(() => ({ branchId: "all", ...defaultReportRange(new Date()), type: "", userId: "", status: "" }));
   const [report, setReport] = useState<InventoryReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [branches, setBranches] = useState<ReportBranch[]>([]);
@@ -106,7 +107,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
 
   useEffect(() => {
     onRegisterBack(() => {
-      if (view.kind === "audit") { setView({ kind: "session", sessionId: view.sessionId, branchId: "" }); return true; }
+      if (view.kind === "audit") { setView({ kind: "session", sessionId: view.sessionId, branchId: view.branchId }); return true; }
       if (view.kind === "session") { setView({ kind: "list" }); void load(filter); return true; }
       return false;
     });
@@ -121,7 +122,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
         branchId={view.branchId}
         onMessage={onMessage}
         onBusy={onBusy}
-        onOpenAudit={(auditId) => setView({ kind: "audit", auditId, sessionId: view.sessionId })}
+        onOpenAudit={(auditId) => setView({ kind: "audit", auditId, sessionId: view.sessionId, branchId: view.branchId })}
       />
     );
   }

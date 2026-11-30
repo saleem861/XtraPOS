@@ -348,10 +348,15 @@ describe("counting rules from the owner's notes", () => {
     await userEvent.click(post);
     await userEvent.click(screen.getByRole("button", { name: "تثبيت" }));
     expect(screen.queryByText(/جاري إرسال \d+ صنف ثم التثبيت/)).toBeNull();
-    expect(await screen.findByText("تم تثبيت جرد فرع نابلس على المركز.")).toBeTruthy();
-    expect(calls.some((call) => call.startsWith("POST") && call.includes("/finalize"))).toBe(true);
-    expect(calls.some((call) => call === "BODY i1,i2")).toBe(true);
+    // الملاحظة 19: الحفظ الذي في الطريق ينتهي أولاً، فلا يتزامن طلبان على نفس الجلسة، والتثبيت من نقرة واحدة.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls.some((call) => call.includes("/finalize"))).toBe(false);
     release!();
+    expect(await screen.findByText("تم تثبيت جرد فرع نابلس على المركز.")).toBeTruthy();
+    const order = calls.filter((call) => call.startsWith("PUT") || call.startsWith("POST"));
+    expect(order.findIndex((call) => call.includes("/finalize"))).toBeGreaterThan(order.findIndex((call) => call.includes("/counts")));
+    expect(calls.filter((call) => call.includes("/finalize") && call.startsWith("POST"))).toHaveLength(1);
+    expect(calls.some((call) => call.startsWith("BODY"))).toBe(true);
   });
 
   it("keeps unsent counts on the device and sends them in one request when the count reopens", async () => {
