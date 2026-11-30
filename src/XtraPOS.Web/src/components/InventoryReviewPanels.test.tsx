@@ -220,6 +220,9 @@ describe("inventory report across branches", () => {
     render(<InventoryScreen session={device} permissions={["Inventory.Count", "Inventory.Review"]} onBack={() => undefined} />);
     await userEvent.click(screen.getByRole("button", { name: /^تقرير الجرد/ }));
     const branch = await screen.findByRole("combobox", { name: /^الفرع/ });
+    // الملاحظة 18: يفتح على «الكل» فيظهر جرد كل الفروع.
+    expect((branch as HTMLSelectElement).value).toBe("all");
+    expect(calls.find((url) => url.startsWith("/api/inventory/report/sessions?"))).toContain("allBranches=true");
     // لا يتكرر اسم في القائمة.
     expect(within(branch).getAllByRole("option").map((option) => option.textContent)).toEqual(["الكل", "فرع نابلس (هذا الفرع)", "فرع رام الله"]);
     await userEvent.selectOptions(branch, "all");
