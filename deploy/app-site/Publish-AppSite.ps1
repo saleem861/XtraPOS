@@ -1,0 +1,77 @@
+# Build the XtraPOS real site (app.xtrapos.uk) and copy it to the fixed server.
+# Same application and layout as test-pos (api + web), plus the branch-agent downloads that
+# pull-test-publish.ps1 just built (artifacts\branch-agent-downloads). Run it after pull-test-publish.
+# It does not restart anything on the server; the owner runs the printed sudo command himself.
+param(
+    [string]$Domain = "xtrapos.uk",
+    [string]$Server = "69.197.178.239",
+    [switch]$Update
+)
+
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$key = Join-Path $root ".ssh\xtrapos_staging_deploy"
+$target = "xtrapos-deploy@$Server"
+if (-not (Test-Path $key)) { throw "The deploy SSH key was not found at $key." }
+
+$agentDownloads = Join-Path $root "artifacts\branch-agent-downloads"
+foreach ($name in @("branch-agent.zip", "branch-agent.sha256", "branch-agent.json", "XtraPOS-BranchAgent-Setup.exe")) {
+    if (-not (Test-Path (Join-Path $agentDownloads $name))) {
+        throw "artifacts\branch-agent-downloads\$name is missing. Run pull-test-publish.ps1 first, then this script."
+    }
+}
+
+$sha = (& git -C $root rev-parse HEAD).Trim()
+if ($sha.Length -ne 40) { throw "The local git commit SHA is required." }
+$version = "app-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($sha.Substring(0, 7))"
+$release = Join-Path $root "artifacts\staging\$version"
+$apiOut = Join-Path $release "api"
+$webOut = Join-Path $release "web"
+New-Item -ItemType Directory -Force -Path $apiOut, $webOut | Out-Null
+
+$env:VITE_RELEASE_SERIAL = $version
+Push-Location (Join-Path $root "src\XtraPOS.Web")
+try {
+    npm ci
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed." }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
+}
+finally { Pop-Location }
+
+Copy-Item (Join-Path $root "src\XtraPOS.Web\dist\*") $webOut -Recurse -Force
+dotnet publish (Join-Path $root "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -o $apiOut --no-self-contained
+if ($LASTEXITCODE -ne 0) { throw "API publish failed." }
+. (Join-Path $root "deploy\Remove-StagingRuntimeFiles.ps1")
+Remove-StagingRuntimeFiles -ReleaseRoot $release
+
+$downloads = Join-Path $webOut "downloads"
+New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+Copy-Item (Join-Path $agentDownloads "*") $downloads -Force
+
+$manifest = @{
+    version = $version
+    sha = $sha
+    createdAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+} | ConvertTo-Json
+Set-Content -Path (Join-Path $webOut "release.json") -Value $manifest -Encoding ascii
+
+$archive = Join-Path (Split-Path $release -Parent) "$version.tar.gz"
+tar -czf $archive -C $release api web
+if ($LASTEXITCODE -ne 0) { throw "Packing the release failed." }
+
+& ssh -i $key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $target "mkdir -p /tmp/xtrapos-app && chmod 755 /tmp/xtrapos-app"
+if ($LASTEXITCODE -ne 0) { throw "Could not reach the server as xtrapos-deploy." }
+& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $archive "${target}:/tmp/xtrapos-app/release.tar.gz"
+if ($LASTEXITCODE -ne 0) { throw "Copying the release failed." }
+& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes (Join-Path $root "deploy\app-site\app-site.sh") "${target}:/tmp/xtrapos-app/app-site.sh"
+if ($LASTEXITCODE -ne 0) { throw "Copying the install script failed." }
+
+Write-Host ""
+Write-Host "Copied $version to /tmp/xtrapos-app on $Server." -ForegroundColor Green
+Write-Host "Sign in to the server as the administrator and run:" -ForegroundColor Yellow
+if ($Update) {
+    Write-Host "  sudo bash /tmp/xtrapos-app/app-site.sh update /tmp/xtrapos-app/release.tar.gz"
+} else {
+    Write-Host "  sudo bash /tmp/xtrapos-app/app-site.sh install /tmp/xtrapos-app/release.tar.gz $Domain"
+}

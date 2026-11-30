@@ -6953,3 +6953,8 @@ html.pos-fit .app:has(.pos-workspace) {
   max-width: 720px;
   margin-inline: auto;
 }
+
+.setup-choice-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

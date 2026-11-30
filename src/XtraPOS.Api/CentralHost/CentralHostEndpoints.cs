@@ -18,13 +18,21 @@ namespace XtraPOS.Api.CentralHost;
 /// </summary>
 public static class CentralHostEndpoints
 {
-    public static void MapCentralHostEndpoints(this WebApplication app)
+    /// <param name="centralHostOnly">
+    /// true: خادم مركز مستقل (بلا قاعدة فرع، وله شاشة إعداد القاعدة).
+    /// false: داخل الموقع العام app.xtrapos.uk؛ قاعدة المركز هي التي رُبط بها الموقع في معالج الإعداد.
+    /// </param>
+    public static void MapCentralHostEndpoints(this WebApplication app, bool centralHostOnly)
     {
-        // الواجهة تسأل /api/setup/status أولاً: هنا تعرف أنها على خادم المركز.
-        app.MapGet("/api/setup/status", () => Results.Ok(new { status = "CentralHost" }));
         var group = app.MapGroup("/api/central-host");
+        if (centralHostOnly)
+        {
+            // الواجهة تسأل /api/setup/status أولاً: هنا تعرف أنها على خادم المركز.
+            app.MapGet("/api/setup/status", () => Results.Ok(new { status = "CentralHost" }));
+            group.MapPost("/setup", SetupAsync);
+        }
+
         group.MapGet("/status", StatusAsync);
-        group.MapPost("/setup", SetupAsync);
         group.MapPost("/pairing", PairAsync);
         group.MapPost("/devices", RegisterAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
@@ -33,16 +41,28 @@ public static class CentralHostEndpoints
         group.MapPost("/auth/logout", LogoutAsync);
     }
 
-    private static async Task<IResult> StatusAsync(CentralConnectionFileStore centrals, CentralHostSettingsStore settings, CancellationToken cancellationToken)
+    private static async Task<IResult> StatusAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken)
     {
-        var central = await centrals.ReadAsync(cancellationToken);
+        SqlEndpointSettings? central;
+        try
+        {
+            central = await identity.ReadSettingsAsync(cancellationToken);
+        }
+        catch (Exception)
+        {
+            central = null;
+        }
+
+        var settings = http.RequestServices.GetService<CentralHostSettingsStore>();
         return Results.Ok(new
         {
-            mode = CentralHostMode.ModeName,
+            mode = settings is null ? "PublicSite" : CentralHostMode.ModeName,
             configured = central is not null,
-            publicOrigin = await settings.ReadPublicOriginAsync(cancellationToken),
+            publicOrigin = settings is null
+                ? CentralHostRules.NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host}")
+                : await settings.ReadPublicOriginAsync(cancellationToken),
             databaseName = central?.DatabaseName,
-            setupTokenPending = settings.HasToken,
+            setupTokenPending = settings?.HasToken ?? false,
         });
     }
 
@@ -328,6 +348,7 @@ public static class CentralHostEndpoints
         stationName = device.DeviceName,
         stationNumber = device.PosNumber,
         platform = device.Platform,
+        follower = true,
     };
 
     private static async Task<IResult> GuardAsync(Func<Task<IResult>> work)

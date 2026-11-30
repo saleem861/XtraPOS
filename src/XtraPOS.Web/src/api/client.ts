@@ -16,10 +16,9 @@ export class SetupClientError extends Error {
 }
 
 export function deviceHeaders(session: DeviceSession): HeadersInit {
-  return {
-    "X-Device-Id": session.deviceId,
-    "X-Device-Token": session.deviceToken,
-  };
+  return session.follower
+    ? { "X-Device-Id": session.deviceId, "X-Device-Token": session.deviceToken, "X-Device-Kind": "Follower" }
+    : { "X-Device-Id": session.deviceId, "X-Device-Token": session.deviceToken };
 }
 
 function adminPayload(input: AdminSetupInput | BranchSetupInput) {

@@ -147,6 +147,7 @@ describe("central host (note 21)", () => {
     const login = calls.find((call) => call.url === "/api/central-host/auth/login");
     expect(login!.headers["x-device-id"]).toBe(device.deviceId);
     expect(login!.headers["x-device-token"]).toBe("phone-token");
+    expect(login!.headers["x-device-kind"]).toBe("Follower");
     await screen.findByRole("button", { name: /^الجرد/ });
     const inventory = calls.find((call) => call.url.startsWith("/api/inventory/configuration"));
     expect(inventory!.headers["x-device-token"]).toBe("phone-token");
@@ -161,6 +162,33 @@ describe("central host (note 21)", () => {
     await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ });
     await userEvent.click(screen.getByRole("button", { name: "إعدادات الموقع" }));
     expect(await screen.findByRole("button", { name: "تغيير إعداد قاعدة المركز" })).toBeTruthy();
+  });
+
+  it("on the public site a phone sees the setup screen with only the follower button enabled", async () => {
+    asPhone();
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp phone />);
+    const follower = await screen.findByRole("button", { name: /جهاز تابع/ });
+    expect((follower as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: /فرع مستقل/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /إدارة مركزية/ }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(follower);
+    await userEvent.click(screen.getByRole("button", { name: "البدء بالإعداد" }));
+    expect(await screen.findByText("هل يتبع إدارة مركزية؟")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "إعدادات الموقع" })).toBeNull();
+  });
+
+  it("a phone on a site not yet linked to the central is told to finish setup from a computer", async () => {
+    asPhone();
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: false, publicOrigin: window.location.origin, databaseName: null, setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp phone />);
+    expect(await screen.findByText(/أكمل إعداد الموقع من حاسوب أولاً/)).toBeTruthy();
   });
 
   it("a revoked phone starts the follower setup again", async () => {

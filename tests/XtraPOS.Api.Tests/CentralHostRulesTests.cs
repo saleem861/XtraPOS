@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Configuration;
 using Xunit;
 
 namespace XtraPOS.Api.Tests;
@@ -96,5 +97,22 @@ public sealed class CentralHostRulesTests
         Assert.True(CentralHostMode.IsRequested(["--central-host"], empty));
         Assert.True(CentralHostMode.IsRequested([], configured));
         Assert.False(CentralHostMode.IsRequested([], empty));
+    }
+
+    [Fact]
+    public void The_installer_follows_the_site_it_was_downloaded_from()
+    {
+        const string real = "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://app.xtrapos.uk/\r\nHostUrl=https://app.xtrapos.uk/downloads/XtraPOS-BranchAgent-Setup.exe\r\n";
+        const string test = "[ZoneTransfer]\nZoneId=3\nHostUrl=https://test-pos.sharbelfashion.com/downloads/XtraPOS-BranchAgent-Setup.exe\n";
+        const string cdn = "[ZoneTransfer]\nZoneId=3\nReferrerUrl=https://APP.xtrapos.uk/setup\nHostUrl=https://cdn.example.com/file.exe\n";
+        Assert.Equal("https://app.xtrapos.uk", HostedSite.OriginFromZoneIdentifier(real));
+        Assert.Equal("https://test-pos.sharbelfashion.com", HostedSite.OriginFromZoneIdentifier(test));
+        Assert.Equal("https://app.xtrapos.uk", HostedSite.OriginFromZoneIdentifier(cdn));
+        Assert.Null(HostedSite.OriginFromZoneIdentifier("[ZoneTransfer]\nHostUrl=https://evil.example.com/x.exe"));
+        Assert.Null(HostedSite.OriginFromZoneIdentifier(null));
+        Assert.Null(HostedSite.KnownOrigin("http://app.xtrapos.uk"));
+        Assert.Null(HostedSite.KnownOrigin("https://app.xtrapos.uk:8443"));
+        Assert.True(HostedSite.IsKnownHost("APP.xtrapos.uk"));
+        Assert.False(HostedSite.IsKnownHost("xtrapos.uk"));
     }
 }

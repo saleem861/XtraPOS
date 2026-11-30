@@ -77,16 +77,36 @@ public sealed class CentralHostPairings
 /// الهوية على خادم المركز: المستخدمون وأدوارهم وصلاحياتهم ووصولهم للفروع من XtraPOS_Central (المركز مرجع المستخدمين)،
 /// والموبايلات من dbo.CentralMobileDevices (ترحيل المركز 048). لا شيء يُنسخ إلى الموبايل.
 /// </summary>
-public sealed class CentralHostIdentity(CentralConnectionFileStore centrals, PasswordService passwords, IHttpContextAccessor httpContext)
+public sealed class CentralHostIdentity(
+    SyncEndpointStore endpoints,
+    PasswordService passwords,
+    IHttpContextAccessor httpContext,
+    CentralHostMode? centralHostMode = null)
 {
     public const string CentralUnavailable = "تعذر الاتصال بقاعدة المركز. حاول بعد قليل.";
     public const string InvalidCredentials = AuthService.InvalidCredentialsMessage;
+
+    /// <summary>
+    /// الجهاز التابع (حاسوب أو موبايل) يرسل هذا الرأس مع كل طلب. على الموقع العام (app.xtrapos.uk) تُعامل
+    /// طلباته وحدها بهوية المركز، وباقي الأجهزة كما هي. على خادم المركز وحده: كل الطلبات.
+    /// </summary>
+    public const string FollowerHeader = "X-Device-Kind";
+    public const string FollowerValue = "Follower";
+
+    public bool Handles(HttpContext? http) =>
+        centralHostMode is not null
+        || (http is not null && string.Equals(http.Request.Headers[FollowerHeader], FollowerValue, StringComparison.Ordinal));
+
+    public bool HandlesCurrent() => Handles(httpContext.HttpContext);
+
+    public Task<SqlEndpointSettings?> ReadSettingsAsync(CancellationToken cancellationToken) =>
+        endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
     private const string CacheKey = "XtraPOS.CentralHost.Session";
 
     public async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
-        var settings = await centrals.ReadAsync(cancellationToken)
-            ?? throw new CentralHostException("لم يُعدّ خادم المركز بعد.", StatusCodes.Status503ServiceUnavailable);
+        var settings = await ReadSettingsAsync(cancellationToken)
+            ?? throw new CentralHostException("لم يُربط الموقع بالإدارة المركزية بعد.", StatusCodes.Status503ServiceUnavailable);
         var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         try
         {

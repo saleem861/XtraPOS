@@ -24,6 +24,7 @@ import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { InventoryScreen } from "./InventoryScreen";
 import { ScreenHeader } from "./ScreenHeader";
+import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { StatusScreen } from "./StatusScreen";
 
 type View =
@@ -31,6 +32,7 @@ type View =
   | { kind: "error"; message: string }
   | { kind: "setup"; admin: boolean }
   | { kind: "landing" }
+  | { kind: "choice" }
   | { kind: "follower" }
   | { kind: "pair" }
   | { kind: "choose"; pairing: Pairing }
@@ -47,7 +49,14 @@ function errorText(error: unknown, fallback: string): string {
  * - الموبايل: جهاز تابع ← يتبع إدارة مركزية ← دخول مدير ← الفرع الأصيل ← رقم نقطة جديد واسم جديد ← دخول الموظف.
  * - بعد الدخول: الجرد والنواقص على بيانات الفرع في المركز مباشرة، بلا نسخ على الموبايل.
  */
-export function CentralHostApp({ onNavigate = (url: string) => window.location.assign(url) }: { onNavigate?: (url: string) => void } = {}) {
+export function CentralHostApp({
+  onNavigate = (url: string) => window.location.assign(url),
+  phone = false,
+}: {
+  onNavigate?: (url: string) => void;
+  /** موبايل على الموقع العام (app.xtrapos.uk): شاشة الإعداد بزر «جهاز تابع» وحده. */
+  phone?: boolean;
+} = {}) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [status, setStatus] = useState<CentralHostStatus | null>(null);
 
@@ -61,22 +70,24 @@ export function CentralHostApp({ onNavigate = (url: string) => window.location.a
       const next = await getCentralHostStatus();
       setStatus(next);
       if (!next.configured) {
-        setView({ kind: "setup", admin: false });
+        setView(phone
+          ? { kind: "error", message: "الموقع لم يُربط بالإدارة المركزية بعد. أكمل إعداد الموقع من حاسوب أولاً." }
+          : { kind: "setup", admin: false });
         return;
       }
       const stored = readFollowerDevice();
       if (!stored) {
-        // الموقع واحد للحاسوب والموبايل (xtrapos.uk): أي جهاز غير مربوط يبدأ إعداده جهازاً تابعاً.
-        setView({ kind: "follower" });
+        // الموبايل: شاشة الإعداد بزر «جهاز تابع» وحده. خادم المركز: أي جهاز غير مربوط يبدأ جهازاً تابعاً.
+        setView(phone ? { kind: "choice" } : { kind: "follower" });
         return;
       }
       const device = await currentFollower(stored);
       if (!device) {
         clearFollowerDevice();
-        setView({ kind: "follower" });
+        setView(phone ? { kind: "choice" } : { kind: "follower" });
         return;
       }
-      const session = { ...device, deviceToken: stored.deviceToken };
+      const session = { ...device, deviceToken: stored.deviceToken, follower: true };
       saveFollowerDevice(session);
       const user = await followerMe(session);
       setView(user ? { kind: "home", session, user, inventory: true } : { kind: "login", session });
@@ -143,12 +154,20 @@ export function CentralHostApp({ onNavigate = (url: string) => window.location.a
             onFollower={() => setView({ kind: "follower" })}
           />
         ) : null}
+        {view.kind === "choice" ? (
+          <SetupChoiceScreen
+            followerOnly
+            onIndependent={() => undefined}
+            onCentral={() => undefined}
+            onPoint={() => setView({ kind: "follower" })}
+          />
+        ) : null}
         {view.kind === "follower" ? (
           <FollowerStartScreen
             centralOrigin={status?.publicOrigin ?? window.location.origin}
             onSameCentral={() => setView({ kind: "pair" })}
             onNavigate={onNavigate}
-            onCentralSettings={() => setView({ kind: "landing" })}
+            onCentralSettings={phone ? undefined : () => setView({ kind: "landing" })}
           />
         ) : null}
         {view.kind === "pair" ? (
@@ -158,7 +177,8 @@ export function CentralHostApp({ onNavigate = (url: string) => window.location.a
           <ChooseBranchScreen
             pairing={view.pairing}
             onBack={() => setView({ kind: "pair" })}
-            onRegistered={(session) => {
+            onRegistered={(registered) => {
+              const session = { ...registered, follower: true };
               saveFollowerDevice(session);
               setView({ kind: "login", session });
             }}

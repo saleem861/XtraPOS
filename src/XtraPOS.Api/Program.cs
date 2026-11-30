@@ -135,7 +135,7 @@ builder.Services.AddScoped<NewTestBranchService>();
 builder.Services.AddScoped<PermissionService>();
 builder.Services.AddScoped<UserAdministrationService>();
 builder.Services.Configure<MembershipOptions>(builder.Configuration.GetSection(MembershipOptions.SectionName));
-if (builder.Environment.IsStaging() || isBranchAgent)
+if (builder.Environment.IsHostedSite() || isBranchAgent)
 {
     builder.Services.PostConfigure<MembershipOptions>(options =>
     {
@@ -219,6 +219,15 @@ builder.Services.AddDataProtection()
 builder.Services.AddSingleton<CentralMigrationRunner>();
 builder.Services.AddScoped<CentralDatabaseService>();
 builder.Services.AddScoped<CentralSetupExecutor>();
+if (centralHostMode is null && builder.Environment.IsHostedSite())
+{
+    // الموقع العام (app.xtrapos.uk وموقع التجربة): الحاسوب والموبايل «جهاز تابع» على المركز مباشرة.
+    builder.Services.AddSingleton<CentralHostPairings>();
+    builder.Services.AddSingleton<CentralHostThrottle>();
+    builder.Services.AddScoped<CentralHostIdentity>();
+    builder.Services.AddHttpContextAccessor();
+}
+
 if (centralHostMode is not null)
 {
     builder.Services.AddSingleton(centralHostMode);
@@ -364,6 +373,94 @@ if (DevelopmentDatabaseReset.IsRequested(args))
         resetHost.Services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
         CancellationToken.None);
     Console.WriteLine("Development database was dropped. Startup will not recreate it until setup runs.");
+    return;
+}
+
+if (args.Any(arg => string.Equals(arg, "--write-public-central-connection", StringComparison.Ordinal)))
+{
+    // الموقع الحقيقي app.xtrapos.uk: عنوان قاعدة المركز واسمها متغيران يدخلهما المالك عند التفعيل.
+    // كلمة المرور من stdin ولا تُطبع. لا يعمل إلا في بيئة Public، ويرفض قواعد التجربة وقواعد الفروع.
+    if (!builder.Environment.IsPublicSite())
+    {
+        Console.WriteLine("The public central connection can be written only when ASPNETCORE_ENVIRONMENT is Public.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    static string? PublicOption(string[] source, string name)
+    {
+        for (var index = 0; index < source.Length - 1; index++)
+        {
+            if (string.Equals(source[index], name, StringComparison.Ordinal))
+            {
+                return source[index + 1];
+            }
+        }
+
+        return null;
+    }
+
+    var publicServer = PublicOption(args, "--server")?.Trim();
+    var publicUser = PublicOption(args, "--username")?.Trim();
+    var publicDatabase = PublicOption(args, "--database")?.Trim();
+    var publicPortText = PublicOption(args, "--port")?.Trim();
+    int? publicPort = int.TryParse(publicPortText, out var parsedPublicPort) ? parsedPublicPort : null;
+    if (string.IsNullOrWhiteSpace(publicServer)
+        || string.IsNullOrWhiteSpace(publicUser)
+        || (!string.IsNullOrWhiteSpace(publicPortText) && publicPort is null or < 1 or > 65535)
+        || !XtraPOS.Api.CentralHost.CentralHostRules.IsAcceptableDatabaseName(publicDatabase)
+        || StagingSqlDefaults.IsExperimentalCatalog(publicDatabase)
+        || CentralDatabase.IsTestName(publicDatabase))
+    {
+        Console.WriteLine("Required: --server, --database (a real central database), --username, optional --port. The password is read from stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var publicPassword = Console.IsInputRedirected ? Console.In.ReadLine() : null;
+    if (string.IsNullOrWhiteSpace(publicPassword))
+    {
+        Console.WriteLine("A password was not provided on stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    using var publicCentralHost = builder.Build();
+    var publicCentral = new SqlEndpointSettings(
+        DatabaseRole.Central,
+        SqlEndpointSettings.Remote,
+        publicServer,
+        null,
+        publicPort,
+        publicDatabase!,
+        SqlEndpointSettings.SqlLogin,
+        publicUser,
+        publicPassword.Trim(),
+        true,
+        true);
+    try
+    {
+        await using var probe = new SqlConnection(publicCentral.BuildConnectionString(publicDatabase!));
+        await probe.OpenAsync(CancellationToken.None);
+        await using var check = new SqlCommand(
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.Branches', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.Sales', N'U') IS NULL THEN 1 ELSE 0 END;",
+            probe);
+        if (Convert.ToInt32(await check.ExecuteScalarAsync(CancellationToken.None)) != 1)
+        {
+            Console.WriteLine($"'{publicDatabase}' is not an XtraPOS central database. Nothing was saved.");
+            Environment.ExitCode = 1;
+            return;
+        }
+    }
+    catch (SqlException exception)
+    {
+        Console.WriteLine("Could not open the central database: " + SqlEndpointSettings.DescribeConnectionFailure(exception));
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    await publicCentralHost.Services.GetRequiredService<CentralConnectionFileStore>().SaveAsync(publicCentral, CancellationToken.None);
+    Console.WriteLine($"Saved the central connection for database '{publicDatabase}'.");
     return;
 }
 
@@ -1015,7 +1112,7 @@ catch (Exception exception)
     app.Logger.LogWarning(exception, "Account access repair will retry.");
 }
 
-if (app.Environment.IsStaging() || isCentralHost)
+if (app.Environment.IsHostedSite() || isCentralHost)
 {
     var forwarded = new ForwardedHeadersOptions
     {
@@ -1212,7 +1309,7 @@ if (app.Environment.IsStaging())
 if (isCentralHost)
 {
     // خادم المركز: الإعداد وربط الموبايل ودخوله، ثم الجرد والنواقص على المركز بنفس النقاط.
-    app.MapCentralHostEndpoints();
+    app.MapCentralHostEndpoints(centralHostOnly: true);
     app.MapInventoryEndpoints();
     app.MapInventoryReviewEndpoints();
     app.MapShortageEndpoints();
@@ -1238,6 +1335,11 @@ if (isCentralHost)
 }
 
 app.MapSetupEndpoints();
+if (app.Environment.IsHostedSite())
+{
+    app.MapCentralHostEndpoints(centralHostOnly: false);
+}
+
 app.MapDeviceEndpoints();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();

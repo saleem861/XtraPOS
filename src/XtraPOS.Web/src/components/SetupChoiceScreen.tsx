@@ -13,6 +13,8 @@ interface SetupChoiceScreenProps {
   onIndependent: () => void;
   onPoint: () => void;
   onCentral: () => void;
+  /** Android وiOS: «جهاز تابع» وحده مفعّل، والباقي يُعدّ من حاسوب. */
+  followerOnly?: boolean;
 }
 
 const choices: Array<{ id: SetupChoice; title: string; text: string; icon: typeof Building2 }> = [
@@ -29,6 +31,7 @@ export function SetupChoiceScreen({
   onIndependent,
   onPoint,
   onCentral,
+  followerOnly = false,
 }: SetupChoiceScreenProps) {
   const [selected, setSelected] = useState<SetupChoice | "">("");
   const [showChoices, setShowChoices] = useState(false);
@@ -101,16 +104,23 @@ export function SetupChoiceScreen({
       <div className="setup-choice-grid">
         {choices.map((choice) => {
           const Icon = choice.icon;
+          const disabled = followerOnly && choice.id !== "point";
+          const title = followerOnly && choice.id === "point" ? "جهاز تابع" : choice.title;
+          const text = followerOnly
+            ? choice.id === "point" ? "يأخذ رقم نقطة جديداً واسماً جديداً، ويعمل على بيانات فرعه دون نسخ." : "يُعدّ من حاسوب."
+            : choice.text;
           return (
             <button
               key={choice.id}
               className={selected === choice.id ? "setup-choice-card is-selected" : "setup-choice-card"}
               type="button"
+              disabled={disabled}
+              aria-disabled={disabled}
               onClick={() => setSelected(choice.id)}
             >
               <Icon aria-hidden="true" />
-              <strong>{choice.title}</strong>
-              <span>{choice.text}</span>
+              <strong>{title}</strong>
+              <span>{text}</span>
             </button>
           );
         })}

@@ -197,7 +197,7 @@ public sealed class AuthService(
     public async Task<CurrentUserResponse?> GetCurrentAsync(HttpContext http, CancellationToken cancellationToken)
     {
         // خادم المركز (الملاحظة 21): المستخدم والموبايل من قاعدة المركز مباشرة.
-        if (centralHost is not null) return await centralHost.GetCurrentAsync(http, cancellationToken);
+        if (centralHost?.Handles(http) == true) return await centralHost.GetCurrentAsync(http, cancellationToken);
         var session = await RequireSessionAsync(http, cancellationToken);
         return session is null ? null : await BuildProfileAsync(session.Value.User, session.Value.Device, cancellationToken);
     }
@@ -238,7 +238,7 @@ public sealed class AuthService(
 
     public async Task<PosDeviceContext?> GetPosDeviceContextAsync(HttpContext http, CancellationToken cancellationToken)
     {
-        if (centralHost is not null) return await centralHost.GetPosDeviceContextAsync(http, cancellationToken);
+        if (centralHost?.Handles(http) == true) return await centralHost.GetPosDeviceContextAsync(http, cancellationToken);
         var session = await RequireSessionAsync(http, cancellationToken);
         if (session is null
             || session.Value.Device.StationId is not Guid stationId

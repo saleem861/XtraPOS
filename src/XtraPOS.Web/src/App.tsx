@@ -43,12 +43,12 @@ import { localAppOriginMatches, localPosAfterSetup, probeLocalAgentStatus, type 
 import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
 import { CentralHostApp } from "./components/CentralHostApp";
-import { FollowerStartScreen } from "./components/FollowerStartScreen";
 import { isMobileDevice } from "./centralHost/mobile";
 
 type Phase =
   | { kind: "loading" }
   | { kind: "centralHost" }
+  | { kind: "phone" }
   | { kind: "offline" }
   | { kind: "error"; message: string }
   | { kind: "choice"; configuredBranch?: LocalBranchConfiguration | null; localAppUrl?: string | null }
@@ -172,6 +172,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       // الملاحظة 21: هذه الصفحة على خادم المركز (يعمل على قاعدة المركز مباشرة، للموبايل الجهاز التابع).
       if (status.status === "CentralHost") {
         setPhase({ kind: "centralHost" });
+        return;
+      }
+      // Android وiOS: الموبايل جهاز تابع فقط، يعمل على المركز مباشرة من نفس الموقع.
+      if (isMobileDevice()) {
+        setPhase({ kind: "phone" });
         return;
       }
       const storedEarly = status.status === "DatabaseUnavailable" ? await loadPersistedDevice() : null;
@@ -508,6 +513,10 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     return <CentralHostApp onNavigate={onNavigate} />;
   }
 
+  if (phase.kind === "phone") {
+    return <CentralHostApp phone onNavigate={onNavigate} />;
+  }
+
   const title = phase.kind === "login" || phase.kind === "home" ? "نقاط البيع" : "الإعداد";
   const authenticated = phase.kind === "home" || phase.kind === "passwordChange";
   const sessionUser = authenticated ? phase.user : null;
@@ -579,10 +588,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             onAction={() => void refresh()}
           />
         ) : null}
-        {phase.kind === "choice" && isMobileDevice() && !phase.configuredBranch ? (
-          <FollowerStartScreen onNavigate={onNavigate} />
-        ) : null}
-        {phase.kind === "choice" && !(isMobileDevice() && !phase.configuredBranch) ? (
+        {phase.kind === "choice" ? (
           <SetupChoiceScreen
             configuredBranch={phase.configuredBranch}
             localAppUrl={phase.localAppUrl}
