@@ -63,16 +63,16 @@ describe("central host (note 21)", () => {
     expect(mobilePlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "iPhone", 5)).toBe("ios");
     expect(mobilePlatform("Mozilla/5.0 (Macintosh)", "MacIntel", 5)).toBe("ios");
     expect(mobilePlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0)).toBeNull();
-    expect(normalizeAddress("pos.sharbelfashion.com")).toBe("https://pos.sharbelfashion.com");
-    expect(normalizeAddress("http://pos.sharbelfashion.com")).toBeNull();
+    expect(normalizeAddress("app.xtrapos.uk")).toBe("https://app.xtrapos.uk");
+    expect(normalizeAddress("http://app.xtrapos.uk")).toBeNull();
     expect(normalizeAddress("http://192.168.0.10:47336", true)).toBe("http://192.168.0.10:47336");
-    expect(normalizeAddress("https://pos.sharbelfashion.com/x")).toBeNull();
+    expect(normalizeAddress("https://app.xtrapos.uk/x")).toBeNull();
   });
 
   it("first setup sends the database address and name the user entered, with the setup token", async () => {
     const calls = stub((call) => {
       if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: false, publicOrigin: null, databaseName: null, setupTokenPending: true });
-      if (call.url === "/api/central-host/setup") return reply({ configured: true, publicOrigin: "https://pos.sharbelfashion.com" });
+      if (call.url === "/api/central-host/setup") return reply({ configured: true, publicOrigin: "https://app.xtrapos.uk" });
       return undefined;
     });
     render(<CentralHostApp />);
@@ -85,9 +85,6 @@ describe("central host (note 21)", () => {
     await userEvent.type(name, "SharbelCentral");
     await userEvent.type(screen.getByLabelText("مستخدم قاعدة البيانات"), "central_user");
     await userEvent.type(screen.getByLabelText("كلمة مرور قاعدة البيانات"), "secret");
-    const origin = screen.getByLabelText("عنوان المركز للموبايل");
-    await userEvent.clear(origin);
-    await userEvent.type(origin, "https://pos.sharbelfashion.com");
     await userEvent.click(screen.getByRole("button", { name: "اختبار الاتصال وحفظ" }));
 
     const setup = calls.find((call) => call.url === "/api/central-host/setup");
@@ -99,7 +96,7 @@ describe("central host (note 21)", () => {
       databaseName: "SharbelCentral",
       username: "central_user",
       password: "secret",
-      publicOrigin: "https://pos.sharbelfashion.com",
+      publicOrigin: window.location.origin,
     });
   });
 
@@ -153,6 +150,17 @@ describe("central host (note 21)", () => {
     await screen.findByRole("button", { name: /^الجرد/ });
     const inventory = calls.find((call) => call.url.startsWith("/api/inventory/configuration"));
     expect(inventory!.headers["x-device-token"]).toBe("phone-token");
+  });
+
+  it("a computer opening the site is also set up as a follower device", async () => {
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      return undefined;
+    });
+    render(<CentralHostApp />);
+    await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ });
+    await userEvent.click(screen.getByRole("button", { name: "إعدادات الموقع" }));
+    expect(await screen.findByRole("button", { name: "تغيير إعداد قاعدة المركز" })).toBeTruthy();
   });
 
   it("a revoked phone starts the follower setup again", async () => {

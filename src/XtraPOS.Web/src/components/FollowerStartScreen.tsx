@@ -14,12 +14,15 @@ export function FollowerStartScreen({
   centralOrigin = null,
   onSameCentral,
   onNavigate,
+  onCentralSettings,
 }: {
   /** عنوان المركز المعروف (حين تكون الصفحة نفسها على خادم المركز). */
   centralOrigin?: string | null;
   /** العنوان المدخل هو هذا الخادم: يكمل الإعداد هنا. */
   onSameCentral?: () => void;
   onNavigate: (url: string) => void;
+  /** على موقع المركز: معلومات الموقع وتغيير إعداد قاعدة المركز (للمدير). */
+  onCentralSettings?: () => void;
 }) {
   const [step, setStep] = useState<Step>("ask");
   const [address, setAddress] = useState("");
@@ -36,7 +39,7 @@ export function FollowerStartScreen({
     const origin = normalizeAddress(address, step === "branch");
     if (!origin) {
       setError(step === "central"
-        ? "اكتب عنوان المركز كاملاً، مثل https://pos.sharbelfashion.com"
+        ? "اكتب عنوان المركز كاملاً، مثل https://app.xtrapos.uk"
         : "اكتب عنوان الفرع على الشبكة، مثل https://192.168.0.10:47336");
       return;
     }
@@ -52,7 +55,7 @@ export function FollowerStartScreen({
       <section className="card follower-start">
         <ScreenHeader title="جهاز تابع" />
         <header className="card-header">
-          <p>هذا الجهاز موبايل، فسيُعدّ جهازاً تابعاً يأخذ رقم نقطة جديداً واسماً جديداً، دون نسخ أي بيانات إليه.</p>
+          <p>سيُعدّ هذا الجهاز جهازاً تابعاً يأخذ رقم نقطة جديداً واسماً جديداً، دون نسخ أي بيانات إليه.</p>
         </header>
         <p className="follower-question">هل يتبع إدارة مركزية؟</p>
         <div className="setup-choice-grid">
@@ -67,6 +70,11 @@ export function FollowerStartScreen({
             <span>يعمل على قاعدة الفرع عبر شبكة المحل.</span>
           </button>
         </div>
+        {onCentralSettings ? (
+          <div className="wizard-actions">
+            <button className="ghost-button" type="button" onClick={onCentralSettings}>إعدادات الموقع</button>
+          </div>
+        ) : null}
       </section>
     );
   }
@@ -84,7 +92,7 @@ export function FollowerStartScreen({
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder={step === "central" ? "https://pos.sharbelfashion.com" : "https://192.168.0.10:47336"}
+            placeholder={step === "central" ? "https://app.xtrapos.uk" : "https://192.168.0.10:47336"}
             dir="ltr"
           />
         </label>

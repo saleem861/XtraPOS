@@ -17,7 +17,7 @@ import {
   type Pairing,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
-import { isMobileDevice, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+import { mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
@@ -66,7 +66,8 @@ export function CentralHostApp({ onNavigate = (url: string) => window.location.a
       }
       const stored = readFollowerDevice();
       if (!stored) {
-        setView(isMobileDevice() ? { kind: "follower" } : { kind: "landing" });
+        // الموقع واحد للحاسوب والموبايل (xtrapos.uk): أي جهاز غير مربوط يبدأ إعداده جهازاً تابعاً.
+        setView({ kind: "follower" });
         return;
       }
       const device = await currentFollower(stored);
@@ -147,6 +148,7 @@ export function CentralHostApp({ onNavigate = (url: string) => window.location.a
             centralOrigin={status?.publicOrigin ?? window.location.origin}
             onSameCentral={() => setView({ kind: "pair" })}
             onNavigate={onNavigate}
+            onCentralSettings={() => setView({ kind: "landing" })}
           />
         ) : null}
         {view.kind === "pair" ? (
@@ -207,15 +209,15 @@ function CentralHostSetupScreen({ admin, status, onCancel, onSaved }: {
   const [databaseName, setDatabaseName] = useState(status?.databaseName ?? "XtraPOS_Central");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [publicOrigin, setPublicOrigin] = useState(status?.publicOrigin ?? window.location.origin);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const origin = normalizeAddress(publicOrigin);
+    // عنوان الموقع ثابت: هو العنوان المفتوح الآن.
+    const origin = normalizeAddress(window.location.origin);
     if (!origin) {
-      setError("عنوان المركز يجب أن يبدأ بـ https://، مثل https://pos.sharbelfashion.com");
+      setError("افتح الإعداد من عنوان الموقع الآمن https://app.xtrapos.uk");
       return;
     }
     const portNumber = port.trim() ? Number(port) : null;
@@ -251,7 +253,7 @@ function CentralHostSetupScreen({ admin, status, onCancel, onSaved }: {
         <p>
           {admin
             ? "أدخل بيانات مدير المركز، ثم عنوان قاعدة المركز الجديد."
-            : "أول إعداد لهذا الخادم: عنوان خادم قاعدة البيانات واسم قاعدة المركز وحسابها، والعنوان الذي يفتحه الموبايل."}
+            : "أول إعداد للموقع: عنوان خادم قاعدة المركز واسمها، وحساب الدخول إليها."}
         </p>
       </header>
       <form className="form" onSubmit={(event) => void submit(event)}>
@@ -266,12 +268,11 @@ function CentralHostSetupScreen({ admin, status, onCancel, onSaved }: {
             <input value={token} onChange={(event) => setToken(event.target.value)} autoComplete="off" dir="ltr" disabled={pending} />
           </label>
         )}
-        <label className="field"><span>عنوان خادم قاعدة البيانات</span><input value={server} onChange={(event) => setServer(event.target.value)} placeholder="69.30.235.148" dir="ltr" disabled={pending} /></label>
+        <label className="field"><span>عنوان خادم قاعدة البيانات</span><input value={server} onChange={(event) => setServer(event.target.value)} placeholder="عنوان الخادم" dir="ltr" disabled={pending} /></label>
         <label className="field"><span>المنفذ</span><input value={port} onChange={(event) => setPort(event.target.value)} inputMode="numeric" placeholder="1433" dir="ltr" disabled={pending} /></label>
         <label className="field"><span>اسم قاعدة المركز</span><input value={databaseName} onChange={(event) => setDatabaseName(event.target.value)} dir="ltr" disabled={pending} /></label>
         <label className="field"><span>مستخدم قاعدة البيانات</span><input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" dir="ltr" disabled={pending} /></label>
         <label className="field"><span>كلمة مرور قاعدة البيانات</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" disabled={pending} /></label>
-        <label className="field"><span>عنوان المركز للموبايل</span><input value={publicOrigin} onChange={(event) => setPublicOrigin(event.target.value)} dir="ltr" disabled={pending} /></label>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending}>{pending ? "جاري الاختبار والحفظ..." : "اختبار الاتصال وحفظ"}</button>
@@ -300,7 +301,7 @@ function CentralHostLanding({ status, onReconfigure, onFollower }: {
     <section className="card">
       <ScreenHeader title="خادم المركز" />
       <header className="card-header">
-        <p>الخادم يعمل على قاعدة المركز. افتح هذا العنوان من الموبايل لإعداده جهازاً تابعاً.</p>
+        <p>الموقع يعمل على قاعدة المركز. افتح هذا العنوان من أي حاسوب أو موبايل لإعداده جهازاً تابعاً.</p>
       </header>
       <ul className="review-list">
         <li>عنوان المركز: <span dir="ltr">{origin}</span></li>
@@ -355,7 +356,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   onRegistered: (session: DeviceSession) => void;
 }) {
   const [branchId, setBranchId] = useState(pairing.branches.length === 1 ? pairing.branches[0].branchId : "");
-  const [name, setName] = useState(`موبايل ${pairing.nextPosNumber}`);
+  const [name, setName] = useState(`${mobilePlatform() ? "موبايل" : "حاسوب"} ${pairing.nextPosNumber}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -368,7 +369,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
     setPending(true);
     setError("");
     try {
-      onRegistered(await registerFollower(pairing.pairingToken, branchId, name.trim(), mobilePlatform() ?? "other"));
+      onRegistered(await registerFollower(pairing.pairingToken, branchId, name.trim(), mobilePlatform() ?? "desktop"));
     } catch (failure) {
       setError(errorText(failure, "تعذر ربط هذا الجهاز."));
       setPending(false);

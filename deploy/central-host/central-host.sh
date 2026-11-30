@@ -4,7 +4,8 @@
 # It works directly on the central database that the user enters on the first-setup screen.
 #
 # Run as root on the server:
-#   sudo bash central-host.sh install <release.tar.gz> <domain> [certbot-email]
+#   sudo bash central-host.sh install <release.tar.gz> xtrapos.uk [certbot-email]
+#     The app opens at https://app.<domain>; https://<domain> and https://www.<domain> redirect to it.
 #   sudo bash central-host.sh update  <release.tar.gz>
 #   sudo bash central-host.sh new-token        # a new one-time setup token (to set up again)
 #   sudo bash central-host.sh status
@@ -87,17 +88,18 @@ EOF
 }
 
 write_site() {
-  local domain="$1"
-  [[ "$domain" =~ ^[a-z0-9.-]+\.[a-z]{2,}$ ]] || die "domain looks wrong: $domain"
+  local domain="$1" app="app.$1"
+  [[ "$domain" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$ ]] || die "domain looks wrong: $domain"
   if [[ -f "$SITE" ]] && grep -q "ssl_certificate" "$SITE"; then
     echo "nginx: $SITE already has a certificate; kept as is."
     return
   fi
   cat >"$SITE" <<EOF
+# XtraPOS (owner note 21): one site for computers and phones.
 server {
     listen 80;
     listen [::]:80;
-    server_name $domain;
+    server_name $app;
 
     client_max_body_size 10m;
 
@@ -110,6 +112,13 @@ server {
         proxy_read_timeout 120s;
     }
 }
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $domain www.$domain;
+    return 301 https://$app\$request_uri;
+}
 EOF
   ln -sfn "$SITE" "$SITE_LINK"
   nginx -t || die "nginx configuration test failed; nothing was reloaded"
@@ -118,15 +127,16 @@ EOF
 
 certificate() {
   local domain="$1" email="${2:-}"
+  local names=(-d "app.$domain" -d "$domain" -d "www.$domain")
   if ! command -v certbot >/dev/null 2>&1; then
     echo "certbot is not installed. Install it (apt install certbot python3-certbot-nginx) and run:"
-    echo "  sudo certbot --nginx -d $domain --redirect"
+    echo "  sudo certbot --nginx -d app.$domain -d $domain -d www.$domain --redirect"
     return
   fi
   if [[ -n "$email" ]]; then
-    certbot --nginx -d "$domain" --non-interactive --agree-tos -m "$email" --redirect
+    certbot --nginx "${names[@]}" --non-interactive --agree-tos -m "$email" --redirect
   else
-    certbot --nginx -d "$domain" --redirect
+    certbot --nginx "${names[@]}" --redirect
   fi
 }
 
@@ -160,7 +170,7 @@ command="${1:-}"
 case "$command" in
   install)
     archive="${2:-}"; domain="${3:-}"; email="${4:-}"
-    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> <domain> [certbot-email]"
+    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> xtrapos.uk [certbot-email]"
     command -v dotnet >/dev/null 2>&1 || die "dotnet (ASP.NET Core 8 runtime) is not installed on this server"
     command -v nginx >/dev/null 2>&1 || die "nginx is not installed on this server"
     id "$USER_NAME" >/dev/null 2>&1 || useradd --system --home-dir "$ROOT" --shell /usr/sbin/nologin "$USER_NAME"
@@ -177,7 +187,7 @@ case "$command" in
     if [[ ! -f "$DATA/central-connection.json" ]]; then
       new_token
     fi
-    echo "Open https://$domain from a browser to finish the first setup."
+    echo "Open https://app.$domain from a browser to finish the first setup."
     ;;
   update)
     archive="${2:-}"

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace XtraPOS.Api.CentralHost;
 
 /// <summary>
-/// وضع «خادم المركز»: نسخة XtraPOS على خادم عام (مثل pos.sharbelfashion.com) تعمل مباشرة على قاعدة المركز،
+/// وضع «خادم المركز»: نسخة XtraPOS على خادم عام (مثل app.xtrapos.uk) تعمل مباشرة على قاعدة المركز،
 /// بلا قاعدة فرع، ويتصل بها الموبايل الجهاز التابع. يُفعَّل بـ --central-host أو XtraPOS__Mode=CentralHost.
 /// عنوان خادم SQL واسم القاعدة وعنوان المركز العام متغيرات يُدخلها المستخدم في الإعداد الأول، وتُحفظ في DataDirectory.
 /// </summary>

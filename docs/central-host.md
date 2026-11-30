@@ -5,7 +5,7 @@
 الموبايل لا يتصل بقاعدة البيانات، ولا يُنسخ إليه شيء. يفتح عنوان HTTPS لخادم XtraPOS يعمل بوضع «مركز» (`--central-host`)، كما كان التطبيق القديم يفتح `api.sharbelfashion.com`:
 
 ```
-الموبايل  →  HTTPS  →  خادم المركز (xtrapos-central.service على 69.197.178.239)  →  SQL (CloudClusters)  →  قاعدة المركز
+الموبايل  →  HTTPS  →  خادم المركز (app.xtrapos.uk ← xtrapos-central.service على 69.197.178.239)  →  SQL (CloudClusters)  →  قاعدة المركز
 ```
 
 - خادم المركز بلا قاعدة فرع. الجرد والنواقص وتقرير الجرد تعمل بنفس نقاط `/api/inventory` و`/api/shortages`، وهي أصلاً على المركز (المركز مرجع الكمية).
@@ -14,7 +14,7 @@
 
 ## الإعداد الأول (متغيرات يدخلها المستخدم)
 
-شاشة «إعداد XtraPOS مركزي» تظهر عند أول فتح للعنوان:
+الموقع ثابت: `https://app.xtrapos.uk` على السيرفر `69.197.178.239` (نفس سيرفر التطبيق القديم)، و`xtrapos.uk` و`www.xtrapos.uk` يحوّلان إليه. يفتحه الحاسوب والموبايل معاً. المتغيرات فقط: عنوان قاعدة المركز واسمها (وحساب الدخول إليها). شاشة «إعداد XtraPOS مركزي» تظهر عند أول فتح للعنوان:
 
 | الحقل | مثال |
 |---|---|
@@ -23,15 +23,14 @@
 | المنفذ | `10173` |
 | اسم قاعدة المركز | `XtraPOS_Central` (أي اسم، بشرط أن تكون قاعدة مركز لا قاعدة فرع) |
 | مستخدم قاعدة البيانات وكلمة مروره | حساب SQL |
-| عنوان المركز للموبايل | `https://pos.sharbelfashion.com` |
 
-- «اختبار الاتصال وحفظ» يفتح القاعدة، ويتأكد أنها قاعدة مركز (فيها `Branches` و`Users` و`BranchStockSnapshots` و`CentralPosRegistry`، وليس فيها `Sales` أو `Devices`)، ويطبّق ترحيلات المركز (048 يضيف `CentralMobileDevices` فقط)، ثم يحفظ.
+- «اختبار الاتصال وحفظ» يفتح القاعدة، ويتأكد أنها قاعدة مركز (فيها `Branches` و`Users` و`BranchStockSnapshots` و`CentralPosRegistry`، وليس فيها `Sales` أو `Devices`)، ويطبّق ترحيلات المركز (048 يضيف `CentralMobileDevices` فقط)، ثم يحفظ. العنوان العام يُحفظ تلقائياً من عنوان الطلب.
 - يُحفظ الاتصال في `/opt/xtrapos-central/shared/data/central-connection.json`، وكلمة المرور مشفّرة بمفاتيح `shared/keys`.
 - التغيير لاحقاً: «تغيير إعداد قاعدة المركز» بدخول مدير مركز (`System.Administer`)، أو رمز جديد بـ `central-host.sh new-token`.
 
 ## مسار الموبايل
 
-1. النظام يتعرف على Android أو iOS (`centralHost/mobile.ts`)، فيبدأ بـ«جهاز تابع»: «هل يتبع إدارة مركزية؟».
+1. أي جهاز غير مربوط يفتح الموقع (حاسوب أو موبايل) يبدأ بـ«جهاز تابع»: «هل يتبع إدارة مركزية؟». النظام يتعرف على Android وiOS (`centralHost/mobile.ts`) ليسمّي الجهاز «موبايل N»، والحاسوب «حاسوب N». زر «إعدادات الموقع» يعرض العنوان ورمز QR وتغيير إعداد القاعدة.
 2. **نعم:** عنوان المركز ← دخول مدير (`System.Administer` أو `Devices.ManageAll`) ← «الفرع الأصيل» ببطاقات (الفعالة غير المخازن، بلا تكرار أسماء: الصف الذي أرسل آخر نسخة) ← رقم نقطة جديد من `CentralPosRegistry` (لا يتكرر مع أي نقطة بيع) واسم جديد (افتراضياً «موبايل N») ← «إنهاء الإعداد».
 3. يُحفظ على الموبايل رقم الجهاز ورمزه فقط (`xtrapos.centralHost.device`). ثم دخول الموظف: يجب أن يكون له وصول للفرع الأصيل (أو صف مكرر بنفس الاسم). إن كانت كلمة مروره تحتاج تغييراً: يغيّرها من جهاز الفرع أولاً.
 4. بعد الدخول: «الجرد والنواقص» كاملة على المركز.
@@ -67,10 +66,10 @@ cd D:\Google\XtraPOS; powershell -ExecutionPolicy Bypass -File .\deploy\central-
 ثم على الخادم بحساب المدير:
 
 ```bash
-sudo bash /tmp/xtrapos-central/central-host.sh install /tmp/xtrapos-central/release.tar.gz pos.sharbelfashion.com
+sudo bash /tmp/xtrapos-central/central-host.sh install /tmp/xtrapos-central/release.tar.gz xtrapos.uk
 ```
 
-- قبلها: سجل DNS من نوع A لـ `pos` يشير إلى `69.197.178.239`، ونسخة احتياطية من قاعدة المركز (ترحيل 048).
-- السكربت: مستخدم نظام `xtrapos-central`، خدمة `xtrapos-central.service` على `127.0.0.1:5090`، موقع nginx منفصل `/etc/nginx/sites-available/xtrapos-central`، شهادة certbot، ورمز الإعداد.
+- قبلها في GoDaddy (DNS لـ `xtrapos.uk`): سجلات A لـ `@` و`www` و`app` تشير إلى `69.197.178.239` (احذف سجل A الافتراضي لـ `@` وCNAME لـ `www` إن وُجدا). ونسخة احتياطية من قاعدة المركز (ترحيل 048).
+- السكربت: مستخدم نظام `xtrapos-central`، خدمة `xtrapos-central.service` على `127.0.0.1:5090`، موقع nginx منفصل `/etc/nginx/sites-available/xtrapos-central` (`app.xtrapos.uk`، وتحويل `xtrapos.uk` و`www`)، شهادة certbot للثلاثة، ورمز الإعداد.
 - لا يلمس `xtrapos-api.service` ولا `xtrapos-staging.service`، ولا يفتح SQL، ولا يكتب كلمة مرور قاعدة.
 - التحديث: `Publish-CentralHost.ps1 -Update` ثم `central-host.sh update ...`.

@@ -105,12 +105,14 @@ public static class CentralHostEndpoints
         var server = body.Server?.Trim() ?? "";
         var database = body.DatabaseName?.Trim() ?? "";
         var username = body.Username?.Trim() ?? "";
-        var origin = CentralHostRules.NormalizeOrigin(body.PublicOrigin);
+        // الموقع ثابت (app.xtrapos.uk خلف nginx)، فالعنوان العام هو عنوان الطلب نفسه، إلا إذا أُرسل صراحة.
+        var origin = CentralHostRules.NormalizeOrigin(
+            string.IsNullOrWhiteSpace(body.PublicOrigin) ? $"{http.Request.Scheme}://{http.Request.Host}" : body.PublicOrigin);
         if (server.Length == 0) return Problem("يرجى إدخال عنوان خادم قاعدة البيانات.");
         if (body.Port is <= 0 or > 65535) return Problem("المنفذ غير صالح.");
         if (!CentralHostRules.IsAcceptableDatabaseName(database)) return Problem("اسم قاعدة المركز غير صالح.");
         if (username.Length == 0 || string.IsNullOrEmpty(body.Password)) return Problem("يرجى إدخال مستخدم قاعدة البيانات وكلمة مروره.");
-        if (origin is null) return Problem("عنوان المركز يجب أن يبدأ بـ https:// بلا مسار، مثل https://pos.sharbelfashion.com");
+        if (origin is null) return Problem("افتح الإعداد من عنوان الموقع الآمن، مثل https://app.xtrapos.uk");
 
         var endpoint = new SqlEndpointSettings(
             DatabaseRole.Central,

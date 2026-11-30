@@ -11,14 +11,14 @@ public sealed class CentralHostRulesTests
     [Fact]
     public void Central_address_is_https_origin_without_path()
     {
-        Assert.Equal("https://pos.sharbelfashion.com", CentralHostRules.NormalizeOrigin(" https://POS.sharbelfashion.com/ "));
-        Assert.Equal("https://pos.sharbelfashion.com", CentralHostRules.NormalizeOrigin("pos.sharbelfashion.com"));
+        Assert.Equal("https://app.xtrapos.uk", CentralHostRules.NormalizeOrigin(" https://APP.xtrapos.uk/ "));
+        Assert.Equal("https://app.xtrapos.uk", CentralHostRules.NormalizeOrigin("app.xtrapos.uk"));
         Assert.Equal("https://pos.example.com:8443", CentralHostRules.NormalizeOrigin("https://pos.example.com:8443"));
         Assert.Equal("http://localhost:5090", CentralHostRules.NormalizeOrigin("http://localhost:5090"));
-        Assert.Null(CentralHostRules.NormalizeOrigin("http://pos.sharbelfashion.com"));
-        Assert.Null(CentralHostRules.NormalizeOrigin("https://pos.sharbelfashion.com/app"));
-        Assert.Null(CentralHostRules.NormalizeOrigin("https://pos.sharbelfashion.com/?x=1"));
-        Assert.Null(CentralHostRules.NormalizeOrigin("ftp://pos.sharbelfashion.com"));
+        Assert.Null(CentralHostRules.NormalizeOrigin("http://app.xtrapos.uk"));
+        Assert.Null(CentralHostRules.NormalizeOrigin("https://app.xtrapos.uk/app"));
+        Assert.Null(CentralHostRules.NormalizeOrigin("https://app.xtrapos.uk/?x=1"));
+        Assert.Null(CentralHostRules.NormalizeOrigin("ftp://app.xtrapos.uk"));
         Assert.Null(CentralHostRules.NormalizeOrigin(""));
     }
 
