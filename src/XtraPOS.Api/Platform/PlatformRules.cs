@@ -69,4 +69,72 @@ public static partial class PlatformRules
 
     public static string WhatsAppText(string companyName, string code) =>
         $"رمز ترخيص XtraPOS لشركة {companyName}: {code}\nللبدء افتح https://app.xtrapos.uk من حاسوب الشركة وأدخل الرمز.";
+
+    // ------------------------------------------------------------------
+    // المسار 2: رمز الشركة (للانضمام) ومفتاح الشركة (لحاسوبها)
+    // ------------------------------------------------------------------
+
+    /// <summary>رمز انضمام الشركة: XJ-XXXX-XXXX (8 أحرف ≈ 40 بت، مع حد للمحاولات على الموقع). يُجدَّد عند الطلب.</summary>
+    public static string NewJoinCode()
+    {
+        Span<char> chars = stackalloc char[8];
+        for (var index = 0; index < chars.Length; index++)
+        {
+            chars[index] = Alphabet[RandomNumberGenerator.GetInt32(Alphabet.Length)];
+        }
+
+        var text = new string(chars);
+        return $"XJ-{text[..4]}-{text[4..]}";
+    }
+
+    public static string? NormalizeJoinCode(string? value)
+    {
+        var compact = new string((value ?? "").Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+        if (compact.StartsWith("XJ", StringComparison.Ordinal)) compact = compact[2..];
+        if (compact.Length != 8 || compact.Any(ch => !Alphabet.Contains(ch))) return null;
+        return $"XJ-{compact[..4]}-{compact[4..]}";
+    }
+
+    /// <summary>مفتاح سري لحاسوب الشركة (32 بايت، base64url). الموقع يحفظ بصمته فقط.</summary>
+    public static string NewCompanyKey() =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    public static byte[] HashSecret(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
+
+    /// <summary>
+    /// هل قاعدة المركز التي يعمل عليها حاسوب الشركة هي نفسها المسجلة في الترخيص؟
+    /// الخادم بلا حالة أحرف، والمنفذ قد يكون ضمن العنوان («host,port»)، وغيابه = 1433.
+    /// </summary>
+    public static bool SameCentral(string? licenseServer, int? licensePort, string? licenseDatabase, string? server, int? port, string? database)
+    {
+        var (licenseHost, licensePortValue) = SplitServer(licenseServer, licensePort);
+        var (host, portValue) = SplitServer(server, port);
+        return licenseHost.Length > 0
+            && string.Equals(licenseHost, host, StringComparison.OrdinalIgnoreCase)
+            && licensePortValue == portValue
+            && string.Equals((licenseDatabase ?? "").Trim(), (database ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (string Host, int Port) SplitServer(string? server, int? port)
+    {
+        var text = (server ?? "").Trim();
+        var parsedPort = port;
+        var comma = text.LastIndexOf(',');
+        if (comma > 0 && int.TryParse(text[(comma + 1)..].Trim(), out var embedded))
+        {
+            parsedPort ??= embedded;
+            text = text[..comma].Trim();
+        }
+
+        if (text.StartsWith("tcp:", StringComparison.OrdinalIgnoreCase)) text = text[4..];
+        return (text.TrimEnd('.'), parsedPort is > 0 ? parsedPort.Value : 1433);
+    }
+
+    /// <summary>الحدود عند التفعيل: رسالة الرفض، أو null إن كانت ضمن الحد.</summary>
+    public static string? LimitProblem(int branches, int devices, int maxBranches, int maxDevices) =>
+        branches > maxBranches
+            ? $"عدد الفروع الحالية ({branches}) أكبر من حد الترخيص ({maxBranches}). اطلب من مزوّد الخدمة رفع الحد."
+            : devices > maxDevices
+                ? $"عدد الأجهزة الحالية ({devices}) أكبر من حد الترخيص ({maxDevices}). اطلب من مزوّد الخدمة رفع الحد."
+                : null;
 }

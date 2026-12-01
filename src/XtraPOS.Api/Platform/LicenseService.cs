@@ -1,0 +1,401 @@
+using System.Data;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
+
+namespace XtraPOS.Api.Platform;
+
+public sealed record LicenseCodeRequest(string? Code);
+
+public sealed record LicensePreview(
+    string CompanyName,
+    string Kind,
+    string Status,
+    int MaxBranches,
+    int MaxDevices,
+    DateOnly? ExpiresAt,
+    string? CentralDatabase,
+    bool Activated);
+
+public sealed record ActivationBranch(Guid BranchId, string? Name);
+
+public sealed record ActivationDevice(Guid DeviceId, Guid BranchId, string? Kind, int? PosNumber, string? Name);
+
+public sealed record ActivationRequest(
+    string? Code,
+    Guid BusinessId,
+    string? BusinessName,
+    string? CentralServer,
+    int? CentralPort,
+    string? CentralDatabase,
+    Guid DeviceId,
+    IReadOnlyList<ActivationBranch>? Branches,
+    IReadOnlyList<ActivationDevice>? Devices);
+
+public sealed record CompanyAuthRequest(Guid CompanyId, string? CompanyKey);
+
+public sealed record CompanyLicenseView(
+    Guid CompanyId,
+    string CompanyName,
+    string Kind,
+    string Status,
+    int MaxBranches,
+    int MaxDevices,
+    int UsedBranches,
+    int UsedDevices,
+    DateOnly? ExpiresAt,
+    DateTime? ActivatedAt,
+    string? JoinCode);
+
+public sealed record ActivationResult(CompanyLicenseView Company, string CompanyKey);
+
+/// <summary>
+/// المسار 2 على الموقع: معاينة رمز الترخيص، وتفعيله لشركة قائمة (فروعها وأجهزتها من مركزها)،
+/// وحالة الشركة ورمز انضمامها لحاسوبها (بمفتاح الشركة).
+/// </summary>
+public sealed class LicenseService(PlatformDatabase platform, IDataProtectionProvider protection)
+{
+    private const string JoinCodePurpose = "XtraPOS.Platform.JoinCode.v1";
+    private const int MaxListed = 10000;
+
+    private IDataProtector JoinProtector => protection.CreateProtector(JoinCodePurpose);
+
+    public async Task<LicensePreview> PreviewAsync(string? code, string? address, CancellationToken cancellationToken)
+    {
+        var normalized = PlatformRules.NormalizeLicenseCode(code) ?? throw Rejected();
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT LicenseID, CompanyName, Kind, MaxBranches, MaxDevices, ExpiresAt, CentralDatabase, ActivatedAt, SuspendedAt
+            FROM dbo.Licenses WHERE CodeHash = @hash;
+            """,
+            connection);
+        command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(normalized);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            await reader.DisposeAsync();
+            await VendorService.LogAsync(connection, null, null, "LicenseCodeRejected", PlatformRules.Hint(normalized), address, cancellationToken);
+            throw Rejected();
+        }
+
+        DateOnly? expires = reader.IsDBNull(5) ? null : DateOnly.FromDateTime(reader.GetDateTime(5));
+        DateTime? activated = reader.IsDBNull(7) ? null : reader.GetDateTime(7);
+        DateTime? suspended = reader.IsDBNull(8) ? null : reader.GetDateTime(8);
+        return new LicensePreview(
+            reader.GetString(1),
+            reader.GetString(2),
+            PlatformRules.StatusOf(activated, suspended, expires, Today),
+            reader.GetInt32(3),
+            reader.GetInt32(4),
+            expires,
+            reader.IsDBNull(6) ? null : reader.GetString(6),
+            activated is not null);
+    }
+
+    /// <summary>
+    /// يفعّل الرمز لشركة تعمل أصلاً: يتحقق أن قاعدة مركزها هي قاعدة الترخيص، وأن فروعها وأجهزتها ضمن الحد،
+    /// ثم يسجلها ويُصدر رمز الانضمام ومفتاح الشركة. الرمز لا يُستعمل مرة ثانية.
+    /// </summary>
+    public async Task<ActivationResult> ActivateAsync(ActivationRequest request, string? address, CancellationToken cancellationToken)
+    {
+        var normalized = PlatformRules.NormalizeLicenseCode(request.Code) ?? throw Rejected();
+        if (request.BusinessId == Guid.Empty || request.DeviceId == Guid.Empty)
+        {
+            throw new PlatformException("بيانات الشركة على هذا الحاسوب غير مكتملة.");
+        }
+
+        var businessName = (request.BusinessName ?? "").Trim();
+        if (businessName.Length is 0 or > 200) throw new PlatformException("اسم الشركة على هذا الحاسوب غير صالح.");
+
+        var branches = (request.Branches ?? Array.Empty<ActivationBranch>())
+            .Where(branch => branch.BranchId != Guid.Empty)
+            .GroupBy(branch => branch.BranchId)
+            .Select(group => group.First())
+            .Take(MaxListed)
+            .ToList();
+        var devices = (request.Devices ?? Array.Empty<ActivationDevice>())
+            .Where(device => device.DeviceId != Guid.Empty && device.BranchId != Guid.Empty)
+            .GroupBy(device => device.DeviceId)
+            .Select(group => group.First())
+            .Take(MaxListed)
+            .ToList();
+        if (branches.Count == 0) throw new PlatformException("لا توجد فروع فعالة لهذه الشركة.");
+
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+
+        Guid licenseId;
+        string kind;
+        int maxBranches, maxDevices;
+        DateOnly? expires;
+        string? centralServer, centralDatabase;
+        int? centralPort;
+        await using (var read = new SqlCommand(
+            """
+            SELECT LicenseID, Kind, MaxBranches, MaxDevices, ExpiresAt, CentralServer, CentralPort, CentralDatabase, ActivatedAt, SuspendedAt
+            FROM dbo.Licenses WITH (UPDLOCK, HOLDLOCK) WHERE CodeHash = @hash;
+            """,
+            connection,
+            transaction))
+        {
+            read.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(normalized);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                await reader.DisposeAsync();
+                await transaction.RollbackAsync(cancellationToken);
+                await VendorService.LogAsync(connection, null, null, "LicenseCodeRejected", PlatformRules.Hint(normalized), address, cancellationToken);
+                throw Rejected();
+            }
+
+            licenseId = reader.GetGuid(0);
+            kind = reader.GetString(1);
+            maxBranches = reader.GetInt32(2);
+            maxDevices = reader.GetInt32(3);
+            expires = reader.IsDBNull(4) ? null : DateOnly.FromDateTime(reader.GetDateTime(4));
+            centralServer = reader.IsDBNull(5) ? null : reader.GetString(5);
+            centralPort = reader.IsDBNull(6) ? null : reader.GetInt32(6);
+            centralDatabase = reader.IsDBNull(7) ? null : reader.GetString(7);
+            var activated = !reader.IsDBNull(8);
+            var suspended = !reader.IsDBNull(9);
+            if (activated) throw new PlatformException("هذا الرمز مستعمل من قبل. لكل ترخيص رمز واحد يُستعمل مرة واحدة.", StatusCodes.Status409Conflict);
+            if (suspended) throw new PlatformException("هذا الترخيص موقوف. تواصل مع مزوّد الخدمة.", StatusCodes.Status403Forbidden);
+            if (expires is DateOnly date && date < Today) throw new PlatformException("انتهت مدة هذا الترخيص. تواصل مع مزوّد الخدمة.", StatusCodes.Status403Forbidden);
+        }
+
+        if (kind == PlatformRules.KindCentral
+            && !PlatformRules.SameCentral(centralServer, centralPort, centralDatabase, request.CentralServer, request.CentralPort, request.CentralDatabase))
+        {
+            var actual = string.IsNullOrWhiteSpace(request.CentralDatabase)
+                ? "هذا الحاسوب غير مربوط بقاعدة مركز"
+                : $"هذا الحاسوب يعمل على قاعدة «{request.CentralDatabase}»";
+            await LogAsync(connection, transaction, licenseId, "ActivationCentralMismatch", $"{request.CentralDatabase} @ {request.CentralServer}", address, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            throw new PlatformException($"{actual}، والترخيص لقاعدة «{centralDatabase}». تأكد أنك على حاسوب الشركة الصحيحة.", StatusCodes.Status409Conflict);
+        }
+
+        if (kind == PlatformRules.KindStandalone && devices.Any(device => device.Kind == "Phone"))
+        {
+            throw new PlatformException("ترخيص الفرع المستقل لا يشمل الموبايل. أوقف أجهزة الموبايل أو اطلب ترخيصاً مركزياً.", StatusCodes.Status409Conflict);
+        }
+
+        var limit = PlatformRules.LimitProblem(branches.Count, devices.Count, maxBranches, maxDevices);
+        if (limit is not null)
+        {
+            await LogAsync(connection, transaction, licenseId, "ActivationOverLimit", $"{branches.Count} فروع، {devices.Count} أجهزة", address, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            throw new PlatformException(limit, StatusCodes.Status409Conflict);
+        }
+
+        await using (var taken = new SqlCommand("SELECT COUNT(*) FROM dbo.Companies WHERE BusinessID = @business;", connection, transaction))
+        {
+            taken.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = request.BusinessId;
+            if (Convert.ToInt32(await taken.ExecuteScalarAsync(cancellationToken)) > 0)
+            {
+                throw new PlatformException("هذه الشركة مفعّلة بترخيص آخر.", StatusCodes.Status409Conflict);
+            }
+        }
+
+        var companyId = Guid.NewGuid();
+        var joinCode = PlatformRules.NewJoinCode();
+        var companyKey = PlatformRules.NewCompanyKey();
+        await using (var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.Companies (CompanyID, LicenseID, Name, BusinessID, JoinCodeProtected, JoinCodeHash, CompanyKeyHash, ActivatedByDeviceID)
+            VALUES (@company, @license, @name, @business, @joinProtected, @joinHash, @keyHash, @device);
+            UPDATE dbo.Licenses SET ActivatedAt = SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME() WHERE LicenseID = @license;
+            """,
+            connection,
+            transaction))
+        {
+            insert.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            insert.Parameters.Add("@license", SqlDbType.UniqueIdentifier).Value = licenseId;
+            insert.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = businessName;
+            insert.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = request.BusinessId;
+            insert.Parameters.Add("@joinProtected", SqlDbType.NVarChar).Value = JoinProtector.Protect(joinCode);
+            insert.Parameters.Add("@joinHash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(joinCode);
+            insert.Parameters.Add("@keyHash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(companyKey);
+            insert.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = request.DeviceId;
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var branch in branches)
+        {
+            await using var command = new SqlCommand(
+                "INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @name);",
+                connection,
+                transaction);
+            command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch.BranchId;
+            command.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = Clip(branch.Name, 200) ?? "فرع";
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        foreach (var device in devices)
+        {
+            await using var command = new SqlCommand(
+                """
+                IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
+                    INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
+                    VALUES (@device, @company, @branch, @kind, @pos, @name,
+                            CASE WHEN @device = @activating THEN SYSUTCDATETIME() END,
+                            CASE WHEN @device = @activating THEN @address END);
+                """,
+                connection,
+                transaction);
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = device.DeviceId;
+            command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = device.BranchId;
+            command.Parameters.Add("@kind", SqlDbType.NVarChar, 20).Value = device.Kind == "Phone" ? "Phone" : "Computer";
+            command.Parameters.Add("@pos", SqlDbType.Int).Value = device.PosNumber is int pos ? pos : DBNull.Value;
+            command.Parameters.Add("@name", SqlDbType.NVarChar, 150).Value = Clip(device.Name, 150) ?? (device.PosNumber is int number ? $"نقطة {number}" : "جهاز");
+            command.Parameters.Add("@activating", SqlDbType.UniqueIdentifier).Value = request.DeviceId;
+            command.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await LogAsync(connection, transaction, licenseId, "LicenseActivated", $"{businessName} — {branches.Count} فروع، {devices.Count} أجهزة", address, cancellationToken, companyId, request.DeviceId);
+        await transaction.CommitAsync(cancellationToken);
+
+        var view = new CompanyLicenseView(
+            companyId,
+            businessName,
+            kind,
+            PlatformRules.StatusActive,
+            maxBranches,
+            maxDevices,
+            branches.Count,
+            devices.Count,
+            expires,
+            DateTime.UtcNow,
+            joinCode);
+        return new ActivationResult(view, companyKey);
+    }
+
+    public async Task<CompanyLicenseView> CompanyAsync(CompanyAuthRequest request, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        return await ReadCompanyAsync(connection, null, request, cancellationToken);
+    }
+
+    public async Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        var current = await ReadCompanyAsync(connection, transaction, request, cancellationToken);
+        var joinCode = PlatformRules.NewJoinCode();
+        await using (var update = new SqlCommand(
+            """
+            UPDATE dbo.Companies
+            SET JoinCodeProtected = @protected, JoinCodeHash = @hash, JoinCodeVersion = JoinCodeVersion + 1
+            WHERE CompanyID = @company;
+            """,
+            connection,
+            transaction))
+        {
+            update.Parameters.Add("@protected", SqlDbType.NVarChar).Value = JoinProtector.Protect(joinCode);
+            update.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(joinCode);
+            update.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = request.CompanyId;
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await LogAsync(connection, transaction, null, "JoinCodeRenewed", current.CompanyName, address, cancellationToken, request.CompanyId);
+        await transaction.CommitAsync(cancellationToken);
+        return current with { JoinCode = joinCode };
+    }
+
+    private async Task<CompanyLicenseView> ReadCompanyAsync(SqlConnection connection, SqlTransaction? transaction, CompanyAuthRequest request, CancellationToken cancellationToken)
+    {
+        if (request.CompanyId == Guid.Empty || string.IsNullOrWhiteSpace(request.CompanyKey))
+        {
+            throw new PlatformException("هذا الحاسوب غير مفعّل بترخيص.", StatusCodes.Status401Unauthorized);
+        }
+
+        await using var command = new SqlCommand(
+            """
+            SELECT company.Name, license.Kind, license.MaxBranches, license.MaxDevices, license.ExpiresAt,
+                   license.ActivatedAt, license.SuspendedAt, company.JoinCodeProtected,
+                   (SELECT COUNT(*) FROM dbo.CompanyBranches AS branch WHERE branch.CompanyID = company.CompanyID),
+                   (SELECT COUNT(*) FROM dbo.CompanyDevices AS device WHERE device.CompanyID = company.CompanyID AND device.IsActive = 1)
+            FROM dbo.Companies AS company
+            JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+            WHERE company.CompanyID = @company AND company.CompanyKeyHash = @key;
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = request.CompanyId;
+        command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(request.CompanyKey.Trim());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            throw new PlatformException("تفعيل هذا الحاسوب غير معروف على الموقع. فعّل الترخيص من جديد.", StatusCodes.Status401Unauthorized);
+        }
+
+        DateOnly? expires = reader.IsDBNull(4) ? null : DateOnly.FromDateTime(reader.GetDateTime(4));
+        DateTime? activated = reader.IsDBNull(5) ? null : DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc);
+        DateTime? suspended = reader.IsDBNull(6) ? null : reader.GetDateTime(6);
+        string? joinCode = null;
+        if (!reader.IsDBNull(7))
+        {
+            try
+            {
+                joinCode = JoinProtector.Unprotect(reader.GetString(7));
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                joinCode = null;
+            }
+        }
+
+        return new CompanyLicenseView(
+            request.CompanyId,
+            reader.GetString(0),
+            reader.GetString(1),
+            PlatformRules.StatusOf(activated, suspended, expires, Today),
+            reader.GetInt32(2),
+            reader.GetInt32(3),
+            reader.GetInt32(8),
+            reader.GetInt32(9),
+            expires,
+            activated,
+            joinCode);
+    }
+
+    private static async Task LogAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid? licenseId,
+        string type,
+        string? detail,
+        string? address,
+        CancellationToken cancellationToken,
+        Guid? companyId = null,
+        Guid? deviceId = null)
+    {
+        await using var command = new SqlCommand(
+            """
+            INSERT INTO dbo.LicenseEvents (LicenseID, CompanyID, DeviceID, EventType, Detail, Address)
+            VALUES (COALESCE(@license, (SELECT LicenseID FROM dbo.Companies WHERE CompanyID = @company)), @company, @device, @type, @detail, @address);
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add("@license", SqlDbType.UniqueIdentifier).Value = (object?)licenseId ?? DBNull.Value;
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = (object?)companyId ?? DBNull.Value;
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)deviceId ?? DBNull.Value;
+        command.Parameters.Add("@type", SqlDbType.NVarChar, 40).Value = type;
+        command.Parameters.Add("@detail", SqlDbType.NVarChar, 500).Value = (object?)Clip(detail, 500) ?? DBNull.Value;
+        command.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static PlatformException Rejected() =>
+        new("رمز الترخيص غير صحيح. تأكد من كتابته كما وصلك.", StatusCodes.Status404NotFound);
+
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
+
+    private static string? Clip(string? value, int max)
+    {
+        var text = value?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text.Length > max ? text[..max] : text;
+    }
+}

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ClipboardList, Coins, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TriangleAlert, Users, UsersRound } from "lucide-react";
+import { ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TriangleAlert, Users, UsersRound } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemClient } from "../api/items";
 import { clearPersistedDevice } from "../storage/deviceConfig";
@@ -19,6 +19,7 @@ import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
+import { LicenseScreen } from "./LicenseScreen";
 
 interface HomeScreenProps {
   session: DeviceSession;
@@ -44,6 +45,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [showErrors, setShowErrors] = useState(false);
   const [showStars, setShowStars] = useState(false);
   const [showQuickItems, setShowQuickItems] = useState(false);
+  const [showLicense, setShowLicense] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [deleteDatabase, setDeleteDatabase] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -78,6 +80,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
       setShowErrors(false);
       setShowStars(false);
       setShowQuickItems(false);
+      setShowLicense(false);
       setResetOpen(false);
     };
     window.addEventListener("xtrapos-home", home);
@@ -130,6 +133,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
         onBack={() => setShowUsers(false)}
       />
     );
+  }
+
+  if (showLicense && isAdmin) {
+    return <LicenseScreen session={session} onBack={() => setShowLicense(false)} />;
   }
 
   if (showCentral && isAdmin) {
@@ -266,6 +273,12 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowCentral(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Link2 /></span>
                 <span><strong>الربط المركزي</strong></span>
+              </button>
+            ) : null}
+            {isAdmin ? (
+              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowLicense(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><KeyRound /></span>
+                <span><strong>ترخيص XtraPOS</strong></span>
               </button>
             ) : null}
             {isAdmin ? (
