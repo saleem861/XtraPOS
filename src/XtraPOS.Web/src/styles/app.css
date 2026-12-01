@@ -7051,3 +7051,35 @@ html.pos-fit .app:has(.pos-workspace) {
   align-items: center;
   text-decoration: none;
 }
+
+/* ترخيص XtraPOS (الإعدادات) */
+.license-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.license-facts > div {
+  background: #f4f8fa;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.license-facts dt { color: var(--muted); font-size: 14px; }
+.license-facts dd { margin: 4px 0 0; font-weight: 700; }
+.license-preview,
+.license-join {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+}
+.license-join { align-items: center; text-align: center; }
+.license-join-code {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  font-family: ui-monospace, monospace;
+  user-select: all;
+}
+.license-qr { border-radius: 12px; background: #fff; }

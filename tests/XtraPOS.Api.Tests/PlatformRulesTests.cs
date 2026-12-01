@@ -97,6 +97,70 @@ public sealed class PlatformRulesTests
     }
 
     [Fact]
+    public void JoinCodeHasTheExpectedShapeAndNormalizes()
+    {
+        for (var index = 0; index < 100; index++)
+        {
+            var code = PlatformRules.NewJoinCode();
+            Assert.Matches("^XJ-[A-Z2-9]{4}-[A-Z2-9]{4}$", code);
+            Assert.Equal(code, PlatformRules.NormalizeJoinCode(code.ToLowerInvariant()));
+        }
+
+        Assert.Equal("XJ-ABCD-EFGH", PlatformRules.NormalizeJoinCode("abcd efgh"));
+        Assert.Null(PlatformRules.NormalizeJoinCode("XJ-ABCD-EFG0"));
+        Assert.Null(PlatformRules.NormalizeJoinCode("XL-ABCD-EFGH-JK"));
+    }
+
+    [Fact]
+    public void CompanyKeyIsLongRandomAndHashed()
+    {
+        var first = PlatformRules.NewCompanyKey();
+        var second = PlatformRules.NewCompanyKey();
+        Assert.NotEqual(first, second);
+        Assert.True(first.Length >= 43);
+        Assert.DoesNotContain('+', first);
+        Assert.DoesNotContain('/', first);
+        Assert.Equal(32, PlatformRules.HashSecret(first).Length);
+    }
+
+    [Theory]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", "69.30.235.148", 10173, "XtraPOS_Central", true)]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", "69.30.235.148,10173", null, "xtrapos_central", true)]
+    [InlineData("SQL.Example.com", null, "Wahda", "sql.example.com", 1433, "Wahda", true)]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", "69.30.235.148", 1433, "XtraPOS_Central", false)]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", "69.30.235.149", 10173, "XtraPOS_Central", false)]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", "69.30.235.148", 10173, "XtraPOS_Central_Test", false)]
+    [InlineData("69.30.235.148", 10173, "XtraPOS_Central", null, null, null, false)]
+    public void SameCentralComparesServerPortAndDatabase(
+        string licenseServer, int? licensePort, string licenseDatabase, string? server, int? port, string? database, bool same) =>
+        Assert.Equal(same, PlatformRules.SameCentral(licenseServer, licensePort, licenseDatabase, server, port, database));
+
+    [Fact]
+    public void LimitProblemNamesWhatIsOver()
+    {
+        Assert.Null(PlatformRules.LimitProblem(8, 12, 8, 12));
+        Assert.Contains("الفروع", PlatformRules.LimitProblem(9, 12, 8, 30));
+        Assert.Contains("الأجهزة", PlatformRules.LimitProblem(8, 31, 8, 30));
+    }
+
+    [Fact]
+    public void LicenseSiteFallsBackToTheRealSite()
+    {
+        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve(null, null).Origin);
+        Assert.Equal("https://test-pos.sharbelfashion.com", LicenseSite.Resolve("https://test-pos.sharbelfashion.com/", null).Origin);
+        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve("https://evil.example.com", null).Origin);
+    }
+
+    [Fact]
+    public void PlatformMigrationsAreEmbeddedInOrder()
+    {
+        using var stream = typeof(PlatformDatabase).Assembly.GetManifestResourceStream("XtraPOS.Api.Platform.Migrations.002_CompanyActivation.sql");
+        Assert.NotNull(stream);
+        using var reader = new StreamReader(stream!);
+        Assert.Contains("CompanyKeyHash", reader.ReadToEnd());
+    }
+
+    [Fact]
     public void PlatformOptionsNeedServerUserAndPassword()
     {
         Assert.False(new PlatformOptions().IsConfigured);

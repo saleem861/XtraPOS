@@ -151,6 +151,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
     private static readonly (string Id, string Resource)[] Migrations =
     [
         ("001_PlatformFoundation", "XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql"),
+        ("002_CompanyActivation", "XtraPOS.Api.Platform.Migrations.002_CompanyActivation.sql"),
     ];
 
     private static async Task<string> ReadResourceAsync(string name)

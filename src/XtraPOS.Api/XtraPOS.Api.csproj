@@ -356,6 +356,9 @@
     <EmbeddedResource Include="Platform\Migrations\001_PlatformFoundation.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\002_CompanyActivation.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.002_CompanyActivation.sql</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>

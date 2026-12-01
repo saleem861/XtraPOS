@@ -233,6 +233,11 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
 builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(PlatformOptions.Section));
 builder.Services.AddSingleton<PlatformDatabase>();
 builder.Services.AddScoped<VendorService>();
+builder.Services.AddScoped<LicenseService>();
+// حاسوب الشركة: «ترخيص XtraPOS» يتصل بموقع برنامج الفرع (أو app.xtrapos.uk).
+builder.Services.AddSingleton(LicenseSite.Resolve(branchAgentServer, builder.Configuration["Platform:SiteOrigin"]));
+builder.Services.AddHttpClient(LocalLicenseService.HttpClientName);
+builder.Services.AddScoped<LocalLicenseService>();
 
 if (centralHostMode is not null)
 {
@@ -1412,6 +1417,11 @@ if (app.Environment.IsHostedSite())
 {
     app.MapCentralHostEndpoints(centralHostOnly: false);
     app.MapVendorEndpoints();
+    app.MapLicenseEndpoints();
+}
+else
+{
+    app.MapLocalLicenseEndpoints();
 }
 
 app.MapDeviceEndpoints();

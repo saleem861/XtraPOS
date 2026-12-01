@@ -1,0 +1,325 @@
+using System.Data;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Configuration;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Security;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.Platform;
+
+/// <summary>الموقع الذي يتبعه هذا الحاسوب للترخيص (موقع برنامج الفرع، أو app.xtrapos.uk).</summary>
+public sealed record LicenseSite(string Origin)
+{
+    public static LicenseSite Resolve(string? branchAgentServer, string? configured) =>
+        new(HostedSiteOrigins.KnownOrigin(branchAgentServer)
+            ?? HostedSiteOrigins.KnownOrigin(configured)
+            ?? HostedSiteOrigins.RealOrigin);
+}
+
+public sealed record LocalLicenseView(
+    bool Activated,
+    bool Offline,
+    string SiteOrigin,
+    CompanyLicenseView? Company,
+    string? Message);
+
+public sealed class LocalLicenseFile
+{
+    public Guid CompanyId { get; set; }
+    public string CompanyName { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string SiteOrigin { get; set; } = "";
+    public string CompanyKeyProtected { get; set; } = "";
+    public DateTime ActivatedAt { get; set; }
+}
+
+/// <summary>
+/// المسار 2 على حاسوب الشركة: «ترخيص XtraPOS» في الإعدادات. المدير يُدخل الرمز مرة واحدة،
+/// فيجمع الحاسوب الشركة وفروعها الفعالة ونقاطها من قاعدة المركز (قراءة فقط) ويرسلها للموقع.
+/// مفتاح الشركة يُحفظ في App_Data/license.json مشفّراً (DataProtection لهذا الحاسوب).
+/// </summary>
+public sealed class LocalLicenseService(
+    LicenseSite site,
+    SyncEndpointStore endpoints,
+    IHttpClientFactory httpClients,
+    IDataProtectionProvider protection,
+    IHostEnvironment environment,
+    ILogger<LocalLicenseService> logger)
+{
+    public const string HttpClientName = "XtraPOSPlatform";
+    private const string KeyPurpose = "XtraPOS.License.CompanyKey.v1";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    private static readonly SemaphoreSlim FileGate = new(1, 1);
+
+    private string FilePath => Path.Combine(environment.ContentRootPath, "App_Data", "license.json");
+
+    private IDataProtector Protector => protection.CreateProtector(KeyPurpose);
+
+    public async Task<LocalLicenseView> StatusAsync(CancellationToken cancellationToken)
+    {
+        var file = await ReadFileAsync(cancellationToken);
+        if (file is null) return new LocalLicenseView(false, false, site.Origin, null, null);
+        try
+        {
+            var company = await PostAsync<CompanyLicenseView>(file.SiteOrigin, "api/license/company", Auth(file), cancellationToken);
+            return new LocalLicenseView(true, false, file.SiteOrigin, company, null);
+        }
+        catch (PlatformException exception) when (exception.Status == StatusCodes.Status503ServiceUnavailable)
+        {
+            return new LocalLicenseView(true, true, file.SiteOrigin, Cached(file), exception.Message);
+        }
+    }
+
+    public async Task<LicensePreview> PreviewAsync(string? code, CancellationToken cancellationToken) =>
+        await PostAsync<LicensePreview>(site.Origin, "api/license/check", new LicenseCodeRequest(code), cancellationToken);
+
+    public async Task<LocalLicenseView> ActivateAsync(string? code, PosDeviceContext device, CurrentUserResponse user, CancellationToken cancellationToken)
+    {
+        if (await ReadFileAsync(cancellationToken) is not null)
+        {
+            throw new PlatformException("هذا الحاسوب مفعّل بترخيص من قبل.", StatusCodes.Status409Conflict);
+        }
+
+        var request = await BuildRequestAsync(code, device, user, cancellationToken);
+        var result = await PostAsync<ActivationResult>(site.Origin, "api/license/activate", request, cancellationToken);
+        var file = new LocalLicenseFile
+        {
+            CompanyId = result.Company.CompanyId,
+            CompanyName = result.Company.CompanyName,
+            Kind = result.Company.Kind,
+            SiteOrigin = site.Origin,
+            CompanyKeyProtected = Protector.Protect(result.CompanyKey),
+            ActivatedAt = DateTime.UtcNow,
+        };
+        await WriteFileAsync(file, cancellationToken);
+        logger.LogInformation("License activated for company {Company}.", result.Company.CompanyId);
+        return new LocalLicenseView(true, false, site.Origin, result.Company, null);
+    }
+
+    public async Task<LocalLicenseView> RenewJoinCodeAsync(CancellationToken cancellationToken)
+    {
+        var file = await ReadFileAsync(cancellationToken)
+            ?? throw new PlatformException("هذا الحاسوب غير مفعّل بترخيص.", StatusCodes.Status409Conflict);
+        var company = await PostAsync<CompanyLicenseView>(file.SiteOrigin, "api/license/company/renew-join-code", Auth(file), cancellationToken);
+        return new LocalLicenseView(true, false, file.SiteOrigin, company, null);
+    }
+
+    /// <summary>الشركة من قاعدة المركز (إن كان الحاسوب مربوطاً بمركز)، وإلا فهذا الفرع وهذا الجهاز فقط.</summary>
+    private async Task<ActivationRequest> BuildRequestAsync(string? code, PosDeviceContext device, CurrentUserResponse user, CancellationToken cancellationToken)
+    {
+        SqlEndpointSettings? central = null;
+        try
+        {
+            central = await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            logger.LogWarning(exception, "Central settings could not be read for license activation.");
+        }
+
+        if (central is null || string.IsNullOrEmpty(central.DatabaseName))
+        {
+            return new ActivationRequest(
+                code,
+                device.BusinessId,
+                user.BusinessName,
+                null,
+                null,
+                null,
+                device.DeviceId,
+                [new ActivationBranch(device.BranchId, user.BranchName)],
+                [new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, user.DeviceName)]);
+        }
+
+        var branches = new List<ActivationBranch>();
+        var devices = new List<ActivationDevice>();
+        var businessName = user.BusinessName;
+        try
+        {
+            await using var connection = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
+            await connection.OpenAsync(cancellationToken);
+            await using (var business = new SqlCommand("SELECT BusinessName FROM dbo.Businesses WHERE BusinessID = @business;", connection))
+            {
+                business.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = device.BusinessId;
+                if (await business.ExecuteScalarAsync(cancellationToken) is string name && !string.IsNullOrWhiteSpace(name))
+                {
+                    businessName = name;
+                }
+            }
+
+            await using (var command = new SqlCommand(
+                "SELECT BranchID, BranchName FROM dbo.Branches WHERE BusinessID = @business AND IsActive = 1;",
+                connection))
+            {
+                command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = device.BusinessId;
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    branches.Add(new ActivationBranch(reader.GetGuid(0), reader.GetString(1)));
+                }
+            }
+
+            // الحواسيب: نقاط البيع الفعالة في سجل النقاط المركزي. الموبايل: الأجهزة التابعة الفعالة (ترحيل 048).
+            await using (var command = new SqlCommand(
+                """
+                SELECT pos.DeviceID, pos.BranchID, N'Computer', pos.PosNumber, pos.PosName
+                FROM dbo.CentralPosRegistry AS pos
+                JOIN dbo.Branches AS branch ON branch.BranchID = pos.BranchID
+                WHERE pos.Status = N'Active' AND pos.DeviceID IS NOT NULL
+                  AND branch.BusinessID = @business AND branch.IsActive = 1
+                  AND (OBJECT_ID(N'dbo.CentralMobileDevices', N'U') IS NULL
+                       OR pos.DeviceID NOT IN (SELECT DeviceID FROM dbo.CentralMobileDevices));
+                """,
+                connection))
+            {
+                command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = device.BusinessId;
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    devices.Add(new ActivationDevice(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3), reader.GetString(4)));
+                }
+            }
+
+            await using (var exists = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.CentralMobileDevices', N'U') IS NULL THEN 0 ELSE 1 END;", connection))
+            {
+                if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken)) == 1)
+                {
+                    await using var command = new SqlCommand(
+                        """
+                        SELECT mobile.DeviceID, mobile.BranchID, N'Phone', mobile.PosNumber, mobile.DeviceName
+                        FROM dbo.CentralMobileDevices AS mobile
+                        JOIN dbo.Branches AS branch ON branch.BranchID = mobile.BranchID
+                        WHERE mobile.IsActive = 1 AND mobile.BusinessID = @business AND branch.IsActive = 1;
+                        """,
+                        connection);
+                    command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = device.BusinessId;
+                    await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                    while (await reader.ReadAsync(cancellationToken))
+                    {
+                        devices.Add(new ActivationDevice(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3), reader.GetString(4)));
+                    }
+                }
+            }
+        }
+        catch (SqlException exception)
+        {
+            throw new PlatformException("تعذر قراءة الشركة من قاعدة المركز: " + SqlEndpointSettings.DescribeConnectionFailure(exception), StatusCodes.Status503ServiceUnavailable);
+        }
+
+        if (branches.All(branch => branch.BranchId != device.BranchId))
+        {
+            branches.Add(new ActivationBranch(device.BranchId, user.BranchName));
+        }
+
+        if (devices.All(item => item.DeviceId != device.DeviceId))
+        {
+            devices.Add(new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, user.DeviceName));
+        }
+
+        var server = string.IsNullOrWhiteSpace(central.InstanceName) ? central.Server : $"{central.Server}\\{central.InstanceName}";
+        return new ActivationRequest(code, device.BusinessId, businessName, server, central.Port, central.DatabaseName, device.DeviceId, branches, devices);
+    }
+
+    private async Task<T> PostAsync<T>(string origin, string path, object body, CancellationToken cancellationToken)
+    {
+        var client = httpClients.CreateClient(HttpClientName);
+        client.Timeout = TimeSpan.FromSeconds(30);
+        HttpResponseMessage response;
+        try
+        {
+            response = await client.PostAsJsonAsync(new Uri(new Uri(origin.TrimEnd('/') + "/"), path), body, Json, cancellationToken);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(exception, "License site {Origin} is not reachable.", origin);
+            throw new PlatformException("تعذر الوصول إلى موقع الترخيص. تأكد من الإنترنت ثم أعد المحاولة.", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        using (response)
+        {
+            if (response.IsSuccessStatusCode)
+            {
+                return await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken)
+                    ?? throw new PlatformException("رد غير متوقع من موقع الترخيص.", StatusCodes.Status502BadGateway);
+            }
+
+            string? message = null;
+            try
+            {
+                using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
+                if (document.RootElement.ValueKind == JsonValueKind.Object
+                    && document.RootElement.TryGetProperty("message", out var value)
+                    && value.ValueKind == JsonValueKind.String)
+                {
+                    message = value.GetString();
+                }
+            }
+            catch (JsonException)
+            {
+                message = null;
+            }
+
+            var status = (int)response.StatusCode;
+            throw new PlatformException(
+                string.IsNullOrWhiteSpace(message) ? "رفض موقع الترخيص الطلب." : message,
+                status >= 500 ? StatusCodes.Status503ServiceUnavailable : status);
+        }
+    }
+
+    private CompanyAuthRequest Auth(LocalLicenseFile file)
+    {
+        string key;
+        try
+        {
+            key = Protector.Unprotect(file.CompanyKeyProtected);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            throw new PlatformException("ملف الترخيص على هذا الحاسوب غير صالح.", StatusCodes.Status409Conflict);
+        }
+
+        return new CompanyAuthRequest(file.CompanyId, key);
+    }
+
+    private static CompanyLicenseView Cached(LocalLicenseFile file) =>
+        new(file.CompanyId, file.CompanyName, file.Kind, "", 0, 0, 0, 0, null, file.ActivatedAt, null);
+
+    private async Task<LocalLicenseFile?> ReadFileAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(FilePath)) return null;
+        await FileGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var stream = File.OpenRead(FilePath);
+            var file = await JsonSerializer.DeserializeAsync<LocalLicenseFile>(stream, Json, cancellationToken);
+            return file is { CompanyId: var id } && id != Guid.Empty && !string.IsNullOrEmpty(file.CompanyKeyProtected) ? file : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        finally
+        {
+            FileGate.Release();
+        }
+    }
+
+    private async Task WriteFileAsync(LocalLicenseFile file, CancellationToken cancellationToken)
+    {
+        await FileGate.WaitAsync(cancellationToken);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            var temporary = FilePath + ".tmp";
+            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(file, Json), cancellationToken);
+            File.Move(temporary, FilePath, overwrite: true);
+        }
+        finally
+        {
+            FileGate.Release();
+        }
+    }
+}
