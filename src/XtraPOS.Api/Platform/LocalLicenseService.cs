@@ -10,13 +10,14 @@ using XtraPOS.Api.Sync;
 
 namespace XtraPOS.Api.Platform;
 
-/// <summary>الموقع الذي يتبعه هذا الحاسوب للترخيص (موقع برنامج الفرع، أو app.xtrapos.uk).</summary>
+/// <summary>
+/// موقع الترخيص: app.xtrapos.uk دائماً، أياً كان الموقع الذي ثُبّت منه برنامج الفرع (قد يكون موقع التجربة،
+/// ولا تراخيص فيه). يُغيَّر فقط بإعداد صريح Platform:SiteOrigin لموقع معروف.
+/// </summary>
 public sealed record LicenseSite(string Origin)
 {
-    public static LicenseSite Resolve(string? branchAgentServer, string? configured) =>
-        new(HostedSiteOrigins.KnownOrigin(branchAgentServer)
-            ?? HostedSiteOrigins.KnownOrigin(configured)
-            ?? HostedSiteOrigins.RealOrigin);
+    public static LicenseSite Resolve(string? configured) =>
+        new(HostedSiteOrigins.KnownOrigin(configured) ?? HostedSiteOrigins.RealOrigin);
 }
 
 public sealed record LocalLicenseView(
@@ -264,9 +265,18 @@ public sealed class LocalLicenseService(
 
             var status = (int)response.StatusCode;
             throw new PlatformException(
-                string.IsNullOrWhiteSpace(message) ? "رفض موقع الترخيص الطلب." : message,
+                string.IsNullOrWhiteSpace(message) ? RefusedMessage(origin, status) : message,
                 status >= 500 ? StatusCodes.Status503ServiceUnavailable : status);
         }
+    }
+
+    /// <summary>رد بلا رسالة: اسم الموقع ورقم الرد، ليتضح السبب (موقع قديم، أو ليس موقع الترخيص).</summary>
+    public static string RefusedMessage(string origin, int status)
+    {
+        var host = Uri.TryCreate(origin, UriKind.Absolute, out var uri) ? uri.Host : origin;
+        return status == StatusCodes.Status404NotFound
+            ? $"موقع الترخيص {host} لا يعرف هذا الطلب (404). قد يكون الموقع بنسخة قديمة."
+            : $"رفض موقع الترخيص {host} الطلب ({status}).";
     }
 
     private CompanyAuthRequest Auth(LocalLicenseFile file)
