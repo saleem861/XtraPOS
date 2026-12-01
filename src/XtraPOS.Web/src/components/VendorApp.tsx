@@ -1,0 +1,556 @@
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import {
+  eventLabel,
+  issueLicense,
+  kindLabel,
+  listEvents,
+  listLicenses,
+  setSuspended,
+  statusLabel,
+  testCentral,
+  updateLicense,
+  vendorLogin,
+  vendorLogout,
+  vendorMe,
+  VendorUnauthorizedError,
+  type CentralTest,
+  type IssuedLicense,
+  type LicenseKind,
+  type NewLicense,
+  type VendorEvent,
+  type VendorLicense,
+} from "../api/vendor";
+
+type View =
+  | { kind: "loading" }
+  | { kind: "login" }
+  | { kind: "licenses" }
+  | { kind: "new" }
+  | { kind: "issued"; license: IssuedLicense; companyName: string }
+  | { kind: "edit"; license: VendorLicense }
+  | { kind: "events" };
+
+const emptyLicense: NewLicense = {
+  companyName: "",
+  kind: "Central",
+  maxBranches: 1,
+  maxDevices: 3,
+  expiresAt: null,
+  note: "",
+  centralServer: "",
+  centralPort: null,
+  centralDatabase: "",
+  centralUser: "",
+  centralPassword: "",
+};
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message || fallback : fallback;
+}
+
+function dateText(value: string | null): string {
+  if (!value) return "—";
+  return new Date(value).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
+}
+
+/**
+ * صفحة البائع (المسار 1): دخول البائع، إصدار ترخيص (مركزي أو مستقل) يظهر رمزه مرة واحدة،
+ * الحدود والانتهاء، الإيقاف والاستئناف، وسجل الأحداث.
+ */
+export function VendorApp() {
+  const [view, setView] = useState<View>({ kind: "loading" });
+  const [username, setUsername] = useState("");
+  const [error, setError] = useState("");
+
+  const fail = useCallback((caught: unknown, fallback: string) => {
+    if (caught instanceof VendorUnauthorizedError) {
+      setView({ kind: "login" });
+      return;
+    }
+    setError(errorText(caught, fallback));
+  }, []);
+
+  useEffect(() => {
+    document.title = "XtraPOS — البائع";
+    vendorMe()
+      .then((me) => {
+        setUsername(me.username);
+        setView({ kind: "licenses" });
+      })
+      .catch((caught: unknown) => {
+        if (caught instanceof VendorUnauthorizedError) setView({ kind: "login" });
+        else {
+          setError(errorText(caught, "تعذر فتح صفحة البائع."));
+          setView({ kind: "login" });
+        }
+      });
+  }, []);
+
+  const go = (next: View) => {
+    setError("");
+    setView(next);
+  };
+
+  if (view.kind === "loading") {
+    return <main className="vendor-page" dir="rtl"><p className="form-notice">جاري التحميل…</p></main>;
+  }
+
+  if (view.kind === "login") {
+    return (
+      <main className="vendor-page" dir="rtl">
+        <VendorLogin
+          initialError={error}
+          onDone={(name) => {
+            setUsername(name);
+            go({ kind: "licenses" });
+          }}
+        />
+      </main>
+    );
+  }
+
+  return (
+    <main className="vendor-page" dir="rtl">
+      <header className="vendor-bar">
+        <h1>XtraPOS — البائع</h1>
+        <nav className="vendor-tabs">
+          <button type="button" className={view.kind === "events" ? "ghost-button" : "primary-button"} onClick={() => go({ kind: "licenses" })}>
+            التراخيص
+          </button>
+          <button type="button" className={view.kind === "events" ? "primary-button" : "ghost-button"} onClick={() => go({ kind: "events" })}>
+            السجل
+          </button>
+          <button
+            type="button"
+            className="ghost-button"
+            onClick={() => {
+              void vendorLogout().finally(() => go({ kind: "login" }));
+            }}
+          >
+            خروج ({username})
+          </button>
+        </nav>
+      </header>
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {view.kind === "licenses" ? (
+        <LicenseList onNew={() => go({ kind: "new" })} onEdit={(license) => go({ kind: "edit", license })} onError={fail} />
+      ) : null}
+      {view.kind === "new" ? (
+        <NewLicenseForm
+          onCancel={() => go({ kind: "licenses" })}
+          onIssued={(license, companyName) => go({ kind: "issued", license, companyName })}
+          onError={fail}
+        />
+      ) : null}
+      {view.kind === "issued" ? (
+        <IssuedCode license={view.license} companyName={view.companyName} onDone={() => go({ kind: "licenses" })} />
+      ) : null}
+      {view.kind === "edit" ? (
+        <EditLicense license={view.license} onDone={() => go({ kind: "licenses" })} onError={fail} />
+      ) : null}
+      {view.kind === "events" ? <EventList onError={fail} /> : null}
+    </main>
+  );
+}
+
+function VendorLogin({ initialError, onDone }: { initialError: string; onDone: (username: string) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(initialError);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const me = await vendorLogin(username.trim(), password);
+      setPassword("");
+      onDone(me.username);
+    } catch (caught) {
+      setError(errorText(caught, "تعذر الدخول."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="card-header">
+        <h1>دخول البائع</h1>
+        <p>إصدار تراخيص XtraPOS وإدارتها.</p>
+      </div>
+      <form className="form" onSubmit={submit}>
+        <label className="field">
+          <span>اسم المستخدم</span>
+          <input autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required />
+        </label>
+        <label className="field">
+          <span>كلمة المرور</span>
+          <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        </label>
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <button type="submit" className="primary-button" disabled={busy || !username.trim() || !password}>
+          {busy ? "جاري الدخول…" : "دخول"}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+function LicenseList({
+  onNew,
+  onEdit,
+  onError,
+}: {
+  onNew: () => void;
+  onEdit: (license: VendorLicense) => void;
+  onError: (error: unknown, fallback: string) => void;
+}) {
+  const [licenses, setLicenses] = useState<VendorLicense[] | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    listLicenses().then(setLicenses).catch((caught: unknown) => onError(caught, "تعذر قراءة التراخيص."));
+  }, [onError]);
+
+  useEffect(load, [load]);
+
+  const toggle = async (license: VendorLicense) => {
+    const suspend = license.status !== "Suspended";
+    if (suspend && !window.confirm(`إيقاف ترخيص «${license.companyName}»؟ يتوقف البيع في كل أجهزتها.`)) return;
+    setBusyId(license.licenseId);
+    try {
+      await setSuspended(license.licenseId, suspend);
+      load();
+    } catch (caught) {
+      onError(caught, "تعذر تنفيذ الطلب.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="vendor-section">
+      <div className="vendor-section-head">
+        <h2 className="section-title">التراخيص</h2>
+        <button type="button" className="primary-button" onClick={onNew}>ترخيص جديد</button>
+      </div>
+      {licenses === null ? <p className="form-notice">جاري التحميل…</p> : null}
+      {licenses?.length === 0 ? <p className="form-notice">لا تراخيص بعد.</p> : null}
+      {licenses && licenses.length > 0 ? (
+        <div className="vendor-table-wrap">
+          <table className="vendor-table">
+            <thead>
+              <tr>
+                <th>الشركة</th>
+                <th>النوع</th>
+                <th>الحالة</th>
+                <th>الرمز</th>
+                <th>الفروع</th>
+                <th>الأجهزة</th>
+                <th>ينتهي</th>
+                <th>قاعدة المركز</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {licenses.map((license) => (
+                <tr key={license.licenseId}>
+                  <td>
+                    <strong>{license.companyName}</strong>
+                    {license.note ? <div className="vendor-muted">{license.note}</div> : null}
+                  </td>
+                  <td>{kindLabel[license.kind]}</td>
+                  <td><span className={`vendor-status vendor-status-${license.status.toLowerCase()}`}>{statusLabel[license.status]}</span></td>
+                  <td dir="ltr">{license.codeHint}</td>
+                  <td>{license.usedBranches} / {license.maxBranches}</td>
+                  <td>{license.usedDevices} / {license.maxDevices}</td>
+                  <td>{license.expiresAt ?? "بلا انتهاء"}</td>
+                  <td dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</td>
+                  <td className="vendor-actions">
+                    <button type="button" className="ghost-button" onClick={() => onEdit(license)}>تعديل</button>
+                    <button
+                      type="button"
+                      className={license.status === "Suspended" ? "primary-button" : "danger-button"}
+                      disabled={busyId === license.licenseId}
+                      onClick={() => void toggle(license)}
+                    >
+                      {license.status === "Suspended" ? "استئناف" : "إيقاف"}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function NewLicenseForm({
+  onCancel,
+  onIssued,
+  onError,
+}: {
+  onCancel: () => void;
+  onIssued: (license: IssuedLicense, companyName: string) => void;
+  onError: (error: unknown, fallback: string) => void;
+}) {
+  const [input, setInput] = useState<NewLicense>(emptyLicense);
+  const [busy, setBusy] = useState(false);
+  const [test, setTest] = useState<CentralTest | null>(null);
+  const [testing, setTesting] = useState(false);
+  const set = <K extends keyof NewLicense>(key: K, value: NewLicense[K]) => {
+    setInput((current) => ({ ...current, [key]: value }));
+    if (key.startsWith("central")) setTest(null);
+  };
+  const central = input.kind === "Central";
+  const centralFilled = Boolean(input.centralServer.trim() && input.centralDatabase.trim() && input.centralUser.trim() && input.centralPassword);
+
+  const runTest = async () => {
+    setTesting(true);
+    try {
+      setTest(await testCentral(input));
+    } catch (caught) {
+      onError(caught, "تعذر اختبار الاتصال.");
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const issued = await issueLicense(input);
+      onIssued(issued, input.companyName.trim());
+    } catch (caught) {
+      onError(caught, "تعذر إصدار الترخيص.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card vendor-card">
+      <div className="card-header">
+        <h2>ترخيص جديد</h2>
+        <p>يظهر رمز الترخيص مرة واحدة بعد الإصدار.</p>
+      </div>
+      <form className="form" onSubmit={submit}>
+        <label className="field">
+          <span>اسم الشركة</span>
+          <input value={input.companyName} onChange={(event) => set("companyName", event.target.value)} required maxLength={200} />
+        </label>
+        <fieldset className="field">
+          <legend>نوع الترخيص</legend>
+          <div className="type-grid">
+            {(["Central", "Standalone"] as LicenseKind[]).map((kind) => (
+              <label key={kind} className={`type-option${input.kind === kind ? " is-selected" : ""}`}>
+                <input type="radio" name="kind" checked={input.kind === kind} onChange={() => set("kind", kind)} />
+                {kind === "Central" ? "مركزي (فروع + موبايل)" : "مستقل (فرع واحد)"}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="type-grid">
+          <label className="field">
+            <span>أقصى عدد فروع</span>
+            <input type="number" min={1} max={10000} value={input.maxBranches} onChange={(event) => set("maxBranches", Number(event.target.value))} required />
+          </label>
+          <label className="field">
+            <span>أقصى عدد أجهزة</span>
+            <input type="number" min={1} max={10000} value={input.maxDevices} onChange={(event) => set("maxDevices", Number(event.target.value))} required />
+          </label>
+        </div>
+        <label className="field">
+          <span>تاريخ الانتهاء (اختياري)</span>
+          <input type="date" value={input.expiresAt ?? ""} onChange={(event) => set("expiresAt", event.target.value || null)} />
+        </label>
+        <label className="field">
+          <span>ملاحظة (اختياري)</span>
+          <input value={input.note} onChange={(event) => set("note", event.target.value)} maxLength={500} />
+        </label>
+        {central ? (
+          <fieldset className="field vendor-central">
+            <legend>قاعدة المركز لهذه الشركة</legend>
+            <p className="vendor-muted">تُنشأ القاعدة بهذا الاسم عند أول استعمال للترخيص إن لم تكن موجودة.</p>
+            <div className="type-grid">
+              <label className="field">
+                <span>عنوان الخادم</span>
+                <input dir="ltr" value={input.centralServer} onChange={(event) => set("centralServer", event.target.value)} required />
+              </label>
+              <label className="field">
+                <span>المنفذ (اختياري)</span>
+                <input
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  value={input.centralPort ?? ""}
+                  onChange={(event) => set("centralPort", event.target.value ? Number(event.target.value) : null)}
+                />
+              </label>
+            </div>
+            <label className="field">
+              <span>اسم قاعدة المركز</span>
+              <input dir="ltr" value={input.centralDatabase} onChange={(event) => set("centralDatabase", event.target.value)} required />
+            </label>
+            <div className="type-grid">
+              <label className="field">
+                <span>حساب SQL</span>
+                <input dir="ltr" autoComplete="off" value={input.centralUser} onChange={(event) => set("centralUser", event.target.value)} required />
+              </label>
+              <label className="field">
+                <span>كلمة المرور</span>
+                <input type="password" autoComplete="new-password" value={input.centralPassword} onChange={(event) => set("centralPassword", event.target.value)} required />
+              </label>
+            </div>
+            <button type="button" className="ghost-button" disabled={!centralFilled || testing} onClick={() => void runTest()}>
+              {testing ? "جاري الاختبار…" : "اختبار الاتصال"}
+            </button>
+            {test ? <p className={test.ok ? "form-notice" : "form-error"} role="status">{test.message}</p> : null}
+          </fieldset>
+        ) : null}
+        <div className="vendor-actions">
+          <button type="submit" className="primary-button" disabled={busy || !input.companyName.trim() || (central && !centralFilled)}>
+            {busy ? "جاري الإصدار…" : "إصدار الترخيص"}
+          </button>
+          <button type="button" className="ghost-button" onClick={onCancel}>إلغاء</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function IssuedCode({ license, companyName, onDone }: { license: IssuedLicense; companyName: string; onDone: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(license.code);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <section className="card vendor-card">
+      <div className="card-header">
+        <h2>رمز ترخيص {companyName}</h2>
+        <p>انسخ الرمز الآن؛ لن يظهر مرة أخرى.</p>
+      </div>
+      <p className="vendor-code" dir="ltr" data-testid="license-code">{license.code}</p>
+      <div className="vendor-actions">
+        <button type="button" className="primary-button" onClick={() => void copy()}>{copied ? "نُسخ ✓" : "نسخ الرمز"}</button>
+        <a className="ghost-button vendor-link" href={`https://wa.me/?text=${encodeURIComponent(license.whatsAppText)}`} target="_blank" rel="noreferrer">
+          إرسال عبر واتساب
+        </a>
+        <button type="button" className="ghost-button" onClick={onDone}>تم</button>
+      </div>
+    </section>
+  );
+}
+
+function EditLicense({
+  license,
+  onDone,
+  onError,
+}: {
+  license: VendorLicense;
+  onDone: () => void;
+  onError: (error: unknown, fallback: string) => void;
+}) {
+  const [maxBranches, setMaxBranches] = useState(license.maxBranches);
+  const [maxDevices, setMaxDevices] = useState(license.maxDevices);
+  const [expiresAt, setExpiresAt] = useState(license.expiresAt ?? "");
+  const [note, setNote] = useState(license.note ?? "");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await updateLicense(license.licenseId, maxBranches, maxDevices, expiresAt || null, note);
+      onDone();
+    } catch (caught) {
+      onError(caught, "تعذر حفظ التعديل.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="card vendor-card">
+      <div className="card-header">
+        <h2>تعديل ترخيص {license.companyName}</h2>
+        <p>{kindLabel[license.kind]} — {statusLabel[license.status]}</p>
+      </div>
+      <form className="form" onSubmit={submit}>
+        <div className="type-grid">
+          <label className="field">
+            <span>أقصى عدد فروع</span>
+            <input type="number" min={1} max={10000} value={maxBranches} onChange={(event) => setMaxBranches(Number(event.target.value))} required />
+          </label>
+          <label className="field">
+            <span>أقصى عدد أجهزة</span>
+            <input type="number" min={1} max={10000} value={maxDevices} onChange={(event) => setMaxDevices(Number(event.target.value))} required />
+          </label>
+        </div>
+        <label className="field">
+          <span>تاريخ الانتهاء (فارغ = بلا انتهاء)</span>
+          <input type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>ملاحظة</span>
+          <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} />
+        </label>
+        <div className="vendor-actions">
+          <button type="submit" className="primary-button" disabled={busy}>{busy ? "جاري الحفظ…" : "حفظ"}</button>
+          <button type="button" className="ghost-button" onClick={onDone}>إلغاء</button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
+function EventList({ onError }: { onError: (error: unknown, fallback: string) => void }) {
+  const [events, setEvents] = useState<VendorEvent[] | null>(null);
+  useEffect(() => {
+    listEvents().then(setEvents).catch((caught: unknown) => onError(caught, "تعذر قراءة السجل."));
+  }, [onError]);
+  return (
+    <section className="vendor-section">
+      <h2 className="section-title">السجل</h2>
+      {events === null ? <p className="form-notice">جاري التحميل…</p> : null}
+      {events?.length === 0 ? <p className="form-notice">لا أحداث بعد.</p> : null}
+      {events && events.length > 0 ? (
+        <div className="vendor-table-wrap">
+          <table className="vendor-table">
+            <thead>
+              <tr>
+                <th>الوقت</th>
+                <th>الحدث</th>
+                <th>الشركة</th>
+                <th>التفاصيل</th>
+                <th>العنوان</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((item) => (
+                <tr key={item.eventId}>
+                  <td>{dateText(item.occurredAt)}</td>
+                  <td>{eventLabel[item.eventType] ?? item.eventType}</td>
+                  <td>{item.companyName ?? "—"}</td>
+                  <td>{item.detail ?? "—"}</td>
+                  <td dir="ltr">{item.address ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
+  );
+}

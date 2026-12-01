@@ -19,6 +19,7 @@ using XtraPOS.Api.Devices;
 using XtraPOS.Api.Endpoints;
 using XtraPOS.Api.Import;
 using XtraPOS.Api.Membership;
+using XtraPOS.Api.Platform;
 using XtraPOS.Api.Sales;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Setup;
@@ -228,6 +229,11 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
     builder.Services.AddHttpContextAccessor();
 }
 
+// المنصّة (البائع): قاعدة XtraPOS_Platform وصفحة /vendor. الإعداد من Platform__* في متغيرات البيئة.
+builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(PlatformOptions.Section));
+builder.Services.AddSingleton<PlatformDatabase>();
+builder.Services.AddScoped<VendorService>();
+
 if (centralHostMode is not null)
 {
     builder.Services.AddSingleton(centralHostMode);
@@ -287,6 +293,27 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
         options.SlidingExpiration = true;
         options.ExpireTimeSpan = TimeSpan.FromHours(12);
+        options.Events.OnRedirectToLogin = context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return Task.CompletedTask;
+        };
+        options.Events.OnRedirectToAccessDenied = context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        };
+    })
+    .AddCookie(VendorService.Scheme, options =>
+    {
+        // جلسة البائع منفصلة تماماً عن مستخدمي نقاط البيع.
+        options.Cookie.Name = "XtraPOS.Vendor";
+        options.Cookie.Path = "/";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Strict;
+        options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        options.SlidingExpiration = true;
+        options.ExpireTimeSpan = TimeSpan.FromHours(4);
         options.Events.OnRedirectToLogin = context =>
         {
             context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -373,6 +400,50 @@ if (DevelopmentDatabaseReset.IsRequested(args))
         resetHost.Services.GetRequiredService<IHostEnvironment>().IsDevelopment(),
         CancellationToken.None);
     Console.WriteLine("Development database was dropped. Startup will not recreate it until setup runs.");
+    return;
+}
+
+if (args.Any(arg => string.Equals(arg, "--create-vendor-user", StringComparison.Ordinal)))
+{
+    // حساب البائع: أمر على السيرفر لمرة واحدة (يعيد ضبط كلمة المرور إن وُجد). كلمة المرور من stdin ولا تُطبع.
+    var vendorIndex = Array.IndexOf(args, "--username");
+    var vendorName = vendorIndex >= 0 && vendorIndex < args.Length - 1 ? args[vendorIndex + 1].Trim() : null;
+    if (string.IsNullOrWhiteSpace(vendorName))
+    {
+        Console.WriteLine("Required: --username. The password is read from stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    var vendorPassword = Console.IsInputRedirected ? Console.In.ReadLine() : null;
+    if (string.IsNullOrEmpty(vendorPassword))
+    {
+        Console.WriteLine("A password was not provided on stdin.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    using var vendorHost = builder.Build();
+    if (!vendorHost.Services.GetRequiredService<PlatformDatabase>().IsConfigured)
+    {
+        Console.WriteLine("The platform database is not configured (Platform__Server, Platform__User, Platform__Password).");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    try
+    {
+        using var vendorScope = vendorHost.Services.CreateScope();
+        var created = await vendorScope.ServiceProvider.GetRequiredService<VendorService>()
+            .SetVendorUserAsync(vendorName, vendorPassword.TrimEnd('\r', '\n'), CancellationToken.None);
+        Console.WriteLine(created ? $"Created vendor user '{vendorName}'." : $"Updated the password of vendor user '{vendorName}'.");
+    }
+    catch (PlatformException exception)
+    {
+        Console.WriteLine(exception.Message);
+        Environment.ExitCode = 1;
+    }
+
     return;
 }
 
@@ -1340,6 +1411,7 @@ app.MapSetupEndpoints();
 if (app.Environment.IsHostedSite())
 {
     app.MapCentralHostEndpoints(centralHostOnly: false);
+    app.MapVendorEndpoints();
 }
 
 app.MapDeviceEndpoints();
@@ -1433,6 +1505,19 @@ if (app.Environment.IsStaging())
     catch (Exception exception)
     {
         Console.WriteLine($"StagingCatalogSeedFailed={exception.GetType().Name}");
+    }
+}
+
+if (app.Environment.IsHostedSite() && app.Services.GetRequiredService<PlatformDatabase>().IsConfigured)
+{
+    // قاعدة المنصّة تُنشأ وتُرحَّل عند التشغيل؛ وإن تعذّر ذلك يُعاد عند أول طلب لصفحة البائع.
+    try
+    {
+        await app.Services.GetRequiredService<PlatformDatabase>().MigrateAsync(CancellationToken.None);
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogWarning(exception, "Platform database migration will retry on first use.");
     }
 }
 

@@ -6958,3 +6958,96 @@ html.pos-fit .app:has(.pos-workspace) {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* صفحة البائع /vendor */
+.vendor-page {
+  min-height: 100vh;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: stretch;
+}
+.vendor-page > .card { align-self: center; }
+.vendor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.vendor-bar h1 { margin: 0; font-size: 26px; }
+.vendor-tabs,
+.vendor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.vendor-section {
+  background: var(--card);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.vendor-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.vendor-card { width: min(760px, 100%); align-self: center; }
+.vendor-table-wrap { overflow-x: auto; }
+.vendor-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+}
+.vendor-table th,
+.vendor-table td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: middle;
+}
+.vendor-table th { color: var(--muted); font-weight: 700; white-space: nowrap; }
+.vendor-table .vendor-actions .ghost-button,
+.vendor-table .vendor-actions .primary-button,
+.vendor-table .vendor-actions .danger-button { min-height: 40px; padding: 6px 12px; }
+.vendor-muted { color: var(--muted); font-size: 14px; margin: 0; }
+.vendor-status {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-weight: 700;
+  font-size: 14px;
+  background: #eef2f6;
+}
+.vendor-status-active { background: #e7f6f4; color: var(--teal-dark); }
+.vendor-status-suspended,
+.vendor-status-expired { background: #fdecec; color: var(--danger); }
+.vendor-central {
+  border: 2px dashed var(--line);
+  border-radius: 16px;
+  padding: 16px;
+}
+.vendor-code {
+  margin: 20px 0;
+  text-align: center;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  font-family: ui-monospace, monospace;
+  background: #f1f6f8;
+  border-radius: 14px;
+  padding: 18px;
+  user-select: all;
+}
+.vendor-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
