@@ -144,11 +144,19 @@ public sealed class PlatformRulesTests
     }
 
     [Fact]
-    public void LicenseSiteFallsBackToTheRealSite()
+    public void LicenseSiteIsTheRealSiteUnlessConfigured()
     {
-        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve(null, null).Origin);
-        Assert.Equal("https://test-pos.sharbelfashion.com", LicenseSite.Resolve("https://test-pos.sharbelfashion.com/", null).Origin);
-        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve("https://evil.example.com", null).Origin);
+        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve(null).Origin);
+        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve("https://evil.example.com").Origin);
+        Assert.Equal("https://test-pos.sharbelfashion.com", LicenseSite.Resolve("https://test-pos.sharbelfashion.com/").Origin);
+    }
+
+    [Fact]
+    public void RefusalWithoutMessageNamesTheSiteAndStatus()
+    {
+        Assert.Contains("test-pos.sharbelfashion.com", LocalLicenseService.RefusedMessage("https://test-pos.sharbelfashion.com", 404));
+        Assert.Contains("404", LocalLicenseService.RefusedMessage("https://test-pos.sharbelfashion.com", 404));
+        Assert.Contains("(400)", LocalLicenseService.RefusedMessage("https://app.xtrapos.uk", 400));
     }
 
     [Fact]

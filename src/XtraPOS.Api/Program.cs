@@ -234,8 +234,8 @@ builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(Pla
 builder.Services.AddSingleton<PlatformDatabase>();
 builder.Services.AddScoped<VendorService>();
 builder.Services.AddScoped<LicenseService>();
-// حاسوب الشركة: «ترخيص XtraPOS» يتصل بموقع برنامج الفرع (أو app.xtrapos.uk).
-builder.Services.AddSingleton(LicenseSite.Resolve(branchAgentServer, builder.Configuration["Platform:SiteOrigin"]));
+// حاسوب الشركة: «ترخيص XtraPOS» يتصل دائماً بـ app.xtrapos.uk (لا بموقع تثبيت برنامج الفرع).
+builder.Services.AddSingleton(LicenseSite.Resolve(builder.Configuration["Platform:SiteOrigin"]));
 builder.Services.AddHttpClient(LocalLicenseService.HttpClientName);
 builder.Services.AddScoped<LocalLicenseService>();
 
