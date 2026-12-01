@@ -1,0 +1,109 @@
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { VendorApp } from "./VendorApp";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function reply(status: number, body?: unknown) {
+  return Promise.resolve(
+    new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+}
+
+const license = {
+  licenseId: "11111111-1111-1111-1111-111111111111",
+  companyName: "شركة الوحدة",
+  kind: "Central",
+  status: "Unused",
+  codeHint: "…7K",
+  maxBranches: 3,
+  maxDevices: 10,
+  usedBranches: 0,
+  usedDevices: 0,
+  expiresAt: null,
+  note: null,
+  centralServer: "sql.example.test",
+  centralPort: 1433,
+  centralDatabase: "Wahda_Central",
+  createdAt: "2026-12-01T10:00:00Z",
+  activatedAt: null,
+};
+
+describe("VendorApp", () => {
+  it("asks the vendor to sign in, then lists licenses", async () => {
+    let signedIn = false;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/vendor/me") return signedIn ? reply(200, { username: "saleem" }) : reply(401, { message: "يرجى تسجيل دخول البائع." });
+      if (url === "/api/vendor/login" && init?.method === "POST") {
+        signedIn = true;
+        return reply(200, { username: "saleem" });
+      }
+      if (url === "/api/vendor/licenses") return reply(200, [license]);
+      return reply(404, { message: "?" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<VendorApp />);
+    expect(await screen.findByRole("heading", { name: "دخول البائع" })).toBeTruthy();
+
+    await userEvent.type(screen.getByLabelText("اسم المستخدم"), "saleem");
+    await userEvent.type(screen.getByLabelText("كلمة المرور"), "a-long-password");
+    await userEvent.click(screen.getByRole("button", { name: "دخول" }));
+
+    expect(await screen.findByText("شركة الوحدة")).toBeTruthy();
+    expect(screen.getByText("لم يُفعّل")).toBeTruthy();
+    expect(screen.getByText("0 / 3")).toBeTruthy();
+  });
+
+  it("issues a standalone license and shows its code once", async () => {
+    let issuedBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/vendor/me") return reply(200, { username: "saleem" });
+      if (url === "/api/vendor/licenses" && init?.method === "POST") {
+        issuedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return reply(200, { licenseId: license.licenseId, code: "XL-ABCD-EFGH-JK", whatsAppText: "رمز" });
+      }
+      if (url === "/api/vendor/licenses") return reply(200, []);
+      return reply(404, { message: "?" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<VendorApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "ترخيص جديد" }));
+    await userEvent.type(screen.getByLabelText("اسم الشركة"), "محل النور");
+    await userEvent.click(screen.getByLabelText("مستقل (فرع واحد)"));
+    expect(screen.queryByLabelText("اسم قاعدة المركز")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "إصدار الترخيص" }));
+
+    expect((await screen.findByTestId("license-code")).textContent).toBe("XL-ABCD-EFGH-JK");
+    expect(issuedBody).toMatchObject({ companyName: "محل النور", kind: "Standalone", centralServer: null, centralPassword: null });
+
+    await userEvent.click(screen.getByRole("button", { name: "تم" }));
+    expect(await screen.findByText("لا تراخيص بعد.")).toBeTruthy();
+    expect(screen.queryByText("XL-ABCD-EFGH-JK")).toBeNull();
+  });
+
+  it("requires the central database fields for a central license", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => (String(input) === "/api/vendor/me" ? reply(200, { username: "saleem" }) : reply(200, []))),
+    );
+
+    render(<VendorApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "ترخيص جديد" }));
+    await userEvent.type(screen.getByLabelText("اسم الشركة"), "شركة الوحدة");
+
+    const issue = screen.getByRole("button", { name: "إصدار الترخيص" }) as HTMLButtonElement;
+    expect(issue.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "اختبار الاتصال" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

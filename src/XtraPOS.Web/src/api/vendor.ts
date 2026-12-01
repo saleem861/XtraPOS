@@ -1,0 +1,176 @@
+import { SetupClientError } from "./client";
+
+/** صفحة البائع /vendor (المسار 1 من تصميم الشركات المتعددة). */
+export type LicenseKind = "Central" | "Standalone";
+export type LicenseStatus = "Unused" | "Active" | "Suspended" | "Expired";
+
+export interface VendorLicense {
+  licenseId: string;
+  companyName: string;
+  kind: LicenseKind;
+  status: LicenseStatus;
+  codeHint: string;
+  maxBranches: number;
+  maxDevices: number;
+  usedBranches: number;
+  usedDevices: number;
+  expiresAt: string | null;
+  note: string | null;
+  centralServer: string | null;
+  centralPort: number | null;
+  centralDatabase: string | null;
+  createdAt: string;
+  activatedAt: string | null;
+}
+
+export interface VendorEvent {
+  eventId: number;
+  occurredAt: string;
+  licenseId: string | null;
+  companyName: string | null;
+  eventType: string;
+  detail: string | null;
+  address: string | null;
+}
+
+export interface CentralFields {
+  centralServer: string;
+  centralPort: number | null;
+  centralDatabase: string;
+  centralUser: string;
+  centralPassword: string;
+}
+
+export interface NewLicense extends CentralFields {
+  companyName: string;
+  kind: LicenseKind;
+  maxBranches: number;
+  maxDevices: number;
+  expiresAt: string | null;
+  note: string;
+}
+
+export interface IssuedLicense {
+  licenseId: string;
+  code: string;
+  whatsAppText: string;
+}
+
+export interface CentralTest {
+  ok: boolean;
+  databaseExists: boolean;
+  isCentral: boolean;
+  canCreate: boolean;
+  message: string;
+}
+
+export class VendorUnauthorizedError extends SetupClientError {}
+
+async function message(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as { message?: string };
+    return body.message?.trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function send<T>(url: string, init: RequestInit, fallback: string): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, { credentials: "same-origin", ...init });
+  } catch {
+    throw new SetupClientError("تعذر الاتصال بالموقع. تأكد من الإنترنت ثم أعد المحاولة.");
+  }
+  if (response.status === 401) throw new VendorUnauthorizedError(await message(response, "يرجى تسجيل دخول البائع."));
+  if (!response.ok) throw new SetupClientError(await message(response, fallback));
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+const json = { "Content-Type": "application/json", Accept: "application/json" };
+const accept = { Accept: "application/json" };
+
+export const vendorMe = () => send<{ username: string }>("/api/vendor/me", { headers: accept }, "تعذر قراءة الجلسة.");
+
+export const vendorLogin = (username: string, password: string) =>
+  send<{ username: string }>("/api/vendor/login", { method: "POST", headers: json, body: JSON.stringify({ username, password }) }, "تعذر الدخول.");
+
+export const vendorLogout = () => send<void>("/api/vendor/logout", { method: "POST" }, "تعذر الخروج.");
+
+export const listLicenses = () => send<VendorLicense[]>("/api/vendor/licenses", { headers: accept }, "تعذر قراءة التراخيص.");
+
+export function issueLicense(input: NewLicense) {
+  const central = input.kind === "Central";
+  return send<IssuedLicense>(
+    "/api/vendor/licenses",
+    {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({
+        companyName: input.companyName.trim(),
+        kind: input.kind,
+        maxBranches: input.maxBranches,
+        maxDevices: input.maxDevices,
+        expiresAt: input.expiresAt || null,
+        note: input.note.trim() || null,
+        centralServer: central ? input.centralServer.trim() : null,
+        centralPort: central ? input.centralPort : null,
+        centralDatabase: central ? input.centralDatabase.trim() : null,
+        centralUser: central ? input.centralUser.trim() : null,
+        centralPassword: central ? input.centralPassword : null,
+      }),
+    },
+    "تعذر إصدار الترخيص.",
+  );
+}
+
+export const updateLicense = (licenseId: string, maxBranches: number, maxDevices: number, expiresAt: string | null, note: string) =>
+  send<void>(
+    `/api/vendor/licenses/${licenseId}`,
+    { method: "PUT", headers: json, body: JSON.stringify({ maxBranches, maxDevices, expiresAt: expiresAt || null, note: note.trim() || null }) },
+    "تعذر حفظ التعديل.",
+  );
+
+export const setSuspended = (licenseId: string, suspended: boolean) =>
+  send<void>(`/api/vendor/licenses/${licenseId}/${suspended ? "suspend" : "resume"}`, { method: "POST" }, "تعذر تنفيذ الطلب.");
+
+export const testCentral = (fields: CentralFields) =>
+  send<CentralTest>(
+    "/api/vendor/central-test",
+    {
+      method: "POST",
+      headers: json,
+      body: JSON.stringify({
+        server: fields.centralServer.trim(),
+        port: fields.centralPort,
+        database: fields.centralDatabase.trim(),
+        user: fields.centralUser.trim(),
+        password: fields.centralPassword,
+      }),
+    },
+    "تعذر اختبار الاتصال.",
+  );
+
+export const listEvents = () => send<VendorEvent[]>("/api/vendor/events?take=200", { headers: accept }, "تعذر قراءة السجل.");
+
+export const statusLabel: Record<LicenseStatus, string> = {
+  Unused: "لم يُفعّل",
+  Active: "فعّال",
+  Suspended: "موقوف",
+  Expired: "منتهٍ",
+};
+
+export const kindLabel: Record<LicenseKind, string> = {
+  Central: "مركزي",
+  Standalone: "مستقل",
+};
+
+export const eventLabel: Record<string, string> = {
+  VendorLogin: "دخول البائع",
+  VendorLoginFailed: "محاولة دخول فاشلة",
+  LicenseIssued: "إصدار ترخيص",
+  LicenseUpdated: "تعديل ترخيص",
+  LicenseSuspended: "إيقاف ترخيص",
+  LicenseResumed: "استئناف ترخيص",
+};

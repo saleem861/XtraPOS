@@ -11,6 +11,8 @@ import { MembershipPhonePage } from "./components/MembershipPhonePage";
 import { PasskeyPhonePage } from "./components/PasskeyPhonePage";
 import { isSetupPreviewEnabled } from "./setup/setupPreview";
 
+const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
+
 const SetupPreview = import.meta.env.DEV
   ? lazy(() => import("./components/SetupPreview").then((module) => ({ default: module.SetupPreview })))
   : null;
@@ -34,6 +36,14 @@ export function ApplicationRoot({
     document.addEventListener("click", onClick);
     return () => document.removeEventListener("click", onClick);
   }, [pathname]);
+
+  if (pathname === "/vendor" || pathname === "/vendor/") {
+    return (
+      <Suspense fallback={null}>
+        <VendorApp />
+      </Suspense>
+    );
+  }
 
   if (pathname === "/myLog") {
     return <MyLogPage />;

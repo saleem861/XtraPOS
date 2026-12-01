@@ -7,6 +7,8 @@
 #   sudo bash app-site.sh install <release.tar.gz> xtrapos.uk [certbot-email]
 #   sudo bash app-site.sh update  <release.tar.gz>
 #   sudo bash app-site.sh central          # enter the central database address and name again
+#   sudo bash app-site.sh platform         # the vendor platform database (licenses): XtraPOS_Platform
+#   sudo bash app-site.sh vendor <name>    # create the vendor account (or reset its password)
 #   sudo bash app-site.sh status
 #
 # It asks for the SQL server, the account, and the database names. Passwords are typed by the owner,
@@ -132,6 +134,57 @@ write_central() {
       --write-public-central-connection --server "$server" --port "$port" --database "$database" --username "$user"
   ) || die "the central connection was not saved"
   password=""
+}
+
+write_platform() {
+  local server port user password database
+  echo
+  echo "The vendor platform database (licenses, companies, devices). It is created on first start."
+  echo "The SQL account needs CREATE DATABASE once."
+  server="$(ask "Platform SQL server address" "69.30.235.148")"
+  port="$(ask "Platform SQL server port" "10173")"
+  [[ "$port" =~ ^[0-9]{1,5}$ ]] || die "port must be a number"
+  database="$(ask "Platform database name" "XtraPOS_Platform")"
+  safe_name "$database" || die "database name looks wrong"
+  user="$(ask "Platform SQL user")"
+  [[ -n "$user" && "$user" != *"'"* ]] || die "SQL user is required"
+  password="$(ask_secret "Platform SQL password (not shown)")"
+  [[ -f "$ENV_FILE" ]] || die "settings file not found: $ENV_FILE"
+  umask 077
+  grep -v '^Platform__' "$ENV_FILE" >"$ENV_FILE.new" || true
+  {
+    printf "Platform__Server='%s,%s'\n" "$server" "$port"
+    printf "Platform__Database='%s'\n" "$database"
+    printf "Platform__User='%s'\n" "$user"
+    printf "Platform__Password='%s'\n" "$password"
+  } >>"$ENV_FILE.new"
+  chmod 600 "$ENV_FILE.new"
+  mv -f "$ENV_FILE.new" "$ENV_FILE"
+  umask 022
+  password=""
+  echo "platform: saved in $ENV_FILE"
+}
+
+create_vendor() {
+  local name="$1" password confirm
+  [[ "$name" =~ ^[A-Za-z0-9._@-]{1,100}$ ]] || die "usage: vendor <username> (letters, digits, . _ @ -)"
+  grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null || die "run first: app-site.sh platform"
+  password="$(ask_secret "Vendor password for $name, 10+ characters (not shown)")"
+  confirm="$(ask_secret "Repeat the password")"
+  [[ "$password" == "$confirm" ]] || die "the passwords do not match"
+  [[ ${#password} -ge 10 ]] || die "the password must be at least 10 characters"
+  confirm=""
+  (
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+    cd "$ROOT/current/api"
+    export HOME="$SHARED"
+    printf '%s\n' "$password" | runuser -u "$USER_NAME" -p -- dotnet XtraPOS.Api.dll --create-vendor-user --username "$name"
+  ) || die "the vendor account was not saved"
+  password=""
+  echo "Open https://app.xtrapos.uk/vendor"
 }
 
 write_unit() {
@@ -328,12 +381,23 @@ case "${1:-}" in
     systemctl restart "$SERVICE"
     health || true
     ;;
+  platform)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    write_platform
+    systemctl restart "$SERVICE"
+    health || true
+    ;;
+  vendor)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    create_vendor "${2:-}"
+    ;;
   status)
     systemctl --no-pager status "$SERVICE" | head -n 12 || true
     readlink -f "$ROOT/current" || true
     [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: saved" || echo "central: not saved"
+    grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null && echo "platform: configured" || echo "platform: not configured"
     ;;
   *)
-    die "usage: install <release.tar.gz> xtrapos.uk [email] | update <release.tar.gz> | central | status"
+    die "usage: install <release.tar.gz> xtrapos.uk [email] | update <release.tar.gz> | central | platform | vendor <name> | status"
     ;;
 esac

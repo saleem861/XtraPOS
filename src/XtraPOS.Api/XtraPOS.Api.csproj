@@ -353,6 +353,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\001_PlatformFoundation.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
 </Project>
