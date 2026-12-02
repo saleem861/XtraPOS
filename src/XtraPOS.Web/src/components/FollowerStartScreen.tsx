@@ -39,7 +39,7 @@ export function FollowerStartScreen({
     const origin = normalizeAddress(address, step === "branch");
     if (!origin) {
       setError(step === "central"
-        ? "اكتب عنوان المركز كاملاً، مثل https://app.xtrapos.uk"
+        ? "اكتب عنوان المركز كاملاً، مثل https://app.vellpos.com"
         : "اكتب عنوان الفرع على الشبكة، مثل https://192.168.0.10:47336");
       return;
     }
@@ -92,7 +92,7 @@ export function FollowerStartScreen({
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            placeholder={step === "central" ? "https://app.xtrapos.uk" : "https://192.168.0.10:47336"}
+            placeholder={step === "central" ? "https://app.vellpos.com" : "https://192.168.0.10:47336"}
             dir="ltr"
           />
         </label>

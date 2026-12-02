@@ -30,7 +30,7 @@ export function ScreenHeader({ title, context, onBack }: {
   return (
     <header className="xp-screen-bar">
       <div className="xp-screen-brand">
-        <strong>XtraPOS</strong>
+        <strong>VellPOS</strong>
         {context ? <span>{context}</span> : null}
       </div>
       <h1>{title}</h1>

@@ -222,7 +222,7 @@ builder.Services.AddScoped<CentralDatabaseService>();
 builder.Services.AddScoped<CentralSetupExecutor>();
 if (centralHostMode is null && builder.Environment.IsHostedSite())
 {
-    // الموقع العام (app.xtrapos.uk وموقع التجربة): الحاسوب والموبايل «جهاز تابع» على المركز مباشرة.
+    // الموقع العام (app.vellpos.com وموقع التجربة): الحاسوب والموبايل «جهاز تابع» على المركز مباشرة.
     builder.Services.AddSingleton<CentralHostPairings>();
     builder.Services.AddSingleton<CentralHostThrottle>();
     builder.Services.AddScoped<CentralHostIdentity>();
@@ -234,7 +234,7 @@ builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(Pla
 builder.Services.AddSingleton<PlatformDatabase>();
 builder.Services.AddScoped<VendorService>();
 builder.Services.AddScoped<LicenseService>();
-// حاسوب الشركة: «ترخيص XtraPOS» يتصل دائماً بـ app.xtrapos.uk (لا بموقع تثبيت برنامج الفرع).
+// حاسوب الشركة: «ترخيص XtraPOS» يتصل دائماً بـ app.vellpos.com (لا بموقع تثبيت برنامج الفرع).
 builder.Services.AddSingleton(LicenseSite.Resolve(builder.Configuration["Platform:SiteOrigin"]));
 builder.Services.AddHttpClient(LocalLicenseService.HttpClientName);
 builder.Services.AddScoped<LocalLicenseService>();
@@ -454,7 +454,7 @@ if (args.Any(arg => string.Equals(arg, "--create-vendor-user", StringComparison.
 
 if (args.Any(arg => string.Equals(arg, "--write-public-central-connection", StringComparison.Ordinal)))
 {
-    // الموقع الحقيقي app.xtrapos.uk: عنوان قاعدة المركز واسمها متغيران يدخلهما المالك عند التفعيل.
+    // الموقع الحقيقي app.vellpos.com: عنوان قاعدة المركز واسمها متغيران يدخلهما المالك عند التفعيل.
     // كلمة المرور من stdin ولا تُطبع. لا يعمل إلا في بيئة Public، ويرفض قواعد التجربة وقواعد الفروع.
     if (!builder.Environment.IsPublicSite())
     {

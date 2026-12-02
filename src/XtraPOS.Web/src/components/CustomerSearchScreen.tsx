@@ -88,7 +88,7 @@ export function CustomerSearchScreen({ session, permissions, onClose, onChoose }
   return (
     <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="بحث عن زبون" style={{ zIndex: 50 }}>
       <header className="new-customer-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>بحث عن زبون</h2>
         <button type="button" className="new-customer-back" onClick={onClose}><ArrowLeft aria-hidden="true" />رجوع</button>
       </header>

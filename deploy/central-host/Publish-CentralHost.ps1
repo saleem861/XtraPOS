@@ -3,7 +3,7 @@
 # from the package, and copies it to /tmp/xtrapos-central on the server with the deploy key.
 # It does not restart anything on the server. The owner then runs the printed sudo command himself.
 param(
-    [string]$Domain = "xtrapos.uk",
+    [string]$Domain = "vellpos.com",
     [string]$Server = "69.197.178.239",
     [switch]$Update
 )

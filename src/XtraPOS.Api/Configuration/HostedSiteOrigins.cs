@@ -5,12 +5,16 @@ namespace XtraPOS.Api.Configuration;
 /// </summary>
 public static class HostedSiteOrigins
 {
-    public const string RealHost = "app.xtrapos.uk";
+    /// <summary>الموقع الحقيقي (3 ديسمبر 2026): app.vellpos.com.</summary>
+    public const string RealHost = "app.vellpos.com";
+    /// <summary>العنوان السابق للموقع الحقيقي. ما زال يعمل على الخادم نفسه حتى تتحدث كل الأجهزة، فيبقى مقبولاً.</summary>
+    public const string LegacyRealHost = "app.xtrapos.uk";
     public const string TestHost = "test-pos.sharbelfashion.com";
     public const string RealOrigin = "https://" + RealHost;
+    public const string LegacyRealOrigin = "https://" + LegacyRealHost;
     public const string TestOrigin = "https://" + TestHost;
 
-    public static readonly IReadOnlyList<string> KnownHosts = new[] { RealHost, TestHost };
+    public static readonly IReadOnlyList<string> KnownHosts = new[] { RealHost, LegacyRealHost, TestHost };
 
     public static bool IsKnownHost(string? host) =>
         !string.IsNullOrWhiteSpace(host) && KnownHosts.Contains(host.Trim(), StringComparer.OrdinalIgnoreCase);

@@ -90,7 +90,7 @@ export function HeldDraftsScreen({
   return (
     <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard held-drafts" : "new-customer held-drafts"} dir="rtl" aria-label="استرجاع المسودات المحفوظة">
       <header className="new-customer-bar shell-page-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>استرجاع المسودات المحفوظة</h2>
         <button type="button" className="new-customer-back" onClick={onClose}><ArrowLeft aria-hidden="true" />رجوع</button>
       </header>

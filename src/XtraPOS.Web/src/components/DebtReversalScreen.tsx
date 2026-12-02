@@ -123,7 +123,7 @@ export function DebtReversalScreen({ session, customer, collectionId, branchName
 
   return (
     <section className={showKeyboard ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="عكس عملية تسديد دين">
-      <header className="new-customer-bar"><strong className="new-customer-brand">XtraPOS</strong><h2>عكس عملية تسديد دين</h2><button type="button" className="new-customer-back" onClick={onBack}><ArrowLeft aria-hidden="true" />رجوع</button></header>
+      <header className="new-customer-bar"><strong className="new-customer-brand">VellPOS</strong><h2>عكس عملية تسديد دين</h2><button type="button" className="new-customer-back" onClick={onBack}><ArrowLeft aria-hidden="true" />رجوع</button></header>
       <div className="new-customer-card">
         <p>{customer.name} · {customer.customerNumber ?? "—"}</p>
         <p>مرجع التسديد {collectionId}</p>
@@ -150,7 +150,7 @@ export function DebtReversalScreen({ session, customer, collectionId, branchName
         {state === "PendingCentral" || state === "ReconciliationRequired" ? <button type="button" onClick={() => void refresh()}>تحديث الحالة</button> : null}
         {state === "Completed" || preview?.state === "Completed" ? (
           <article aria-label="إشعار عكس تسديد دين">
-            <h3>XtraPOS · إشعار عكس تسديد دين</h3>
+            <h3>VellPOS · إشعار عكس تسديد دين</h3>
             <p>مرجع التسديد {collectionId}</p>
             <p>مرجع العكس {preview?.reversalOperationId ?? operationId}</p>
             <p>{customer.name} · {customer.customerNumber ?? "—"} · {branchName}</p>

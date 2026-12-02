@@ -113,7 +113,7 @@ export function CustomerBrowseScreen({ session, permissions, onBack }: CustomerB
     <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="استعراض الزبائن">
       <ScreenHeader title="استعراض الزبائن" onBack={onBack} />
       <header className="new-customer-bar shell-page-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>استعراض الزبائن</h2>
         <button type="button" className="new-customer-back" onClick={onBack}>رجوع</button>
       </header>

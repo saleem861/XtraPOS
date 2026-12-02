@@ -41,7 +41,7 @@ public static class LocalLicenseEndpoints
 
         if (!user.Permissions.Contains(PermissionCodes.SystemAdminister))
         {
-            return Message("ترخيص XtraPOS متاح لمدير النظام فقط.", StatusCodes.Status403Forbidden);
+            return Message("ترخيص VellPOS متاح لمدير النظام فقط.", StatusCodes.Status403Forbidden);
         }
 
         try

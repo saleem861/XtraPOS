@@ -20,7 +20,7 @@ public static class CentralHostEndpoints
 {
     /// <param name="centralHostOnly">
     /// true: خادم مركز مستقل (بلا قاعدة فرع، وله شاشة إعداد القاعدة).
-    /// false: داخل الموقع العام app.xtrapos.uk؛ قاعدة المركز هي التي رُبط بها الموقع في معالج الإعداد.
+    /// false: داخل الموقع العام app.vellpos.com؛ قاعدة المركز هي التي رُبط بها الموقع في معالج الإعداد.
     /// </param>
     public static void MapCentralHostEndpoints(this WebApplication app, bool centralHostOnly)
     {
@@ -125,14 +125,14 @@ public static class CentralHostEndpoints
         var server = body.Server?.Trim() ?? "";
         var database = body.DatabaseName?.Trim() ?? "";
         var username = body.Username?.Trim() ?? "";
-        // الموقع ثابت (app.xtrapos.uk خلف nginx)، فالعنوان العام هو عنوان الطلب نفسه، إلا إذا أُرسل صراحة.
+        // الموقع ثابت (app.vellpos.com خلف nginx)، فالعنوان العام هو عنوان الطلب نفسه، إلا إذا أُرسل صراحة.
         var origin = CentralHostRules.NormalizeOrigin(
             string.IsNullOrWhiteSpace(body.PublicOrigin) ? $"{http.Request.Scheme}://{http.Request.Host}" : body.PublicOrigin);
         if (server.Length == 0) return Problem("يرجى إدخال عنوان خادم قاعدة البيانات.");
         if (body.Port is <= 0 or > 65535) return Problem("المنفذ غير صالح.");
         if (!CentralHostRules.IsAcceptableDatabaseName(database)) return Problem("اسم قاعدة المركز غير صالح.");
         if (username.Length == 0 || string.IsNullOrEmpty(body.Password)) return Problem("يرجى إدخال مستخدم قاعدة البيانات وكلمة مروره.");
-        if (origin is null) return Problem("افتح الإعداد من عنوان الموقع الآمن، مثل https://app.xtrapos.uk");
+        if (origin is null) return Problem("افتح الإعداد من عنوان الموقع الآمن، مثل https://app.vellpos.com");
 
         var endpoint = new SqlEndpointSettings(
             DatabaseRole.Central,

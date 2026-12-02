@@ -63,20 +63,20 @@ describe("central host (note 21)", () => {
     expect(mobilePlatform("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "iPhone", 5)).toBe("ios");
     expect(mobilePlatform("Mozilla/5.0 (Macintosh)", "MacIntel", 5)).toBe("ios");
     expect(mobilePlatform("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Win32", 0)).toBeNull();
-    expect(normalizeAddress("app.xtrapos.uk")).toBe("https://app.xtrapos.uk");
-    expect(normalizeAddress("http://app.xtrapos.uk")).toBeNull();
+    expect(normalizeAddress("app.vellpos.com")).toBe("https://app.vellpos.com");
+    expect(normalizeAddress("http://app.vellpos.com")).toBeNull();
     expect(normalizeAddress("http://192.168.0.10:47336", true)).toBe("http://192.168.0.10:47336");
-    expect(normalizeAddress("https://app.xtrapos.uk/x")).toBeNull();
+    expect(normalizeAddress("https://app.vellpos.com/x")).toBeNull();
   });
 
   it("first setup sends the database address and name the user entered, with the setup token", async () => {
     const calls = stub((call) => {
       if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: false, publicOrigin: null, databaseName: null, setupTokenPending: true });
-      if (call.url === "/api/central-host/setup") return reply({ configured: true, publicOrigin: "https://app.xtrapos.uk" });
+      if (call.url === "/api/central-host/setup") return reply({ configured: true, publicOrigin: "https://app.vellpos.com" });
       return undefined;
     });
     render(<CentralHostApp />);
-    await screen.findByText("إعداد XtraPOS مركزي");
+    await screen.findByText("إعداد VellPOS مركزي");
     await userEvent.type(screen.getByLabelText(/رمز الإعداد/), "token-123");
     await userEvent.type(screen.getByLabelText("عنوان خادم قاعدة البيانات"), "69.30.235.148");
     await userEvent.type(screen.getByLabelText("المنفذ"), "10173");

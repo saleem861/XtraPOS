@@ -68,7 +68,7 @@ public static partial class PlatformRules
     public static bool IsValidLimit(int value) => value is > 0 and <= MaxLimit;
 
     public static string WhatsAppText(string companyName, string code) =>
-        $"رمز ترخيص XtraPOS لشركة {companyName}: {code}\nللبدء افتح https://app.xtrapos.uk من حاسوب الشركة وأدخل الرمز.";
+        $"رمز ترخيص VellPOS لشركة {companyName}: {code}\nللبدء افتح " + XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin + " من حاسوب الشركة وأدخل الرمز.";
 
     // ------------------------------------------------------------------
     // المسار 2: رمز الشركة (للانضمام) ومفتاح الشركة (لحاسوبها)

@@ -22,7 +22,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 /**
- * المسار 2: «ترخيص XtraPOS» في الإعدادات (المدير). يُدخل رمز الترخيص مرة واحدة لشركة تعمل أصلاً؛
+ * المسار 2: «ترخيص VellPOS» في الإعدادات (المدير). يُدخل رمز الترخيص مرة واحدة لشركة تعمل أصلاً؛
  * بعده يظهر رمز الشركة وQR للأجهزة التي تنضم لاحقاً، مع «تجديد الرمز».
  */
 export function LicenseScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
@@ -37,7 +37,7 @@ export function LicenseScreen({ session, onBack }: { session: DeviceSession; onB
 
   return (
     <section className="card settings-screen license-screen">
-      <ScreenHeader title="ترخيص XtraPOS" context={session.businessName} onBack={onBack} />
+      <ScreenHeader title="ترخيص VellPOS" context={session.businessName} onBack={onBack} />
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {!license && !error ? <p className="form-notice">جاري التحميل…</p> : null}
       {license && !license.activated ? <ActivateForm session={session} onActivated={setLicense} /> : null}

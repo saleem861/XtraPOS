@@ -14,7 +14,7 @@ export const DEVICE_TYPE_LABEL = "نقطة البيع";
 
 export const SETUP_STEPS = [
   { id: "checkServer", label: "فحص خادم قاعدة البيانات" },
-  { id: "createDatabase", label: "إنشاء قاعدة بيانات XtraPOS" },
+  { id: "createDatabase", label: "إنشاء قاعدة بيانات VellPOS" },
   { id: "createTables", label: "إنشاء الجداول" },
   { id: "createBusiness", label: "إنشاء المنشأة" },
   { id: "createBranch", label: "إنشاء الفرع" },

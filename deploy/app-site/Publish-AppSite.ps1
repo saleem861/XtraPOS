@@ -1,9 +1,9 @@
-# Build the XtraPOS real site (app.xtrapos.uk) and copy it to the fixed server.
+# Build the XtraPOS real site (app.vellpos.com) and copy it to the fixed server.
 # Same application and layout as test-pos (api + web), plus the branch-agent downloads that
 # pull-test-publish.ps1 just built (artifacts\branch-agent-downloads). Run it after pull-test-publish.
 # It does not restart anything on the server; the owner runs the printed sudo command himself.
 param(
-    [string]$Domain = "xtrapos.uk",
+    [string]$Domain = "vellpos.com",
     [string]$Server = "69.197.178.239",
     [switch]$Update
 )

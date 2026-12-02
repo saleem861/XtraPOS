@@ -278,7 +278,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
             {isAdmin ? (
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowLicense(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><KeyRound /></span>
-                <span><strong>ترخيص XtraPOS</strong></span>
+                <span><strong>ترخيص VellPOS</strong></span>
               </button>
             ) : null}
             {isAdmin ? (

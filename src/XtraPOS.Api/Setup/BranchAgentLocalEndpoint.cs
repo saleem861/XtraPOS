@@ -231,7 +231,7 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
             return false;
         }
 
-        // برنامج الفرع يقبل طلبات موقع التجربة والموقع الحقيقي (app.xtrapos.uk).
+        // برنامج الفرع يقبل طلبات موقع التجربة والموقع الحقيقي (app.vellpos.com).
         if (XtraPOS.Api.Configuration.HostedSite.IsKnownHost(uri.Host) && uri.Scheme == "https")
         {
             return true;

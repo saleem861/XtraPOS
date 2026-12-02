@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# XtraPOS real site (30 November 2026): https://app.xtrapos.uk on the fixed server 69.197.178.239.
+# VellPOS real site (address since 3 December 2026): https://app.vellpos.com on the fixed server 69.197.178.239.
 # The same application as test-pos, in the "Public" environment, on the real databases.
-# xtrapos.uk and www.xtrapos.uk redirect to app.xtrapos.uk.
+# install: vellpos.com and www.vellpos.com redirect to app.vellpos.com. On the live server (3 December 2026)
+# they serve the landing page instead, and app.xtrapos.uk still serves the application (old address).
 #
 # Run as root on the server:
-#   sudo bash app-site.sh install <release.tar.gz> xtrapos.uk [certbot-email]
+#   sudo bash app-site.sh install <release.tar.gz> vellpos.com [certbot-email]
 #   sudo bash app-site.sh update  <release.tar.gz>
 #   sudo bash app-site.sh central          # enter the central database address and name again
 #   sudo bash app-site.sh platform         # the vendor platform database (licenses): XtraPOS_Platform
@@ -184,13 +185,13 @@ create_vendor() {
     printf '%s\n' "$password" | runuser -u "$USER_NAME" -p -- dotnet XtraPOS.Api.dll --create-vendor-user --username "$name"
   ) || die "the vendor account was not saved"
   password=""
-  echo "Open https://app.xtrapos.uk/vendor"
+  echo "Open https://app.vellpos.com/vendor"
 }
 
 write_unit() {
   cat >"$UNIT" <<EOF
 [Unit]
-Description=XtraPOS real site (app.xtrapos.uk)
+Description=XtraPOS real site (app.vellpos.com)
 After=network-online.target
 Wants=network-online.target
 
@@ -347,7 +348,7 @@ health() {
 case "${1:-}" in
   install)
     archive="${2:-}"; domain="${3:-}"; email="${4:-}"
-    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> xtrapos.uk [certbot-email]"
+    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> vellpos.com [certbot-email]"
     command -v dotnet >/dev/null 2>&1 || die "dotnet (ASP.NET Core 8 runtime) is not installed"
     command -v nginx >/dev/null 2>&1 || die "nginx is not installed"
     getent group "$USER_NAME" >/dev/null || groupadd --system "$USER_NAME"
@@ -398,6 +399,6 @@ case "${1:-}" in
     grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null && echo "platform: configured" || echo "platform: not configured"
     ;;
   *)
-    die "usage: install <release.tar.gz> xtrapos.uk [email] | update <release.tar.gz> | central | platform | vendor <name> | status"
+    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | status"
     ;;
 esac

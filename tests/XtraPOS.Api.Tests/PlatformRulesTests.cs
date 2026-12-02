@@ -146,9 +146,28 @@ public sealed class PlatformRulesTests
     [Fact]
     public void LicenseSiteIsTheRealSiteUnlessConfigured()
     {
-        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve(null).Origin);
-        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve("https://evil.example.com").Origin);
+        Assert.Equal("https://app.vellpos.com", LicenseSite.Resolve(null).Origin);
+        Assert.Equal("https://app.vellpos.com", LicenseSite.Resolve("https://evil.example.com").Origin);
+        Assert.Equal("https://app.xtrapos.uk", LicenseSite.Resolve("https://app.xtrapos.uk").Origin);
         Assert.Equal("https://test-pos.sharbelfashion.com", LicenseSite.Resolve("https://test-pos.sharbelfashion.com/").Origin);
+    }
+
+    [Fact]
+    public void LicenseActivatedOnTheOldAddressMovesToTheNewOne()
+    {
+        Assert.Equal("https://app.vellpos.com", LicenseSite.Upgrade("https://app.xtrapos.uk"));
+        Assert.Equal("https://app.vellpos.com", LicenseSite.Upgrade("https://APP.xtrapos.uk/"));
+        Assert.Equal("https://app.vellpos.com", LicenseSite.Upgrade("https://app.vellpos.com"));
+        Assert.Equal("https://test-pos.sharbelfashion.com", LicenseSite.Upgrade("https://test-pos.sharbelfashion.com"));
+    }
+
+    [Fact]
+    public void WhatsAppTextUsesTheNewNameAndAddress()
+    {
+        var text = PlatformRules.WhatsAppText("شركة", "XJ-ABCD-EFGH");
+        Assert.Contains("VellPOS", text);
+        Assert.Contains("https://app.vellpos.com", text);
+        Assert.DoesNotContain("xtrapos", text, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

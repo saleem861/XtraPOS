@@ -115,4 +115,15 @@ public sealed class CentralHostRulesTests
         Assert.True(HostedSite.IsKnownHost("APP.xtrapos.uk"));
         Assert.False(HostedSite.IsKnownHost("xtrapos.uk"));
     }
+
+    [Fact]
+    public void The_new_real_site_is_known_and_the_old_address_still_works()
+    {
+        Assert.Equal("https://app.vellpos.com", HostedSite.RealOrigin);
+        Assert.True(HostedSite.IsKnownHost("app.vellpos.com"));
+        Assert.True(HostedSite.IsKnownHost("app.xtrapos.uk"));
+        Assert.False(HostedSite.IsKnownHost("vellpos.com"));
+        Assert.Equal("https://app.vellpos.com", HostedSite.OriginFromZoneIdentifier(
+            "[ZoneTransfer]\nHostUrl=https://app.vellpos.com/downloads/XtraPOS-BranchAgent-Setup.exe\n"));
+    }
 }

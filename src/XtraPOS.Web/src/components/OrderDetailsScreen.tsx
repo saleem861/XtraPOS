@@ -136,7 +136,7 @@ export function OrderDetailsScreen({
 function toA4(title: string, sheet: DebtDocument): A4Document {
   return {
     title,
-    businessName: "XtraPOS",
+    businessName: "VellPOS",
     branchName: sheet.branchName || "—",
     cashierName: sheet.cashier || "—",
     customerNumber: sheet.customerNumber || "—",

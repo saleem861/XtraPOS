@@ -82,7 +82,7 @@ describe("secondary device connection", () => {
     await user.click(screen.getByRole("button", { name: "البحث الآن" }));
     expect(seen).toHaveLength(1);
     expect(seen[0].secondaryMode).toBe("discover");
-    expect(screen.getByText("✓ تم الاتصال بخادم XtraPOS")).toBeTruthy();
+    expect(screen.getByText("✓ تم الاتصال بخادم VellPOS")).toBeTruthy();
     expect(screen.getByText("الخادم: Shop1")).toBeTruthy();
     expect(screen.getByText("العنوان: localhost")).toBeTruthy();
     expect(screen.getByText("المنفذ: 5080")).toBeTruthy();

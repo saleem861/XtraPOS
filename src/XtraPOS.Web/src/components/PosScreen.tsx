@@ -1672,7 +1672,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       {customerOpen ? (
         <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="بحث عن زبون">
           <header className="new-customer-bar">
-            <strong className="new-customer-brand">XtraPOS</strong>
+            <strong className="new-customer-brand">VellPOS</strong>
             <h2>بحث عن زبون</h2>
             <button type="button" className="new-customer-back" onClick={() => setCustomerOpen(false)}><ArrowLeft aria-hidden="true" />رجوع</button>
           </header>
