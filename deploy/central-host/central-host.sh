@@ -4,7 +4,7 @@
 # It works directly on the central database that the user enters on the first-setup screen.
 #
 # Run as root on the server:
-#   sudo bash central-host.sh install <release.tar.gz> xtrapos.uk [certbot-email]
+#   sudo bash central-host.sh install <release.tar.gz> vellpos.com [certbot-email]
 #     The app opens at https://app.<domain>; https://<domain> and https://www.<domain> redirect to it.
 #   sudo bash central-host.sh update  <release.tar.gz>
 #   sudo bash central-host.sh new-token        # a new one-time setup token (to set up again)
@@ -170,7 +170,7 @@ command="${1:-}"
 case "$command" in
   install)
     archive="${2:-}"; domain="${3:-}"; email="${4:-}"
-    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> xtrapos.uk [certbot-email]"
+    [[ -n "$archive" && -n "$domain" ]] || die "usage: install <release.tar.gz> vellpos.com [certbot-email]"
     command -v dotnet >/dev/null 2>&1 || die "dotnet (ASP.NET Core 8 runtime) is not installed on this server"
     command -v nginx >/dev/null 2>&1 || die "nginx is not installed on this server"
     getent group "$USER_NAME" >/dev/null || groupadd --system "$USER_NAME"

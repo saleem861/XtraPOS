@@ -63,9 +63,8 @@ export function BrandHandoff({ onReady, onGiveUp }: { onReady: (session: DeviceS
   }, []);
 
   return (
-    <section className="brand-handoff" role="status" aria-live="polite" aria-label="جاري فتح إكسترا بوس">
-      <p className="brand-handoff-ar">إكسترا بوس</p>
-      <p className="brand-handoff-en">XtraPOS</p>
+    <section className="brand-handoff" role="status" aria-live="polite" aria-label="جاري فتح VellPOS">
+      <p className="brand-handoff-ar">VellPOS</p>
     </section>
   );
 }

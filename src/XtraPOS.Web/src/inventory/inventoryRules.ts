@@ -13,7 +13,7 @@ export interface InventoryMenuCard {
   available: boolean;
 }
 
-/** نفس بطاقات XtraPOS Inventory وبنفس الترتيب، كل بطاقة لمن يملك صلاحيتها. */
+/** نفس بطاقات VellPOS Inventory وبنفس الترتيب، كل بطاقة لمن يملك صلاحيتها. */
 const MENU: { id: string; label: string; permission: string; available: boolean }[] = [
   { id: "count", label: "الجرد", permission: "Inventory.Count", available: true },
   { id: "define", label: "تحديد جرد", permission: "Inventory.Define", available: true },

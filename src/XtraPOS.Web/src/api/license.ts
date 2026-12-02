@@ -1,7 +1,7 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 
-/** «ترخيص XtraPOS» على حاسوب الشركة (المسار 2). */
+/** «ترخيص VellPOS» على حاسوب الشركة (المسار 2). */
 export interface CompanyLicense {
   companyId: string;
   companyName: string;
@@ -43,7 +43,7 @@ async function send<T>(session: DeviceSession, url: string, init: RequestInit, f
       headers: { ...deviceHeaders(session), Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}) },
     });
   } catch {
-    throw new SetupClientError("تعذر الاتصال بخدمة XtraPOS على هذا الحاسوب.");
+    throw new SetupClientError("تعذر الاتصال بخدمة VellPOS على هذا الحاسوب.");
   }
   if (!response.ok) {
     let message = fallback;

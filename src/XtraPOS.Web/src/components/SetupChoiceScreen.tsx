@@ -89,8 +89,8 @@ export function SetupChoiceScreen({
   return (
     <section className="setup-welcome">
       <div className="setup-welcome-copy">
-        <p className="setup-mark">XtraPOS</p>
-        <h1>مرحبًا بك في XtraPOS</h1>
+        <p className="setup-mark">VellPOS</p>
+        <h1>مرحبًا بك في VellPOS</h1>
         <p>اختر طريقة إعداد هذا الجهاز للبدء</p>
       </div>
       {configuredBranch ? (

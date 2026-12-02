@@ -24,7 +24,7 @@ describe("setup preview route gate", () => {
     render(<ApplicationRoot development pathname={SETUP_PREVIEW_PATH} />);
 
     expect((await screen.findByRole("status")).textContent).toContain("وضع معاينة — لن يتم حفظ أو تنفيذ أي تغييرات");
-    expect(screen.getByRole("heading", { name: "إعداد XtraPOS" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "إعداد VellPOS" })).toBeTruthy();
     expect(screen.queryByText("تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة.")).toBeNull();
     expect(screen.queryByRole("heading", { name: "تسجيل الدخول" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -36,7 +36,7 @@ describe("setup preview route gate", () => {
 
     render(<ApplicationRoot development pathname={SETUP_PREVIEW_PATH} />);
 
-    expect(await screen.findByRole("heading", { name: "إعداد XtraPOS" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "إعداد VellPOS" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "تسجيل الدخول" })).toBeNull();
     expect(screen.queryByText("تم إعداد الفرع على هذا الخادم، وهذا الجهاز غير مرتبط به بعد")).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -62,7 +62,7 @@ describe("setup preview route gate", () => {
 
     render(<ApplicationRoot development pathname="/" />);
 
-    expect(await screen.findByRole("heading", { name: "مرحبًا بك في XtraPOS" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "مرحبًا بك في VellPOS" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "ربط هذا الجهاز بالفرع الحالي" })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /فرع مستقل/ }));
     await userEvent.click(screen.getByRole("button", { name: "البدء بالإعداد" }));
@@ -119,7 +119,7 @@ describe("setup preview route gate", () => {
     expect(screen.getByText(/الفرع الرئيسي — 001/)).toBeTruthy();
     expect(screen.getByText(/XtraPOS_Branch/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "إعداد فرع أو جهاز آخر" }));
-    expect(await screen.findByRole("heading", { name: "مرحبًا بك في XtraPOS" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "مرحبًا بك في VellPOS" })).toBeTruthy();
   });
 
   it("redirects automatically to localAppUrl when the local branch agent has a configured branch and local web host", async () => {

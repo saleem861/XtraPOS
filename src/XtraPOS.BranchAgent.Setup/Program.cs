@@ -10,13 +10,13 @@ namespace XtraPOS.BranchAgent.Setup;
 
 internal static class Program
 {
-    // الموقع الذي نُزّل منه المثبّت (app.xtrapos.uk أو test-pos)، فيرتبط برنامج الفرع به.
+    // الموقع الذي نُزّل منه المثبّت (app.vellpos.com أو test-pos)، فيرتبط برنامج الفرع به.
     private static string Site = XtraPOS.Api.Configuration.HostedSiteOrigins.TestOrigin;
     private const string InstallDirectory = @"C:\Program Files\XtraPOS\BranchAgent";
     private const string ServiceName = "XtraPOSBranchAgent";
 
     /// <summary>
-    /// 1) --site https://app.xtrapos.uk  2) Zone.Identifier الذي يكتبه المتصفح مع الملف المحمَّل
+    /// 1) --site https://app.vellpos.com  2) Zone.Identifier الذي يكتبه المتصفح مع الملف المحمَّل
     /// 3) موقع التجربة كما كان. يُقبل فقط أحد المواقع المعروفة.
     /// </summary>
     private static string ResolveSite(string[] args)
@@ -99,16 +99,16 @@ internal static class Program
 
             var updater = InstallUpdater();
             MessageBox.Show(
-                updater ? "تم تثبيت خدمة XtraPOS وبرنامج التحديث وتشغيلهما. ارجع إلى صفحة الإعداد."
-                        : "تم تثبيت خدمة XtraPOS وتشغيلها، لكن تعذر تثبيت برنامج التحديث. زر «تحديث التطبيق» لن يعمل حتى يُثبَّت. ارجع إلى صفحة الإعداد.",
-                "XtraPOS",
+                updater ? "تم تثبيت خدمة VellPOS وبرنامج التحديث وتشغيلهما. ارجع إلى صفحة الإعداد."
+                        : "تم تثبيت خدمة VellPOS وتشغيلها، لكن تعذر تثبيت برنامج التحديث. زر «تحديث التطبيق» لن يعمل حتى يُثبَّت. ارجع إلى صفحة الإعداد.",
+                "VellPOS",
                 MessageBoxButtons.OK,
                 updater ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             return 0;
         }
         catch (Exception exception)
         {
-            MessageBox.Show(exception.Message, "XtraPOS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(exception.Message, "VellPOS", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

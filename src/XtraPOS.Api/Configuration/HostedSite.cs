@@ -3,7 +3,7 @@ namespace XtraPOS.Api.Configuration;
 /// <summary>
 /// المواقع العامة لـ XtraPOS (30 نوفمبر 2026):
 /// - موقع التجربة test-pos.sharbelfashion.com: البيئة Staging، على قواعد التجربة، ومعه حماياته.
-/// - الموقع الحقيقي app.xtrapos.uk: البيئة Public، على القواعد الحقيقية. يعمل كموقع التجربة تماماً
+/// - الموقع الحقيقي app.vellpos.com: البيئة Public، على القواعد الحقيقية. يعمل كموقع التجربة تماماً
 ///   (معالج الإعداد للحاسوب، برنامج الفرع، الربط، العضوية)، بلا حمايات التجربة.
 /// </summary>
 public static class HostedSite

@@ -45,7 +45,7 @@ function errorText(error: unknown, fallback: string): string {
 
 /**
  * الملاحظة 21 (30 نوفمبر 2026): واجهة خادم المركز.
- * - أول مرة: «إعداد XtraPOS مركزي» (عنوان خادم SQL واسم قاعدة المركز وحسابها والعنوان العام)، برمز الإعداد.
+ * - أول مرة: «إعداد VellPOS مركزي» (عنوان خادم SQL واسم قاعدة المركز وحسابها والعنوان العام)، برمز الإعداد.
  * - الموبايل: جهاز تابع ← يتبع إدارة مركزية ← دخول مدير ← الفرع الأصيل ← رقم نقطة جديد واسم جديد ← دخول الموظف.
  * - بعد الدخول: الجرد والنواقص على بيانات الفرع في المركز مباشرة، بلا نسخ على الموبايل.
  */
@@ -54,7 +54,7 @@ export function CentralHostApp({
   phone = false,
 }: {
   onNavigate?: (url: string) => void;
-  /** موبايل على الموقع العام (app.xtrapos.uk): شاشة الإعداد بزر «جهاز تابع» وحده. */
+  /** موبايل على الموقع العام (app.vellpos.com): شاشة الإعداد بزر «جهاز تابع» وحده. */
   phone?: boolean;
 } = {}) {
   const [view, setView] = useState<View>({ kind: "loading" });
@@ -106,8 +106,7 @@ export function CentralHostApp({
     <div className="app central-host-app">
       <header className="topbar">
         <div className="brand">
-          <span className="brand-ar">إكسترا</span>
-          <span className="brand-en">XtraPOS</span>
+          <span className="brand-ar">VellPOS</span>
           <span className="release-serial">{import.meta.env.VITE_RELEASE_SERIAL || "dev"}</span>
         </div>
         {user ? (
@@ -135,9 +134,9 @@ export function CentralHostApp({
       </header>
       <GlobalWaiting />
       <main className="workspace">
-        {view.kind === "loading" ? <StatusScreen title="XtraPOS" message="جاري الاتصال بالمركز" /> : null}
+        {view.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري الاتصال بالمركز" /> : null}
         {view.kind === "error" ? (
-          <StatusScreen title="XtraPOS" message={view.message} actionLabel="إعادة المحاولة" onAction={() => void refresh()} />
+          <StatusScreen title="VellPOS" message={view.message} actionLabel="إعادة المحاولة" onAction={() => void refresh()} />
         ) : null}
         {view.kind === "setup" ? (
           <CentralHostSetupScreen
@@ -237,7 +236,7 @@ function CentralHostSetupScreen({ admin, status, onCancel, onSaved }: {
     // عنوان الموقع ثابت: هو العنوان المفتوح الآن.
     const origin = normalizeAddress(window.location.origin);
     if (!origin) {
-      setError("افتح الإعداد من عنوان الموقع الآمن https://app.xtrapos.uk");
+      setError("افتح الإعداد من عنوان الموقع الآمن https://app.vellpos.com");
       return;
     }
     const portNumber = port.trim() ? Number(port) : null;
@@ -268,7 +267,7 @@ function CentralHostSetupScreen({ admin, status, onCancel, onSaved }: {
 
   return (
     <section className="card">
-      <ScreenHeader title={admin ? "تغيير إعداد قاعدة المركز" : "إعداد XtraPOS مركزي"} onBack={onCancel} />
+      <ScreenHeader title={admin ? "تغيير إعداد قاعدة المركز" : "إعداد VellPOS مركزي"} onBack={onCancel} />
       <header className="card-header">
         <p>
           {admin

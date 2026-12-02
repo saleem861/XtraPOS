@@ -30,7 +30,7 @@ export function phonePasskeyCreation(input: {
 }): PublicKeyCredentialCreationOptions {
   return {
     challenge: input.challenge,
-    rp: { name: "XtraPOS", id: input.rpId },
+    rp: { name: "VellPOS", id: input.rpId },
     user: { id: input.userId, name: input.userName, displayName: input.displayName },
     pubKeyCredParams: [{ type: "public-key", alg: -7 }],
     authenticatorSelection: {

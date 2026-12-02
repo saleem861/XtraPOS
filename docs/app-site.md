@@ -1,4 +1,14 @@
-# الموقع الحقيقي app.xtrapos.uk (30 نوفمبر 2026)
+# الموقع الحقيقي app.vellpos.com (كان app.xtrapos.uk حتى 3 ديسمبر 2026)
+
+> **3 ديسمبر 2026 — الاسم الجديد VellPOS:**
+> - التطبيق: `https://app.vellpos.com` (الخادم نفسه `69.197.178.239`، الخدمة نفسها `xtrapos-app.service`). `HostedSiteOrigins.RealHost` صار `app.vellpos.com`، والترخيص يتصل به.
+> - العنوان السابق `https://app.xtrapos.uk` ما زال يعمل على الخادم نفسه (`HostedSiteOrigins.LegacyRealHost` مقبول)، لأن الأجهزة المثبّتة قبل التحديث تتصل به. ترخيص فُعِّل عليه يتصل تلقائياً بالعنوان الجديد (`LicenseSite.Upgrade`). لا يُحوَّل إلى الجديد قبل أن تتحدث كل الأجهزة.
+> - `vellpos.com` و`www.vellpos.com` (ومعهما `www.xtrapos.uk` و`xtrapos.uk`): صفحة تعريفية ثابتة من `/var/www/xtrapos-www`، و`/vendor` عليها يحوّل إلى `https://app.vellpos.com/vendor`. إعداد nginx لها عُدِّل يدوياً على الخادم (`vellpos.conf`، وكتلة `xtrapos.uk` في `xtrapos-app`)؛ `app-site.sh install` لا يعرفه، فلا يُعاد التثبيت على هذا الخادم دون مراجعته.
+> - DNS لـ `vellpos.com` في Porkbun: A لـ `@` و`www` و`app` ← `69.197.178.239`.
+> - أسماء القواعد والخدمات والملفات الداخلية (`XtraPOS_Central`، `XTRAPOSBranchAgent`، `XtraPOS-BranchAgent-Setup.exe`) لم تتغير.
+>
+> ما يلي هو سجل 30 نوفمبر كما كان.
+
 
 ## القرار
 

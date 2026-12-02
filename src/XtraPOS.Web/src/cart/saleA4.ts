@@ -57,7 +57,7 @@ export function buildA4Document(input: {
 }
 
 export function whatsAppShareUrl(phone: string | null, invoiceUrl: string): string {
-  const text = `مرحباً، يمكنكم الاطلاع على فاتورتكم من XtraPOS وتحميلها بصيغة PDF من الرابط التالي:\n${invoiceUrl}`;
+  const text = `مرحباً، يمكنكم الاطلاع على فاتورتكم من VellPOS وتحميلها بصيغة PDF من الرابط التالي:\n${invoiceUrl}`;
   const digits = normalizePhone(phone);
   const base = digits ? `https://wa.me/${digits}` : "https://wa.me/";
   return `${base}?text=${encodeURIComponent(text)}`;

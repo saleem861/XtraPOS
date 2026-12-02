@@ -50,7 +50,7 @@ describe("license code input", () => {
     expect(normalizeLicenseCode("XL-K7QR-W4TN")).toBeNull();
     expect(normalizeLicenseCode("XL-K7QR-W4TN-90")).toBeNull();
     expect(cleanLicenseInput("xl-ab_cd!")).toBe("XL-ABCD");
-    expect(joinLink("https://app.xtrapos.uk/", "XJ-ABCD-EFGH")).toBe("https://app.xtrapos.uk/?join=XJ-ABCD-EFGH");
+    expect(joinLink("https://app.vellpos.com/", "XJ-ABCD-EFGH")).toBe("https://app.vellpos.com/?join=XJ-ABCD-EFGH");
   });
 });
 
@@ -62,12 +62,12 @@ describe("LicenseScreen", () => {
       vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         calls.push(`${init?.method ?? "GET"} ${url}`);
-        if (url === "/api/license/local") return reply(200, { activated: false, offline: false, siteOrigin: "https://app.xtrapos.uk", company: null, message: null });
+        if (url === "/api/license/local") return reply(200, { activated: false, offline: false, siteOrigin: "https://app.vellpos.com", company: null, message: null });
         if (url === "/api/license/local/check") {
           expect(JSON.parse(String(init?.body))).toEqual({ code: "XL-K7QR-W4TN-9H" });
           return reply(200, { companyName: "شربل", kind: "Central", status: "Unused", maxBranches: 10, maxDevices: 30, expiresAt: null, centralDatabase: "XtraPOS_Central", activated: false });
         }
-        if (url === "/api/license/local/activate") return reply(200, { activated: true, offline: false, siteOrigin: "https://app.xtrapos.uk", company, message: null });
+        if (url === "/api/license/local/activate") return reply(200, { activated: true, offline: false, siteOrigin: "https://app.vellpos.com", company, message: null });
         return reply(404, { message: "?" });
       }),
     );
@@ -91,7 +91,7 @@ describe("LicenseScreen", () => {
       "fetch",
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
-        if (url === "/api/license/local") return reply(200, { activated: false, offline: false, siteOrigin: "https://app.xtrapos.uk", company: null, message: null });
+        if (url === "/api/license/local") return reply(200, { activated: false, offline: false, siteOrigin: "https://app.vellpos.com", company: null, message: null });
         if (url === "/api/license/local/check") return reply(404, { message: "رمز الترخيص غير صحيح. تأكد من كتابته كما وصلك." });
         return reply(404, { message: "?" });
       }),
@@ -110,10 +110,10 @@ describe("LicenseScreen", () => {
       "fetch",
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
-        if (url === "/api/license/local") return reply(200, { activated: true, offline: false, siteOrigin: "https://app.xtrapos.uk", company, message: null });
+        if (url === "/api/license/local") return reply(200, { activated: true, offline: false, siteOrigin: "https://app.vellpos.com", company, message: null });
         if (url === "/api/license/local/renew-join-code") {
           renewed = true;
-          return reply(200, { activated: true, offline: false, siteOrigin: "https://app.xtrapos.uk", company: { ...company, joinCode: "XJ-WXYZ-2345" }, message: null });
+          return reply(200, { activated: true, offline: false, siteOrigin: "https://app.vellpos.com", company: { ...company, joinCode: "XJ-WXYZ-2345" }, message: null });
         }
         return reply(404, { message: "?" });
       }),

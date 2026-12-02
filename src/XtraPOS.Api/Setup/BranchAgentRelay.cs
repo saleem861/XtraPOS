@@ -59,7 +59,7 @@ public sealed class BranchAgentRelay(BranchAgentRegistry registry)
                 var now = DateTimeOffset.UtcNow;
                 if (!registry.IsClaimed(job.Id) && now >= claimDeadline)
                 {
-                    registry.CancelUnclaimed(job.Id, "خدمة XtraPOS على جهاز الفرع لم تستجب للطلب. تأكد أن الخدمة تعمل ثم أعد المحاولة.");
+                    registry.CancelUnclaimed(job.Id, "خدمة VellPOS على جهاز الفرع لم تستجب للطلب. تأكد أن الخدمة تعمل ثم أعد المحاولة.");
                     foreach (var progress in registry.ReadEvents(job.Id, seen))
                     {
                         seen++;

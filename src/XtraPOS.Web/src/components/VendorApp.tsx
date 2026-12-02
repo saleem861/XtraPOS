@@ -71,7 +71,7 @@ export function VendorApp() {
   }, []);
 
   useEffect(() => {
-    document.title = "XtraPOS — البائع";
+    document.title = "VellPOS — البائع";
     vendorMe()
       .then((me) => {
         setUsername(me.username);
@@ -112,7 +112,7 @@ export function VendorApp() {
   return (
     <main className="vendor-page" dir="rtl">
       <header className="vendor-bar">
-        <h1>XtraPOS — البائع</h1>
+        <h1>VellPOS — البائع</h1>
         <nav className="vendor-tabs">
           <button type="button" className={view.kind === "events" ? "ghost-button" : "primary-button"} onClick={() => go({ kind: "licenses" })}>
             التراخيص
@@ -178,7 +178,7 @@ function VendorLogin({ initialError, onDone }: { initialError: string; onDone: (
     <section className="card">
       <div className="card-header">
         <h1>دخول البائع</h1>
-        <p>إصدار تراخيص XtraPOS وإدارتها.</p>
+        <p>إصدار تراخيص VellPOS وإدارتها.</p>
       </div>
       <form className="form" onSubmit={submit}>
         <label className="field">

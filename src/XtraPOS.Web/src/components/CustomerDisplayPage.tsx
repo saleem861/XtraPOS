@@ -114,7 +114,7 @@ export function CustomerDisplayPage() {
 function Bar({ business, branch, customerName }: { business: string; branch: string; customerName?: string | null }) {
   return (
     <header className="cd-bar">
-      <div className="cd-brand"><strong>إكسترا</strong><span>{[business, branch].filter(Boolean).join(" — ")}</span></div>
+      <div className="cd-brand"><strong>VellPOS</strong><span>{[business, branch].filter(Boolean).join(" — ")}</span></div>
       {customerName ? (
         <div className="cd-hello">
           <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>
@@ -128,7 +128,7 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
 function Idle({ state }: { state: Extract<CustomerDisplayState, { phase: "idle" }> }) {
   return (
     <section className="cd-idle" aria-label="ترحيب">
-      <strong className="cd-logo">إكسترا</strong>
+      <strong className="cd-logo">VellPOS</strong>
       <div className="cd-rule" />
       <h1>أهلًا وسهلًا</h1>
       {state.business || state.branch ? <p>{state.business}{state.branch ? ` — فرع ${state.branch}` : ""}</p> : null}

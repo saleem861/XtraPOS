@@ -46,7 +46,7 @@ describe("setup preview", () => {
     render(<SetupPreview />);
 
     expect(screen.getByRole("status").textContent).toContain("وضع معاينة — لن يتم حفظ أو تنفيذ أي تغييرات");
-    expect(screen.getByRole("heading", { name: "إعداد XtraPOS" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "إعداد VellPOS" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "تنفيذ الإعداد" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -63,7 +63,7 @@ describe("setup preview", () => {
     expect(screen.queryByRole("button", { name: "اختبار الاتصال" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "محاكاة نجاح الاتصال" }));
     await user.click(screen.getByRole("button", { name: "التالي" }));
-    await user.type(screen.getByLabelText("اسم المنشأة"), "إكسترا");
+    await user.type(screen.getByLabelText("اسم المنشأة"), "VellPOS");
     await user.click(screen.getByRole("button", { name: "التالي" }));
     expect(screen.getByText("اسم قاعدة البيانات: XtraPOS_Central")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "إنشاء القاعدة المركزية" })).toBeNull();
@@ -137,7 +137,7 @@ describe("setup preview", () => {
     expect(screen.queryByRole("button", { name: "محاكاة عدة فروع" })).toBeNull();
     await user.click(screen.getByText("البحث تلقائيًا على الشبكة المحلية"));
     await user.click(screen.getByRole("button", { name: "خادم يعيد فرعًا واحدًا" }));
-    expect(screen.getByText("✓ تم الاتصال بخادم XtraPOS")).toBeTruthy();
+    expect(screen.getByText("✓ تم الاتصال بخادم VellPOS")).toBeTruthy();
     expect(screen.getByText("الخادم: Shop1")).toBeTruthy();
     expect(screen.getByText("العنوان: localhost")).toBeTruthy();
     expect(screen.getByText("المنفذ: 5080")).toBeTruthy();
@@ -224,7 +224,7 @@ describe("setup preview", () => {
     expect(screen.getByRole("heading", { name: "قاعدة بيانات الفرع المحلية" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "محاكاة نجاح الاتصال" }));
     await user.click(screen.getByRole("button", { name: "التالي" }));
-    await user.type(screen.getByLabelText("اسم المنشأة"), "إكسترا");
+    await user.type(screen.getByLabelText("اسم المنشأة"), "VellPOS");
     await user.click(screen.getByRole("button", { name: "التالي" }));
 
     const code = screen.getByLabelText("رمز الفرع") as HTMLInputElement;

@@ -7052,7 +7052,7 @@ html.pos-fit .app:has(.pos-workspace) {
   text-decoration: none;
 }
 
-/* ترخيص XtraPOS (الإعدادات) */
+/* ترخيص VellPOS (الإعدادات) */
 .license-facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));

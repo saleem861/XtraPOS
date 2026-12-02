@@ -88,14 +88,14 @@ describe("branch agent local setup waiting progress", () => {
       />,
     );
 
-    const installButton = await screen.findByRole("button", { name: "تثبيت خدمة XtraPOS على هذا الجهاز" });
+    const installButton = await screen.findByRole("button", { name: "تثبيت خدمة VellPOS على هذا الجهاز" });
     await waitFor(() => {
       expect(screen.queryByRole("progressbar")).toBeNull();
     });
 
     await userEvent.click(installButton);
     expect(screen.getByRole("progressbar")).toBeTruthy();
-    expect(screen.getByText("بانتظار تثبيت وتشغيل خدمة XtraPOS على هذا الجهاز...")).toBeTruthy();
+    expect(screen.getByText("بانتظار تثبيت وتشغيل خدمة VellPOS على هذا الجهاز...")).toBeTruthy();
 
     phase = "unpaired";
     await waitFor(

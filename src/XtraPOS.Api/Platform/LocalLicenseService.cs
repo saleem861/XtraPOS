@@ -11,13 +11,21 @@ using XtraPOS.Api.Sync;
 namespace XtraPOS.Api.Platform;
 
 /// <summary>
-/// موقع الترخيص: app.xtrapos.uk دائماً، أياً كان الموقع الذي ثُبّت منه برنامج الفرع (قد يكون موقع التجربة،
+/// موقع الترخيص: app.vellpos.com دائماً، أياً كان الموقع الذي ثُبّت منه برنامج الفرع (قد يكون موقع التجربة،
 /// ولا تراخيص فيه). يُغيَّر فقط بإعداد صريح Platform:SiteOrigin لموقع معروف.
 /// </summary>
 public sealed record LicenseSite(string Origin)
 {
     public static LicenseSite Resolve(string? configured) =>
         new(HostedSiteOrigins.KnownOrigin(configured) ?? HostedSiteOrigins.RealOrigin);
+
+    /// <summary>
+    /// ترخيص فُعِّل على العنوان السابق (app.xtrapos.uk) يتصل الآن بالعنوان الجديد؛ الخادم والقاعدة نفسهما.
+    /// </summary>
+    public static string Upgrade(string? stored) =>
+        string.Equals(stored?.TrimEnd('/'), HostedSiteOrigins.LegacyRealOrigin, StringComparison.OrdinalIgnoreCase)
+            ? HostedSiteOrigins.RealOrigin
+            : stored ?? "";
 }
 
 public sealed record LocalLicenseView(
@@ -65,12 +73,12 @@ public sealed class LocalLicenseService(
         if (file is null) return new LocalLicenseView(false, false, site.Origin, null, null);
         try
         {
-            var company = await PostAsync<CompanyLicenseView>(file.SiteOrigin, "api/license/company", Auth(file), cancellationToken);
-            return new LocalLicenseView(true, false, file.SiteOrigin, company, null);
+            var company = await PostAsync<CompanyLicenseView>(LicenseSite.Upgrade(file.SiteOrigin), "api/license/company", Auth(file), cancellationToken);
+            return new LocalLicenseView(true, false, LicenseSite.Upgrade(file.SiteOrigin), company, null);
         }
         catch (PlatformException exception) when (exception.Status == StatusCodes.Status503ServiceUnavailable)
         {
-            return new LocalLicenseView(true, true, file.SiteOrigin, Cached(file), exception.Message);
+            return new LocalLicenseView(true, true, LicenseSite.Upgrade(file.SiteOrigin), Cached(file), exception.Message);
         }
     }
 
@@ -104,8 +112,8 @@ public sealed class LocalLicenseService(
     {
         var file = await ReadFileAsync(cancellationToken)
             ?? throw new PlatformException("هذا الحاسوب غير مفعّل بترخيص.", StatusCodes.Status409Conflict);
-        var company = await PostAsync<CompanyLicenseView>(file.SiteOrigin, "api/license/company/renew-join-code", Auth(file), cancellationToken);
-        return new LocalLicenseView(true, false, file.SiteOrigin, company, null);
+        var company = await PostAsync<CompanyLicenseView>(LicenseSite.Upgrade(file.SiteOrigin), "api/license/company/renew-join-code", Auth(file), cancellationToken);
+        return new LocalLicenseView(true, false, LicenseSite.Upgrade(file.SiteOrigin), company, null);
     }
 
     /// <summary>الشركة من قاعدة المركز (إن كان الحاسوب مربوطاً بمركز)، وإلا فهذا الفرع وهذا الجهاز فقط.</summary>

@@ -114,7 +114,7 @@ export function UnregisteredDeviceScreen({ onRecovered, onCancel, intent = "join
 
   return (
     <section className="card login-card">
-      <ScreenHeader title="إعداد XtraPOS" />
+      <ScreenHeader title="إعداد VellPOS" />
       <header className="card-header">
         <p>هذا الجهاز غير مرتبط بفرع</p>
       </header>

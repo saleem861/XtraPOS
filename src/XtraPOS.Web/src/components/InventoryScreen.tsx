@@ -47,7 +47,7 @@ import { FINALIZE_FAILED_EVENT, runFinalizeJob, saveFinalizeJob, storedFinalizeJ
 import "./inventory.css";
 
 /**
- * تسلسل النظام القديم (inventory.sharbelfashion.com) داخل هيدر XtraPOS:
+ * تسلسل النظام القديم (inventory.sharbelfashion.com) داخل هيدر VellPOS:
  * الفرع ← «تم اختيار الفرع» (متابعة) ← نوع الجرد ←
  *   المهمة: «تم اختيار نوع الجرد» (متابعة / جديد / تغيير الفرع)؛
  *   الدوري: «اختيار الصفحات» وتحتها متابعة / جديد / تغيير الفرع؛

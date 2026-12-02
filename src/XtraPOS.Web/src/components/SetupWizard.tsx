@@ -573,7 +573,7 @@ export function SetupWizard({ value, onChange, onCancel, onSubmit, testConnectio
 
   return (
     <section className="card wizard-card">
-      <ScreenHeader title="إعداد XtraPOS" />
+      <ScreenHeader title="إعداد VellPOS" />
       <header className="card-header">
         <p>{stepCounterLabel(displayedIndex, steps.length, isWizardRouteDeterministic(value, centralChoices, localBranches.length, branchLookup === "done"))}</p>
       </header>
@@ -1561,7 +1561,7 @@ function describeSecondaryConnection(draft: BranchSetupInput, found: WizardBranc
 function SecondarySummary({ summary }: { summary: SecondaryConnectionSummary }) {
   return (
     <div className="connection-summary" role="status">
-      <p>✓ تم الاتصال بخادم XtraPOS</p>
+      <p>✓ تم الاتصال بخادم VellPOS</p>
       <p>الخادم: {summary.server}</p>
       <p>العنوان: {summary.address}</p>
       <p>المنفذ: {summary.port}</p>
@@ -2069,13 +2069,13 @@ function NewLocalBranchDatabase({
 
   const waitLabel = !preview
     ? transferring
-      ? "جاري نقل ربط خدمة XtraPOS إلى هذا الموقع..."
+      ? "جاري نقل ربط خدمة VellPOS إلى هذا الموقع..."
       : state === "unpaired" && !notice
-        ? "جاري ربط خدمة XtraPOS بهذا الموقع..."
+        ? "جاري ربط خدمة VellPOS بهذا الموقع..."
         : awaitingInstall && (state === "missing" || state === "outdated")
-          ? "بانتظار تثبيت وتشغيل خدمة XtraPOS على هذا الجهاز..."
+          ? "بانتظار تثبيت وتشغيل خدمة VellPOS على هذا الجهاز..."
           : probing
-            ? "جاري التحقق من خدمة XtraPOS على هذا الجهاز..."
+            ? "جاري التحقق من خدمة VellPOS على هذا الجهاز..."
             : ""
     : "";
 
@@ -2092,7 +2092,7 @@ function NewLocalBranchDatabase({
             triggerInstallerDownload();
           }}
         >
-          تثبيت خدمة XtraPOS على هذا الجهاز
+          تثبيت خدمة VellPOS على هذا الجهاز
         </button>
       ) : null}
       {!preview && state === "outdated" ? (
@@ -2105,7 +2105,7 @@ function NewLocalBranchDatabase({
             triggerInstallerDownload();
           }}
         >
-          تحديث خدمة XtraPOS
+          تحديث خدمة VellPOS
         </button>
       ) : null}
       {waitLabel ? <OperationProgress label={waitLabel} /> : null}

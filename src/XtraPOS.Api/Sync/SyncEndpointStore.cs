@@ -143,7 +143,7 @@ public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataPro
                 : null;
         }
 
-        // الموقع الحقيقي app.xtrapos.uk: قاعدة المركز التي أدخلها المالك عند التفعيل (central-connection.json)
+        // الموقع الحقيقي app.vellpos.com: قاعدة المركز التي أدخلها المالك عند التفعيل (central-connection.json)
         // هي المركز، حتى قبل إعداد قاعدة الموقع نفسها.
         if (XtraPOS.Api.Configuration.HostedSite.IsPublicSite(environment)
             && string.Equals(databaseRole, DatabaseRole.Central, StringComparison.Ordinal)

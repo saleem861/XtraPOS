@@ -87,7 +87,7 @@ public sealed class CentralHostIdentity(
     public const string InvalidCredentials = AuthService.InvalidCredentialsMessage;
 
     /// <summary>
-    /// الجهاز التابع (حاسوب أو موبايل) يرسل هذا الرأس مع كل طلب. على الموقع العام (app.xtrapos.uk) تُعامل
+    /// الجهاز التابع (حاسوب أو موبايل) يرسل هذا الرأس مع كل طلب. على الموقع العام (app.vellpos.com) تُعامل
     /// طلباته وحدها بهوية المركز، وباقي الأجهزة كما هي. على خادم المركز وحده: كل الطلبات.
     /// </summary>
     public const string FollowerHeader = "X-Device-Kind";

@@ -47,7 +47,7 @@ export function DebtAccountScreen({ session, customer, canCollect, onBack, onRep
   return (
     <section className="new-customer" dir="rtl" aria-label="حساب ديون الزبون">
       <header className="new-customer-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>حساب ديون الزبون</h2>
         <button type="button" className="new-customer-back" onClick={onBack}><ArrowLeft aria-hidden="true" />رجوع</button>
       </header>

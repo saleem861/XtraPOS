@@ -20,7 +20,7 @@ describe("setup wizard", () => {
       />,
     );
 
-    expect(screen.getByRole("heading", { name: "إعداد XtraPOS" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "إعداد VellPOS" })).toBeTruthy();
     expect(screen.getByText("الخطوة 1")).toBeTruthy();
     expect(screen.queryByText(/من \d/)).toBeNull();
     expect(stepCounterLabel(0, 5, false)).toBe("الخطوة 1");

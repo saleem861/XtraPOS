@@ -38,7 +38,7 @@ export function InvoicePreview({
     <section className="invoice-preview" dir="rtl" aria-label="معاينة الفاتورة والطباعة والمشاركة">
       <header className="invoice-preview-bar">
         <div className="invoice-preview-brand">
-          <strong>XtraPOS</strong>
+          <strong>VellPOS</strong>
           <span>{branchName} · {stationName}</span>
           <span>{userName}</span>
         </div>

@@ -163,7 +163,7 @@ export function DebtRepaymentScreen({ session, customer, branchName, cashierName
     <section className="new-customer" dir="rtl" aria-label="تسديد دين">
       <ScreenHeader title="تسديد دين" onBack={onBack} />
       <header className="new-customer-bar shell-page-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>تسديد دين</h2>
         <button type="button" className="new-customer-back" onClick={onBack}><ArrowLeft aria-hidden="true" />رجوع</button>
       </header>
@@ -184,7 +184,7 @@ export function DebtRepaymentScreen({ session, customer, branchName, cashierName
         {state === "PendingCentral" || state === "ReconciliationRequired" ? <button type="button" onClick={() => void refresh()}>تحديث الحالة</button> : null}
         {state === "Completed" ? (
           <article aria-label="إيصال تسديد دين">
-            <h3>XtraPOS · إيصال تسديد دين</h3>
+            <h3>VellPOS · إيصال تسديد دين</h3>
             <p>المرجع {operationId}</p>
             <p>{customer.name} · {customer.customerNumber ?? "—"}</p>
             <p>فرع التحصيل {branchName} · {cashierName}</p>

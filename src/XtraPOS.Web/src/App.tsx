@@ -526,12 +526,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       <header className="topbar">
         <div className="brand">
           <span className="brand-ar">
-            إكسترا
+            VellPOS
             <svg className="brand-wave" viewBox="0 0 86 10" aria-hidden="true">
               <path d="M2 7 C 16 1, 28 1, 42 6 S 70 11, 84 3" />
             </svg>
           </span>
-          <span className="brand-en">XtraPOS</span>
           <span className="release-serial">{import.meta.env.VITE_RELEASE_SERIAL || "dev"}</span>
         </div>
         {sessionUser ? (
@@ -565,7 +564,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       </header>
       <GlobalWaiting />
       <main className="workspace">
-        {phase.kind === "loading" ? <StatusScreen title="XtraPOS" message="جاري التحقق من الإعداد" /> : null}
+        {phase.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري التحقق من الإعداد" /> : null}
         {phase.kind === "handoff" ? (
           <BrandHandoff
             onReady={(session) => setPhase({ kind: "login", session, pending: false, error: "" })}
@@ -574,7 +573,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         ) : null}
         {phase.kind === "offline" ? (
           <StatusScreen
-            title="XtraPOS"
+            title="VellPOS"
             message="تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة."
             actionLabel="إعادة المحاولة"
             onAction={() => void refresh()}
@@ -582,7 +581,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         ) : null}
         {phase.kind === "error" ? (
           <StatusScreen
-            title="XtraPOS"
+            title="VellPOS"
             message={phase.message}
             actionLabel="إعادة المحاولة"
             onAction={() => void refresh()}

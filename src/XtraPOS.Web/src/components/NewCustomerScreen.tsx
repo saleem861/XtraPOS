@@ -663,7 +663,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label={specialsOpen ? "الأسعار الاستثنائية للزبون" : title}>
       <ScreenHeader title={specialsOpen ? "الأسعار الاستثنائية للزبون" : title} onBack={onBack} />
       <header className="new-customer-bar shell-page-bar">
-        <strong className="new-customer-brand">XtraPOS</strong>
+        <strong className="new-customer-brand">VellPOS</strong>
         <h2>{specialsOpen ? "الأسعار الاستثنائية للزبون" : title}</h2>
         <button type="button" className="new-customer-back" onClick={specialsOpen ? () => setSpecialsOpen(false) : onBack}><ArrowLeft aria-hidden="true" />رجوع</button>
       </header>

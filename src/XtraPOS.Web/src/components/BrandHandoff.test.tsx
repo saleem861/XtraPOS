@@ -14,8 +14,7 @@ describe("setup handoff", () => {
     markSetupHandoff();
     render(<BrandHandoff onReady={() => undefined} onGiveUp={() => undefined} />);
     expect(hasSetupHandoff()).toBe(true);
-    expect(await screen.findByText("إكسترا بوس")).toBeTruthy();
-    expect(screen.getByText("XtraPOS")).toBeTruthy();
+    expect(await screen.findByText("VellPOS")).toBeTruthy();
     clearSetupHandoff();
     expect(hasSetupHandoff()).toBe(false);
   });
