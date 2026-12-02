@@ -32,6 +32,7 @@ import { PREVIEW_MANY_BRANCHES, PREVIEW_ONE_BRANCH, PREVIEW_LOCAL_CENTRALS, PREV
 import { authoritativeBranchReview, mainBranchReview, secondaryDeviceReview, type ReviewSection } from "../setup/wizardReview";
 import { acceptedLocalBranchDatabases, type BranchDatabaseChoice } from "../setup/branchDiscovery";
 import { decideBranchAgent, localAgentUrl, type LocalAgentStatus } from "../setup/branchAgentLocal";
+import { LocalSqlSetup } from "./LocalSqlSetup";
 import { rememberSetupProgress } from "../setup/setupProgress";
 import {
   branchDatabaseNameReady,
@@ -2109,7 +2110,15 @@ function NewLocalBranchDatabase({
         </button>
       ) : null}
       {waitLabel ? <OperationProgress label={waitLabel} /> : null}
-      {!preview && state === "sql-missing" ? <p className="form-error">لم يتم العثور على SQL Server على هذا الجهاز.</p> : null}
+      {!preview && state === "sql-missing" ? (
+        <LocalSqlSetup
+          install={status?.sqlInstall}
+          onUpdateService={() => {
+            setAwaitingInstall(true);
+            triggerInstallerDownload();
+          }}
+        />
+      ) : null}
       {!preview && state === "other-environment" ? (
         <button className="primary-button" type="button" disabled={transferring} onClick={() => void transfer()}>نقل الربط إلى هذا الموقع</button>
       ) : null}

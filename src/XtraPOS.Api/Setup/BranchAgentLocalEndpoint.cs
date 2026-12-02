@@ -24,7 +24,8 @@ public sealed record LocalAgentStatus(
     IReadOnlyList<string> Instances,
     bool SqlAvailable,
     LocalBranchConfiguration? ConfiguredBranch = null,
-    string? LocalAppUrl = null);
+    string? LocalAppUrl = null,
+    LocalSqlInstallState? SqlInstall = null);
 
 public sealed record LocalPairRequest(string? Code, string? Server, bool ConfirmTransfer);
 
@@ -107,6 +108,7 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
     private readonly int _port;
     private readonly Func<LocalAgentStatus> _status;
     private readonly Func<LocalPairRequest, CancellationToken, Task<LocalAgentStatus>> _pair;
+    private readonly Func<LocalAgentStatus>? _installSql;
     private readonly CancellationTokenSource _stop = new();
     private HttpListener? _listener;
     private Task? _loop;
@@ -114,11 +116,13 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
     public BranchAgentLocalEndpoint(
         Func<LocalAgentStatus> status,
         Func<LocalPairRequest, CancellationToken, Task<LocalAgentStatus>> pair,
-        int port = DefaultPort)
+        int port = DefaultPort,
+        Func<LocalAgentStatus>? installSql = null)
     {
         _status = status;
         _pair = pair;
         _port = port;
+        _installSql = installSql;
     }
 
     public void Start()
@@ -177,6 +181,22 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
                 var request = await JsonSerializer.DeserializeAsync<LocalPairRequest>(context.Request.InputStream, Json, cancellationToken);
                 var status = await _pair(request ?? new LocalPairRequest(null, null, false), cancellationToken);
                 await WriteAsync(context.Response, 200, status);
+                return;
+            }
+
+            // تثبيت SQL Server Express على هذا الحاسوب: فقط من موقع XtraPOS معروف، وبطلب JSON (يفرض المتصفح فحص CORS المسبق).
+            if (_installSql is not null
+                && string.Equals(context.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase)
+                && path == "/sql/install")
+            {
+                if (!IsAllowedOrigin(origin)
+                    || !(context.Request.ContentType ?? "").StartsWith("application/json", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteAsync(context.Response, 403, new { message = "الطلب غير مسموح." });
+                    return;
+                }
+
+                await WriteAsync(context.Response, 202, _installSql());
                 return;
             }
 

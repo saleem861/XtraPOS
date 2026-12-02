@@ -7083,3 +7083,10 @@ html.pos-fit .app:has(.pos-workspace) {
   user-select: all;
 }
 .license-qr { border-radius: 12px; background: #fff; }
+
+/* تثبيت SQL Server على هذا الجهاز (معالج الإعداد) */
+.local-sql-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

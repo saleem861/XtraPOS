@@ -17,6 +17,21 @@ public sealed class BranchAgentWorker(
     ILogger<BranchAgentWorker>? logger = null,
     LocalAppHostState? localAppHost = null)
 {
+    private LocalSqlExpressInstaller? _sqlInstallerInstance;
+
+    private LocalSqlExpressInstaller _sqlInstaller
+    {
+        get
+        {
+            if (_sqlInstallerInstance is null)
+            {
+                Interlocked.CompareExchange(ref _sqlInstallerInstance, new LocalSqlExpressInstaller(logger), null);
+            }
+
+            return _sqlInstallerInstance!;
+        }
+    }
+
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -42,7 +57,12 @@ public sealed class BranchAgentWorker(
         await using var local = new BranchAgentLocalEndpoint(
             () => CurrentStatus(session),
             (request, token) => AcceptPairAsync(session, request, token),
-            BranchAgentLocalEndpoint.DefaultPort);
+            BranchAgentLocalEndpoint.DefaultPort,
+            () =>
+            {
+                _sqlInstaller.Start();
+                return CurrentStatus(session);
+            });
         local.Start();
 
         var lastHeartbeat = DateTimeOffset.MinValue;
@@ -223,7 +243,8 @@ public sealed class BranchAgentWorker(
             instances,
             SqlAvailable(instances),
             _configuredBranch,
-            localAppUrl);
+            localAppUrl,
+            _sqlInstaller.State);
     }
 
     public void ForgetConfiguredBranch()
@@ -365,17 +386,23 @@ public sealed class BranchAgentWorker(
             return false;
         }
 
-        try
+        // يكفي أن يُفتح أحدها (قد لا يكون على الحاسوب خادم افتراضي، فقط SQLEXPRESS أو XTRAPOS).
+        foreach (var instance in instances)
         {
-            using var connection = new Microsoft.Data.SqlClient.SqlConnection(
-                "Server=" + instances[0] + ";Database=master;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3");
-            connection.Open();
-            return true;
+            try
+            {
+                using var connection = new Microsoft.Data.SqlClient.SqlConnection(
+                    "Server=" + instance + ";Database=master;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3");
+                connection.Open();
+                return true;
+            }
+            catch (Exception)
+            {
+                // نجرّب التالي.
+            }
         }
-        catch (Exception)
-        {
-            return false;
-        }
+
+        return false;
     }
 
     private static async Task PostAsync(HttpClient http, ClaimedBranchJob job, BranchAgentProgress progress, CancellationToken cancellationToken)
@@ -574,10 +601,9 @@ public sealed class BranchAgentWorker(
 
     private static string[] LocalInstances()
     {
-        var instances = new List<string> { "localhost" };
         if (!OperatingSystem.IsWindows())
         {
-            return instances.ToArray();
+            return ["localhost"];
         }
 
         try
@@ -585,24 +611,16 @@ public sealed class BranchAgentWorker(
             using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL");
             if (key is null)
             {
-                return instances.ToArray();
+                // لا يوجد SQL Server مسجَّل على هذا الحاسوب.
+                return [];
             }
 
-            foreach (var name in key.GetValueNames())
-            {
-                if (!name.Equals("MSSQLSERVER", StringComparison.OrdinalIgnoreCase)
-                    && BranchAgentRules.TryNormalizeLocalInstance(@"localhost\" + name, out var normalized))
-                {
-                    instances.Add(normalized);
-                }
-            }
+            return BranchAgentRules.OrderLocalInstances(key.GetValueNames(), LocalSqlExpressInstaller.InstanceName);
         }
         catch (Exception)
         {
-            return instances.ToArray();
+            return ["localhost"];
         }
-
-        return instances.ToArray();
     }
 
     private sealed class PairedResponse
