@@ -31,7 +31,9 @@ The web dev server proxies `/api` and `/health` to the API. Health check: `GET h
 
 ## SQL Server
 
-SQL Server is assumed to be installed already. This step does not install SQL Server Express.
+For development, SQL Server is assumed to be installed already.
+
+On a branch computer, the setup wizard handles "على هذا الجهاز" (on this computer) when SQL Server is missing. The branch agent downloads SQL Server 2022 Express from Microsoft and installs it silently as instance `XTRAPOS`. It uses Windows authentication only, with no password, and adds the agent service account and the computer's administrators as SQL administrators. Every downloaded file must carry a valid Microsoft signature before it runs. The user accepts the Microsoft license in the wizard. The code is in `Setup/LocalSqlExpressInstaller.cs`, and the local endpoint is `POST http://127.0.0.1:47331/sql/install`.
 
 Development uses the local default instance and Windows authentication. No password is stored in the repository.
 

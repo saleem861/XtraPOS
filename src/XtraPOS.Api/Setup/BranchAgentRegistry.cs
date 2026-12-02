@@ -16,6 +16,34 @@ public static class BranchAgentRules
     public static readonly TimeSpan JobLifetime = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan OnlineWindow = TimeSpan.FromSeconds(45);
 
+    /// <summary>
+    /// نسخ SQL المسجّلة على الحاسوب (أسماء من السجل) كعناوين محلية: نسخة XtraPOS أولاً، ثم الافتراضية (localhost)
+    /// إن وُجدت، ثم الباقي. لا يُضاف localhost إن لم تكن النسخة الافتراضية مثبّتة.
+    /// </summary>
+    public static string[] OrderLocalInstances(IEnumerable<string> registeredNames, string preferredInstance)
+    {
+        var result = new List<string>();
+        var names = registeredNames.Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim()).ToList();
+        foreach (var name in names.Where(name => name.Equals(preferredInstance, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (TryNormalizeLocalInstance(@"localhost\" + name, out var normalized)) result.Add(normalized);
+        }
+
+        if (names.Any(name => name.Equals("MSSQLSERVER", StringComparison.OrdinalIgnoreCase)))
+        {
+            result.Add("localhost");
+        }
+
+        foreach (var name in names.Where(name =>
+                     !name.Equals("MSSQLSERVER", StringComparison.OrdinalIgnoreCase)
+                     && !name.Equals(preferredInstance, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (TryNormalizeLocalInstance(@"localhost\" + name, out var normalized)) result.Add(normalized);
+        }
+
+        return result.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
     public static bool TryNormalizeLocalInstance(string? value, out string normalized)
     {
         var text = (value ?? "").Trim();
