@@ -43,6 +43,7 @@ import {
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { isMobileDevice } from "../centralHost/mobile";
 import { FINALIZE_FAILED_EVENT, runFinalizeJob, saveFinalizeJob, storedFinalizeJobs, takeFinalizeFailures, type FinalizeFailure, type FinalizeJob } from "../inventory/finalizeQueue";
 import "./inventory.css";
 
@@ -75,11 +76,28 @@ interface Confirmation {
   onAccept: () => void;
 }
 
-export function InventoryScreen({ session, permissions, onBack }: {
+/** الموبايل: شكل وسلوك تطبيق الجرد القديم (inventory.sharbelfashion.com، XtraPOS-Inventory-Web) مع قواعد المالك. */
+export interface CountHandle {
+  hasUnsaved: () => boolean;
+  saveAll: () => void;
+  discard: () => void;
+  flush: () => Promise<void>;
+}
+
+type LeaveIntent = "back" | "home";
+
+export function InventoryScreen({ session, permissions, onBack, userName, phone: phoneProp }: {
   session: DeviceSession;
   permissions: readonly string[];
   onBack: () => void;
+  /** الموبايل: «مرحباً {الاسم}» كما في التطبيق القديم. */
+  userName?: string;
+  /** للاختبار. الافتراض: أندرويد أو iOS. */
+  phone?: boolean;
 }) {
+  const phone = useMemo(() => phoneProp ?? isMobileDevice(), [phoneProp]);
+  const countHandle = useRef<CountHandle | null>(null);
+  const [exitPrompt, setExitPrompt] = useState<LeaveIntent | null>(null);
   const [branch, setBranch] = useState<InventoryBranch | null>(null);
   const [branches, setBranches] = useState<InventoryBranch[] | null>(null);
   const [branchNotice, setBranchNotice] = useState("");
@@ -181,6 +199,7 @@ export function InventoryScreen({ session, permissions, onBack }: {
     if (step === "typeCard" || step === "pages") { setOpenSession(null); setStep("type"); return; }
     if (step === "manual") { setStep("type"); return; }
     if (step === "custom") { setStep("manual"); return; }
+    if (step === "count" && phone) { leaveCount("back"); return; }
     if (step === "count") {
       if (countPending > 0) {
         setMessage(`انتظر حتى يُحفظ كل العدّ على المركز (بقي ${countPending}).`);
@@ -193,6 +212,59 @@ export function InventoryScreen({ session, permissions, onBack }: {
         onAccept: () => { setActive(null); setStep("type"); },
       });
     }
+  }
+
+  /** الموبايل: الخطوة التي يعود إليها الجرد عند الخروج (بطاقة النوع، أو الصفحات، أو خيارات اليدوي). */
+  function afterCountStep(): Step {
+    if (type === "Periodic") return "pages";
+    if (type === "Important") return "typeCard";
+    return "manual";
+  }
+
+  function finishLeave(intent: LeaveIntent) {
+    setActive(null);
+    setMessage("");
+    if (intent === "home") { setStep("menu"); setType(null); setOpenSession(null); return; }
+    setStep(afterCountStep());
+  }
+
+  /**
+   * الموبايل كما في التطبيق القديم: الخروج من العدّ مباشرة، إلا إن بقيت كميات مكتوبة لم تُحفظ:
+   * «العمل غير محفوظ» (حفظ / إهمال / إلغاء).
+   */
+  function leaveCount(intent: LeaveIntent) {
+    if (countHandle.current?.hasUnsaved()) { setExitPrompt(intent); return; }
+    if (countPending > 0) {
+      setMessage(`انتظر حتى يُحفظ كل العدّ على المركز (بقي ${countPending}).`);
+      return;
+    }
+    finishLeave(intent);
+  }
+
+  async function resolveExit(choice: "save" | "discard" | "cancel") {
+    const intent = exitPrompt;
+    setExitPrompt(null);
+    if (!intent || choice === "cancel") return;
+    const handle = countHandle.current;
+    if (choice === "discard") { handle?.discard(); finishLeave(intent); return; }
+    handle?.saveAll();
+    setBusy("جاري حفظ العدّ...");
+    try {
+      await handle?.flush();
+    } finally {
+      setBusy("");
+    }
+    finishLeave(intent);
+  }
+
+  /** الموبايل: «الرئيسية» تعود لقائمة الجرد. */
+  function home() {
+    setMessage("");
+    if (step === "count") { leaveCount("home"); return; }
+    if (PANEL_TITLES[step] && panelBack.current?.()) return;
+    setType(null);
+    setOpenSession(null);
+    setStep("menu");
   }
 
   /** كما في النظام القديم: اختيار الفرع يفتح بطاقة «تم اختيار الفرع» وفيها «متابعة». */
@@ -280,17 +352,33 @@ export function InventoryScreen({ session, permissions, onBack }: {
           disabled={Boolean(busy) || checkingOpen || !openSession}
           onClick={() => { if (type) void start(type, pages, false); }}
         >متابعة</button>
-        <small className="inventory-hint">
-          {checkingOpen
-            ? "جاري التحقق من وجود جرد مفتوح..."
-            : openSession
-              ? `جرد مفتوح اليوم: تم جرد ${openSession.countedItems} من ${openSession.totalItems || openSession.countedItems} صنف`
-              : "لا يوجد جرد مفتوح اليوم"}
-        </small>
+        {phone ? (
+          !checkingOpen && !openSession ? <small className="inventory-hint">لا يوجد جرد مفتوح اليوم</small> : null
+        ) : (
+          <small className="inventory-hint">
+            {checkingOpen
+              ? "جاري التحقق من وجود جرد مفتوح..."
+              : openSession
+                ? `جرد مفتوح اليوم: تم جرد ${openSession.countedItems} من ${openSession.totalItems || openSession.countedItems} صنف`
+                : "لا يوجد جرد مفتوح اليوم"}
+          </small>
+        )}
         <button type="button" className="primary-button inventory-new" disabled={Boolean(busy) || checkingOpen} onClick={confirmNew}>جديد</button>
         <button type="button" className="link-button" onClick={() => { setOpenSession(null); setStep("branch"); }}>تغيير الفرع</button>
       </div>
     );
+  }
+
+  /** الموبايل: العنوان على الخلفية الكحلية كما في التطبيق القديم. */
+  function phoneHeading(): { top?: string; title: string } | null {
+    const branchName = branch?.branchName ?? session.branchName;
+    if (step === "menu") return { top: userName ? `مرحباً ${userName}` : undefined, title: "القائمة الرئيسية" };
+    if (step === "branch") return { top: userName ? `مرحباً ${userName}` : undefined, title: "اختر الفرع" };
+    if (step === "type") return { top: branchName, title: "اختر نوع الجرد" };
+    if (step === "manual") return { top: branchName, title: "الجرد اليدوي" };
+    if (step === "custom") return { title: "اختيار اسم الجرد" };
+    if (step === "pages") return { title: "اختيار الصفحات" };
+    return null;
   }
 
   const title = step === "menu" ? "الجرد"
@@ -298,13 +386,25 @@ export function InventoryScreen({ session, permissions, onBack }: {
       : PANEL_TITLES[step] ?? (type ? inventoryTypeLabel(type) : "الجرد");
 
   return (
-    <section className="new-customer sales-review inventory-screen" dir="rtl" aria-label="الجرد">
-      <ScreenHeader title={title} context={branch && step !== "menu" && !PANEL_TITLES[step] ? branch.branchName : session.branchName} onBack={back} />
+    <section className={phone ? "new-customer sales-review inventory-screen is-phone" : "new-customer sales-review inventory-screen"} dir="rtl" aria-label="الجرد">
+      <ScreenHeader title={title} context={branch && step !== "menu" && !PANEL_TITLES[step] ? branch.branchName : session.branchName} onBack={phone && step !== "menu" ? undefined : back} />
       <div className="inventory-body">
+        {phone && step !== "menu" ? (
+          <nav className="inv-phone-nav" aria-label="تنقل الجرد">
+            <button type="button" disabled={Boolean(busy)} onClick={home}>الرئيسية</button>
+            <button type="button" disabled={Boolean(busy)} onClick={back}>رجوع</button>
+          </nav>
+        ) : null}
         {message ? <p className="form-error inventory-message" role="alert">{message}</p> : null}
+        {phone && phoneHeading() ? (
+          <header className="inv-phone-heading">
+            {phoneHeading()!.top ? <strong>{phoneHeading()!.top}</strong> : null}
+            <span>{phoneHeading()!.title}</span>
+          </header>
+        ) : null}
         {step === "menu" ? (
           <div className="inventory-menu">
-            <p className="inventory-hint">الفرع: {session.branchName}</p>
+            {phone ? null : <p className="inventory-hint">الفرع: {session.branchName}</p>}
             {inventoryMenu(permissions).map((card) => (
               <button
                 key={card.id}
@@ -326,7 +426,7 @@ export function InventoryScreen({ session, permissions, onBack }: {
 
         {step === "branch" ? (
           <div className="inventory-menu">
-            <p className="inventory-hint">اختر الفرع</p>
+            {phone ? null : <p className="inventory-hint">اختر الفرع</p>}
             {branchNotice ? <p className="inventory-hint is-warning">{branchNotice}</p> : null}
             {branches === null ? <Waiting compact label="جاري تحميل الفروع..." /> : branches.map((entry) => {
               const selected = branch?.branchId === entry.branchId;
@@ -340,7 +440,7 @@ export function InventoryScreen({ session, permissions, onBack }: {
                   onClick={() => chooseBranch(entry)}
                 >
                   <strong>{entry.branchName}</strong>
-                  <small>{entry.current ? "فرع هذا الجهاز" : "على المركز"}</small>
+                  {phone ? null : <small>{entry.current ? "فرع هذا الجهاز" : "على المركز"}</small>}
                 </button>
               );
             })}
@@ -349,20 +449,21 @@ export function InventoryScreen({ session, permissions, onBack }: {
 
         {step === "branchConfirmed" && branch ? (
           <div className="inventory-confirm-card" role="group" aria-label="تم اختيار الفرع">
+            {phone && userName ? <strong className="inv-phone-welcome">مرحباً {userName}</strong> : null}
             <small>تم اختيار الفرع</small>
             <strong>{branch.branchName}</strong>
-            {centralMode ? <small className="inventory-hint">الجرد يجري على المركز، ويُثبَّت الفارق عليه أولاً، ويأخذه الفرع في أول مزامنة.</small> : null}
+            {centralMode && !phone ? <small className="inventory-hint">الجرد يجري على المركز، ويُثبَّت الفارق عليه أولاً، ويأخذه الفرع في أول مزامنة.</small> : null}
             <button type="button" className="primary-button" onClick={() => { setMessage(""); setStep("type"); }}>متابعة</button>
           </div>
         ) : null}
 
         {step === "type" ? (
           <div className="inventory-menu">
-            <p className="inventory-hint">الفرع: {branch?.branchName ?? session.branchName} · اختر نوع الجرد</p>
+            {phone ? null : <p className="inventory-hint">الفرع: {branch?.branchName ?? session.branchName} · اختر نوع الجرد</p>}
             {INVENTORY_TYPES.map((option) => (
               <button key={option.value} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseType(option.value)}>
                 <strong>{option.label}</strong>
-                {option.value === "Important" && config ? <small>{config.importantItems} صنف</small> : null}
+                {option.value === "Important" && config && !phone ? <small>{config.importantItems} صنف</small> : null}
               </button>
             ))}
           </div>
@@ -370,21 +471,21 @@ export function InventoryScreen({ session, permissions, onBack }: {
 
         {step === "manual" ? (
           <div className="inventory-menu">
-            <p className="inventory-hint">خيارات الجرد اليدوي</p>
+            {phone ? null : <p className="inventory-hint">خيارات الجرد اليدوي</p>}
             <button type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => { setType("Manual"); void start("Manual", [], false, ""); }}>
               <strong>جرد يدوي</strong>
-              <small>أدخل الأصناف بنفسك</small>
+              {phone ? null : <small>أدخل الأصناف بنفسك</small>}
             </button>
             <button type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => { setMessage(""); setStep("custom"); }}>
               <strong>الجرد المخصص</strong>
-              <small>{customInventories.length} جرد محدد لهذا الفرع</small>
+              {phone ? null : <small>{customInventories.length} جرد محدد لهذا الفرع</small>}
             </button>
           </div>
         ) : null}
 
         {step === "custom" ? (
           <div className="inventory-menu">
-            <p className="inventory-hint">{customInventories.length > 0 ? "اختر اسم الجرد" : "لا يوجد جرد مخصص لهذا الفرع. يُحدَّد من «تحديد جرد»."}</p>
+            {phone && customInventories.length > 0 ? null : <p className="inventory-hint">{customInventories.length > 0 ? "اختر اسم الجرد" : "لا يوجد جرد مخصص لهذا الفرع. يُحدَّد من «تحديد جرد»."}</p>}
             {customInventories.map((custom) => (
               <button key={custom.customInventoryId} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseCustom(custom.customInventoryId)}>
                 <strong>{custom.name}</strong>
@@ -402,9 +503,13 @@ export function InventoryScreen({ session, permissions, onBack }: {
 
         {step === "pages" && config ? (
           <div className="inventory-pages">
-            <p className="inventory-hint">
-              اختيار الصفحات. {config.defaultPage ? "صفحة اليوم محددة مسبقاً ويمكن تغييرها." : "لا توجد صفحة محددة لهذا اليوم."} يمكن اختيار صفحة واحدة أو أكثر.
-            </p>
+            {phone ? (
+              <p className="inventory-hint">{config.defaultPage || pages.length > 0 ? "يمكن اختيار صفحة واحدة أو أكثر." : "لا توجد صفحة جرد افتراضية لهذه الفترة"}</p>
+            ) : (
+              <p className="inventory-hint">
+                اختيار الصفحات. {config.defaultPage ? "صفحة اليوم محددة مسبقاً ويمكن تغييرها." : "لا توجد صفحة محددة لهذا اليوم."} يمكن اختيار صفحة واحدة أو أكثر.
+              </p>
+            )}
             <div className="inventory-page-grid">
               {config.pageItems.map((entry) => (
                 <button
@@ -415,7 +520,7 @@ export function InventoryScreen({ session, permissions, onBack }: {
                   onClick={() => setPages((current) => togglePage(current, entry.page))}
                 >
                   <strong>{pages.includes(entry.page) ? "✓ " : ""}الصفحة {entry.page}</strong>
-                  <small>{entry.items} صنف</small>
+                  {phone ? null : <small>{entry.items} صنف</small>}
                 </button>
               ))}
             </div>
@@ -438,6 +543,9 @@ export function InventoryScreen({ session, permissions, onBack }: {
             client={client}
             session={active}
             canReview={canReview}
+            phone={phone}
+            branchName={branch?.branchName ?? session.branchName}
+            handleRef={countHandle}
             onSession={setActive}
             onPendingChange={setCountPending}
             onMessage={setMessage}
@@ -516,8 +624,14 @@ export function InventoryScreen({ session, permissions, onBack }: {
                 ? "ثُبّت كل فارق على المركز أولاً، ويأخذه الفرع في أول مزامنة بإضافته إلى رصيده الحالي، فلا يضيع بيع حدث أثناء الجرد. الأصناف غير المجرودة لم تُغيَّر."
                 : "تم تحديث كميات الأصناف المجرودة فقط. الأصناف غير المجرودة لم تُغيَّر كمياتها."}
             </p>
-            <button type="button" className="primary-button" onClick={() => { setFinished(null); setStep("type"); }}>جرد آخر</button>
-            <button type="button" className="ghost-button" onClick={onBack}>العودة إلى البيع</button>
+            {phone ? (
+              <button type="button" className="primary-button" onClick={() => { setFinished(null); setStep(afterCountStep()); }}>عودة</button>
+            ) : (
+              <>
+                <button type="button" className="primary-button" onClick={() => { setFinished(null); setStep("type"); }}>جرد آخر</button>
+                <button type="button" className="ghost-button" onClick={onBack}>العودة إلى البيع</button>
+              </>
+            )}
           </div>
         ) : null}
       </div>
@@ -531,6 +645,19 @@ export function InventoryScreen({ session, permissions, onBack }: {
             <div className="inventory-dialog-actions">
               <button type="button" className="primary-button" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.preventDefault(); event.stopPropagation(); const action = confirmation.onAccept; setConfirmation(null); window.setTimeout(action, 0); }}>{confirmation.accept}</button>
               <button type="button" className="ghost-button" onMouseDown={(event) => event.preventDefault()} onClick={() => setConfirmation(null)}>إلغاء</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {exitPrompt ? (
+        <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label="العمل غير محفوظ">
+          <div className="inventory-dialog-card">
+            <strong>العمل غير محفوظ</strong>
+            <p>يوجد عمل غير محفوظ. ماذا تريد أن تفعل قبل المغادرة؟</p>
+            <div className="inventory-dialog-actions inv-phone-exit-actions">
+              <button type="button" className="primary-button" onClick={() => void resolveExit("save")}>حفظ</button>
+              <button type="button" className="danger-button" onClick={() => void resolveExit("discard")}>إهمال</button>
+              <button type="button" className="ghost-button" onClick={() => void resolveExit("cancel")}>إلغاء</button>
             </div>
           </div>
         </div>
@@ -577,10 +704,14 @@ function upsertItem(items: InventoryItem[], next: InventoryItem) {
     : [...items, next];
 }
 
-function CountingPanel({ client, session, canReview, onSession, onPendingChange, onMessage, onConfirm, onSaveAndExit, onFinished }: {
+function CountingPanel({ client, session, canReview, phone = false, branchName = "", handleRef, onSession, onPendingChange, onMessage, onConfirm, onSaveAndExit, onFinished }: {
   client: ReturnType<typeof createInventoryClient>;
   session: InventorySession;
   canReview: boolean;
+  /** الموبايل: شكل وسلوك التطبيق القديم. */
+  phone?: boolean;
+  branchName?: string;
+  handleRef?: { current: CountHandle | null };
   onSession: (session: InventorySession) => void;
   onPendingChange: (count: number) => void;
   onMessage: (message: string) => void;
@@ -654,8 +785,59 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
   useEffect(() => { void load(); }, [load]);
 
   // ملاحظة المالك: بعد الحفظ ينتقل الصنف إلى «تم الجرد» ولا يبقى في «لم يتم الجرد».
-  const visible = useMemo(() => filterItems(items, tab, manual && tab === "current" ? "" : query), [items, tab, query, manual]);
-  const paging = usePaging(visible, `${tab}|${query}`);
+  // الموبايل اليدوي كما في القديم: رقم الصنف فوق، وتحته «تم جرده» فقط.
+  const listTab: CountTab = phone && manual ? "counted" : tab;
+  const listQuery = manual && (phone || tab === "current") ? "" : query;
+  const visible = useMemo(() => filterItems(items, listTab, listQuery), [items, listTab, listQuery]);
+  const paging = usePaging(visible, `${listTab}|${listQuery}`);
+  /** الموبايل: الصنف التالي بعد الحفظ يظهر ويُميَّز، ولوحة الجهاز لا تُفتح إلا بالنقر على المربع. */
+  const [nextId, setNextId] = useState<string | null>(null);
+
+  // الموبايل: «تم حفظ العد» داخل البطاقة 1.8 ثانية.
+  useEffect(() => {
+    if (!phone || !lastSaved) return undefined;
+    const timer = window.setTimeout(() => setLastSaved(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [phone, lastSaved]);
+
+  // الموبايل كما في القديم: رقم صنف كامل في البحث ينقل إلى تبويبه، والمعدود يُفتح للتعديل.
+  useEffect(() => {
+    if (!phone || manual) return;
+    const code = query.trim().toLowerCase();
+    if (!code) return;
+    const exact = items.find((item) => item.itemNumber.trim().toLowerCase() === code);
+    if (!exact) return;
+    setTab(exact.isCounted ? "counted" : "current");
+    if (exact.isCounted && editing !== exact.itemId) {
+      setEditing(exact.itemId);
+      setDrafts((current) => ({ ...current, [exact.itemId]: formatQuantity(exact.countedQuantity) }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phone, manual, query, items]);
+
+  /** عمل لم يُحفظ: كمية مكتوبة لصنف لم يُجرد، أو تعديل غيّر الكمية. */
+  function unsavedIds(): string[] {
+    return Object.entries(drafts)
+      .filter(([itemId, value]) => {
+        if (!value.trim()) return false;
+        const item = items.find((entry) => entry.itemId === itemId);
+        if (!item) return manualItem?.itemId === itemId;
+        if (!item.isCounted) return true;
+        return editing === itemId && value.trim() !== formatQuantity(item.countedQuantity);
+      })
+      .map(([itemId]) => itemId);
+  }
+
+  useEffect(() => {
+    if (!handleRef) return undefined;
+    handleRef.current = {
+      hasUnsaved: () => unsavedIds().length > 0,
+      saveAll: () => { for (const itemId of unsavedIds()) save(itemId, true); },
+      discard: () => { setDrafts({}); setEditing(null); setManualItem(null); },
+      flush: () => drain(),
+    };
+    return () => { handleRef.current = null; };
+  });
 
   function markPending(itemId: string, delta: number) {
     setPending((current) => {
@@ -752,7 +934,7 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
     }
   }
 
-  function save(itemId: string) {
+  function save(itemId: string, quiet = false) {
     // الكمية الافتراضية صفر (باهت): الحفظ بلا كتابة يحفظ صفراً.
     const typed = (drafts[itemId] ?? "").trim();
     const quantity = parseCountInput(typed === "" ? "0" : typed);
@@ -790,6 +972,22 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
     markPending(itemId, 1);
     void drain();
 
+    if (phone) {
+      // كما في القديم: البحث المطابق لهذا الصنف يُمسح. والصنف التالي يظهر ويُميَّز بلا تركيز.
+      if (query.trim().toLowerCase() === base.itemNumber.trim().toLowerCase()) setQuery("");
+      if (!quiet && !manual && tab === "current") {
+        const next = visible.find((item) => item.itemId !== itemId && !item.isCounted);
+        setNextId(next?.itemId ?? null);
+        if (next) {
+          window.setTimeout(() => {
+            const card = document.querySelector<HTMLElement>(`[data-count-card='${next.itemId}']`);
+            if (card && typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center", behavior: "smooth" });
+          }, 0);
+        }
+      }
+      return;
+    }
+
     // الصنف التالي في «لم يتم الجرد» يأخذ التركيز مباشرة.
     if (!manual && tab === "current") {
       const next = visible.find((item) => item.itemId !== itemId);
@@ -808,6 +1006,18 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
       const local = items.find((entry) => entry.itemId === found.itemId);
       const isCounted = local?.isCounted ?? found.isCounted;
       const countedQuantity = local?.isCounted ? local.countedQuantity : found.countedQuantity;
+      if (manual && phone && isCounted) {
+        // كما في القديم: صنف معدود سابقاً يُفتح للتعديل في «تم جرده».
+        setManualItem(null);
+        setEditing(found.itemId);
+        setDrafts((current) => ({ ...current, [found.itemId]: formatQuantity(countedQuantity) }));
+        setQuery("");
+        window.setTimeout(() => {
+          const card = document.querySelector<HTMLElement>(`[data-count-card='${found.itemId}']`);
+          if (card && typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center", behavior: "smooth" });
+        }, 0);
+        return;
+      }
       if (manual) {
         setManualItem(found);
         setTab("current");
@@ -822,7 +1032,7 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
           setDrafts((current) => ({ ...current, [found.itemId]: formatQuantity(countedQuantity) }));
         }
       }
-      window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-count-item='${found.itemId}']`)?.focus(), 0);
+      if (!phone) window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-count-item='${found.itemId}']`)?.focus(), 0);
     } catch (error) {
       onMessage((error as Error).message);
     }
@@ -831,8 +1041,8 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
   function finalize() {
     if (finalizing) return;
     onConfirm({
-      title: "تثبيت الجرد",
-      message: "سيتم إغلاق الجرد وكتابة كل فروق الكمية على المركز الآن. لا يُثبَّت جرد ناقص. هل تريد المتابعة؟",
+      title: phone ? "تثبيت" : "تثبيت الجرد",
+      message: phone ? "هل تريد تثبيت الجرد؟" : "سيتم إغلاق الجرد وكتابة كل فروق الكمية على المركز الآن. لا يُثبَّت جرد ناقص. هل تريد المتابعة؟",
       accept: "تثبيت",
       onAccept: () => { void acceptFinalize(); },
     });
@@ -909,6 +1119,127 @@ function CountingPanel({ client, session, canReview, onSession, onPendingChange,
   const progress = manual
     ? `تم جرد ${counted} صنف`
     : `تم جرد ${counted} من ${total} صنف`;
+
+  if (phone) {
+    const percent = !manual && total > 0 ? Math.round((counted / total) * 100) : 0;
+    const typeLine = session.pages.length > 0
+      ? `${session.inventoryTypeLabel} — ${session.pages.map((page) => `صفحة ${page}`).join("، ")}`
+      : session.inventoryTypeLabel;
+    const stepper = (itemId: string, label: string) => (
+      <div className="inv-phone-stepper">
+        <button type="button" aria-label="إنقاص الكمية" onClick={() => setDrafts((current) => ({ ...current, [itemId]: stepQuantity(current[itemId] ?? "", -1) }))}>−</button>
+        <CountQuantityField
+          data-count-item={itemId}
+          label={`الكمية الفعلية ${label}`}
+          title={label}
+          value={drafts[itemId] ?? ""}
+          onChange={(next) => setDrafts((current) => ({ ...current, [itemId]: next }))}
+          onEnter={() => save(itemId)}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+        <button type="button" aria-label="زيادة الكمية" onClick={() => setDrafts((current) => ({ ...current, [itemId]: stepQuantity(current[itemId] ?? "", 1) }))}>+</button>
+      </div>
+    );
+    return (
+      <div className="inventory-count inv-phone-count">
+        <header className="inv-phone-head">
+          <strong>{branchName}</strong>
+          <span>{typeLine}</span>
+          <b>{progress}</b>
+          {manual ? null : <small>{percent}%</small>}
+        </header>
+
+        <div className="inventory-list inv-phone-list">
+          <form className="inv-phone-search" onSubmit={(event) => void lookup(event)}>
+            <div className="inv-phone-search-field">
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={manual ? "رقم الصنف" : "بحث باسم الصنف أو رقم الصنف"}
+                aria-label="بحث"
+                enterKeyHint="search"
+                autoComplete="off"
+              />
+              {query || manual ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); if (manual) setManualItem(null); }}>×</button> : null}
+            </div>
+          </form>
+
+          {manual ? (
+            <>
+              {manualItem ? (
+                <div className="inv-phone-entry">
+                  <strong>{manualItem.itemName || "صنف بدون اسم"}</strong>
+                  {manualItem.convertedFromPackage ? <small>تم تحويل {manualItem.scannedItemNumber} إلى وحدة الجرد الأساسية.</small> : null}
+                  <span className="inv-card-label">الكمية الفعلية:</span>
+                  {stepper(manualItem.itemId, manualItem.itemName)}
+                  <button type="button" className="inv-card-save" onClick={() => save(manualItem.itemId)}>حفظ</button>
+                </div>
+              ) : null}
+              <h3 className="inv-phone-section">تم جرده</h3>
+            </>
+          ) : (
+            <div className="inv-phone-tabs" role="tablist">
+              <button type="button" role="tab" aria-selected={tab === "current"} className={tab === "current" ? "is-active" : undefined} onClick={() => setTab("current")}>الجرد الحالي</button>
+              <button type="button" role="tab" aria-selected={tab === "counted"} className={tab === "counted" ? "is-active" : undefined} onClick={() => setTab("counted")}>تم الجرد</button>
+            </div>
+          )}
+
+          {retrying && pendingCount > 0 ? (
+            <p className="inventory-hint is-warning" role="status">تعذر الوصول للمركز. سيُعاد حفظ {pendingCount} صنف تلقائياً، لا تغلق الشاشة.</p>
+          ) : null}
+
+          {loading ? <Waiting compact label="جاري تحميل الأصناف..." /> : null}
+          {!loading ? paging.visible.map((item) => {
+            const editingThis = item.isCounted && editing === item.itemId;
+            return (
+              <article
+                key={item.itemId}
+                data-count-card={item.itemId}
+                className={["inv-card", nextId === item.itemId && !item.isCounted ? "is-next" : ""].filter(Boolean).join(" ")}
+                aria-label={item.isCounted ? `${item.itemNumber} تم حفظ العد` : undefined}
+              >
+                <span className="inv-card-number">{item.itemNumber}</span>
+                <strong className="inv-card-name">{item.itemName || "صنف بدون اسم"}</strong>
+                {item.isCounted && !editingThis ? (
+                  <>
+                    {lastSaved?.itemId === item.itemId ? <span className="inv-card-success">تم حفظ العد</span> : null}
+                    <span className="inv-card-line">المعدود: {formatQuantity(item.countedQuantity)}</span>
+                    {canReview ? <span className="inv-card-line">المفترض: {formatQuantity(item.expectedQuantity)}</span> : null}
+                    {canReview ? <span className="inv-card-line">الفارق: {formatDifference(item.difference)}</span> : null}
+                    <button type="button" className="inv-card-edit" onClick={() => { setEditing(item.itemId); setDrafts((current) => ({ ...current, [item.itemId]: formatQuantity(item.countedQuantity) })); }}>تعديل</button>
+                  </>
+                ) : (
+                  <>
+                    {item.isCounted ? null : <span className="inv-card-label">المعدود</span>}
+                    {stepper(item.itemId, item.itemName ?? item.itemNumber)}
+                    <button type="button" className="inv-card-save" onClick={() => save(item.itemId)}>حفظ</button>
+                    {editingThis ? <button type="button" className="inv-card-cancel" onClick={() => setEditing(null)}>إلغاء</button> : null}
+                  </>
+                )}
+              </article>
+            );
+          }) : null}
+          {!loading && visible.length === 0 ? (
+            <p className="inv-phone-empty">{listTab === "counted" ? "لم يتم جرد أي صنف بعد." : "لا توجد أصناف مطابقة للبحث في الجرد الحالي."}</p>
+          ) : null}
+          {!loading ? <Pager {...paging} /> : null}
+        </div>
+
+        <footer className="inv-phone-bar">
+          <span>{progress}</span>
+          {!allCounted ? (
+            <small>{manual ? "احفظ عدّ الأصناف المضافة لتفعيل «تثبيت»." : `احفظ عدّ كل الأصناف لتفعيل «تثبيت» (بقي ${remaining}).`}</small>
+          ) : null}
+          <div className="inv-phone-bar-actions">
+            <button type="button" className="inv-phone-exit" disabled={finalizing || pendingCount > 0} onClick={onSaveAndExit}>حفظ وخروج</button>
+            <button type="button" className="inv-phone-commit" disabled={finalizing || !allCounted} onClick={finalize}>
+              {finalizing ? "جاري التثبيت..." : "تثبيت"}
+            </button>
+          </div>
+        </footer>
+      </div>
+    );
+  }
 
   return (
     <div className="inventory-count">

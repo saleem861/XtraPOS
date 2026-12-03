@@ -205,6 +205,7 @@ export function CentralHostApp({
             <InventoryScreen
               session={view.session}
               permissions={view.user.permissions}
+              userName={view.user.displayName}
               onBack={() => setView({ ...view, inventory: false })}
             />
           ) : (

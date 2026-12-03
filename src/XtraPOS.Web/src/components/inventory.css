@@ -1022,3 +1022,577 @@
   max-height: 40vh;
   overflow-y: auto;
 }
+
+/* ============================================================
+   الموبايل: شكل تطبيق الجرد القديم (inventory.sharbelfashion.com، XtraPOS-Inventory-Web)
+   كحلي #0B1D36، بطاقات بيضاء، أزرار 52، تبويبان، شريط سفلي ثابت. الكمبيوتر لا يتأثر.
+   ============================================================ */
+.inventory-screen.is-phone {
+  background: #0b1d36;
+  color: #fff;
+  border: 0;
+  box-shadow: none;
+}
+
+.inventory-screen.is-phone .inventory-body {
+  padding: 12px 16px 16px;
+  gap: 12px;
+}
+
+.inventory-screen.is-phone .inventory-hint {
+  color: #c5d0dc;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.inventory-screen.is-phone .inventory-hint.is-warning {
+  color: #f8d7da;
+}
+
+.inventory-screen.is-phone .inventory-message {
+  color: #f8d7da;
+  text-align: center;
+  font-weight: 600;
+}
+
+/* «الرئيسية» و«رجوع» */
+.inv-phone-nav {
+  display: flex;
+  gap: 10px;
+}
+
+.inv-phone-nav button {
+  flex: 1 1 0;
+  min-height: 48px;
+  border: 1px solid #fff;
+  border-radius: 14px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.inv-phone-nav button:active,
+.inventory-screen.is-phone button:active:not(:disabled) {
+  opacity: 0.85;
+}
+
+.inv-phone-nav button:disabled {
+  opacity: 0.5;
+}
+
+.inv-phone-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  text-align: center;
+}
+
+.inv-phone-heading strong {
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.inv-phone-heading span {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+/* بطاقات القائمة والفروع والأنواع والصفحات */
+.inventory-screen.is-phone .inventory-menu,
+.inventory-screen.is-phone .inventory-pages {
+  max-width: 420px;
+  gap: 12px;
+}
+
+.inventory-screen.is-phone .inventory-card,
+.inventory-screen.is-phone .inventory-page {
+  min-height: 76px;
+  justify-content: flex-start;
+  padding: 16px 18px;
+  border: 2px solid transparent;
+  border-radius: 16px;
+  background: #fff;
+  color: #0b1d36;
+}
+
+.inventory-screen.is-phone .inventory-card strong,
+.inventory-screen.is-phone .inventory-page strong {
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.inventory-screen.is-phone .inventory-card.is-selected,
+.inventory-screen.is-phone .inventory-page.is-selected {
+  border-color: #0b1d36;
+  background: #fff;
+}
+
+.inventory-screen.is-phone .inventory-page-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* بطاقة «تم اختيار الفرع» و«تم اختيار نوع الجرد» */
+.inventory-screen.is-phone .inventory-confirm-card {
+  width: 100%;
+  max-width: 420px;
+  margin: auto;
+  padding: 28px 22px;
+  border: 0;
+  border-radius: 20px;
+  background: #fff;
+  color: #0b1d36;
+  box-shadow: 0 10px 18px rgba(0, 0, 0, 0.18);
+  text-align: center;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card small {
+  margin-top: 18px;
+  color: #4a5a6d;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card strong {
+  margin-top: 8px;
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card .inv-phone-welcome {
+  margin-top: 0;
+  font-size: 26px;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card .primary-button,
+.inventory-screen.is-phone .inventory-confirm-card .inventory-resume .primary-button {
+  margin-top: 10px;
+  min-height: 52px;
+  border-radius: 14px;
+  background: #0b1d36;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card .primary-button:disabled {
+  opacity: 0.7;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card .inventory-hint {
+  margin-top: 6px;
+  color: #6b7a8d;
+}
+
+.inventory-screen.is-phone .inventory-confirm-card .link-button {
+  margin-top: 12px;
+  min-height: 48px;
+  color: #4a5a6d;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+/* تحت الصفحات (على الكحلي): أزرار بيضاء و«تغيير الفرع» مسطّر */
+.inventory-screen.is-phone .inventory-pages .inventory-resume {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.inventory-screen.is-phone .inventory-pages .inventory-resume .primary-button {
+  min-width: 180px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: 14px;
+  background: #fff;
+  color: #0b1d36;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.inventory-screen.is-phone .inventory-pages .inventory-resume .primary-button:disabled {
+  opacity: 0.7;
+}
+
+.inventory-screen.is-phone .inventory-pages .inventory-resume .link-button {
+  margin-top: 8px;
+  min-height: 48px;
+  color: #d6dee8;
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* شاشة العدّ */
+.inv-phone-count {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0 -16px -16px;
+}
+
+.inv-phone-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 8px 20px 12px;
+  text-align: center;
+}
+
+.inv-phone-head strong {
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.inv-phone-head span {
+  margin-top: 6px;
+  color: #d6dee8;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.inv-phone-head b {
+  margin-top: 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.inv-phone-head small {
+  margin-top: 4px;
+  color: #9eb0c4;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inv-phone-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 16px 40vh;
+}
+
+.inv-phone-search {
+  margin-bottom: 12px;
+}
+
+.inv-phone-search-field {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding-left: 4px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.inv-phone-search-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: #122033;
+  font: inherit;
+  font-size: 15px;
+  text-align: right;
+  outline: none;
+}
+
+.inv-phone-search-field input::placeholder {
+  color: #8a97a8;
+}
+
+.inv-phone-search-field button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #5b6b7c;
+  font-size: 28px;
+  line-height: 32px;
+}
+
+.inv-phone-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.inv-phone-tabs button {
+  flex: 1 1 0;
+  min-height: 40px;
+  border: 0;
+  border-radius: 12px;
+  background: #1c3354;
+  color: #d6dee8;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.inv-phone-tabs button.is-active {
+  background: #fff;
+  color: #0b1d36;
+}
+
+.inv-phone-section {
+  margin: 0 0 12px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+  text-align: right;
+}
+
+.inv-phone-entry {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 4px;
+}
+
+.inv-phone-entry > strong {
+  margin-bottom: 8px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.inv-phone-entry > small {
+  color: #c5d0dc;
+}
+
+.inv-phone-entry .inv-card-label {
+  color: #fff;
+}
+
+.inv-card {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 12px;
+  padding: 16px;
+  border: 2px solid transparent;
+  border-radius: 16px;
+  background: #fff;
+  color: #0b1d36;
+  text-align: right;
+}
+
+.inv-card.is-next {
+  border-color: #1f6feb;
+}
+
+.inv-card-number {
+  color: #6b7a8d;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inv-card-name {
+  margin-top: 4px;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.inv-card-label {
+  margin-top: 14px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inv-card-success {
+  margin-top: 4px;
+  color: #067647;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inv-card-line {
+  margin-top: 6px;
+  color: #122033;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.inv-phone-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.inv-phone-stepper > button {
+  flex: 0 0 auto;
+  min-width: 52px;
+  min-height: 52px;
+  border: 0;
+  border-radius: 12px;
+  background: #0b1d36;
+  color: #fff;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 32px;
+}
+
+.inv-phone-stepper .inventory-qty-input {
+  flex: 0 1 42%;
+  min-width: 90px;
+  max-width: 150px;
+  min-height: 52px;
+  padding: 0 14px;
+  border: 1px solid #d7dee8;
+  border-radius: 12px;
+  background: #f7f9fc;
+  color: #122033;
+  font-size: 18px;
+  text-align: center;
+  direction: ltr;
+}
+
+.inv-phone-stepper .inventory-qty-input::placeholder {
+  color: #8a97a8;
+}
+
+.inv-card-save {
+  margin-top: 12px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: #0b1d36;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.inv-card-cancel {
+  margin-top: 8px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #4a5a6d;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.inv-card-edit {
+  margin-top: 12px;
+  min-height: 44px;
+  border: 1.5px solid #0b1d36;
+  border-radius: 12px;
+  background: transparent;
+  color: #0b1d36;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.inv-phone-empty {
+  margin: 24px 0 0;
+  color: #d6dee8;
+  text-align: center;
+}
+
+.inv-phone-list .inventory-pager {
+  color: #d6dee8;
+}
+
+.inv-phone-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 16px 12px;
+  border-top: 1px solid #1c3354;
+  background: #0b1d36;
+  text-align: center;
+}
+
+.inv-phone-bar > span {
+  margin-bottom: 8px;
+  color: #d6dee8;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.inv-phone-bar > small {
+  margin-bottom: 8px;
+  color: #c5d0dc;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inv-phone-bar-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.inv-phone-bar-actions button {
+  flex: 1 1 0;
+  min-height: 52px;
+  padding: 0 8px;
+  border-radius: 14px;
+  font: inherit;
+}
+
+.inv-phone-exit {
+  border: 1.5px solid #fff;
+  background: #1c3354;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.inv-phone-commit {
+  border: 0;
+  background: #fff;
+  color: #0b1d36;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.inv-phone-bar-actions button:disabled {
+  opacity: 0.7;
+}
+
+/* الملخص بعد التثبيت */
+.inventory-screen.is-phone .inventory-done {
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 24px 20px;
+  border-radius: 16px;
+  background: #fff;
+  color: #0b1d36;
+}
+
+.inventory-screen.is-phone .inventory-done .primary-button {
+  min-height: 52px;
+  border-radius: 14px;
+  background: #0b1d36;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.inventory-screen.is-phone .inventory-done .inventory-hint {
+  color: #4a5a6d;
+  text-align: right;
+}
+
+/* «العمل غير محفوظ»: حفظ / إهمال / إلغاء */
+.inv-phone-exit-actions {
+  flex-wrap: wrap;
+}
+
+.inv-phone-exit-actions button {
+  flex: 1 1 0;
+  min-height: 48px;
+}
