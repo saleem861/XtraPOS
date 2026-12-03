@@ -577,10 +577,17 @@ public static class ApiEndpoints
                 return;
             }
 
+            if (!string.Equals(request.EulaVersion, XtraPOS.Api.Platform.PlatformRules.EulaVersion, StringComparison.Ordinal))
+            {
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await http.Response.WriteAsJsonAsync(new { message = "وافق على اتفاقية ترخيص VellPOS أولاً (خطوة رمز الترخيص)." }, cancellationToken);
+                return;
+            }
+
             try
             {
                 var license = await http.RequestServices.GetRequiredService<XtraPOS.Api.Platform.LicenseService>()
-                    .SetupAsync(request.LicenseCode, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                    .SetupAsync(request.LicenseCode, http.Connection.RemoteIpAddress?.ToString(), cancellationToken, request.EulaVersion);
                 XtraPOS.Api.Platform.PlatformRules.ApplyToSetup(request, license);
             }
             catch (XtraPOS.Api.Platform.PlatformException exception)

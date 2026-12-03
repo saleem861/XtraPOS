@@ -98,6 +98,8 @@ public sealed class CreateBranchRequest
     public bool ReplaceExisting { get; set; }
     /// <summary>شركة جديدة على الموقع: رمز الترخيص. الموقع يملأ منه اسم الشركة واتصال مركزها، والحاسوب يفعّله بعد الإعداد.</summary>
     public string? LicenseCode { get; set; }
+    /// <summary>إصدار اتفاقية الترخيص الذي وافق عليه المدير عند إدخال الرمز.</summary>
+    public string? EulaVersion { get; set; }
 }
 
 public sealed record AdminAccount(

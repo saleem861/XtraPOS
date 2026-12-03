@@ -177,7 +177,7 @@ export function canAdvance(
     case "deviceRole":
       return draft.deviceRole !== "";
     case "license":
-      return Boolean(draft.licenseKind);
+      return Boolean(draft.licenseKind) && Boolean(draft.eulaAccepted);
     case "branchMode":
       return draft.operatingMode === "Standalone" || draft.operatingMode === "CentralManagement";
     case "centralIntent":

@@ -33,6 +33,7 @@ import {
   normalizeLicenseCode,
   type LicensePreview,
 } from "../api/license";
+import { EULA_URL } from "../setup/eula";
 import { readHostDeviceLabel, suggestDeviceName } from "../setup/deviceName";
 import { OFFLINE_ACKNOWLEDGEMENT, OFFLINE_CACHE_STORE, OFFLINE_STOCK_NOTICE } from "../setup/offlineContract";
 import { PREVIEW_MANY_BRANCHES, PREVIEW_ONE_BRANCH, PREVIEW_LOCAL_CENTRALS, PREVIEW_MANY_LOCAL_CENTRALS, PREVIEW_ONE_LOCAL_BRANCH, PREVIEW_MANY_LOCAL_BRANCHES, PREVIEW_STATIONS, previewTopology } from "../setup/setupPreview";
@@ -1732,6 +1733,21 @@ function LicenseStep({
           {preview ? <div><dt>الحدود</dt><dd>{preview.maxBranches} فروع، {preview.maxDevices} أجهزة</dd></div> : null}
           {preview?.expiresAt ? <div><dt>ينتهي في</dt><dd>{preview.expiresAt}</dd></div> : null}
         </dl>
+      ) : null}
+      {value.licenseKind ? (
+        <label className="check-line">
+          <input
+            type="checkbox"
+            checked={Boolean(value.eulaAccepted)}
+            disabled={pending}
+            onChange={(event) => onChange({ eulaAccepted: event.target.checked })}
+          />
+          <span>
+            قرأتُ{" "}
+            <a href={EULA_URL} target="_blank" rel="noreferrer">اتفاقية ترخيص VellPOS</a>
+            {" "}وأوافق عليها باسم الشركة.
+          </span>
+        </label>
       ) : null}
       <button className="ghost-button" type="button" disabled={pending || checking} onClick={onExistingCompany}>
         شركتي مفعّلة من قبل — أضف فرعاً لها
