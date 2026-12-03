@@ -25,7 +25,7 @@ export function LocalSqlSetup({
     const result = await requestLocalSqlInstall();
     setRequesting(false);
     if (result === "outdated") setNotice("خدمة VellPOS على هذا الجهاز قديمة ولا تستطيع تثبيت SQL Server. حدّثها أولاً.");
-    else if (result === "refused") setNotice("رفضت خدمة VellPOS الطلب. افتح هذه الصفحة من موقع XtraPOS.");
+    else if (result === "refused") setNotice("رفضت خدمة VellPOS الطلب. افتح هذه الصفحة من موقع VellPOS.");
     else if (result === "unreachable") setNotice("تعذر الوصول إلى خدمة VellPOS على هذا الجهاز.");
   }
 
