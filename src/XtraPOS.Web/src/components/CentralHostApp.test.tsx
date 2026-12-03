@@ -203,4 +203,40 @@ describe("central host (note 21)", () => {
     await screen.findByRole("button", { name: /نعم، يتبع إدارة مركزية/ });
     expect(localStorage.getItem("xtrapos.centralHost.device")).toBeNull();
   });
+
+  it("step 3: a phone opened from the company QR joins that company's central with its code", async () => {
+    asPhone();
+    window.history.pushState({}, "", "/?join=XJ-ABCD-EFGH");
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: true, publicOrigin: window.location.origin, databaseName: null, setupTokenPending: false, companyJoin: true });
+      if (call.url === "/api/central-host/company") return reply({ companyName: "شركة النور" });
+      if (call.url === "/api/central-host/pairing") {
+        return reply({ pairingToken: "pair-2", nextPosNumber: 4, branches: [{ branchId: device.branchId, branchName: "الرئيسي", businessName: "شركة النور" }] });
+      }
+      if (call.url === "/api/central-host/devices") return reply(device);
+      return undefined;
+    });
+    try {
+      render(<CentralHostApp phone onNavigate={() => undefined} />);
+
+      const code = await screen.findByLabelText("رمز الشركة");
+      expect((code as HTMLInputElement).value).toBe("XJ-ABCD-EFGH");
+      await userEvent.click(screen.getByRole("button", { name: "متابعة" }));
+      expect(await screen.findByText("شركة النور")).toBeTruthy();
+      expect(JSON.parse(calls.find((call) => call.url === "/api/central-host/company")!.body)).toEqual({ joinCode: "XJ-ABCD-EFGH" });
+
+      await userEvent.type(screen.getByLabelText("مدير المركز"), "manager");
+      await userEvent.type(screen.getByLabelText("كلمة المرور"), "pw");
+      await userEvent.click(screen.getByRole("button", { name: "متابعة" }));
+      await screen.findByText(/رقم النقطة الجديد: 4/);
+      expect(calls.find((call) => call.url === "/api/central-host/pairing")!.headers["x-company-join"]).toBe("XJ-ABCD-EFGH");
+
+      await userEvent.click(screen.getByRole("button", { name: /الرئيسي/ }));
+      await userEvent.click(screen.getByRole("button", { name: "إنهاء الإعداد" }));
+      await screen.findByText("تسجيل الدخول");
+      expect(calls.find((call) => call.url === "/api/central-host/devices")!.headers["x-company-join"]).toBe("XJ-ABCD-EFGH");
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });

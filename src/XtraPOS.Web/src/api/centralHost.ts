@@ -8,6 +8,8 @@ export interface CentralHostStatus {
   publicOrigin: string | null;
   databaseName: string | null;
   setupTokenPending: boolean;
+  /** الموقع العام: الموبايل الجديد يُربط برمز شركته (مركز كل شركة من ترخيصها). */
+  companyJoin?: boolean;
 }
 
 export interface CentralHostSetupInput {
@@ -32,6 +34,29 @@ export interface Pairing {
   pairingToken: string;
   nextPosNumber: number;
   branches: PairingBranch[];
+  /** رمز الشركة الذي بدأ به الربط (يُرسل مع تسجيل الجهاز ليصل لمركز نفس الشركة). */
+  joinCode?: string;
+}
+
+/** رأس رمز الشركة: يحدد مركز الشركة قبل أن يُربط الجهاز. */
+export const COMPANY_JOIN_HEADER = "X-Company-Join";
+
+/** رمز الشركة من رابط QR (‎/?join=XJ-…‎)، إن وُجد. */
+export function joinCodeFromUrl(search: string = window.location.search): string {
+  try {
+    return (new URLSearchParams(search).get("join") ?? "").trim().toUpperCase().slice(0, 20);
+  } catch {
+    return "";
+  }
+}
+
+/** موبايل جديد: رمز الشركة ← اسمها. */
+export function findCompany(joinCode: string): Promise<{ companyName: string }> {
+  return send(
+    "/api/central-host/company",
+    { method: "POST", headers: json, body: JSON.stringify({ joinCode }) },
+    "تعذر التحقق من رمز الشركة.",
+  );
 }
 
 const DEVICE_KEY = "xtrapos.centralHost.device";
@@ -67,14 +92,23 @@ export function saveCentralHostSetup(input: CentralHostSetupInput): Promise<{ co
   return send("/api/central-host/setup", { method: "POST", headers: json, body: JSON.stringify(input) }, "تعذر حفظ إعداد المركز.");
 }
 
-export function startPairing(username: string, password: string): Promise<Pairing> {
-  return send("/api/central-host/pairing", { method: "POST", headers: json, body: JSON.stringify({ username, password }) }, "تعذر دخول المدير.");
+function joinHeaders(joinCode?: string): Record<string, string> {
+  return joinCode ? { ...json, [COMPANY_JOIN_HEADER]: joinCode } : json;
 }
 
-export function registerFollower(pairingToken: string, branchId: string, deviceName: string, platform: string): Promise<DeviceSession> {
+export async function startPairing(username: string, password: string, joinCode?: string): Promise<Pairing> {
+  const pairing = await send<Pairing>(
+    "/api/central-host/pairing",
+    { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ username, password }) },
+    "تعذر دخول المدير.",
+  );
+  return joinCode ? { ...pairing, joinCode } : pairing;
+}
+
+export function registerFollower(pairingToken: string, branchId: string, deviceName: string, platform: string, joinCode?: string): Promise<DeviceSession> {
   return send(
     "/api/central-host/devices",
-    { method: "POST", headers: json, body: JSON.stringify({ pairingToken, branchId, deviceName, platform }) },
+    { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId, deviceName, platform }) },
     "تعذر ربط هذا الجهاز.",
   );
 }
