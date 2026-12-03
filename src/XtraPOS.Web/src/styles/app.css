@@ -7100,3 +7100,59 @@ html.pos-fit .app:has(.pos-workspace) {
 }
 /* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
 .follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+
+/* الموبايل (الجهاز التابع وشاشة الدخول): شريط علوي واحد مضغوط، بلا رقم النسخة ولا التفاف. */
+@media (max-width: 600px) {
+  .app .topbar {
+    height: 48px;
+    min-height: 48px;
+    max-height: 48px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .app .topbar .release-serial,
+  .app .topbar .topbar-rule,
+  .app .topbar .topbar-identity {
+    display: none;
+  }
+
+  .app .topbar .brand-ar {
+    font-size: 19px;
+  }
+
+  .app .topbar .topbar-title {
+    font-size: 15px;
+  }
+
+  .app .topbar .topbar-actions {
+    flex: 0 0 auto;
+    gap: 6px;
+  }
+
+  .app .topbar .topbar-logout,
+  .app .topbar .topbar-pill,
+  .app .topbar .xp-screen-back {
+    height: 30px;
+    min-height: 30px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .app .new-customer,
+  html.pos-pro-shell .app .new-customer {
+    top: 48px;
+  }
+}
+
+/* «تثبيت التطبيق على الشاشة الرئيسية» (PWA) */
+.install-app-button {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.install-app-help .inventory-hint {
+  margin-top: 6px;
+  text-align: center;
+}

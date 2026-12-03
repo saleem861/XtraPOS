@@ -24,6 +24,7 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
+import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
@@ -513,6 +514,7 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "دخول"}</button>
         </div>
+        <InstallAppButton />
       </form>
     </section>
   );

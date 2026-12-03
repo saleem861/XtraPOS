@@ -937,6 +937,9 @@ function LiveBranchLines({ client, item, kind, onMessage }: { client: ShortageCl
   );
 }
 
+/** المالك 3 ديسمبر: لا حاجة لكتابة سبب التصحيح. الخادم يسجّل هذا السبب الثابت في سجل التصحيحات. */
+const CORRECTION_REASON = "تصحيح كمية من الجرد";
+
 /**
  * «كمية صنف» كما في النظام القديم: بطاقة لكل فرع فيها رصيده على المركز وزر «تصحيح»، ثم «إجمالي الكمية المتاحة» و«تحديث».
  * التصحيح يُثبَّت على المركز أولاً بالفارق (المفترضة = الرصيد الظاهر)، ويأخذه الفرع في أول مزامنة.
@@ -946,7 +949,6 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
   const [branches, setBranches] = useState<ItemBranchState[] | null>(null);
   const [target, setTarget] = useState("");
   const [quantity, setQuantity] = useState("");
-  const [reason, setReason] = useState("");
   const [requestId, setRequestId] = useState(() => newRequestId());
 
   const load = useCallback(async () => {
@@ -954,7 +956,11 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
       const value = quiet
         ? await client.itemBranches(itemId)
         : await run("جاري تحميل الكميات...", () => client.itemBranches(itemId));
-      if (value) setBranches(value.branches);
+      // قاعدة المالك: لا يتكرر اسم في أي قائمة. فرع هذا الجهاز أولاً، ثم أول صف بكمية معروفة.
+      if (value) {
+        const ordered = [...value.branches].sort((a, b) => Number(b.current) - Number(a.current) || Number(b.quantity !== null) - Number(a.quantity !== null));
+        setBranches(distinctBy(ordered, (branch) => branch.branchName));
+      }
     } catch (error) {
       onMessage((error as Error).message);
     }
@@ -965,14 +971,12 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
   function open(branchId: string) {
     setTarget((current) => (current === branchId ? "" : branchId));
     setQuantity("");
-    setReason("");
     setRequestId(newRequestId());
   }
 
   function correct(branch: ItemBranchState) {
     const value = parseCountInput(quantity.trim() === "" ? "0" : quantity);
     if (value === null) { onMessage("أدخل الكمية الصحيحة. الصفر مسموح والسالبة غير مسموحة."); return; }
-    if (reason.trim().length < 3) { onMessage("يرجى كتابة سبب التصحيح."); return; }
     const difference = correctionDifference(branch.quantity, value);
     onConfirm({
       title: "تصحيح الكمية",
@@ -981,11 +985,10 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
         : `المفترضة ${formatQuantity(branch.quantity)}، المعدودة ${formatQuantity(value)}، الفارق ${formatDifference(difference)}. يُثبَّت الفارق على المركز فوراً، ويأخذه ${branch.branchName} في أول مزامنة بإضافته إلى رصيده الحالي. هل تريد المتابعة؟`,
       accept: "تصحيح",
       onAccept: () => {
-        void run("جاري التصحيح...", () => client.correct(itemId, branch.branchId, requestId, value, reason.trim(), branch.quantity)).then((result) => {
+        void run("جاري التصحيح...", () => client.correct(itemId, branch.branchId, requestId, value, CORRECTION_REASON, branch.quantity)).then((result) => {
           if (!result) return;
           setTarget("");
           setQuantity("");
-          setReason("");
           setRequestId(newRequestId());
           onMessage("");
           void load();
@@ -1020,7 +1023,6 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
               <p className="inventory-hint" aria-label="فارق التصحيح">
                 المفترضة {formatQuantity(branch.quantity)} · الفارق {formatDifference(correctionDifference(branch.quantity, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
               </p>
-              <label>سبب التصحيح<input value={reason} maxLength={500} aria-label={`سبب التصحيح ${branch.branchName}`} onChange={(event) => { setReason(event.target.value); setRequestId(newRequestId()); }} /></label>
               <div className="inventory-row-actions">
                 <button type="button" className="primary-button" onClick={() => correct(branch)}>تثبيت التصحيح</button>
                 <button type="button" className="ghost-button" onClick={() => setTarget("")}>إلغاء</button>
@@ -1030,7 +1032,9 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
         </article>
       ))}
       <p className="inventory-total"><span>إجمالي الكمية المتاحة:</span> <strong>{formatQuantity(total)}</strong></p>
-      <button type="button" className="primary-button" onClick={() => void load()}>تحديث</button>
+      <div className="inventory-dialog-actions">
+        <button type="button" className="ghost-button" onClick={() => void load()}>تحديث</button>
+      </div>
     </div>
   );
 }

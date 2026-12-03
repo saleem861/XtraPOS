@@ -90,10 +90,8 @@ describe("InventoryScreen on the phone (legacy look)", () => {
       if (!found) throw new Error("no head");
       return found as HTMLElement;
     });
-    expect(within(head).getByText("فرع نابلس")).toBeTruthy();
-    expect(within(head).getByText("جرد الأصناف المهمة")).toBeTruthy();
-    expect(within(head).getByText("تم جرد 0 من 2 صنف")).toBeTruthy();
-    expect(within(head).getByText("0%")).toBeTruthy();
+    expect(within(head).getByText("فرع نابلس — جرد الأصناف المهمة")).toBeTruthy();
+    expect(within(head).getByText("تم جرد 0 من 2 صنف · 0%")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "الجرد الحالي" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("tab", { name: "تم الجرد" })).toBeTruthy();
     expect((screen.getByRole("button", { name: "تثبيت" }) as HTMLButtonElement).disabled).toBe(true);
