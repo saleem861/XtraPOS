@@ -30,6 +30,36 @@ public static class LicenseEndpoints
             Guarded(http, "company", async address => Results.Ok(await licenses.RenewJoinCodeAsync(request, address, cancellationToken))));
     }
 
+    /// <summary>
+    /// إعداد شركة جديدة (create-branch) يقرأ الترخيص بالرمز: نفس حد المحاولات الخاطئة لـ /check و/activate
+    /// ونفس العدّاد لكل عنوان، فلا يصير الإعداد طريقاً جانبياً لتخمين الرموز.
+    /// </summary>
+    public static async Task<SetupLicense> GuardedSetupAsync(LicenseService licenses, string? code, string? address, CancellationToken cancellationToken)
+    {
+        var key = CodeKey(address);
+        var now = DateTime.UtcNow;
+        if (Throttle.IsBlocked(key, now))
+        {
+            throw new PlatformException(TooManyAttempts, StatusCodes.Status429TooManyRequests);
+        }
+
+        try
+        {
+            var license = await licenses.SetupAsync(code, address, cancellationToken);
+            Throttle.Succeed(key);
+            return license;
+        }
+        catch (PlatformException exception) when (exception.Status is StatusCodes.Status404NotFound or StatusCodes.Status401Unauthorized)
+        {
+            Throttle.Fail(key, now);
+            throw;
+        }
+    }
+
+    private const string TooManyAttempts = "محاولات كثيرة. انتظر قليلاً ثم حاول.";
+
+    private static string CodeKey(string? address) => $"license:code:{address}";
+
     /// <summary>حد للمحاولات الخاطئة لكل عنوان (تخمين الرموز والمفاتيح).</summary>
     private static async Task<IResult> Guarded(HttpContext http, string scope, Func<string?, Task<IResult>> action)
     {
@@ -38,7 +68,7 @@ public static class LicenseEndpoints
         var now = DateTime.UtcNow;
         if (Throttle.IsBlocked(key, now))
         {
-            return Message("محاولات كثيرة. انتظر قليلاً ثم حاول.", StatusCodes.Status429TooManyRequests);
+            return Message(TooManyAttempts, StatusCodes.Status429TooManyRequests);
         }
 
         try
