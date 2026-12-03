@@ -7090,3 +7090,6 @@ html.pos-fit .app:has(.pos-workspace) {
   flex-direction: column;
   gap: 12px;
 }
+
+/* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
+.follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }

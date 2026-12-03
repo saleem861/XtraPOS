@@ -4,10 +4,12 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   clearFollowerDevice,
   currentFollower,
+  findCompany,
   followerLogin,
   followerLogout,
   followerMe,
   getCentralHostStatus,
+  joinCodeFromUrl,
   readFollowerDevice,
   registerFollower,
   saveCentralHostSetup,
@@ -77,6 +79,11 @@ export function CentralHostApp({
       }
       const stored = readFollowerDevice();
       if (!stored) {
+        // رابط QR من حاسوب الشركة (‎/?join=‎): مباشرة إلى ربط الجهاز برمز الشركة.
+        if (next.companyJoin && joinCodeFromUrl()) {
+          setView({ kind: "pair" });
+          return;
+        }
         // الموبايل: شاشة الإعداد بزر «جهاز تابع» وحده. خادم المركز: أي جهاز غير مربوط يبدأ جهازاً تابعاً.
         setView(phone ? { kind: "choice" } : { kind: "follower" });
         return;
@@ -170,7 +177,11 @@ export function CentralHostApp({
           />
         ) : null}
         {view.kind === "pair" ? (
-          <PairScreen onBack={() => setView({ kind: "follower" })} onPaired={(pairing) => setView({ kind: "choose", pairing })} />
+          <PairScreen
+            companyJoin={Boolean(status?.companyJoin)}
+            onBack={() => setView({ kind: "follower" })}
+            onPaired={(pairing) => setView({ kind: "choose", pairing })}
+          />
         ) : null}
         {view.kind === "choose" ? (
           <ChooseBranchScreen
@@ -335,28 +346,82 @@ function CentralHostLanding({ status, onReconfigure, onFollower }: {
   );
 }
 
-function PairScreen({ onBack, onPaired }: { onBack: () => void; onPaired: (pairing: Pairing) => void }) {
+function PairScreen({ companyJoin, onBack, onPaired }: {
+  companyJoin: boolean;
+  onBack: () => void;
+  onPaired: (pairing: Pairing) => void;
+}) {
+  const [joinCode, setJoinCode] = useState(() => joinCodeFromUrl());
+  const [company, setCompany] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+
+  async function checkCompany(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError("");
+    try {
+      const found = await findCompany(joinCode.trim());
+      setCompany(found.companyName);
+    } catch (failure) {
+      setError(errorText(failure, "تعذر التحقق من رمز الشركة."));
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
     setError("");
     try {
-      onPaired(await startPairing(username.trim(), password));
+      onPaired(await startPairing(username.trim(), password, companyJoin ? joinCode.trim() : undefined));
     } catch (failure) {
       setError(errorText(failure, "تعذر دخول المدير."));
       setPending(false);
     }
   }
 
+  // الموقع العام: رمز الشركة أولاً (أو QR من حاسوب الشركة)، فيعرف الموقع مركزها.
+  if (companyJoin && !company) {
+    return (
+      <section className="card">
+        <ScreenHeader title="رمز الشركة" onBack={onBack} />
+        <header className="card-header"><p>اكتب رمز الشركة كما يظهر على حاسوبها (الإعدادات ← ترخيص VellPOS)، أو امسح QR من هناك.</p></header>
+        <form className="form" onSubmit={(event) => void checkCompany(event)}>
+          <label className="field">
+            <span>رمز الشركة</span>
+            <input
+              dir="ltr"
+              value={joinCode}
+              placeholder="XJ-XXXX-XXXX"
+              onChange={(event) => setJoinCode(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20))}
+              autoComplete="off"
+              autoCapitalize="characters"
+              spellCheck={false}
+              disabled={pending}
+            />
+          </label>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          <div className="wizard-actions">
+            <button className="primary-button" type="submit" disabled={pending || joinCode.replace(/[^A-Z0-9]/g, "").length < 8}>
+              {pending ? "جاري التحقق..." : "متابعة"}
+            </button>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
   return (
     <section className="card">
-      <ScreenHeader title="ربط الجهاز بالمركز" onBack={onBack} />
-      <header className="card-header"><p>يدخل مدير المركز ليختار الفرع الأصيل لهذا الجهاز.</p></header>
+      <ScreenHeader title="ربط الجهاز بالمركز" onBack={companyJoin ? () => { setCompany(""); setError(""); } : onBack} />
+      <header className="card-header">
+        {company ? <p className="follower-company">{company}</p> : null}
+        <p>يدخل مدير المركز ليختار الفرع الأصيل لهذا الجهاز.</p>
+      </header>
       <form className="form" onSubmit={(event) => void submit(event)}>
         <label className="field"><span>مدير المركز</span><input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="off" disabled={pending} /></label>
         <label className="field"><span>كلمة المرور</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
@@ -388,7 +453,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
     setPending(true);
     setError("");
     try {
-      onRegistered(await registerFollower(pairing.pairingToken, branchId, name.trim(), mobilePlatform() ?? "desktop"));
+      onRegistered(await registerFollower(pairing.pairingToken, branchId, name.trim(), mobilePlatform() ?? "desktop", pairing.joinCode));
     } catch (failure) {
       setError(errorText(failure, "تعذر ربط هذا الجهاز."));
       setPending(false);

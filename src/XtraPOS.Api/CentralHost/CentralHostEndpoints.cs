@@ -33,6 +33,7 @@ public static class CentralHostEndpoints
         }
 
         group.MapGet("/status", StatusAsync);
+        group.MapPost("/company", CompanyAsync);
         group.MapPost("/pairing", PairAsync);
         group.MapPost("/devices", RegisterAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
@@ -57,12 +58,48 @@ public static class CentralHostEndpoints
         return Results.Ok(new
         {
             mode = settings is null ? "PublicSite" : CentralHostMode.ModeName,
-            configured = central is not null,
+            // الموقع العام مع منصّة: المركز من شركة الجهاز، فالموقع جاهز لربط الموبايل برمز الشركة.
+            configured = central is not null || identity.RequiresJoinCode,
+            companyJoin = identity.RequiresJoinCode,
             publicOrigin = settings is null
                 ? CentralHostRules.NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host}")
                 : await settings.ReadPublicOriginAsync(cancellationToken),
             databaseName = central?.DatabaseName,
             setupTokenPending = settings?.HasToken ?? false,
+        });
+    }
+
+    public sealed class CompanyBody
+    {
+        public string? JoinCode { get; set; }
+    }
+
+    /// <summary>موبايل جديد: رمز الشركة (أو QR) ← اسم الشركة، قبل دخول المدير. حد للمحاولات الخاطئة.</summary>
+    private static async Task<IResult> CompanyAsync(
+        CompanyBody? body,
+        HttpContext http,
+        CentralHostThrottle throttle,
+        CancellationToken cancellationToken)
+    {
+        // خادم مركز مستقل لا يسجّل المنصّة: تُقرأ من الخدمات بدل معامل (فلا يُفهم المعامل كجسم الطلب).
+        var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
+        if (companies is not { Enabled: true }) return Problem("ربط الموبايل برمز الشركة غير متاح على هذا الموقع.", StatusCodes.Status404NotFound);
+        var key = CentralHostThrottle.Key("join-code", http.Connection.RemoteIpAddress?.ToString());
+        var now = DateTime.UtcNow;
+        if (throttle.IsBlocked(key, now)) return Problem(AuthService.LockedMessage, StatusCodes.Status429TooManyRequests);
+        return await GuardAsync(async () =>
+        {
+            try
+            {
+                var company = await companies.ForJoinCodeAsync(body?.JoinCode, cancellationToken);
+                throttle.Succeed(key);
+                return Results.Ok(new { companyName = company.CompanyName });
+            }
+            catch (CentralHostException exception) when (exception.Status == StatusCodes.Status404NotFound)
+            {
+                throttle.Fail(key, now);
+                throw;
+            }
         });
     }
 
@@ -206,6 +243,8 @@ public static class CentralHostEndpoints
         if (throttle.IsBlocked(key, now)) return Problem(AuthService.LockedMessage, StatusCodes.Status429TooManyRequests);
         return await GuardAsync(async () =>
         {
+            var company = await identity.CurrentCompanyAsync(cancellationToken);
+            if (identity.RequiresJoinCode && company is null) return Problem(JoinCodeFirst, StatusCodes.Status400BadRequest);
             await using var central = await identity.OpenAsync(cancellationToken);
             var user = await identity.VerifyAsync(central, body?.Username, body?.Password, cancellationToken);
             if (user is null)
@@ -226,7 +265,7 @@ public static class CentralHostEndpoints
             if (branches.Count == 0) return Problem("لا توجد فروع فعالة متاحة لهذا المدير.", StatusCodes.Status409Conflict);
             return Results.Ok(new
             {
-                pairingToken = pairings.Issue(user.UserId, admin),
+                pairingToken = pairings.Issue(user.UserId, admin, company?.CompanyId),
                 nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
                 branches = branches.Select(branch => new
                 {
@@ -248,15 +287,22 @@ public static class CentralHostEndpoints
 
     private static async Task<IResult> RegisterAsync(
         RegisterBody? body,
+        HttpContext http,
         CentralHostIdentity identity,
         CentralHostPairings pairings,
         CancellationToken cancellationToken)
     {
+        var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
         var grant = pairings.Peek(body?.PairingToken);
         if (grant is null) return Problem("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
         if (body!.BranchId == Guid.Empty) return Problem("يرجى اختيار الفرع الأصيل.");
         return await GuardAsync(async () =>
         {
+            var company = await identity.CurrentCompanyAsync(cancellationToken);
+            if (identity.RequiresJoinCode && company is null) return Problem(JoinCodeFirst, StatusCodes.Status400BadRequest);
+            // رمز الربط صدر لمدير شركة بعينها: لا يُستعمل مع رمز شركة أخرى.
+            if (grant.Value.CompanyId != company?.CompanyId) return Problem("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
+            if (company is not null) await companies!.EnsureDeviceRoomAsync(company, cancellationToken);
             await using var central = await identity.OpenAsync(cancellationToken);
             var branch = (await CentralHostIdentity.BranchesForAsync(central, grant.Value.UserId, grant.Value.Admin, cancellationToken))
                 .FirstOrDefault(item => item.BranchId == body.BranchId);
@@ -264,6 +310,11 @@ public static class CentralHostEndpoints
             var (device, token) = await CentralHostIdentity.RegisterAsync(
                 central, branch, body.DeviceName, CentralHostRules.NormalizePlatform(body.Platform), grant.Value.UserId, cancellationToken);
             pairings.Consume(body.PairingToken);
+            if (company is not null)
+            {
+                await companies!.RegisterPhoneAsync(company, device, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+            }
+
             return Results.Ok(SessionView(device, token));
         });
     }
@@ -362,11 +413,17 @@ public static class CentralHostEndpoints
         {
             return Problem(exception.Message, exception.Status);
         }
+        catch (XtraPOS.Api.Platform.PlatformException exception)
+        {
+            return Problem(exception.Message, exception.Status);
+        }
         catch (SqlException)
         {
             return Problem(CentralHostIdentity.CentralUnavailable, StatusCodes.Status503ServiceUnavailable);
         }
     }
+
+    private const string JoinCodeFirst = "أدخل رمز الشركة أولاً (أو امسح QR من حاسوب الشركة).";
 
     private static IResult Problem(string message, int status = StatusCodes.Status400BadRequest) =>
         Results.Json(new { message }, statusCode: status);
