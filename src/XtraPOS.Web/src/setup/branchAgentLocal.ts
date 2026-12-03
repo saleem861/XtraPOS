@@ -24,7 +24,34 @@ export interface LocalAgentStatus {
   sqlAvailable: boolean;
   configuredBranch?: LocalBranchConfiguration | null;
   localAppUrl?: string | null;
+  sqlInstall?: LocalSqlInstallState | null;
 }
+
+/** تثبيت SQL Server Express على هذا الحاسوب عبر خدمة VellPOS (يُستعمل في كل مسار «على هذا الجهاز»). */
+export interface LocalSqlInstallState {
+  state: "idle" | "downloading" | "installing" | "done" | "failed";
+  message?: string | null;
+  startedAt?: string | null;
+}
+
+export type LocalSqlInstallRequest = "started" | "outdated" | "refused" | "unreachable";
+
+export async function requestLocalSqlInstall(): Promise<LocalSqlInstallRequest> {
+  try {
+    const response = await fetch(localAgentUrl("/sql/install"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    if (response.status === 404) return "outdated";
+    return response.ok ? "started" : "refused";
+  } catch {
+    return "unreachable";
+  }
+}
+
+export const isLocalSqlInstallRunning = (install: LocalSqlInstallState | null | undefined) =>
+  install?.state === "downloading" || install?.state === "installing";
 
 export type BranchAgentState =
   | "missing"
