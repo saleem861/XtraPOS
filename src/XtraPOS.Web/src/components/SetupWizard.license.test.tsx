@@ -42,6 +42,7 @@ describe("new company with a license", () => {
       linkToCentral: "yes",
       branchIntent: "new",
       branchLocation: "Local",
+      eulaAccepted: true,
     };
     const steps = visibleSteps(draft);
     expect(steps[0]).toBe("license");
@@ -51,6 +52,7 @@ describe("new company with a license", () => {
     expect(steps).not.toContain("businessIdentity");
     expect(steps).toContain("admin");
     expect(canAdvance(draft, "license")).toBe(true);
+    expect(canAdvance({ ...draft, eulaAccepted: false }, "license")).toBe(false);
     expect(isCentralLinkedNewBranch(draft)).toBe(false);
   });
 
@@ -76,6 +78,7 @@ describe("new company with a license", () => {
         <>
           <SetupWizard value={value} onChange={setValue} onCancel={() => undefined} onSubmit={() => undefined} />
           <output data-testid="mode">{value.operatingMode}|{value.businessName}|{value.licenseCode}</output>
+          <output data-testid="eula">{String(Boolean(value.eulaAccepted))}</output>
         </>
       );
     }
@@ -89,6 +92,12 @@ describe("new company with a license", () => {
     expect(await screen.findByText("إدارة مركزية")).toBeTruthy();
     expect(screen.getByTestId("mode").textContent).toBe("CentralManagement|شركة النور|XL-ABCD-EFGH-JK");
     expect(fetchMock).toHaveBeenCalledWith("/api/license/check", expect.objectContaining({ method: "POST" }));
+
+    const eula = screen.getByRole("link", { name: "اتفاقية ترخيص VellPOS" });
+    expect(eula.getAttribute("href")).toBe("/eula.html");
+    expect(screen.getByTestId("eula").textContent).toBe("false");
+    await user.click(screen.getByRole("checkbox"));
+    expect(screen.getByTestId("eula").textContent).toBe("true");
   });
 
   it("lets a company that is already activated continue without a code", async () => {

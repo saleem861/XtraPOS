@@ -1,3 +1,4 @@
+import { EULA_VERSION } from "../setup/eula";
 import { asDeviceSession } from "../storage/deviceSession";
 import type {
   AdminSetupInput,
@@ -236,6 +237,7 @@ export async function createBranch(
       branchDatabaseName: input.branchDatabaseName.trim() || null,
       branchAgentId: input.branchAgentId.trim() || null,
       licenseCode: input.licenseKind ? (input.licenseCode ?? "").trim() || null : null,
+      eulaVersion: input.licenseKind && input.eulaAccepted ? EULA_VERSION : null,
       branchAuthentication: input.branchAuthentication === "Sql" ? "Sql" : "Integrated",
       branchUsername: input.branchUsername.trim() || null,
       branchPassword: input.branchPassword || null,

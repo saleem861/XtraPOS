@@ -106,14 +106,14 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
     /// شركة جديدة: يقرأ الترخيص (غير مستعمل، غير موقوف، غير منتهٍ) ليملأ الموقع منه طلب الإعداد.
     /// لا يستعمل الرمز؛ يُستعمل عند التفعيل من الحاسوب بعد اكتمال الإعداد.
     /// </summary>
-    public async Task<SetupLicense> SetupAsync(string? code, string? address, CancellationToken cancellationToken)
+    public async Task<SetupLicense> SetupAsync(string? code, string? address, CancellationToken cancellationToken, string? eulaVersion = null)
     {
         var normalized = PlatformRules.NormalizeLicenseCode(code) ?? throw Rejected();
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
             """
             SELECT CompanyName, Kind, ExpiresAt, ActivatedAt, SuspendedAt,
-                   CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected
+                   CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected, LicenseID
             FROM dbo.Licenses WHERE CodeHash = @hash;
             """,
             connection);
@@ -145,7 +145,7 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             }
         }
 
-        return new SetupLicense(
+        var setup = new SetupLicense(
             reader.GetString(0),
             kind,
             reader.IsDBNull(5) ? null : reader.GetString(5),
@@ -153,6 +153,15 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             reader.IsDBNull(7) ? null : reader.GetString(7),
             reader.IsDBNull(8) ? null : reader.GetString(8),
             password);
+        var licenseId = reader.GetGuid(10);
+        await reader.DisposeAsync();
+        if (!string.IsNullOrEmpty(eulaVersion))
+        {
+            // دليل الموافقة: الإصدار والعنوان والوقت في سجل أحداث الترخيص (يظهر في صفحة البائع).
+            await VendorService.LogAsync(connection, licenseId, null, "EulaAccepted", $"اتفاقية الترخيص {eulaVersion}", address, cancellationToken);
+        }
+
+        return setup;
     }
 
     /// <summary>
