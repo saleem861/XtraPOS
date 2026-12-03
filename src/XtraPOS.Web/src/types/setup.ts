@@ -94,6 +94,8 @@ export interface BranchSetupInput {
   /** يُعرف بعد التحقق من الرمز؛ الترخيص يحدد اسم الشركة ونوع الإدارة. */
   licenseKind?: "" | "Central" | "Standalone";
   licenseCompany?: string;
+  /** وافق المدير على اتفاقية الترخيص (EULA_VERSION) في خطوة الرمز. */
+  eulaAccepted?: boolean;
   centralIntent: "" | "new" | "existing";
   branchIntent: "" | "new" | "existing";
   centralConnectionTested: boolean;

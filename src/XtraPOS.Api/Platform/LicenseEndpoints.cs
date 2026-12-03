@@ -34,7 +34,7 @@ public static class LicenseEndpoints
     /// إعداد شركة جديدة (create-branch) يقرأ الترخيص بالرمز: نفس حد المحاولات الخاطئة لـ /check و/activate
     /// ونفس العدّاد لكل عنوان، فلا يصير الإعداد طريقاً جانبياً لتخمين الرموز.
     /// </summary>
-    public static async Task<SetupLicense> GuardedSetupAsync(LicenseService licenses, string? code, string? address, CancellationToken cancellationToken)
+    public static async Task<SetupLicense> GuardedSetupAsync(LicenseService licenses, string? code, string? address, CancellationToken cancellationToken, string? eulaVersion = null)
     {
         var key = CodeKey(address);
         var now = DateTime.UtcNow;
@@ -45,7 +45,7 @@ public static class LicenseEndpoints
 
         try
         {
-            var license = await licenses.SetupAsync(code, address, cancellationToken);
+            var license = await licenses.SetupAsync(code, address, cancellationToken, eulaVersion);
             Throttle.Succeed(key);
             return license;
         }

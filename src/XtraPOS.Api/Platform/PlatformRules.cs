@@ -130,6 +130,9 @@ public static partial class PlatformRules
         return (text.TrimEnd('.'), parsedPort is > 0 ? parsedPort.Value : 1433);
     }
 
+    /// <summary>إصدار اتفاقية الترخيص الحالي (eula.html). شركة جديدة لا تُعدّ بدون الموافقة عليه.</summary>
+    public const string EulaVersion = "2026-12-03";
+
     /// <summary>
     /// شركة جديدة: الترخيص يحدد اسم الشركة ونوع الإدارة. الترخيص المركزي يحدد قاعدة المركز وحسابها
     /// (تُنشأ إن لم تكن موجودة)، فلا يُقبل ما يرسله المتصفح بدلاً منها. المستقل لا مركز له.
