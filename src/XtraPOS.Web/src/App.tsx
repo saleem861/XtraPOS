@@ -20,6 +20,7 @@ import { HomeScreen } from "./components/HomeScreen";
 import { LoginScreen } from "./components/LoginScreen";
 import { PasswordChangeScreen } from "./components/PasswordChangeScreen";
 import { SetupChoiceScreen } from "./components/SetupChoiceScreen";
+import { SetupLicenseDone } from "./components/SetupLicenseDone";
 import { SetupProgressScreen } from "./components/SetupProgressScreen";
 import { SetupWizard } from "./components/SetupWizard";
 import { StatusScreen } from "./components/StatusScreen";
@@ -36,6 +37,7 @@ import {
   type DeviceSession,
   type SetupStepId,
   type SetupStepState,
+  type SetupLicenseOutcome,
   type SetupStreamEvent,
 } from "./types/setup";
 import { clearSetupProgress, readSetupProgress } from "./setup/setupProgress";
@@ -62,6 +64,7 @@ type Phase =
       remoteCompleted?: string;
     }
   | { kind: "handoff" }
+  | { kind: "licenseDone"; event: SetupStreamEvent; license: SetupLicenseOutcome }
   | { kind: "unregistered"; intent?: "join" | "independent" | "central" }
   | { kind: "adminSetup"; session: DeviceSession; pending: boolean; error: string }
   | { kind: "login"; session: DeviceSession; pending: boolean; error: string }
@@ -363,6 +366,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       if (event.type === "completed") {
         if (event.remoteAgent) {
           clearSetupProgress();
+          if (event.license?.state === "activated" || event.license?.state === "failed") {
+            // شركة جديدة بالترخيص: رمز الشركة + QR قبل الانتقال لنقطة البيع، فلا تضيع رسالة التفعيل.
+            setPhase({ kind: "licenseDone", event, license: event.license });
+            return;
+          }
           void openLocalPos(event);
           return;
         }
@@ -569,6 +577,13 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
           <BrandHandoff
             onReady={(session) => setPhase({ kind: "login", session, pending: false, error: "" })}
             onGiveUp={() => void refresh()}
+          />
+        ) : null}
+        {phase.kind === "licenseDone" ? (
+          <SetupLicenseDone
+            license={phase.license}
+            siteOrigin={window.location.origin}
+            onContinue={() => void openLocalPos(phase.event)}
           />
         ) : null}
         {phase.kind === "offline" ? (

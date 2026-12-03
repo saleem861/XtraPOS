@@ -126,7 +126,31 @@ public sealed record ClaimedBranchJob(
     string SetupJson,
     DateTimeOffset ExpiresAt);
 
-public sealed record BranchAgentProgress(string Type, string? Step, string? State, string? Message, bool RemoteAgent);
+public sealed record BranchAgentProgress(string Type, string? Step, string? State, string? Message, bool RemoteAgent, BranchAgentLicenseOutcome? License = null);
+
+/// <summary>
+/// شركة جديدة: نتيجة تفعيل الترخيص بعد اكتمال الإعداد على الحاسوب، ليعرضها المعالج قبل الانتقال لنقطة البيع.
+/// State = activated | failed. رمز الشركة يُعرض للمدير على نفس الحاسوب، وهو لا يكفي وحده للانضمام (يلزم دخول مدير).
+/// </summary>
+public sealed record BranchAgentLicenseOutcome(string State, string? CompanyName, string? JoinCode, string? Message)
+{
+    public const string Activated = "activated";
+    public const string Failed = "failed";
+
+    /// <summary>ما يصل من الشبكة: حالة معروفة فقط، ونصوص بطول معقول.</summary>
+    public static BranchAgentLicenseOutcome? Sanitize(BranchAgentLicenseOutcome? outcome)
+    {
+        if (outcome is null || outcome.State is not (Activated or Failed)) return null;
+        return new BranchAgentLicenseOutcome(outcome.State, Clip(outcome.CompanyName, 200), Clip(outcome.JoinCode, 40), Clip(outcome.Message, 500));
+    }
+
+    private static string? Clip(string? value, int max)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        return trimmed.Length <= max ? trimmed : trimmed[..max];
+    }
+}
 
 public sealed class BranchAgentRegistry
 {

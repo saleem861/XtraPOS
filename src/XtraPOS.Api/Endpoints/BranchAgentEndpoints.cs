@@ -89,7 +89,13 @@ public static class BranchAgentEndpoints
                 ReadBearer(http),
                 id,
                 request?.Nonce,
-                new BranchAgentProgress(request?.Type ?? "", request?.Step, request?.State, request?.Message, request?.RemoteAgent == true),
+                new BranchAgentProgress(
+                    request?.Type ?? "",
+                    request?.Step,
+                    request?.State,
+                    request?.Message,
+                    request?.RemoteAgent == true,
+                    request?.Type == "completed" ? BranchAgentLicenseOutcome.Sanitize(request.License) : null),
                 DateTimeOffset.UtcNow);
             return Results.NoContent();
         }
@@ -219,4 +225,5 @@ public sealed class BranchAgentEventRequest
     public string? State { get; set; }
     public string? Message { get; set; }
     public bool? RemoteAgent { get; set; }
+    public BranchAgentLicenseOutcome? License { get; set; }
 }

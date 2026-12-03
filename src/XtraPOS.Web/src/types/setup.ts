@@ -233,6 +233,15 @@ export interface SetupStreamEvent {
   device?: DeviceSession;
   alreadyConfigured?: boolean;
   remoteAgent?: boolean;
+  /** شركة جديدة عبر برنامج الفرع: نتيجة تفعيل الترخيص بعد الإعداد. */
+  license?: SetupLicenseOutcome;
+}
+
+export interface SetupLicenseOutcome {
+  state: "activated" | "failed";
+  companyName?: string;
+  joinCode?: string;
+  message?: string;
 }
 
 export interface AdminSetupInput {
