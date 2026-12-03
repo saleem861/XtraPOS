@@ -579,8 +579,11 @@ public static class ApiEndpoints
 
             try
             {
-                var license = await http.RequestServices.GetRequiredService<XtraPOS.Api.Platform.LicenseService>()
-                    .SetupAsync(request.LicenseCode, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                var license = await XtraPOS.Api.Platform.LicenseEndpoints.GuardedSetupAsync(
+                    http.RequestServices.GetRequiredService<XtraPOS.Api.Platform.LicenseService>(),
+                    request.LicenseCode,
+                    http.Connection.RemoteIpAddress?.ToString(),
+                    cancellationToken);
                 XtraPOS.Api.Platform.PlatformRules.ApplyToSetup(request, license);
             }
             catch (XtraPOS.Api.Platform.PlatformException exception)
