@@ -165,7 +165,7 @@ public static class CentralHostEndpoints
                 switch (Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)))
                 {
                     case -1: return Problem($"«{database}» قاعدة فرع، وليست قاعدة مركز.");
-                    case 0: return Problem($"«{database}» ليست قاعدة مركز XtraPOS (لا توجد جداول المركز).");
+                    case 0: return Problem($"«{database}» ليست قاعدة مركز VellPOS (لا توجد جداول المركز).");
                 }
             }
 
