@@ -7090,3 +7090,11 @@ html.pos-fit .app:has(.pos-workspace) {
   flex-direction: column;
   gap: 12px;
 }
+
+/* آخر شاشة في إعداد شركة جديدة: رمز الشركة + QR */
+.setup-license-company { margin: 0; text-align: center; font-size: 20px; font-weight: 700; }
+@media print {
+  .setup-license-done, .setup-license-done * { visibility: visible; }
+  .setup-license-done { position: absolute; inset: 0 0 auto 0; box-shadow: none; }
+  .setup-license-done .no-print { display: none; }
+}

@@ -105,6 +105,7 @@ public sealed class BranchAgentRelay(BranchAgentRegistry registry)
                 Type = "completed",
                 Message = progress.Message,
                 RemoteAgent = true,
+                License = progress.License,
             };
         }
 

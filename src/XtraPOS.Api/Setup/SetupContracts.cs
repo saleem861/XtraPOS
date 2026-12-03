@@ -137,6 +137,9 @@ public sealed class SetupEvent
     public bool AlreadyConfigured { get; init; }
     public bool RemoteAgent { get; init; }
 
+    /// <summary>شركة جديدة عبر برنامج الفرع: نتيجة تفعيل الترخيص (رمز الشركة)، ليعرضها المعالج.</summary>
+    public BranchAgentLicenseOutcome? License { get; init; }
+
     public static SetupEvent Completed(DeviceRegistrationResponse device, bool alreadyConfigured = false) =>
         new() { Type = "completed", Device = device, AlreadyConfigured = alreadyConfigured };
 }

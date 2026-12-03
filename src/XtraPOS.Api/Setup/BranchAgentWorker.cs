@@ -415,6 +415,7 @@ public sealed class BranchAgentWorker(
             progress.State,
             progress.Message,
             progress.RemoteAgent,
+            progress.License,
         }, cancellationToken);
     }
 
@@ -564,7 +565,7 @@ public sealed class BranchAgentWorker(
             var topology = SetupTopologyBuilder.Build(request, selected);
             await setup.RunAsync(model, async (setupEvent, token) =>
             {
-                string? licenseNote = null;
+                BranchAgentLicenseOutcome? license = null;
                 if (setupEvent.Type == "completed")
                 {
                     if (setupEvent.Device is not null)
@@ -572,14 +573,14 @@ public sealed class BranchAgentWorker(
                         localSessions.Save(setupEvent.Device);
                         if (!string.IsNullOrWhiteSpace(request.LicenseCode))
                         {
-                            licenseNote = await ActivateLicenseAsync(scope.ServiceProvider, request.LicenseCode, setupEvent.Device, token);
+                            license = await ActivateLicenseAsync(scope.ServiceProvider, request.LicenseCode, setupEvent.Device, token);
                         }
                     }
 
                     await RefreshConfiguredBranchAsync(token);
                 }
 
-                await PostAsync(http, job, ToProgress(setupEvent, licenseNote), token);
+                await PostAsync(http, job, ToProgress(setupEvent, license), token);
             }, cancellationToken, topology);
             return;
         }
@@ -593,29 +594,30 @@ public sealed class BranchAgentWorker(
     /// شركة جديدة: يُفعَّل الترخيص الذي بدأ به الإعداد، فتُسجَّل الشركة وهذا الحاسوب على الموقع.
     /// الإعداد قد اكتمل؛ فشل التفعيل لا يُلغيه، ويُكمَّل من «الإعدادات ← ترخيص VellPOS».
     /// </summary>
-    private async Task<string> ActivateLicenseAsync(IServiceProvider services, string code, DeviceRegistrationResponse device, CancellationToken cancellationToken)
+    private async Task<BranchAgentLicenseOutcome> ActivateLicenseAsync(IServiceProvider services, string code, DeviceRegistrationResponse device, CancellationToken cancellationToken)
     {
         try
         {
             var view = await services.GetRequiredService<XtraPOS.Api.Platform.LocalLicenseService>().ActivateAfterSetupAsync(code, device, cancellationToken);
-            var joinCode = view.Company?.JoinCode;
-            return string.IsNullOrWhiteSpace(joinCode)
-                ? " تم تفعيل الترخيص."
-                : $" تم تفعيل الترخيص. رمز الشركة: {joinCode} (تجده مع رمز QR في الإعدادات ← ترخيص VellPOS).";
+            return new BranchAgentLicenseOutcome(
+                BranchAgentLicenseOutcome.Activated,
+                view.Company?.CompanyName ?? device.BusinessName,
+                view.Company?.JoinCode,
+                null);
         }
         catch (Exception exception) when (exception is XtraPOS.Api.Platform.PlatformException or HttpRequestException or TaskCanceledException)
         {
             logger?.LogWarning(exception, "License activation after setup failed.");
             var reason = exception is XtraPOS.Api.Platform.PlatformException platform ? platform.Message : "تعذر الاتصال بالموقع.";
-            return $" لم يُفعَّل الترخيص بعد: {reason} فعّله من الإعدادات ← ترخيص VellPOS بالرمز نفسه.";
+            return new BranchAgentLicenseOutcome(BranchAgentLicenseOutcome.Failed, device.BusinessName, null, reason);
         }
     }
 
-    private static BranchAgentProgress ToProgress(SetupEvent setupEvent, string? note = null)
+    private static BranchAgentProgress ToProgress(SetupEvent setupEvent, BranchAgentLicenseOutcome? license = null)
     {
         if (setupEvent.Type == "completed")
         {
-            return new BranchAgentProgress("completed", null, null, "تم إنشاء قاعدة الفرع على جهاز الفرع." + note, true);
+            return new BranchAgentProgress("completed", null, null, "تم إنشاء قاعدة الفرع على جهاز الفرع." + LicenseNote(license), true, license);
         }
 
         if (setupEvent.Type == "failed")
@@ -625,6 +627,16 @@ public sealed class BranchAgentWorker(
 
         return new BranchAgentProgress("progress", setupEvent.Step, setupEvent.State, setupEvent.Message, false);
     }
+
+    /// <summary>نص الترخيص داخل رسالة الإكمال: لموقع بنسخة أقدم لا يعرف حقل License.</summary>
+    public static string LicenseNote(BranchAgentLicenseOutcome? license) => license switch
+    {
+        null => "",
+        { State: BranchAgentLicenseOutcome.Activated, JoinCode: { Length: > 0 } joinCode } =>
+            $" تم تفعيل الترخيص. رمز الشركة: {joinCode} (تجده مع رمز QR في الإعدادات ← ترخيص VellPOS).",
+        { State: BranchAgentLicenseOutcome.Activated } => " تم تفعيل الترخيص.",
+        _ => $" لم يُفعَّل الترخيص بعد: {license.Message} فعّله من الإعدادات ← ترخيص VellPOS بالرمز نفسه.",
+    };
 
     private static string[] LocalInstances()
     {
