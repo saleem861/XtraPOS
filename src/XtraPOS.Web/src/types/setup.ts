@@ -88,6 +88,12 @@ export interface BranchSetupInput {
   remoteVerifiedKey: string;
   deviceRole: "" | "MainBranch" | "Secondary" | "CentralOnly";
   roleLocked?: boolean;
+  /** على الموقع الحقيقي: الشركة الجديدة تبدأ برمز الترخيص. */
+  licenseRequired?: boolean;
+  licenseCode?: string;
+  /** يُعرف بعد التحقق من الرمز؛ الترخيص يحدد اسم الشركة ونوع الإدارة. */
+  licenseKind?: "" | "Central" | "Standalone";
+  licenseCompany?: string;
   centralIntent: "" | "new" | "existing";
   branchIntent: "" | "new" | "existing";
   centralConnectionTested: boolean;
@@ -165,6 +171,10 @@ export const emptyBranchSetup: BranchSetupInput = {
   remoteVerifiedKey: "",
   deviceRole: "",
   roleLocked: false,
+  licenseRequired: false,
+  licenseCode: "",
+  licenseKind: "",
+  licenseCompany: "",
   centralIntent: "",
   branchIntent: "",
   centralConnectionTested: false,

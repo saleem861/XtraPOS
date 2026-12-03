@@ -70,6 +70,39 @@ export const activateLicense = (session: DeviceSession, code: string) =>
 export const renewJoinCode = (session: DeviceSession) =>
   send<LocalLicense>(session, "/api/license/local/renew-join-code", { method: "POST" }, "تعذر تجديد رمز الشركة.");
 
+/** شركة جديدة على الموقع: معاينة الرمز من معالج الإعداد (قبل وجود جهاز أو جلسة). */
+export async function checkSiteLicense(code: string): Promise<LicensePreview> {
+  let response: Response;
+  try {
+    response = await fetch("/api/license/check", {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ code }),
+    });
+  } catch {
+    throw new SetupClientError("تعذر الاتصال بالموقع.");
+  }
+  if (!response.ok) {
+    let message = "تعذر التحقق من الرمز.";
+    try {
+      const body = (await response.json()) as { message?: string };
+      message = body.message?.trim() || message;
+    } catch {
+      // الرسالة الافتراضية
+    }
+    throw new SetupClientError(message);
+  }
+  return (await response.json()) as LicensePreview;
+}
+
+/** هل يصلح الرمز لتسجيل شركة جديدة؟ رسالة الرفض، أو null. */
+export function newCompanyLicenseProblem(preview: LicensePreview): string | null {
+  if (preview.activated) return "هذا الرمز مستعمل من قبل. لكل ترخيص رمز واحد يُستعمل مرة واحدة.";
+  if (preview.status === "Suspended") return "هذا الترخيص موقوف. تواصل مع مزوّد الخدمة.";
+  if (preview.status === "Expired") return "انتهت مدة هذا الترخيص. تواصل مع مزوّد الخدمة.";
+  return null;
+}
+
 /** ما يُسمح بكتابته في خانة الرمز. */
 export const cleanLicenseInput = (value: string) => value.toUpperCase().replace(/[^A-Z0-9\- ]/g, "").slice(0, 20);
 

@@ -130,6 +130,45 @@ public static partial class PlatformRules
         return (text.TrimEnd('.'), parsedPort is > 0 ? parsedPort.Value : 1433);
     }
 
+    /// <summary>
+    /// شركة جديدة: الترخيص يحدد اسم الشركة ونوع الإدارة. الترخيص المركزي يحدد قاعدة المركز وحسابها
+    /// (تُنشأ إن لم تكن موجودة)، فلا يُقبل ما يرسله المتصفح بدلاً منها. المستقل لا مركز له.
+    /// </summary>
+    public static void ApplyToSetup(XtraPOS.Api.Setup.CreateBranchRequest request, SetupLicense license)
+    {
+        request.BusinessName = license.CompanyName;
+        request.CentralAdminUserId = null;
+        if (license.Kind == KindCentral)
+        {
+            request.OperatingMode = "CentralManagement";
+            request.CentralAction = "create";
+            request.CentralLocation = XtraPOS.Api.Sync.SqlEndpointSettings.Remote;
+            request.CentralServer = license.CentralServer;
+            request.CentralInstance = null;
+            request.CentralPort = license.CentralPort;
+            request.CentralDatabaseName = license.CentralDatabase;
+            request.CentralAuthentication = XtraPOS.Api.Sync.SqlEndpointSettings.SqlLogin;
+            request.CentralUsername = license.CentralUser;
+            request.CentralPassword = license.CentralPassword;
+            request.CentralEncrypt = true;
+            request.CentralTrustServerCertificate = true;
+            request.LinkToCentral = "yes";
+            return;
+        }
+
+        request.OperatingMode = "Standalone";
+        request.CentralAction = null;
+        request.CentralLocation = null;
+        request.CentralServer = null;
+        request.CentralInstance = null;
+        request.CentralPort = null;
+        request.CentralDatabaseName = null;
+        request.CentralAuthentication = null;
+        request.CentralUsername = null;
+        request.CentralPassword = null;
+        request.LinkToCentral = "no";
+    }
+
     /// <summary>الحدود عند التفعيل: رسالة الرفض، أو null إن كانت ضمن الحد.</summary>
     public static string? LimitProblem(int branches, int devices, int maxBranches, int maxDevices) =>
         branches > maxBranches

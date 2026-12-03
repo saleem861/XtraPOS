@@ -537,17 +537,22 @@ public sealed class BranchAgentWorker(
             var topology = SetupTopologyBuilder.Build(request, selected);
             await setup.RunAsync(model, async (setupEvent, token) =>
             {
+                string? licenseNote = null;
                 if (setupEvent.Type == "completed")
                 {
                     if (setupEvent.Device is not null)
                     {
                         localSessions.Save(setupEvent.Device);
+                        if (!string.IsNullOrWhiteSpace(request.LicenseCode))
+                        {
+                            licenseNote = await ActivateLicenseAsync(scope.ServiceProvider, request.LicenseCode, setupEvent.Device, token);
+                        }
                     }
 
                     await RefreshConfiguredBranchAsync(token);
                 }
 
-                await PostAsync(http, job, ToProgress(setupEvent), token);
+                await PostAsync(http, job, ToProgress(setupEvent, licenseNote), token);
             }, cancellationToken, topology);
             return;
         }
@@ -557,11 +562,33 @@ public sealed class BranchAgentWorker(
         await RefreshConfiguredBranchAsync(cancellationToken);
     }
 
-    private static BranchAgentProgress ToProgress(SetupEvent setupEvent)
+    /// <summary>
+    /// شركة جديدة: يُفعَّل الترخيص الذي بدأ به الإعداد، فتُسجَّل الشركة وهذا الحاسوب على الموقع.
+    /// الإعداد قد اكتمل؛ فشل التفعيل لا يُلغيه، ويُكمَّل من «الإعدادات ← ترخيص VellPOS».
+    /// </summary>
+    private async Task<string> ActivateLicenseAsync(IServiceProvider services, string code, DeviceRegistrationResponse device, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var view = await services.GetRequiredService<XtraPOS.Api.Platform.LocalLicenseService>().ActivateAfterSetupAsync(code, device, cancellationToken);
+            var joinCode = view.Company?.JoinCode;
+            return string.IsNullOrWhiteSpace(joinCode)
+                ? " تم تفعيل الترخيص."
+                : $" تم تفعيل الترخيص. رمز الشركة: {joinCode} (تجده مع رمز QR في الإعدادات ← ترخيص VellPOS).";
+        }
+        catch (Exception exception) when (exception is XtraPOS.Api.Platform.PlatformException or HttpRequestException or TaskCanceledException)
+        {
+            logger?.LogWarning(exception, "License activation after setup failed.");
+            var reason = exception is XtraPOS.Api.Platform.PlatformException platform ? platform.Message : "تعذر الاتصال بالموقع.";
+            return $" لم يُفعَّل الترخيص بعد: {reason} فعّله من الإعدادات ← ترخيص VellPOS بالرمز نفسه.";
+        }
+    }
+
+    private static BranchAgentProgress ToProgress(SetupEvent setupEvent, string? note = null)
     {
         if (setupEvent.Type == "completed")
         {
-            return new BranchAgentProgress("completed", null, null, "تم إنشاء قاعدة الفرع على جهاز الفرع.", true);
+            return new BranchAgentProgress("completed", null, null, "تم إنشاء قاعدة الفرع على جهاز الفرع." + note, true);
         }
 
         if (setupEvent.Type == "failed")
