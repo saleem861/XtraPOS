@@ -175,6 +175,7 @@ export const eventLabel: Record<string, string> = {
   LicenseResumed: "استئناف ترخيص",
   LicenseActivated: "تفعيل ترخيص",
   EulaAccepted: "موافقة على اتفاقية الترخيص",
+  PhoneRegistered: "ربط موبايل",
   LicenseCodeRejected: "رمز ترخيص خاطئ",
   ActivationCentralMismatch: "تفعيل مرفوض: قاعدة مركز مختلفة",
   ActivationOverLimit: "تفعيل مرفوض: فوق الحد",

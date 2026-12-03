@@ -1,0 +1,208 @@
+using System.Collections.Concurrent;
+using System.Data;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.Platform;
+
+/// <summary>شركة الجهاز التابع ومركزها، كما في المنصّة (الترخيص يحمل اتصال المركز مشفّراً).</summary>
+public sealed record CompanyCentral(Guid CompanyId, string CompanyName, int MaxDevices, SqlEndpointSettings Central);
+
+/// <summary>
+/// الخطوة 3: على الموقع العام كل موبايل يعمل على مركز شركته، لا على مركز ثابت للموقع.
+/// الجهاز المربوط ← CompanyDevices ← Companies ← Licenses. موبايل جديد ← رمز الشركة ← نفس السلسلة.
+/// الترخيص المنتهي أو الموقوف، والجهاز الذي أوقفه البائع، يُرفضون فوراً.
+/// </summary>
+public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProtectionProvider protection)
+{
+    public const string LicenseStopped = "انتهى الترخيص. تواصل مع مزوّد الخدمة.";
+    public const string DeviceStopped = "أوقف مزوّد الخدمة هذا الجهاز. تواصل معه.";
+    public const string NotCentral = "ترخيص هذه الشركة «فرع مستقل»، ولا يشمل الموبايل.";
+    public const string UnknownJoinCode = "رمز الشركة غير صحيح أو جُدِّد. اطلب الرمز الحالي من مدير الشركة.";
+    public const string LimitReached = "تم بلوغ حد الترخيص. تواصل مع مزوّد الخدمة.";
+
+    private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
+    private static readonly ConcurrentDictionary<Guid, (CompanyCentral? Company, string? Problem, DateTime ExpiresAt)> DeviceCache = new();
+
+    public bool Enabled => platform.IsConfigured;
+
+    /// <summary>جهاز مربوط: شركته ومركزها. null = غير مسجّل في المنصّة (موبايل قديم قبل التفعيل).</summary>
+    public async Task<CompanyCentral?> ForDeviceAsync(Guid deviceId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        if (DeviceCache.TryGetValue(deviceId, out var cached) && cached.ExpiresAt > now)
+        {
+            if (cached.Problem is not null) throw new CentralHostException(cached.Problem, StatusCodes.Status403Forbidden);
+            return cached.Company;
+        }
+
+        CompanyCentral? company = null;
+        string? problem = null;
+        try
+        {
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            (company, problem) = await ReadAsync(
+                connection,
+                """
+                SELECT company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
+                       license.CentralServer, license.CentralPort, license.CentralDatabase, license.CentralUser, license.CentralPasswordProtected,
+                       device.IsActive
+                FROM dbo.CompanyDevices AS device
+                JOIN dbo.Companies AS company ON company.CompanyID = device.CompanyID
+                JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+                WHERE device.DeviceID = @key;
+                """,
+                command => command.Parameters.Add("@key", SqlDbType.UniqueIdentifier).Value = deviceId,
+                cancellationToken);
+        }
+        catch (PlatformException exception)
+        {
+            throw new CentralHostException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (SqlException)
+        {
+            throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        DeviceCache[deviceId] = (company, problem, now + CacheFor);
+        if (DeviceCache.Count > 20000)
+        {
+            foreach (var stale in DeviceCache.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
+            {
+                DeviceCache.TryRemove(stale, out _);
+            }
+        }
+
+        if (problem is not null) throw new CentralHostException(problem, StatusCodes.Status403Forbidden);
+        return company;
+    }
+
+    /// <summary>موبايل جديد: الشركة من رمزها. رمز خاطئ أو قديم ← 404.</summary>
+    public async Task<CompanyCentral> ForJoinCodeAsync(string? joinCode, CancellationToken cancellationToken)
+    {
+        var normalized = PlatformRules.NormalizeJoinCode(joinCode)
+            ?? throw new CentralHostException(UnknownJoinCode, StatusCodes.Status404NotFound);
+        try
+        {
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            var (company, problem) = await ReadAsync(
+                connection,
+                """
+                SELECT company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
+                       license.CentralServer, license.CentralPort, license.CentralDatabase, license.CentralUser, license.CentralPasswordProtected,
+                       CAST(1 AS bit)
+                FROM dbo.Companies AS company
+                JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+                WHERE company.JoinCodeHash = @key;
+                """,
+                command => command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(normalized),
+                cancellationToken);
+            if (problem is not null) throw new CentralHostException(problem, StatusCodes.Status403Forbidden);
+            return company ?? throw new CentralHostException(UnknownJoinCode, StatusCodes.Status404NotFound);
+        }
+        catch (PlatformException exception)
+        {
+            throw new CentralHostException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (SqlException)
+        {
+            throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    /// <summary>قبل ربط موبايل جديد: هل بقي مكان في حد الأجهزة؟</summary>
+    public async Task EnsureDeviceRoomAsync(CompanyCentral company, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND IsActive = 1;",
+            connection);
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
+        var used = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+        if (used >= company.MaxDevices) throw new CentralHostException(LimitReached, StatusCodes.Status409Conflict);
+    }
+
+    /// <summary>بعد ربط الموبايل على مركز شركته: يُسجَّل في المنصّة (يُحسب من الحد، ويعرف الموقع مركزه).</summary>
+    public async Task RegisterPhoneAsync(CompanyCentral company, HostDevice device, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using (var command = new SqlCommand(
+            """
+            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
+                INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
+                VALUES (@device, @company, @branch, N'Phone', @pos, @name, SYSUTCDATETIME(), @address);
+            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch)
+                INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @branchName);
+            """,
+            connection))
+        {
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = device.DeviceId;
+            command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
+            command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = device.BranchId;
+            command.Parameters.Add("@pos", SqlDbType.Int).Value = device.PosNumber;
+            command.Parameters.Add("@name", SqlDbType.NVarChar, 150).Value = Clip(device.DeviceName, 150) ?? "موبايل";
+            command.Parameters.Add("@branchName", SqlDbType.NVarChar, 200).Value = Clip(device.BranchName, 200) ?? "فرع";
+            command.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await VendorService.LogAsync(connection, null, company.CompanyId, "PhoneRegistered", $"{device.DeviceName} — {device.BranchName}", address, cancellationToken);
+        DeviceCache.TryRemove(device.DeviceId, out _);
+    }
+
+    private async Task<(CompanyCentral? Company, string? Problem)> ReadAsync(
+        SqlConnection connection,
+        string sql,
+        Action<SqlCommand> bind,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(sql, connection);
+        bind(command);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return (null, null);
+
+        var kind = reader.GetString(2);
+        DateOnly? expires = reader.IsDBNull(4) ? null : DateOnly.FromDateTime(reader.GetDateTime(4));
+        var suspended = !reader.IsDBNull(5);
+        if (suspended || (expires is DateOnly date && date < DateOnly.FromDateTime(DateTime.UtcNow))) return (null, LicenseStopped);
+        if (!reader.GetBoolean(11)) return (null, DeviceStopped);
+        if (kind != PlatformRules.KindCentral || reader.IsDBNull(6) || reader.IsDBNull(8)) return (null, NotCentral);
+
+        string? password = null;
+        if (!reader.IsDBNull(10))
+        {
+            try
+            {
+                password = protection.CreateProtector(VendorService.CentralPasswordPurpose).Unprotect(reader.GetString(10));
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                return (null, "تعذر قراءة اتصال مركز الشركة من الترخيص. تواصل مع مزوّد الخدمة.");
+            }
+        }
+
+        var central = new SqlEndpointSettings(
+            DatabaseRole.Central,
+            SqlEndpointSettings.Remote,
+            reader.GetString(6),
+            null,
+            reader.IsDBNull(7) ? null : reader.GetInt32(7),
+            reader.GetString(8),
+            SqlEndpointSettings.SqlLogin,
+            reader.IsDBNull(9) ? null : reader.GetString(9),
+            password,
+            true,
+            true);
+        return (new CompanyCentral(reader.GetGuid(0), reader.GetString(1), reader.GetInt32(3), central), null);
+    }
+
+    private static string? Clip(string? value, int max)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        return trimmed.Length <= max ? trimmed : trimmed[..max];
+    }
+}

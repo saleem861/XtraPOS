@@ -227,6 +227,8 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
     builder.Services.AddSingleton<CentralHostThrottle>();
     builder.Services.AddScoped<CentralHostIdentity>();
     builder.Services.AddHttpContextAccessor();
+    // الخطوة 3: مركز كل موبايل من شركته في المنصّة.
+    builder.Services.AddScoped<CompanyCentralResolver>();
 }
 
 // المنصّة (البائع): قاعدة XtraPOS_Platform وصفحة /vendor. الإعداد من Platform__* في متغيرات البيئة.
@@ -1188,6 +1190,24 @@ if (centralHostMode is null) try
 catch (Exception exception)
 {
     app.Logger.LogWarning(exception, "Account access repair will retry.");
+}
+
+if (app.Environment.IsHostedSite() && centralHostMode is null)
+{
+    // الجهاز التابع: رفض المركز أو الترخيص (منتهٍ، موقوف، جهاز أوقفه البائع) يصل للواجهة كرسالة، لا كخطأ 500.
+    app.Use(async (context, next) =>
+    {
+        try
+        {
+            await next();
+        }
+        catch (CentralHostException exception) when (!context.Response.HasStarted)
+        {
+            context.Response.Clear();
+            context.Response.StatusCode = exception.Status;
+            await context.Response.WriteAsJsonAsync(new { message = exception.Message });
+        }
+    });
 }
 
 if (app.Environment.IsHostedSite() || isCentralHost)

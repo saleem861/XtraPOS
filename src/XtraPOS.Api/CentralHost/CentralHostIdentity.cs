@@ -40,9 +40,10 @@ public sealed class CentralHostException(string message, int status = StatusCode
 /// <summary>طلبات ربط موبايل قصيرة العمر (10 دقائق) بعد دخول مدير على المركز.</summary>
 public sealed class CentralHostPairings
 {
-    private readonly ConcurrentDictionary<string, (Guid UserId, bool Admin, DateTime ExpiresAt)> grants = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (Guid UserId, bool Admin, Guid? CompanyId, DateTime ExpiresAt)> grants = new(StringComparer.Ordinal);
 
-    public string Issue(Guid userId, bool admin)
+    /// <param name="companyId">الموقع العام: شركة المدير (من رمز الشركة)، فلا يُستعمل الرمز مع شركة أخرى.</param>
+    public string Issue(Guid userId, bool admin, Guid? companyId = null)
     {
         var now = DateTime.UtcNow;
         foreach (var stale in grants.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
@@ -51,11 +52,11 @@ public sealed class CentralHostPairings
         }
 
         var token = CentralHostRules.NewToken(32);
-        grants[token] = (userId, admin, now.AddMinutes(CentralHostRules.PairingMinutes));
+        grants[token] = (userId, admin, companyId, now.AddMinutes(CentralHostRules.PairingMinutes));
         return token;
     }
 
-    public (Guid UserId, bool Admin)? Peek(string? token)
+    public (Guid UserId, bool Admin, Guid? CompanyId)? Peek(string? token)
     {
         if (string.IsNullOrWhiteSpace(token) || !grants.TryGetValue(token, out var grant)) return null;
         if (grant.ExpiresAt <= DateTime.UtcNow)
@@ -64,7 +65,7 @@ public sealed class CentralHostPairings
             return null;
         }
 
-        return (grant.UserId, grant.Admin);
+        return (grant.UserId, grant.Admin, grant.CompanyId);
     }
 
     public void Consume(string? token)
@@ -81,7 +82,8 @@ public sealed class CentralHostIdentity(
     SyncEndpointStore endpoints,
     PasswordService passwords,
     IHttpContextAccessor httpContext,
-    CentralHostMode? centralHostMode = null)
+    CentralHostMode? centralHostMode = null,
+    XtraPOS.Api.Platform.CompanyCentralResolver? companies = null)
 {
     public const string CentralUnavailable = "تعذر الاتصال بقاعدة المركز. حاول بعد قليل.";
     public const string InvalidCredentials = AuthService.InvalidCredentialsMessage;
@@ -99,8 +101,44 @@ public sealed class CentralHostIdentity(
 
     public bool HandlesCurrent() => Handles(httpContext.HttpContext);
 
-    public Task<SqlEndpointSettings?> ReadSettingsAsync(CancellationToken cancellationToken) =>
-        endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+    /// <summary>موبايل جديد على الموقع العام: رمز الشركة يحدد مركزها قبل أن يُربط الجهاز.</summary>
+    public const string CompanyJoinHeader = "X-Company-Join";
+
+    private XtraPOS.Api.Platform.CompanyCentral? company;
+    private bool companyResolved;
+
+    /// <summary>
+    /// الخطوة 3: على الموقع العام مركز الطلب هو مركز شركة الجهاز (المنصّة): رمز الشركة لموبايل جديد،
+    /// أو رقم الجهاز لموبايل مربوط. جهاز غير مسجّل في المنصّة يبقى مؤقتاً على المركز الثابت للموقع.
+    /// خادم مركز مستقل: مركزه هو ما أُعدّ عليه.
+    /// </summary>
+    public async Task<SqlEndpointSettings?> ReadSettingsAsync(CancellationToken cancellationToken) =>
+        (await CurrentCompanyAsync(cancellationToken))?.Central
+        ?? await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+
+    /// <summary>شركة هذا الطلب من المنصّة (مرة واحدة لكل طلب). null خارج الموقع العام أو لجهاز غير مسجّل.</summary>
+    public async Task<XtraPOS.Api.Platform.CompanyCentral?> CurrentCompanyAsync(CancellationToken cancellationToken)
+    {
+        if (companyResolved) return company;
+        if (centralHostMode is null && companies is { Enabled: true } && httpContext.HttpContext?.Request is { } request)
+        {
+            var joinCode = request.Headers[CompanyJoinHeader].ToString();
+            if (!string.IsNullOrWhiteSpace(joinCode))
+            {
+                company = await companies.ForJoinCodeAsync(joinCode, cancellationToken);
+            }
+            else if (Guid.TryParse(request.Headers["X-Device-Id"], out var deviceId))
+            {
+                company = await companies.ForDeviceAsync(deviceId, cancellationToken);
+            }
+        }
+
+        companyResolved = true;
+        return company;
+    }
+
+    /// <summary>الموقع العام مع منصّة مُعدّة: موبايل جديد لا يُربط إلا برمز شركته.</summary>
+    public bool RequiresJoinCode => centralHostMode is null && companies is { Enabled: true };
     private const string CacheKey = "XtraPOS.CentralHost.Session";
 
     public async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)

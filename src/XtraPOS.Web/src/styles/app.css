@@ -7098,3 +7098,5 @@ html.pos-fit .app:has(.pos-workspace) {
   .setup-license-done { position: absolute; inset: 0 0 auto 0; box-shadow: none; }
   .setup-license-done .no-print { display: none; }
 }
+/* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
+.follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
