@@ -48,6 +48,16 @@ public sealed record CompanyLicenseView(
 
 public sealed record ActivationResult(CompanyLicenseView Company, string CompanyKey);
 
+/// <summary>ما يحتاجه إعداد شركة جديدة من ترخيصها. كلمة مرور المركز تبقى على الموقع ولا تظهر في المتصفح.</summary>
+public sealed record SetupLicense(
+    string CompanyName,
+    string Kind,
+    string? CentralServer,
+    int? CentralPort,
+    string? CentralDatabase,
+    string? CentralUser,
+    string? CentralPassword);
+
 /// <summary>
 /// المسار 2 على الموقع: معاينة رمز الترخيص، وتفعيله لشركة قائمة (فروعها وأجهزتها من مركزها)،
 /// وحالة الشركة ورمز انضمامها لحاسوبها (بمفتاح الشركة).
@@ -90,6 +100,59 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             expires,
             reader.IsDBNull(6) ? null : reader.GetString(6),
             activated is not null);
+    }
+
+    /// <summary>
+    /// شركة جديدة: يقرأ الترخيص (غير مستعمل، غير موقوف، غير منتهٍ) ليملأ الموقع منه طلب الإعداد.
+    /// لا يستعمل الرمز؛ يُستعمل عند التفعيل من الحاسوب بعد اكتمال الإعداد.
+    /// </summary>
+    public async Task<SetupLicense> SetupAsync(string? code, string? address, CancellationToken cancellationToken)
+    {
+        var normalized = PlatformRules.NormalizeLicenseCode(code) ?? throw Rejected();
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT CompanyName, Kind, ExpiresAt, ActivatedAt, SuspendedAt,
+                   CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected
+            FROM dbo.Licenses WHERE CodeHash = @hash;
+            """,
+            connection);
+        command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(normalized);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            await reader.DisposeAsync();
+            await VendorService.LogAsync(connection, null, null, "LicenseCodeRejected", PlatformRules.Hint(normalized), address, cancellationToken);
+            throw Rejected();
+        }
+
+        DateOnly? expires = reader.IsDBNull(2) ? null : DateOnly.FromDateTime(reader.GetDateTime(2));
+        if (!reader.IsDBNull(3)) throw new PlatformException("هذا الرمز مستعمل من قبل. لكل ترخيص رمز واحد يُستعمل مرة واحدة.", StatusCodes.Status409Conflict);
+        if (!reader.IsDBNull(4)) throw new PlatformException("هذا الترخيص موقوف. تواصل مع مزوّد الخدمة.", StatusCodes.Status403Forbidden);
+        if (expires is DateOnly date && date < Today) throw new PlatformException("انتهت مدة هذا الترخيص. تواصل مع مزوّد الخدمة.", StatusCodes.Status403Forbidden);
+
+        var kind = reader.GetString(1);
+        string? password = null;
+        if (kind == PlatformRules.KindCentral)
+        {
+            try
+            {
+                password = protection.CreateProtector(VendorService.CentralPasswordPurpose).Unprotect(reader.GetString(9));
+            }
+            catch (System.Security.Cryptography.CryptographicException)
+            {
+                throw new PlatformException("تعذر قراءة اتصال المركز من الترخيص. تواصل مع مزوّد الخدمة.", StatusCodes.Status503ServiceUnavailable);
+            }
+        }
+
+        return new SetupLicense(
+            reader.GetString(0),
+            kind,
+            reader.IsDBNull(5) ? null : reader.GetString(5),
+            reader.IsDBNull(6) ? null : reader.GetInt32(6),
+            reader.IsDBNull(7) ? null : reader.GetString(7),
+            reader.IsDBNull(8) ? null : reader.GetString(8),
+            password);
     }
 
     /// <summary>

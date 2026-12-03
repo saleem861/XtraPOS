@@ -235,6 +235,7 @@ export async function createBranch(
       branchInstance: input.branchInstance.trim() || null,
       branchDatabaseName: input.branchDatabaseName.trim() || null,
       branchAgentId: input.branchAgentId.trim() || null,
+      licenseCode: input.licenseKind ? (input.licenseCode ?? "").trim() || null : null,
       branchAuthentication: input.branchAuthentication === "Sql" ? "Sql" : "Integrated",
       branchUsername: input.branchUsername.trim() || null,
       branchPassword: input.branchPassword || null,

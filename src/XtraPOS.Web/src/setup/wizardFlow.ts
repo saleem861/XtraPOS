@@ -7,6 +7,7 @@ import {
 
 export type WizardStepId =
   | "deviceRole"
+  | "license"
   | "branchMode"
   | "centralIntent"
   | "centralPlace"
@@ -56,7 +57,13 @@ export function isNewBranchDraft(draft: BranchSetupInput): boolean {
 export function isCentralLinkedNewBranch(draft: BranchSetupInput): boolean {
   return isNewBranchDraft(draft)
     && draft.operatingMode === "CentralManagement"
-    && draft.linkToCentral === "yes";
+    && draft.linkToCentral === "yes"
+    && !draft.licenseKind;
+}
+
+/** شركة جديدة بترخيص: الترخيص يحدد الشركة ومركزها، فلا خطوات للمركز ولا لاسم الشركة، ومديرها الأول يُنشأ هنا. */
+export function isLicensedNewCompany(draft: BranchSetupInput): boolean {
+  return draft.deviceRole === "MainBranch" && Boolean(draft.licenseRequired) && Boolean(draft.licenseKind);
 }
 
 export function withNewBranchStationDraft(draft: BranchSetupInput): BranchSetupInput {
@@ -98,9 +105,16 @@ export function visibleSteps(
     return steps;
   }
 
-  steps.push("branchMode");
-  if (draft.operatingMode === "CentralManagement") {
-    appendCentralSteps(steps, draft, centralChoices, false);
+  if (draft.licenseRequired) {
+    steps.push("license");
+    if (!draft.licenseKind) {
+      return steps;
+    }
+  } else {
+    steps.push("branchMode");
+    if (draft.operatingMode === "CentralManagement") {
+      appendCentralSteps(steps, draft, centralChoices, false);
+    }
   }
 
   steps.push("branchIntent", "branchPlace");
@@ -114,7 +128,7 @@ export function visibleSteps(
   } else if (draft.branchIntent === "existing" || draft.branchLocation === "Remote") {
     steps.push("branchConnection");
   }
-  if (draft.operatingMode !== "CentralManagement") {
+  if (draft.operatingMode !== "CentralManagement" && !isLicensedNewCompany(draft)) {
     steps.push("businessIdentity");
   }
   steps.push("branchIdentity", "remoteCopy");
@@ -162,6 +176,8 @@ export function canAdvance(
   switch (step) {
     case "deviceRole":
       return draft.deviceRole !== "";
+    case "license":
+      return Boolean(draft.licenseKind);
     case "branchMode":
       return draft.operatingMode === "Standalone" || draft.operatingMode === "CentralManagement";
     case "centralIntent":

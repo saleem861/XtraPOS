@@ -195,4 +195,65 @@ public sealed class PlatformRulesTests
         Assert.True(new PlatformOptions { Server = "s", User = "u", Password = "p" }.IsConfigured);
         Assert.False(new PlatformOptions { Server = "s", User = "u", Password = "p", Database = "bad name" }.IsConfigured);
     }
+
+    [Fact]
+    public void CentralLicenseDecidesTheCompanyAndItsCentralForANewCompany()
+    {
+        var request = new XtraPOS.Api.Setup.CreateBranchRequest
+        {
+            BusinessName = "اسم كتبه المشتري",
+            OperatingMode = "Standalone",
+            CentralServer = "evil.example.com",
+            CentralDatabaseName = "Other",
+            CentralPassword = "typed",
+            CentralAdminUserId = Guid.NewGuid().ToString(),
+            LicenseCode = "XL-ABCD-EFGH-JK",
+        };
+        var license = new SetupLicense("شركة الترخيص", PlatformRules.KindCentral, "69.30.235.148", 10173, "Acme_Central", "acme", "secret");
+
+        PlatformRules.ApplyToSetup(request, license);
+
+        Assert.Equal("شركة الترخيص", request.BusinessName);
+        Assert.Equal("CentralManagement", request.OperatingMode);
+        Assert.Equal("create", request.CentralAction);
+        Assert.Equal("Remote", request.CentralLocation);
+        Assert.Equal("69.30.235.148", request.CentralServer);
+        Assert.Equal(10173, request.CentralPort);
+        Assert.Equal("Acme_Central", request.CentralDatabaseName);
+        Assert.Equal("Sql", request.CentralAuthentication);
+        Assert.Equal("acme", request.CentralUsername);
+        Assert.Equal("secret", request.CentralPassword);
+        Assert.Equal("yes", request.LinkToCentral);
+        Assert.Null(request.CentralAdminUserId);
+        Assert.Equal("XL-ABCD-EFGH-JK", request.LicenseCode);
+
+        var topology = XtraPOS.Api.Setup.SetupTopologyBuilder.Build(request);
+        Assert.True(topology.CreateCentral);
+        Assert.True(topology.LinkToCentral);
+        Assert.Equal("Acme_Central", topology.Central!.DatabaseName);
+    }
+
+    [Fact]
+    public void StandaloneLicenseHasNoCentral()
+    {
+        var request = new XtraPOS.Api.Setup.CreateBranchRequest
+        {
+            BusinessName = "x",
+            OperatingMode = "CentralManagement",
+            CentralDatabaseName = "Typed_Central",
+            CentralServer = "somewhere",
+            CentralPassword = "typed",
+            LinkToCentral = "yes",
+        };
+
+        PlatformRules.ApplyToSetup(request, new SetupLicense("محل مستقل", PlatformRules.KindStandalone, null, null, null, null, null));
+
+        Assert.Equal("محل مستقل", request.BusinessName);
+        Assert.Equal("Standalone", request.OperatingMode);
+        Assert.Null(request.CentralDatabaseName);
+        Assert.Null(request.CentralServer);
+        Assert.Null(request.CentralPassword);
+        Assert.Equal("no", request.LinkToCentral);
+        Assert.Null(XtraPOS.Api.Setup.SetupTopologyBuilder.Build(request).Central);
+    }
 }

@@ -567,6 +567,30 @@ public static class ApiEndpoints
             return;
         }
 
+        if (!string.IsNullOrWhiteSpace(request?.LicenseCode))
+        {
+            // شركة جديدة على الموقع: الترخيص يحدد الشركة ومركزها، والإعداد يتم على حاسوب الشركة عبر برنامج الفرع.
+            if (!Guid.TryParse(request!.BranchAgentId, out _))
+            {
+                http.Response.StatusCode = StatusCodes.Status400BadRequest;
+                await http.Response.WriteAsJsonAsync(new { message = "تسجيل شركة جديدة بالترخيص يتم على حاسوب الشركة عبر برنامج الفرع." }, cancellationToken);
+                return;
+            }
+
+            try
+            {
+                var license = await http.RequestServices.GetRequiredService<XtraPOS.Api.Platform.LicenseService>()
+                    .SetupAsync(request.LicenseCode, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                XtraPOS.Api.Platform.PlatformRules.ApplyToSetup(request, license);
+            }
+            catch (XtraPOS.Api.Platform.PlatformException exception)
+            {
+                http.Response.StatusCode = exception.Status;
+                await http.Response.WriteAsJsonAsync(new { message = exception.Message }, cancellationToken);
+                return;
+            }
+        }
+
         if (!BranchSetupValidator.TryValidate(request, out var model, out var message))
         {
             http.Response.StatusCode = StatusCodes.Status400BadRequest;

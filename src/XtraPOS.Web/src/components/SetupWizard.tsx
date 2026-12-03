@@ -26,6 +26,13 @@ import {
   suggestBranchCode,
 } from "../setup/branchCode";
 import { listCentralAdmins, verifyCentralAdmin, type CentralAdminChoice } from "../setup/centralAdmins";
+import {
+  checkSiteLicense,
+  cleanLicenseInput,
+  newCompanyLicenseProblem,
+  normalizeLicenseCode,
+  type LicensePreview,
+} from "../api/license";
 import { readHostDeviceLabel, suggestDeviceName } from "../setup/deviceName";
 import { OFFLINE_ACKNOWLEDGEMENT, OFFLINE_CACHE_STORE, OFFLINE_STOCK_NOTICE } from "../setup/offlineContract";
 import { PREVIEW_MANY_BRANCHES, PREVIEW_ONE_BRANCH, PREVIEW_LOCAL_CENTRALS, PREVIEW_MANY_LOCAL_CENTRALS, PREVIEW_ONE_LOCAL_BRANCH, PREVIEW_MANY_LOCAL_BRANCHES, PREVIEW_STATIONS, previewTopology } from "../setup/setupPreview";
@@ -72,6 +79,7 @@ interface SetupWizardProps {
 
 const STEP_TITLES: Record<WizardStepId, string> = {
   deviceRole: "ما الذي تريد إعداد هذا الجهاز ليكون؟",
+  license: "رمز الترخيص",
   branchMode: "هل يتبع إدارة مركزية؟",
   centralIntent: "إعداد الإدارة المركزية",
   centralPlace: "أين تريد إنشاء القاعدة المركزية؟",
@@ -597,13 +605,21 @@ export function SetupWizard({ value, onChange, onCancel, onSubmit, testConnectio
               setRemoteStations([]);
               setPreviewCentralScenario("");
               setMessage("");
-              onChange({ ...emptyBranchSetup, deviceRole: nextRole });
+              onChange({ ...emptyBranchSetup, deviceRole: nextRole, licenseRequired: nextRole === "MainBranch" && isLicensedSite() });
             }}
             options={[
               ["MainBranch", "خادم / جهاز رئيسي لفرع", "يدير قاعدة بيانات الفرع، ويمكن ربطه بإدارة مركزية ونسخة بعيدة."],
               ["Secondary", "جهاز إضافي داخل فرع موجود", "كاشير أو جهاز إدارة إضافي يتصل بخادم الفرع، ولا ينشئ قاعدة SQL مستقلة."],
               ["CentralOnly", "خادم إدارة مركزية فقط", "لإنشاء أو استخدام قاعدة XtraPOS_Central بدون أن يكون الجهاز فرع بيع."],
             ]}
+          />
+        ) : null}
+        {step === "license" ? (
+          <LicenseStep
+            value={value}
+            pending={pending}
+            onChange={(next) => update(next)}
+            onExistingCompany={() => update({ ...licenseCleared(), licenseRequired: false })}
           />
         ) : null}
         {step === "branchMode" ? (
@@ -1607,6 +1623,119 @@ function TopologyLines({ lines, upward }: { lines: string[]; upward: boolean }) 
         </div>
       ))}
     </div>
+  );
+}
+
+/** الموقع الحقيقي: الشركة الجديدة تبدأ برمز الترخيص. */
+function isLicensedSite() {
+  return window.location.hostname === "app.vellpos.com" || window.location.hostname === "app.xtrapos.uk";
+}
+
+function licenseCleared(): Partial<BranchSetupInput> {
+  return {
+    licenseCode: "",
+    licenseKind: "",
+    licenseCompany: "",
+    businessName: "",
+    operatingMode: "",
+    linkToCentral: "",
+    centralAction: "",
+    centralIntent: "",
+    centralLocation: "",
+    centralDatabaseName: "",
+  };
+}
+
+/** شركة جديدة على الموقع الحقيقي: الرمز أولاً. الترخيص يحدد اسم الشركة ونوع الإدارة، والموقع يكمل اتصال المركز. */
+function LicenseStep({
+  value,
+  pending,
+  onChange,
+  onExistingCompany,
+}: {
+  value: BranchSetupInput;
+  pending: boolean;
+  onChange: (next: Partial<BranchSetupInput>) => void;
+  onExistingCompany: () => void;
+}) {
+  const [code, setCode] = useState(value.licenseCode ?? "");
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [preview, setPreview] = useState<LicensePreview | null>(null);
+  const normalized = normalizeLicenseCode(code);
+
+  async function check() {
+    if (!normalized) return;
+    setChecking(true);
+    setProblem("");
+    try {
+      const result = await checkSiteLicense(normalized);
+      const refused = newCompanyLicenseProblem(result);
+      if (refused) {
+        setPreview(null);
+        setProblem(refused);
+        onChange(licenseCleared());
+        return;
+      }
+      setPreview(result);
+      const central = result.kind === "Central";
+      onChange({
+        licenseCode: normalized,
+        licenseKind: result.kind,
+        licenseCompany: result.companyName,
+        businessName: result.companyName,
+        operatingMode: central ? "CentralManagement" : "Standalone",
+        linkToCentral: central ? "yes" : "no",
+        centralAction: central ? "create" : "",
+        centralIntent: central ? "new" : "",
+        centralLocation: central ? "Remote" : "",
+        centralDatabaseName: central ? result.centralDatabase ?? "" : "",
+        centralAdminUserId: "",
+      });
+    } catch (error) {
+      setPreview(null);
+      setProblem(error instanceof Error ? error.message : "تعذر التحقق من الرمز.");
+      onChange(licenseCleared());
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <>
+      <p>أدخل رمز الترخيص الذي وصلك من مزوّد الخدمة. الترخيص يحدد اسم شركتك ونوع الإدارة، فلا تحتاج إلى إدخال اتصال المركز.</p>
+      <label className="field">
+        <span>رمز الترخيص</span>
+        <input
+          dir="ltr"
+          value={code}
+          placeholder="XL-XXXX-XXXX-XX"
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => {
+            setCode(cleanLicenseInput(event.target.value));
+            setPreview(null);
+            setProblem("");
+            if (value.licenseKind) onChange(licenseCleared());
+          }}
+        />
+      </label>
+      <button className="secondary-button" type="button" disabled={pending || checking || !normalized} onClick={() => void check()}>
+        {checking ? "جاري التحقق..." : "تحقق من الرمز"}
+      </button>
+      {problem ? <p className="form-error" role="alert">{problem}</p> : null}
+      {value.licenseKind ? (
+        <dl className="review-list">
+          <div><dt>الشركة</dt><dd>{value.licenseCompany}</dd></div>
+          <div><dt>النوع</dt><dd>{value.licenseKind === "Central" ? "إدارة مركزية" : "فرع مستقل"}</dd></div>
+          {preview ? <div><dt>الحدود</dt><dd>{preview.maxBranches} فروع، {preview.maxDevices} أجهزة</dd></div> : null}
+          {preview?.expiresAt ? <div><dt>ينتهي في</dt><dd>{preview.expiresAt}</dd></div> : null}
+        </dl>
+      ) : null}
+      <button className="ghost-button" type="button" disabled={pending || checking} onClick={onExistingCompany}>
+        شركتي مفعّلة من قبل — أضف فرعاً لها
+      </button>
+    </>
   );
 }
 

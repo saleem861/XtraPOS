@@ -49,7 +49,7 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
 {
     public const string Scheme = "XtraPOS.Vendor";
     public const string VendorClaim = "xtrapos:vendor";
-    private const string CentralPasswordPurpose = "XtraPOS.Platform.CentralPassword.v1";
+    internal const string CentralPasswordPurpose = "XtraPOS.Platform.CentralPassword.v1";
 
     private IDataProtector Protector => protection.CreateProtector(CentralPasswordPurpose);
 

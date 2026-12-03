@@ -6,6 +6,7 @@ using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Configuration;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Security;
+using XtraPOS.Api.Setup;
 using XtraPOS.Api.Sync;
 
 namespace XtraPOS.Api.Platform;
@@ -34,6 +35,9 @@ public sealed record LocalLicenseView(
     string SiteOrigin,
     CompanyLicenseView? Company,
     string? Message);
+
+/// <summary>الشركة والفرع والجهاز الذي يُفعَّل منه الترخيص.</summary>
+public sealed record ActivationSource(Guid BusinessId, Guid BranchId, Guid DeviceId, string? BusinessName, string? BranchName, string? DeviceName);
 
 public sealed class LocalLicenseFile
 {
@@ -85,14 +89,30 @@ public sealed class LocalLicenseService(
     public async Task<LicensePreview> PreviewAsync(string? code, CancellationToken cancellationToken) =>
         await PostAsync<LicensePreview>(site.Origin, "api/license/check", new LicenseCodeRequest(code), cancellationToken);
 
-    public async Task<LocalLicenseView> ActivateAsync(string? code, PosDeviceContext device, CurrentUserResponse user, CancellationToken cancellationToken)
+    public Task<LocalLicenseView> ActivateAsync(string? code, PosDeviceContext device, CurrentUserResponse user, CancellationToken cancellationToken) =>
+        ActivateCoreAsync(
+            code,
+            new ActivationSource(device.BusinessId, device.BranchId, device.DeviceId, user.BusinessName, user.BranchName, user.DeviceName),
+            cancellationToken);
+
+    /// <summary>
+    /// شركة جديدة: بعد اكتمال الإعداد على هذا الحاسوب (عبر برنامج الفرع) يُفعَّل الرمز نفسه الذي بدأ به الإعداد،
+    /// فتُسجَّل الشركة وفرعها الأول وهذا الحاسوب على الموقع.
+    /// </summary>
+    public Task<LocalLicenseView> ActivateAfterSetupAsync(string code, DeviceRegistrationResponse device, CancellationToken cancellationToken) =>
+        ActivateCoreAsync(
+            code,
+            new ActivationSource(device.BusinessId, device.BranchId, device.DeviceId, device.BusinessName, device.BranchName, device.DeviceName),
+            cancellationToken);
+
+    private async Task<LocalLicenseView> ActivateCoreAsync(string? code, ActivationSource device, CancellationToken cancellationToken)
     {
         if (await ReadFileAsync(cancellationToken) is not null)
         {
             throw new PlatformException("هذا الحاسوب مفعّل بترخيص من قبل.", StatusCodes.Status409Conflict);
         }
 
-        var request = await BuildRequestAsync(code, device, user, cancellationToken);
+        var request = await BuildRequestAsync(code, device, cancellationToken);
         var result = await PostAsync<ActivationResult>(site.Origin, "api/license/activate", request, cancellationToken);
         var file = new LocalLicenseFile
         {
@@ -117,7 +137,7 @@ public sealed class LocalLicenseService(
     }
 
     /// <summary>الشركة من قاعدة المركز (إن كان الحاسوب مربوطاً بمركز)، وإلا فهذا الفرع وهذا الجهاز فقط.</summary>
-    private async Task<ActivationRequest> BuildRequestAsync(string? code, PosDeviceContext device, CurrentUserResponse user, CancellationToken cancellationToken)
+    private async Task<ActivationRequest> BuildRequestAsync(string? code, ActivationSource device, CancellationToken cancellationToken)
     {
         SqlEndpointSettings? central = null;
         try
@@ -134,18 +154,18 @@ public sealed class LocalLicenseService(
             return new ActivationRequest(
                 code,
                 device.BusinessId,
-                user.BusinessName,
+                device.BusinessName,
                 null,
                 null,
                 null,
                 device.DeviceId,
-                [new ActivationBranch(device.BranchId, user.BranchName)],
-                [new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, user.DeviceName)]);
+                [new ActivationBranch(device.BranchId, device.BranchName)],
+                [new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, device.DeviceName)]);
         }
 
         var branches = new List<ActivationBranch>();
         var devices = new List<ActivationDevice>();
-        var businessName = user.BusinessName;
+        var businessName = device.BusinessName;
         try
         {
             await using var connection = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
@@ -220,12 +240,12 @@ public sealed class LocalLicenseService(
 
         if (branches.All(branch => branch.BranchId != device.BranchId))
         {
-            branches.Add(new ActivationBranch(device.BranchId, user.BranchName));
+            branches.Add(new ActivationBranch(device.BranchId, device.BranchName));
         }
 
         if (devices.All(item => item.DeviceId != device.DeviceId))
         {
-            devices.Add(new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, user.DeviceName));
+            devices.Add(new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, device.DeviceName));
         }
 
         var server = string.IsNullOrWhiteSpace(central.InstanceName) ? central.Server : $"{central.Server}\\{central.InstanceName}";
