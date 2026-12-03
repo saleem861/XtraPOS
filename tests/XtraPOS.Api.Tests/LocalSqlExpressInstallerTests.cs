@@ -12,7 +12,7 @@ public sealed class LocalSqlExpressInstallerTests
         Assert.Contains("/Q", arguments);
         Assert.Contains("/ACTION=Install", arguments);
         Assert.Contains("/FEATURES=SQLENGINE", arguments);
-        Assert.Contains("/INSTANCENAME=XTRAPOS", arguments);
+        Assert.Contains("/INSTANCENAME=VELLPOS", arguments);
         Assert.Contains("/IACCEPTSQLSERVERLICENSETERMS", arguments);
         Assert.Contains("\"NT AUTHORITY\\SYSTEM\"", arguments);
         Assert.Contains("/TCPENABLED=0", arguments);
@@ -40,13 +40,13 @@ public sealed class LocalSqlExpressInstallerTests
     public void LocalInstancesPutXtraPosFirstAndSkipAMissingDefaultInstance()
     {
         Assert.Equal(
-            new[] { @"localhost\XTRAPOS", @"localhost\SQLEXPRESS" },
-            BranchAgentRules.OrderLocalInstances(["SQLEXPRESS", "XTRAPOS"], "XTRAPOS"));
+            new[] { @"localhost\VELLPOS", @"localhost\SQLEXPRESS" },
+            BranchAgentRules.OrderLocalInstances(["SQLEXPRESS", "VELLPOS"], "VELLPOS"));
         Assert.Equal(
-            new[] { @"localhost\XTRAPOS", "localhost", @"localhost\SQLEXPRESS" },
-            BranchAgentRules.OrderLocalInstances(["MSSQLSERVER", "SQLEXPRESS", "XTRAPOS"], "XTRAPOS"));
-        Assert.Equal(new[] { "localhost" }, BranchAgentRules.OrderLocalInstances(["MSSQLSERVER"], "XTRAPOS"));
-        Assert.Empty(BranchAgentRules.OrderLocalInstances([], "XTRAPOS"));
+            new[] { @"localhost\VELLPOS", "localhost", @"localhost\SQLEXPRESS" },
+            BranchAgentRules.OrderLocalInstances(["MSSQLSERVER", "SQLEXPRESS", "VELLPOS"], "VELLPOS"));
+        Assert.Equal(new[] { "localhost" }, BranchAgentRules.OrderLocalInstances(["MSSQLSERVER"], "VELLPOS"));
+        Assert.Empty(BranchAgentRules.OrderLocalInstances([], "VELLPOS"));
     }
 
     [Fact]

@@ -3,8 +3,8 @@ import { isLocalSqlInstallRunning, requestLocalSqlInstall, type LocalSqlInstallS
 import { OperationProgress } from "./OperationProgress";
 
 /**
- * «على هذا الجهاز» ولا يوجد SQL Server: خدمة XtraPOS تُنزّله من Microsoft وتثبّته بصمت (SQL Server 2022 Express،
- * نسخة XTRAPOS، دخول ويندوز بلا كلمة مرور). يُعاد استعماله في كل مسار يحتاج قاعدة على هذا الحاسوب.
+ * «على هذا الجهاز» ولا يوجد SQL Server: خدمة VellPOS تُنزّله من Microsoft وتثبّته بصمت (SQL Server 2022 Express،
+ * نسخة VELLPOS، دخول ويندوز بلا كلمة مرور). يُعاد استعماله في كل مسار يحتاج قاعدة على هذا الحاسوب.
  */
 export function LocalSqlSetup({
   install,
@@ -24,15 +24,15 @@ export function LocalSqlSetup({
     setNotice("");
     const result = await requestLocalSqlInstall();
     setRequesting(false);
-    if (result === "outdated") setNotice("خدمة XtraPOS على هذا الجهاز قديمة ولا تستطيع تثبيت SQL Server. حدّثها أولاً.");
-    else if (result === "refused") setNotice("رفضت خدمة XtraPOS الطلب. افتح هذه الصفحة من موقع XtraPOS.");
-    else if (result === "unreachable") setNotice("تعذر الوصول إلى خدمة XtraPOS على هذا الجهاز.");
+    if (result === "outdated") setNotice("خدمة VellPOS على هذا الجهاز قديمة ولا تستطيع تثبيت SQL Server. حدّثها أولاً.");
+    else if (result === "refused") setNotice("رفضت خدمة VellPOS الطلب. افتح هذه الصفحة من موقع XtraPOS.");
+    else if (result === "unreachable") setNotice("تعذر الوصول إلى خدمة VellPOS على هذا الجهاز.");
   }
 
   return (
     <div className="local-sql-setup">
       <p className="form-notice">
-        لا يوجد SQL Server على هذا الجهاز. يستطيع XtraPOS تنزيله من Microsoft وتثبيته تلقائياً، بلا أي إعدادات أو كلمات مرور.
+        لا يوجد SQL Server على هذا الجهاز. يستطيع VellPOS تنزيله من Microsoft وتثبيته تلقائياً، بلا أي إعدادات أو كلمات مرور.
         يأخذ عادة بين 5 و15 دقيقة حسب سرعة الإنترنت.
       </p>
       {running ? (
@@ -55,7 +55,7 @@ export function LocalSqlSetup({
       {failed && !running && install?.message ? <p className="form-error">{install.message}</p> : null}
       {notice ? <p className="form-error">{notice}</p> : null}
       {notice.includes("قديمة") ? (
-        <button className="ghost-button" type="button" onClick={onUpdateService}>تحديث خدمة XtraPOS</button>
+        <button className="ghost-button" type="button" onClick={onUpdateService}>تحديث خدمة VellPOS</button>
       ) : null}
     </div>
   );

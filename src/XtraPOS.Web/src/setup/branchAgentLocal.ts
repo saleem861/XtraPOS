@@ -27,7 +27,7 @@ export interface LocalAgentStatus {
   sqlInstall?: LocalSqlInstallState | null;
 }
 
-/** تثبيت SQL Server Express على هذا الحاسوب عبر خدمة XtraPOS (يُستعمل في كل مسار «على هذا الجهاز»). */
+/** تثبيت SQL Server Express على هذا الحاسوب عبر خدمة VellPOS (يُستعمل في كل مسار «على هذا الجهاز»). */
 export interface LocalSqlInstallState {
   state: "idle" | "downloading" | "installing" | "done" | "failed";
   message?: string | null;

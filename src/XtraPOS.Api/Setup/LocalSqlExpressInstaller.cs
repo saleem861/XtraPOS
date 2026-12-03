@@ -16,12 +16,12 @@ public sealed record LocalSqlInstallState(string State, string? Message, DateTim
 
 /// <summary>
 /// «على هذا الجهاز» بلا تفاصيل: برنامج الفرع (يعمل كخدمة LocalSystem) يُنزّل SQL Server 2022 Express من Microsoft
-/// ويثبّته بصمت باسم XTRAPOS، بدخول ويندوز فقط (بلا كلمة مرور)، ومدير الخادم: حساب الخدمة ومدراء الجهاز.
+/// ويثبّته بصمت باسم VELLPOS، بدخول ويندوز فقط (بلا كلمة مرور)، ومدير الخادم: حساب الخدمة ومدراء الجهاز.
 /// كل ملف يُنزَّل يُتحقق من توقيعه (Microsoft) قبل تشغيله. يُستعمل من أي مسار في المعالج يختار «على هذا الجهاز».
 /// </summary>
 public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? bootstrapperUrl = null)
 {
-    public const string InstanceName = "XTRAPOS";
+    public const string InstanceName = "VELLPOS";
 
     /// <summary>مُنزِّل SQL Server 2022 Express الرسمي (SQL2022-SSEI-Expr.exe). يُتحقق من توقيعه قبل التشغيل.</summary>
     public const string DefaultBootstrapperUrl = "https://go.microsoft.com/fwlink/p/?linkid=2216019&clcid=0x409&culture=en-us&country=us";

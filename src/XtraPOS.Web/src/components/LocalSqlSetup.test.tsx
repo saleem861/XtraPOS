@@ -44,7 +44,7 @@ describe("LocalSqlSetup", () => {
     render(<LocalSqlSetup install={null} onUpdateService={onUpdate} />);
     await userEvent.click(screen.getByRole("checkbox"));
     await userEvent.click(screen.getByRole("button", { name: "تثبيت SQL Server على هذا الجهاز" }));
-    await userEvent.click(await screen.findByRole("button", { name: "تحديث خدمة XtraPOS" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تحديث خدمة VellPOS" }));
     expect(onUpdate).toHaveBeenCalled();
   });
 });
