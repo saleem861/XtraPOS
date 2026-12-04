@@ -372,10 +372,13 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
         <section className="inventory-section inventory-days" aria-label="عدد أيام التوفير">
           <strong>عدد أيام التوفير</strong>
           <small className="inventory-hint">هذه القيمة تُستخدم فقط لهذا الحساب ولا تُحفظ في الإعدادات.</small>
-          <div className="inventory-stepper">
-            <button type="button" aria-label="إنقاص عدد الأيام" onClick={() => setDays((current) => Math.max(1, current - 1))}>−</button>
-            <output aria-label="عدد أيام التوفير">{days}</output>
-            <button type="button" aria-label="زيادة عدد الأيام" onClick={() => setDays((current) => Math.min(365, current + 1))}>+</button>
+          {/* المالك 4 ديسمبر: كل رقم يُعاير بـ −/+ بشكل خانة الكمية الموحّدة. */}
+          <div className="shortage-qty">
+            <div className="shortage-stepper">
+              <button type="button" aria-label="إنقاص عدد الأيام" onClick={() => setDays((current) => Math.max(1, current - 1))}>−</button>
+              <output aria-label="عدد أيام التوفير">{days}</output>
+              <button type="button" aria-label="زيادة عدد الأيام" onClick={() => setDays((current) => Math.min(365, current + 1))}>+</button>
+            </div>
           </div>
           <button type="button" className="primary-button" onClick={() => (options.draft ? go("resume") : submit(false))}>تثبيت ومتابعة</button>
         </section>
@@ -536,6 +539,7 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
             canClassify={canClassify}
             runBranchNames={header.branches.map((branch) => branch.branchName ?? "")}
             onSaved={(change) => replace(item.itemId, change)}
+            onReload={() => void load()}
             onMessage={onMessage}
             onBusy={onBusy}
             onConfirm={onConfirm}
@@ -598,16 +602,21 @@ function decisionSummary(item: RunItem): string | null {
 
 type ShortageDialog = "warehouse" | "purchase" | "balance" | "delete" | "count" | "quantities" | "reclassify";
 
-function ShortageItemRow({ client, runId, item, editable, canClassify, runBranchNames, onSaved, onMessage, onBusy, onConfirm }: PanelProps & {
+function ShortageItemRow({ client, runId, item, editable, canClassify, runBranchNames, onSaved, onReload, onMessage, onBusy, onConfirm }: PanelProps & {
   runId: string;
   item: RunItem;
   editable: boolean;
   canClassify: boolean;
   runBranchNames: string[];
   onSaved: (change: Partial<RunItem>) => void;
+  onReload: () => void;
 }) {
-  const run = useAction(onMessage, onBusy);
-  const [dialog, setDialog] = useState<ShortageDialog | null>(null);
+  const [dialog, setDialogState] = useState<ShortageDialog | null>(null);
+  // المالك 4 ديسمبر: رسائل الخطأ أثناء فتح النافذة تظهر داخلها، لا خلفها في الشاشة.
+  const [dialogNote, setDialogNote] = useState("");
+  const say = useCallback((text: string) => { setDialogNote(text); onMessage(text); }, [onMessage]);
+  const run = useAction(say, onBusy);
+  const setDialog = (next: ShortageDialog | null) => { setDialogNote(""); setDialogState(next); };
   const summary = decisionSummary(item);
   const branchLine = runBranchNames.filter(Boolean).join("، ");
 
@@ -672,9 +681,12 @@ function ShortageItemRow({ client, runId, item, editable, canClassify, runBranch
           kind={dialog}
           client={client}
           item={item}
+          runId={editable ? runId : null}
+          note={dialogNote}
           onClose={() => setDialog(null)}
           onCommit={(body, done) => void commit(body, done)}
-          onMessage={onMessage}
+          onRecalculated={onReload}
+          onMessage={say}
           onBusy={onBusy}
           onConfirm={onConfirm}
         />,
@@ -688,11 +700,14 @@ function ShortageItemRow({ client, runId, item, editable, canClassify, runBranch
  * نوافذ إجراءات الصنف بشكل التطبيق القديم (المالك 4 ديسمبر): بطاقة بيضاء، العنوان في الوسط،
  * «الصنف: N» رمادي لليمين، اسم الصنف عريض في الوسط، و«تثبيت» بعرض البطاقة و«إلغاء» نصاً تحته.
  */
-function ShortageActionDialog({ kind, client, item, onClose, onCommit, onMessage, onBusy }: PanelProps & {
+function ShortageActionDialog({ kind, client, item, runId, note, onClose, onCommit, onRecalculated, onMessage, onBusy }: PanelProps & {
   kind: ShortageDialog;
   item: RunItem;
+  runId: string | null;
+  note: string;
   onClose: () => void;
   onCommit: (body: ShortageDecisionBody, done: string) => void;
+  onRecalculated: () => void;
 }) {
   const scroll = kind === "count" || kind === "quantities" || kind === "warehouse" || kind === "balance" || kind === "reclassify";
   return (
@@ -706,7 +721,8 @@ function ShortageActionDialog({ kind, client, item, onClose, onCommit, onMessage
         {kind === "delete" ? <DeleteFields item={item} onClose={onClose} onCommit={onCommit} /> : null}
         {kind === "reclassify" ? <ReclassifyFields client={client} item={item} onClose={onClose} onMessage={onMessage} onBusy={onBusy} /> : null}
         {kind === "count" ? <CountLines client={client} item={item} onMessage={onMessage} /> : null}
-        {kind === "quantities" ? <QuantitiesLines client={client} item={item} onMessage={onMessage} onBusy={onBusy} /> : null}
+        {kind === "quantities" ? <QuantitiesLines client={client} item={item} runId={runId} onRecalculated={onRecalculated} onMessage={onMessage} onBusy={onBusy} /> : null}
+        {note ? <p className="shortage-action-error" role="alert">{note}</p> : null}
         {kind === "count" || kind === "quantities" ? <DialogActions onCancel={onClose} cancel="إغلاق" /> : null}
       </div>
     </div>
@@ -732,9 +748,10 @@ function ItemHead({ item, numberFirst }: { item: RunItem; numberFirst: boolean }
 }
 
 /** «تثبيت» بعرض البطاقة (كحلي، أو أحمر للحذف) و«إلغاء»/«إغلاق» نصاً تحته. */
-function DialogActions({ accept, onAccept, onCancel, cancel = "إلغاء", danger = false }: {
+function DialogActions({ accept, onAccept, onCancel, cancel = "إلغاء", danger = false, disabled = false }: {
   accept?: string;
   onAccept?: () => void;
+  disabled?: boolean;
   onCancel: () => void;
   cancel?: string;
   danger?: boolean;
@@ -742,7 +759,7 @@ function DialogActions({ accept, onAccept, onCancel, cancel = "إلغاء", dang
   return (
     <div className="shortage-action-footer">
       {onAccept ? (
-        <button type="button" className={danger ? "shortage-action-accept is-danger" : "shortage-action-accept"} onClick={onAccept}>{accept ?? "تثبيت"}</button>
+        <button type="button" className={danger ? "shortage-action-accept is-danger" : "shortage-action-accept"} disabled={disabled} onClick={onAccept}>{accept ?? "تثبيت"}</button>
       ) : null}
       <button type="button" className="shortage-action-cancel" onClick={onCancel}>{cancel}</button>
     </div>
@@ -951,16 +968,21 @@ function ReclassifyFields({ client, item, onClose, onMessage, onBusy }: {
 }) {
   const run = useAction(onMessage, onBusy);
   const [current, setCurrent] = useState<ItemClassification | null>(null);
+  const [failed, setFailed] = useState(false);
   const [choice, setChoice] = useState("");
   useEffect(() => {
     let gone = false;
-    client.classification(item.itemNumber).then((value) => {
+    client.classification(item.itemId).then((value) => {
       if (gone) return;
       setCurrent(value);
       setChoice(classificationKey(value));
-    }).catch((error: Error) => { if (!gone) onMessage(error.message); });
+    }).catch((error: Error) => {
+      if (gone) return;
+      setFailed(true);
+      onMessage(error.message);
+    });
     return () => { gone = true; };
-  }, [client, item.itemNumber, onMessage]);
+  }, [client, item.itemId, onMessage]);
 
   const currentKey = current ? classificationKey(current) : "";
   const unchanged = current !== null && choice === currentKey;
@@ -978,7 +1000,7 @@ function ReclassifyFields({ client, item, onClose, onMessage, onBusy }: {
     <>
       <p className="shortage-action-strong">رقم الصنف: {item.itemNumber}</p>
       <p className="shortage-action-strong">اسم الصنف: {item.itemName || "صنف بدون اسم"}</p>
-      <p className="shortage-action-strong">التصنيف الحالي: {current ? classificationLabel(currentKey) : "جاري التحميل..."}</p>
+      <p className="shortage-action-strong">التصنيف الحالي: {current ? classificationLabel(currentKey) : failed ? "تعذر التحميل" : "جاري التحميل..."}</p>
       <p className="shortage-action-strong">التصنيف الجديد:</p>
       <div className="shortage-class-options" role="radiogroup" aria-label="التصنيف الجديد">
         {CLASSIFICATION_OPTIONS.map((option) => (
@@ -993,7 +1015,7 @@ function ReclassifyFields({ client, item, onClose, onMessage, onBusy }: {
         ))}
       </div>
       {unchanged ? <p className="shortage-action-note">لا يوجد تغيير</p> : null}
-      <DialogActions accept="تثبيت" onAccept={accept} onCancel={onClose} />
+      <DialogActions accept="تثبيت" onAccept={accept} disabled={!current} onCancel={onClose} />
     </>
   );
 }
@@ -1069,16 +1091,25 @@ function CountLines({ client, item, onMessage }: { client: ShortageClient; item:
  * «الكميات والمطلوب» (المالك 4 ديسمبر): فروع المسار المختار فقط، لكل فرع أرقام الحساب و«المطلوب» في صندوق،
  * و«تصحيح» يفتح خانة الكمية الموحّدة مع «تثبيت» و«إلغاء». التصحيح يُثبَّت على المركز بالفارق كما في «كمية صنف».
  */
-function QuantitiesLines({ client, item, onMessage, onBusy }: { client: ShortageClient; item: RunItem; onMessage: (message: string) => void; onBusy: (label: string) => void }) {
+function QuantitiesLines({ client, item, runId, onRecalculated, onMessage, onBusy }: {
+  client: ShortageClient;
+  item: RunItem;
+  runId: string | null;
+  onRecalculated: () => void;
+  onMessage: (message: string) => void;
+  onBusy: (label: string) => void;
+}) {
   const run = useAction(onMessage, onBusy);
   const [live, reload] = useLiveBranches(client, item.itemId, onMessage);
   const [target, setTarget] = useState("");
   const [quantity, setQuantity] = useState("");
   const [requestId, setRequestId] = useState(() => newRequestId());
 
-  function open(branchId: string) {
-    setTarget((current) => (current === branchId ? "" : branchId));
-    setQuantity("0");
+  // المالك 4 ديسمبر: تبدأ الخانة بالكمية الحالية للفرع، محددة فالكتابة تستبدلها.
+  function open(branch: RunItemBranch) {
+    const currentQuantity = liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity ?? 0;
+    setTarget((current) => (current === branch.branchId ? "" : branch.branchId));
+    setQuantity(String(currentQuantity));
     setRequestId(newRequestId());
   }
 
@@ -1086,13 +1117,21 @@ function QuantitiesLines({ client, item, onMessage, onBusy }: { client: Shortage
     const value = parseCountInput(quantity.trim() === "" ? "0" : quantity);
     if (value === null) { onMessage("أدخل الكمية الصحيحة. الصفر مسموح والسالبة غير مسموحة."); return; }
     const row = liveBranchFor(live, branch);
-    void run("جاري التصحيح...", () => client.correct(item.itemId, row?.branchId ?? branch.branchId, requestId, value, CORRECTION_REASON, row?.quantity ?? null)).then((result) => {
-      if (!result) return;
+    void run("جاري التصحيح...", async () => {
+      const result = await client.correct(item.itemId, row?.branchId ?? branch.branchId, requestId, value, CORRECTION_REASON, row?.quantity ?? null);
+      // المالك 4 ديسمبر: يُعاد حساب المطلوب فوراً بالكمية الجديدة، ويُخفى الصنف إن أصبح غير مطلوب.
+      const recalculated = runId ? await client.recalculate(runId, item.itemId, branch.branchId, value) : null;
+      return { result, recalculated };
+    }).then((done) => {
+      if (!done) return;
       setTarget("");
       setQuantity("");
       setRequestId(newRequestId());
-      onMessage(result.pending ? "تم التصحيح على المركز، ويأخذه الفرع في أول مزامنة." : "تم تصحيح الكمية.");
+      onMessage(done.recalculated && !done.recalculated.isRequired
+        ? "تم التصحيح. أصبح الصنف غير مطلوب فأُخفي من النواقص."
+        : "تم التصحيح على المركز، ويأخذه الفرع في أول مزامنة.");
       void reload();
+      if (done.recalculated) onRecalculated();
     });
   }
 
@@ -1113,7 +1152,7 @@ function QuantitiesLines({ client, item, onMessage, onBusy }: { client: Shortage
             <div className="shortage-figure"><span>الهدف حسب أيام التوفير</span><strong>{formatQuantity(branch.target)}</strong></div>
             <div className="shortage-figure is-boxed"><span>المطلوب حسب الحساب</span><strong>{formatQuantity(branch.need)}</strong></div>
             <div className="shortage-figure"><span>الفائض حسب الحساب</span><strong>{formatQuantity(branch.surplus)}</strong></div>
-            <button type="button" className="shortage-chip shortage-correct" aria-label={`تصحيح ${name}`} onClick={() => open(branch.branchId)}>تصحيح</button>
+            <button type="button" className="shortage-chip shortage-correct" aria-label={`تصحيح ${name}`} onClick={() => open(branch)}>تصحيح</button>
             {target === branch.branchId ? (
               <div className="shortage-correct-panel">
                 <strong>{name}</strong>
@@ -1166,8 +1205,9 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
   useEffect(() => { void load(); }, [load]);
 
   function open(branchId: string) {
+    const branch = branches?.find((entry) => entry.branchId === branchId);
     setTarget((current) => (current === branchId ? "" : branchId));
-    setQuantity("");
+    setQuantity(branch?.quantity === null || branch?.quantity === undefined ? "" : String(branch.quantity));
     setRequestId(newRequestId());
   }
 
@@ -1216,7 +1256,7 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
           ) : null}
           {target === branch.branchId ? (
             <div className="inventory-decision">
-              <label>الكمية الصحيحة<CountQuantityField label={`الكمية الصحيحة ${branch.branchName}`} saveOnConfirm={false} value={quantity} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} onEnter={() => correct(branch)} /></label>
+              <label>الكمية الصحيحة<CountQuantityField label={`الكمية الصحيحة ${branch.branchName}`} saveOnConfirm={false} value={quantity} onFocus={(event) => event.currentTarget.select()} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} onEnter={() => correct(branch)} /></label>
               <p className="inventory-hint" aria-label="فارق التصحيح">
                 المفترضة {formatQuantity(branch.quantity)} · الفارق {formatDifference(correctionDifference(branch.quantity, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
               </p>

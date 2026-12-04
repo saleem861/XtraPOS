@@ -803,6 +803,200 @@ public sealed class ShortageService(InventoryCountService counting)
     }
 
     // ------------------------------------------------------------------
+    // «تغيير التصنيف» وإعادة حساب الصنف بعد التصحيح (ملاحظات المالك 4 ديسمبر)
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// تصنيف الصنف للجرد من المركز مباشرة، فيعمل من الموبايل والموقع بلا قاعدة فرع محلية.
+    /// غياب سطر الإعدادات = بلا تصنيف.
+    /// </summary>
+    public async Task<object> ClassificationAsync(PosDeviceContext actor, Guid itemId, CancellationToken cancellationToken)
+    {
+        await using var central = await CentralAsync(cancellationToken);
+        return await ReadClassificationAsync(central, itemId, cancellationToken);
+    }
+
+    public async Task<object> SaveClassificationAsync(PosDeviceContext actor, Guid itemId, bool isImportant, int? page, int? supplyDays, CancellationToken cancellationToken)
+    {
+        var (important, normalizedPage, days) = InventoryReviewRules.NormalizeClassification(isImportant, page, supplyDays);
+        await using var central = await CentralAsync(cancellationToken);
+        var itemNumber = await ItemNumberAsync(central, itemId, cancellationToken);
+        await using (var write = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.ItemInventorySettings', N'U') IS NULL
+                THROW 50001, N'جدول تصنيف الأصناف غير موجود على المركز.', 1;
+            DECLARE @now datetime2(3) = SYSUTCDATETIME();
+            UPDATE dbo.ItemInventorySettings
+            SET IsImportant = @important, InventoryPage = @page, SupplyDays = @days, UpdatedAt = @now, UpdatedByName = @by
+            WHERE ItemNumber = @number;
+            IF @@ROWCOUNT = 0
+                INSERT INTO dbo.ItemInventorySettings (ItemNumber, IsImportant, InventoryPage, SupplyDays, UpdatedAt, UpdatedByName)
+                VALUES (@number, @important, @page, @days, @now, @by);
+            """,
+            central))
+        {
+            write.Parameters.Add("@number", SqlDbType.NVarChar, 100).Value = itemNumber;
+            write.Parameters.Add("@important", SqlDbType.Bit).Value = important;
+            write.Parameters.Add("@page", SqlDbType.TinyInt).Value = (object?)normalizedPage ?? DBNull.Value;
+            write.Parameters.Add("@days", SqlDbType.Int).Value = (object?)days ?? DBNull.Value;
+            var by = actor.DisplayName;
+            write.Parameters.Add("@by", SqlDbType.NVarChar, 200).Value = string.IsNullOrWhiteSpace(by) ? DBNull.Value : (by.Length > 200 ? by[..200] : by);
+            try
+            {
+                await write.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (SqlException exception) when (exception.Number == 50001)
+            {
+                throw new InventoryException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+            }
+        }
+
+        return await ReadClassificationAsync(central, itemId, cancellationToken);
+    }
+
+    private static async Task<string> ItemNumberAsync(SqlConnection central, Guid itemId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT ItemNumber FROM dbo.Items WHERE ItemID = @item;", central);
+        Id(command, "@item", itemId);
+        return await command.ExecuteScalarAsync(cancellationToken) as string
+            ?? throw new InventoryException("الصنف غير موجود في المركز.", StatusCodes.Status404NotFound);
+    }
+
+    private static async Task<object> ReadClassificationAsync(SqlConnection central, Guid itemId, CancellationToken cancellationToken)
+    {
+        var itemNumber = await ItemNumberAsync(central, itemId, cancellationToken);
+        bool important = false;
+        int? page = null;
+        int? days = null;
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.ItemInventorySettings', N'U') IS NOT NULL
+                SELECT IsImportant, InventoryPage, SupplyDays FROM dbo.ItemInventorySettings WHERE ItemNumber = @number;
+            """,
+            central);
+        command.Parameters.Add("@number", SqlDbType.NVarChar, 100).Value = itemNumber;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                important = !reader.IsDBNull(0) && reader.GetBoolean(0);
+                page = reader.IsDBNull(1) ? null : Convert.ToInt32(reader.GetValue(1));
+                days = reader.IsDBNull(2) ? null : Convert.ToInt32(reader.GetValue(2));
+            }
+        }
+
+        // نفس قاعدة «معالجة الأصناف»: الصفحة 0 تعني «مهم».
+        return new
+        {
+            itemId,
+            itemNumber,
+            isImportant = important || page == 0,
+            inventoryPage = page is > 0 ? page : null,
+            supplyDays = days,
+        };
+    }
+
+    /// <summary>
+    /// بعد «تصحيح» كمية فرع من «الكميات والمطلوب»: يُعاد حساب سطر الصنف في المعالجة بالكمية الجديدة
+    /// (الهدف لا يتغير؛ المطلوب والفائض والموازنة وIsRequired تُحسب من جديد)، فيختفي الصنف إن أصبح غير مطلوب.
+    /// </summary>
+    public async Task<object> RecalculateItemAsync(PosDeviceContext actor, Guid runId, Guid itemId, Guid branchId, decimal? quantity, CancellationToken cancellationToken)
+    {
+        var value = InventoryCountRules.ValidateCountedQuantity(quantity);
+        await using var central = await CentralAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        try
+        {
+            await RequireOwnDraftAsync(central, transaction, actor, runId, cancellationToken);
+            int supplyDays;
+            await using (var header = new SqlCommand("SELECT SupplyDays FROM dbo.ShortageRuns WHERE RunID = @run;", central, transaction))
+            {
+                Id(header, "@run", runId);
+                supplyDays = Convert.ToInt32(await header.ExecuteScalarAsync(cancellationToken));
+            }
+
+            var inputs = new List<ShortageBranchInput>();
+            await using (var read = new SqlCommand(
+                "SELECT BranchID, CurrentQuantity, DailySalesRate FROM dbo.ShortageRunItemBranches WITH (UPDLOCK) WHERE RunID = @run AND ItemID = @item;",
+                central,
+                transaction))
+            {
+                Id(read, "@run", runId);
+                Id(read, "@item", itemId);
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var id = reader.GetGuid(0);
+                    inputs.Add(new ShortageBranchInput(id, id == branchId ? value : Dec(reader, 1), Dec(reader, 2)));
+                }
+            }
+
+            if (!inputs.Any(input => input.BranchId == branchId))
+            {
+                throw new InventoryException("الفرع غير موجود في هذه المعالجة.", StatusCodes.Status404NotFound);
+            }
+
+            var result = ShortageRules.Calculate(inputs, supplyDays);
+            foreach (var branch in result.Branches)
+            {
+                await using var update = new SqlCommand(
+                    """
+                    UPDATE dbo.ShortageRunItemBranches
+                    SET CurrentQuantity = @quantity, TargetQuantity = @target, NeedQuantity = @need, SurplusQuantity = @surplus
+                    WHERE RunID = @run AND ItemID = @item AND BranchID = @branch;
+                    """,
+                    central,
+                    transaction);
+                Id(update, "@run", runId);
+                Id(update, "@item", itemId);
+                Id(update, "@branch", branch.BranchId);
+                update.Parameters.Add("@quantity", SqlDbType.Decimal).Value = (object?)branch.Quantity ?? DBNull.Value;
+                update.Parameters.Add("@target", SqlDbType.Decimal).Value = branch.Target;
+                update.Parameters.Add("@need", SqlDbType.Decimal).Value = branch.Need;
+                update.Parameters.Add("@surplus", SqlDbType.Decimal).Value = branch.Surplus;
+                foreach (SqlParameter parameter in update.Parameters)
+                {
+                    if (parameter.SqlDbType == SqlDbType.Decimal) { parameter.Precision = 18; parameter.Scale = 4; }
+                }
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await using (var item = new SqlCommand(
+                """
+                UPDATE dbo.ShortageRunItems
+                SET TotalNeed = @need, TotalSurplus = @surplus, RequiredQuantity = @required, BalanceQuantity = @balance,
+                    MissingRate = @missingRate, MissingQuantity = @missingQuantity, IsRequired = @isRequired
+                WHERE RunID = @run AND ItemID = @item;
+                """,
+                central,
+                transaction))
+            {
+                Id(item, "@run", runId);
+                Id(item, "@item", itemId);
+                foreach (var (name, amount) in new[] { ("@need", result.TotalNeed), ("@surplus", result.TotalSurplus), ("@required", result.Required), ("@balance", result.Balance) })
+                {
+                    var parameter = item.Parameters.Add(name, SqlDbType.Decimal);
+                    parameter.Precision = 18;
+                    parameter.Scale = 4;
+                    parameter.Value = amount;
+                }
+                item.Parameters.Add("@missingRate", SqlDbType.Bit).Value = result.MissingRate;
+                item.Parameters.Add("@missingQuantity", SqlDbType.Bit).Value = result.MissingQuantity;
+                item.Parameters.Add("@isRequired", SqlDbType.Bit).Value = result.IsShort;
+                await item.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return new { recalculated = true, isRequired = result.IsShort, totalNeed = result.TotalNeed };
+        }
+        catch
+        {
+            if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    // ------------------------------------------------------------------
     // متابعة النواقص
     // ------------------------------------------------------------------
 

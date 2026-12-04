@@ -167,7 +167,11 @@ describe("item processing", () => {
     await userEvent.click(screen.getByRole("button", { name: "كمية صنف" }));
     await userEvent.type(screen.getByRole("textbox", { name: "رقم الصنف" }), "1360{Enter}");
     await userEvent.click(await screen.findByRole("button", { name: "تصحيح فرع نابلس" }));
-    await userEvent.type(await screen.findByRole("textbox", { name: "الكمية الصحيحة فرع نابلس" }), "10");
+    const corrected = await screen.findByRole("textbox", { name: "الكمية الصحيحة فرع نابلس" }) as HTMLInputElement;
+    // المالك 4 ديسمبر: تبدأ الخانة بالكمية الحالية.
+    expect(corrected.value).toBe("12");
+    await userEvent.clear(corrected);
+    await userEvent.type(corrected, "10");
     expect(screen.queryByRole("textbox", { name: /سبب التصحيح/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "تثبيت التصحيح" }));
     const confirm = await screen.findByRole("dialog", { name: "تصحيح الكمية" });

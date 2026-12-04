@@ -52,8 +52,12 @@ function stub(calls: { method: string; url: string; body?: unknown }[]) {
     if (url === "/api/shortages/runs/r1") return reply({ run: runHeader, items: [runItem] });
     // فرعان بنفس الاسم على المركز: الأول بلا رصيد، والثاني صاحب الرصيد والجرد.
     if (url === "/api/shortages/items/i1/branches") return reply({ itemId: "i1", branches: [live("br", null, null), live("br2", 9, 9)] });
-    if (url.startsWith("/api/inventory/items/lookup")) return reply({ itemId: "i1", itemNumber: "650", isImportant: true, inventoryPage: null, supplyDays: 7 });
-    if (url === "/api/inventory/items/i1/classification") return reply({ itemId: "i1", itemNumber: "650", isImportant: false, inventoryPage: 3, supplyDays: 7 });
+    if (url === "/api/shortages/items/i1/classification") {
+      return init?.method === "PUT"
+        ? reply({ itemId: "i1", itemNumber: "650", isImportant: false, inventoryPage: 3, supplyDays: 7 })
+        : reply({ itemId: "i1", itemNumber: "650", isImportant: true, inventoryPage: null, supplyDays: 7 });
+    }
+    if (url === "/api/shortages/runs/r1/items/i1/quantity") return reply({ recalculated: true, isRequired: false, totalNeed: 0 });
     if (url === "/api/shortages/items/i1/corrections") return reply({ applied: true, pending: true });
     return reply({});
   }));
@@ -116,6 +120,7 @@ describe("shortage item dialogs (owner notes 4 December)", () => {
     expect(await within(dialog).findByText("9")).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "تصحيح فرع نابلس" }));
     const field = within(dialog).getByRole("textbox", { name: "الكمية الصحيحة فرع نابلس" }) as HTMLInputElement;
+    expect(field.value).toBe("9");
     await userEvent.clear(field);
     await userEvent.type(field, "12");
     await userEvent.click(within(dialog).getByRole("button", { name: "زيادة" }));
@@ -123,6 +128,28 @@ describe("shortage item dialogs (owner notes 4 December)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
     expect(calls.find((call) => call.url === "/api/shortages/items/i1/corrections")?.body)
       .toMatchObject({ branchId: "br2", quantity: 13, expectedQuantity: 9 });
+    expect(calls.find((call) => call.url === "/api/shortages/runs/r1/items/i1/quantity")?.body).toEqual({ branchId: "br", quantity: 13 });
+    expect(await screen.findAllByText("تم التصحيح. أصبح الصنف غير مطلوب فأُخفي من النواقص.")).toBeTruthy();
+    expect(calls.filter((call) => call.url === "/api/shortages/runs/r1").length).toBeGreaterThan(1);
+  });
+
+  it("shows a classification load error inside the dialog and keeps «تثبيت» disabled", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/shortages/items/i1/classification") return Promise.resolve({ ok: false, status: 403, json: async () => ({ message: "ليست لديك صلاحية لهذه الشاشة." }) });
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url === "/api/shortages/options") {
+        return reply({ branches: [{ branchId: "br", branchName: "فرع نابلس", current: true, lastPushAt: null, stale: false }], customInventories: [], users: [], draft: null, pageCount: 12 });
+      }
+      if (url === "/api/shortages/runs") return reply({ resumed: false, draft: runHeader });
+      if (url === "/api/shortages/runs/r1") return reply({ run: runHeader, items: [runItem] });
+      return reply({});
+    }));
+    const row = await openRun(["Inventory.Count", "Shortages.Process", "Inventory.Classify"]);
+    await userEvent.click(within(row).getByRole("button", { name: "تغيير التصنيف" }));
+    const dialog = screen.getByRole("dialog", { name: "تغيير التصنيف" });
+    expect((await within(dialog).findByRole("alert")).textContent).toBe("ليست لديك صلاحية لهذه الشاشة.");
+    expect(within(dialog).getByText("التصنيف الحالي: تعذر التحميل")).toBeTruthy();
+    expect((within(dialog).getByRole("button", { name: "تثبيت" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("«المخزن» uses the shared quantity field with «تثبيت» and «إلغاء»", async () => {
