@@ -229,6 +229,8 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
     builder.Services.AddHttpContextAccessor();
     // الخطوة 3: مركز كل موبايل من شركته في المنصّة.
     builder.Services.AddScoped<CompanyCentralResolver>();
+    // الدخول بالبصمة على الموبايل (المفاتيح على المنصّة).
+    builder.Services.AddScoped<FollowerPasskeyService>();
 }
 
 // المنصّة (البائع): قاعدة XtraPOS_Platform وصفحة /vendor. الإعداد من Platform__* في متغيرات البيئة.
