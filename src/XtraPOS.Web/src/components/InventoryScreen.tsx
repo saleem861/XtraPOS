@@ -587,7 +587,7 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
         ) : null}
 
         {step === "shortages" ? (
-          <ShortageProcessingPanel client={shortageClient} onMessage={setMessage} onBusy={setBusy} onConfirm={setConfirmation} onRegisterBack={registerBack} />
+          <ShortageProcessingPanel client={shortageClient} canClassify={hasPermission(permissions, "Inventory.Classify")} onMessage={setMessage} onBusy={setBusy} onConfirm={setConfirmation} onRegisterBack={registerBack} />
         ) : null}
 
         {step === "followUp" ? (

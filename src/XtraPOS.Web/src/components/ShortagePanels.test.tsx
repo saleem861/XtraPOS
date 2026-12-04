@@ -128,7 +128,7 @@ describe("shortage processing", () => {
     expect(within(row).queryByRole("textbox")).toBeNull();
     expect(within(row).getByText(/سرعة البيع غير محسوبة/)).toBeTruthy();
 
-    await userEvent.click(within(row).getByRole("button", { name: "الكميات" }));
+    await userEvent.click(within(row).getByRole("button", { name: "الكميات والمطلوب" }));
     expect(screen.getByRole("dialog", { name: "الكميات والمطلوب" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "إغلاق" }));
 

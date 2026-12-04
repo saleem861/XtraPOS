@@ -10,6 +10,8 @@ import {
   type FollowUpTab,
   type FollowUpView,
   type ItemBranchState,
+  type ItemClassification,
+  type RunItemBranch,
   type AuditCandidate,
   type ProcessingReport,
   type RunHeader,
@@ -84,7 +86,7 @@ function DateRange({ from, to, onChange, onSubmit }: { from: string; to: string;
 // معالجة النواقص
 // ======================================================================
 
-export function ShortageProcessingPanel({ client, onMessage, onBusy, onConfirm, onRegisterBack }: PanelProps & { onRegisterBack: (handler: BackHandler | null) => void }) {
+export function ShortageProcessingPanel({ client, canClassify = false, onMessage, onBusy, onConfirm, onRegisterBack }: PanelProps & { canClassify?: boolean; onRegisterBack: (handler: BackHandler | null) => void }) {
   const run = useAction(onMessage, onBusy);
   const [options, setOptions] = useState<ShortageOptions | null>(null);
   const [runId, setRunId] = useState("");
@@ -131,6 +133,7 @@ export function ShortageProcessingPanel({ client, onMessage, onBusy, onConfirm, 
         client={client}
         runId={runId}
         summary={summary}
+        canClassify={canClassify}
         onMessage={onMessage}
         onBusy={onBusy}
         onConfirm={onConfirm}
@@ -450,8 +453,9 @@ function ScopeSummaryNote({ summary }: { summary: ShortageScopeSummary }) {
   );
 }
 
-function RunView({ client, runId, summary, onMessage, onBusy, onConfirm, onFinished, onDiscarded }: PanelProps & {
+function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onConfirm, onFinished, onDiscarded }: PanelProps & {
   runId: string;
+  canClassify: boolean;
   summary?: ShortageScopeSummary | null;
   onFinished: (result: { tasks: number; items: number }) => void;
   onDiscarded: () => void;
@@ -529,6 +533,7 @@ function RunView({ client, runId, summary, onMessage, onBusy, onConfirm, onFinis
             runId={runId}
             item={item}
             editable={editable}
+            canClassify={canClassify}
             runBranchNames={header.branches.map((branch) => branch.branchName ?? "")}
             onSaved={(change) => replace(item.itemId, change)}
             onMessage={onMessage}
@@ -591,12 +596,13 @@ function decisionSummary(item: RunItem): string | null {
   return null;
 }
 
-type ShortageDialog = "warehouse" | "purchase" | "balance" | "delete" | "count" | "quantities";
+type ShortageDialog = "warehouse" | "purchase" | "balance" | "delete" | "count" | "quantities" | "reclassify";
 
-function ShortageItemRow({ client, runId, item, editable, runBranchNames, onSaved, onMessage, onBusy, onConfirm }: PanelProps & {
+function ShortageItemRow({ client, runId, item, editable, canClassify, runBranchNames, onSaved, onMessage, onBusy, onConfirm }: PanelProps & {
   runId: string;
   item: RunItem;
   editable: boolean;
+  canClassify: boolean;
   runBranchNames: string[];
   onSaved: (change: Partial<RunItem>) => void;
 }) {
@@ -625,17 +631,18 @@ function ShortageItemRow({ client, runId, item, editable, runBranchNames, onSave
   }
 
   return (
-    <article className={item.isProcessed ? "inventory-row is-processed" : "inventory-row"}>
+    <article className={item.isProcessed ? "inventory-row shortage-row is-processed" : "inventory-row shortage-row"}>
       <div className="inventory-row-name">
         <strong>{item.itemName || "صنف بدون اسم"}</strong>
         <span>الصنف: {item.itemNumber}</span>
-        {runBranchNames.length > 1 ? <span>الفرع: {branchLine}</span> : null}
-        <span>المطلوب: {formatQuantity(item.totalNeed)}</span>
+        {branchLine ? <span>الفرع: {branchLine}</span> : null}
+        <span className="shortage-need">المطلوب: {formatQuantity(item.totalNeed)}</span>
         {item.isRequired === false ? <span>غير مطلوب</span> : null}
         {item.missingRate ? <small className="inventory-hint is-warning">سرعة البيع غير محسوبة في فرع أو أكثر (حُسبت صفراً).</small> : null}
         {item.missingQuantity ? <small className="inventory-hint is-warning">الرصيد غير معروف في فرع أو أكثر (حُسب صفراً).</small> : null}
         {summary ? <small className="inventory-saved">{summary}{item.processedByName ? ` · ${item.processedByName}` : ""}</small> : null}
       </div>
+      {/* المالك 4 ديسمبر: أزرار صغيرة بعرض النص كما في التطبيق القديم، بنفس الترتيب. */}
       <div className="shortage-chips">
         {editable && !item.isProcessed ? (
           <>
@@ -645,8 +652,11 @@ function ShortageItemRow({ client, runId, item, editable, runBranchNames, onSave
             <button type="button" className="shortage-chip is-danger" onClick={() => setDialog("delete")}>حذف</button>
           </>
         ) : null}
+        {editable && canClassify ? (
+          <button type="button" className="shortage-chip" onClick={() => setDialog("reclassify")}>تغيير التصنيف</button>
+        ) : null}
         <button type="button" className="shortage-chip" onClick={() => setDialog("count")}>الجرد</button>
-        <button type="button" className="shortage-chip" onClick={() => setDialog("quantities")}>الكميات</button>
+        <button type="button" className="shortage-chip" onClick={() => setDialog("quantities")}>الكميات والمطلوب</button>
         {editable && item.isProcessed && (item.balanceDecision ?? 0) > 0 ? (
           <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>تعديل الموازنة</button>
         ) : null}
@@ -674,37 +684,30 @@ function ShortageItemRow({ client, runId, item, editable, runBranchNames, onSave
   );
 }
 
-function ShortageActionDialog({ kind, client, item, onClose, onCommit, onMessage, onBusy, onConfirm }: PanelProps & {
+/**
+ * نوافذ إجراءات الصنف بشكل التطبيق القديم (المالك 4 ديسمبر): بطاقة بيضاء، العنوان في الوسط،
+ * «الصنف: N» رمادي لليمين، اسم الصنف عريض في الوسط، و«تثبيت» بعرض البطاقة و«إلغاء» نصاً تحته.
+ */
+function ShortageActionDialog({ kind, client, item, onClose, onCommit, onMessage, onBusy }: PanelProps & {
   kind: ShortageDialog;
   item: RunItem;
   onClose: () => void;
   onCommit: (body: ShortageDecisionBody, done: string) => void;
 }) {
-  const wide = kind === "count" || kind === "quantities" || kind === "warehouse" || kind === "balance";
+  const scroll = kind === "count" || kind === "quantities" || kind === "warehouse" || kind === "balance" || kind === "reclassify";
   return (
     <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label={dialogTitle(kind)}>
-      <div className={wide ? "inventory-dialog-card is-wide" : "inventory-dialog-card"}>
-        <strong>{dialogTitle(kind)}</strong>
-        <p>{item.itemName || "صنف بدون اسم"}</p>
-        <p>الصنف: {item.itemNumber}</p>
-        {kind === "warehouse" ? <WarehouseFields item={item} onClose={onClose} onCommit={onCommit} onMessage={onMessage} /> : null}
+      <div className={scroll ? "inventory-dialog-card shortage-action-card is-scroll" : "inventory-dialog-card shortage-action-card"}>
+        <h2 className="shortage-action-title">{dialogTitle(kind)}</h2>
+        {kind === "reclassify" ? null : <ItemHead item={item} numberFirst={kind === "count" || kind === "quantities"} />}
+        {kind === "warehouse" ? <WarehouseFields client={client} item={item} onClose={onClose} onCommit={onCommit} onMessage={onMessage} /> : null}
         {kind === "purchase" ? <PurchaseFields item={item} onClose={onClose} onCommit={onCommit} onMessage={onMessage} /> : null}
         {kind === "balance" ? <BalanceFields item={item} onClose={onClose} onCommit={onCommit} onMessage={onMessage} /> : null}
         {kind === "delete" ? <DeleteFields item={item} onClose={onClose} onCommit={onCommit} /> : null}
-        {kind === "count" ? (
-          <LiveBranchLines client={client} item={item} kind={kind} onMessage={onMessage} />
-        ) : null}
-        {kind === "quantities" ? (
-          <>
-            <QuantityMath item={item} />
-            <BranchQuantities client={client} itemId={item.itemId} canCorrect quiet onMessage={onMessage} onBusy={onBusy} onConfirm={onConfirm} />
-          </>
-        ) : null}
-        {kind === "count" || kind === "quantities" ? (
-          <div className="inventory-dialog-actions">
-            <button type="button" className="ghost-button" onClick={onClose}>إغلاق</button>
-          </div>
-        ) : null}
+        {kind === "reclassify" ? <ReclassifyFields client={client} item={item} onClose={onClose} onMessage={onMessage} onBusy={onBusy} /> : null}
+        {kind === "count" ? <CountLines client={client} item={item} onMessage={onMessage} /> : null}
+        {kind === "quantities" ? <QuantitiesLines client={client} item={item} onMessage={onMessage} onBusy={onBusy} /> : null}
+        {kind === "count" || kind === "quantities" ? <DialogActions onCancel={onClose} cancel="إغلاق" /> : null}
       </div>
     </div>
   );
@@ -718,7 +721,70 @@ function dialogTitle(kind: ShortageDialog): string {
     case "delete": return "تأكيد الحذف";
     case "count": return "الجرد";
     case "quantities": return "الكميات والمطلوب";
+    case "reclassify": return "تغيير التصنيف";
   }
+}
+
+function ItemHead({ item, numberFirst }: { item: RunItem; numberFirst: boolean }) {
+  const name = <p className="shortage-action-name">{item.itemName || "صنف بدون اسم"}</p>;
+  const number = <p className="shortage-action-number">الصنف: {item.itemNumber}</p>;
+  return numberFirst ? <>{number}{name}</> : <>{name}{number}</>;
+}
+
+/** «تثبيت» بعرض البطاقة (كحلي، أو أحمر للحذف) و«إلغاء»/«إغلاق» نصاً تحته. */
+function DialogActions({ accept, onAccept, onCancel, cancel = "إلغاء", danger = false }: {
+  accept?: string;
+  onAccept?: () => void;
+  onCancel: () => void;
+  cancel?: string;
+  danger?: boolean;
+}) {
+  return (
+    <div className="shortage-action-footer">
+      {onAccept ? (
+        <button type="button" className={danger ? "shortage-action-accept is-danger" : "shortage-action-accept"} onClick={onAccept}>{accept ?? "تثبيت"}</button>
+      ) : null}
+      <button type="button" className="shortage-action-cancel" onClick={onCancel}>{cancel}</button>
+    </div>
+  );
+}
+
+/**
+ * خانة الكمية الموحّدة لكل إجراء فيه كمية (المالك 4 ديسمبر): تسمية زرقاء في الوسط،
+ * ثم [−] مربع أزرق، خانة عريضة برقم كبير (محدَّد عند الفتح)، [+] مربع أزرق.
+ */
+function QuantityStepper({ label, ariaLabel, value, onChange, autoSelect = false, onEnter }: {
+  label: string;
+  ariaLabel?: string;
+  value: string;
+  onChange: (next: string) => void;
+  autoSelect?: boolean;
+  onEnter?: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!autoSelect) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [autoSelect]);
+  return (
+    <div className="shortage-qty">
+      <span className="shortage-qty-label">{label}</span>
+      <div className="shortage-stepper">
+        <button type="button" aria-label="إنقاص" onClick={() => onChange(stepQuantity(value, -1))}>−</button>
+        <input
+          ref={input}
+          inputMode="decimal"
+          aria-label={ariaLabel ?? label}
+          value={value}
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") onEnter?.(); }}
+        />
+        <button type="button" aria-label="زيادة" onClick={() => onChange(stepQuantity(value, 1))}>+</button>
+      </div>
+    </div>
+  );
 }
 
 function PurchaseFields({ item, onClose, onCommit, onMessage }: {
@@ -738,27 +804,20 @@ function PurchaseFields({ item, onClose, onCommit, onMessage }: {
   }
   return (
     <>
-      <label>الكمية المطلوب شراؤها
-        <div className="shortage-stepper">
-          <button type="button" aria-label="إنقاص" onClick={() => setQty((current) => stepQuantity(current, -1))}>−</button>
-          <input inputMode="decimal" aria-label="الكمية المطلوب شراؤها" value={qty} onChange={(event) => setQty(event.target.value)} />
-          <button type="button" aria-label="زيادة" onClick={() => setQty((current) => stepQuantity(current, 1))}>+</button>
-        </div>
-      </label>
-      <div className="inventory-dialog-actions">
-        <button type="button" className="primary-button" onClick={accept}>تثبيت</button>
-        <button type="button" className="ghost-button" onClick={onClose}>إلغاء</button>
-      </div>
+      <QuantityStepper label="الكمية المطلوب شراؤها" value={qty} onChange={setQty} autoSelect onEnter={accept} />
+      <DialogActions accept="تثبيت" onAccept={accept} onCancel={onClose} />
     </>
   );
 }
 
-function WarehouseFields({ item, onClose, onCommit, onMessage }: {
+function WarehouseFields({ client, item, onClose, onCommit, onMessage }: {
+  client: ShortageClient;
   item: RunItem;
   onClose: () => void;
   onCommit: (body: ShortageDecisionBody, done: string) => void;
   onMessage: (message: string) => void;
 }) {
+  const [live] = useLiveBranches(client, item.itemId, onMessage);
   const [amounts, setAmounts] = useState<Record<string, string>>(() => Object.fromEntries(item.branches.map((branch) => [branch.branchId, String(branch.need ?? 0)])));
   const total = item.branches.reduce((sum, branch) => sum + (parseCountInput(amounts[branch.branchId] ?? "") ?? 0), 0);
   function accept() {
@@ -776,16 +835,23 @@ function WarehouseFields({ item, onClose, onCommit, onMessage }: {
   }
   return (
     <>
-      {item.branches.map((branch) => (
-        <label key={branch.branchId}>الكمية من المخزن — {branch.branchName ?? "فرع"}
-          <input inputMode="decimal" aria-label={`الكمية من المخزن ${branch.branchName ?? ""}`} value={amounts[branch.branchId] ?? ""} onChange={(event) => setAmounts((current) => ({ ...current, [branch.branchId]: event.target.value }))} />
-        </label>
+      {item.branches.map((branch, index) => (
+        <section key={branch.branchId} className="shortage-action-branch">
+          <strong>{branch.branchName ?? "فرع"}</strong>
+          <p>المطلوب: {formatQuantity(branch.need)}</p>
+          <p>الكمية الحالية: {currentQuantityText(live, branch)}</p>
+          <QuantityStepper
+            label="الكمية من المخزن"
+            ariaLabel={`الكمية من المخزن ${branch.branchName ?? ""}`}
+            value={amounts[branch.branchId] ?? ""}
+            onChange={(next) => setAmounts((current) => ({ ...current, [branch.branchId]: next }))}
+            autoSelect={index === 0}
+            onEnter={item.branches.length === 1 ? accept : undefined}
+          />
+        </section>
       ))}
-      <p>الإجمالي من المخزن: {formatQuantity(total)}</p>
-      <div className="inventory-dialog-actions">
-        <button type="button" className="primary-button" onClick={accept}>تثبيت</button>
-        <button type="button" className="ghost-button" onClick={onClose}>إلغاء</button>
-      </div>
+      {item.branches.length > 1 ? <p className="shortage-action-total">الإجمالي من المخزن: {formatQuantity(total)}</p> : null}
+      <DialogActions accept="تثبيت" onAccept={accept} onCancel={onClose} />
     </>
   );
 }
@@ -799,7 +865,7 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
   const suggested = item.balanceQuantity ?? 0;
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
-  const [qty, setQty] = useState(suggested > 0 ? String(suggested) : "");
+  const [qty, setQty] = useState(suggested > 0 ? String(suggested) : "0");
   const from = item.branches.find((branch) => branch.branchId === fromId);
   const to = item.branches.find((branch) => branch.branchId === toId);
   const value = parseCountInput(qty.trim() === "" ? "0" : qty);
@@ -813,30 +879,25 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
   }
   return (
     <>
-      {suggested <= 0 ? <p>لا توجد موازنة مقترحة حسب الحساب الحالي</p> : null}
-      <p>من الفرع</p>
+      {suggested <= 0 ? <p className="shortage-action-muted">لا توجد موازنة مقترحة حسب الحساب الحالي</p> : null}
+      <p className="shortage-action-muted">من الفرع</p>
       <div className="shortage-branch-chips">
         {item.branches.map((branch) => (
           <button key={branch.branchId} type="button" className={fromId === branch.branchId ? "is-selected" : undefined} onClick={() => setFromId(branch.branchId)}>{branch.branchName ?? "فرع"}</button>
         ))}
       </div>
-      <p>إلى الفرع</p>
+      <p className="shortage-action-muted">إلى الفرع</p>
       <div className="shortage-branch-chips">
         {item.branches.map((branch) => (
           <button key={branch.branchId} type="button" className={toId === branch.branchId ? "is-selected" : undefined} onClick={() => setToId(branch.branchId)}>{branch.branchName ?? "فرع"}</button>
         ))}
       </div>
-      <p>الكمية الحالية للفرع المصدر: {from ? knownQuantity(from.currentQuantity) : "—"}</p>
-      <p>المتاح حسب الحساب من المصدر: {from ? formatQuantity(from.surplus) : "—"}</p>
-      <p>احتياج الفرع الهدف حسب الحساب: {to ? formatQuantity(to.need) : "—"}</p>
-      <label>الكمية
-        <input inputMode="decimal" aria-label="كمية الموازنة" value={qty} onChange={(event) => setQty(event.target.value)} />
-      </label>
+      <p className="shortage-action-muted">الكمية الحالية للفرع المصدر: {from ? knownQuantity(from.currentQuantity) : "—"}</p>
+      <p className="shortage-action-muted">المتاح حسب الحساب من المصدر: {from ? formatQuantity(from.surplus) : "—"}</p>
+      <p className="shortage-action-muted">احتياج الفرع الهدف حسب الحساب: {to ? formatQuantity(to.need) : "—"}</p>
+      <QuantityStepper label="الكمية المطلوب موازنتها" ariaLabel="كمية الموازنة" value={qty} onChange={setQty} onEnter={accept} />
       {suggested > 0 && value !== null && value > suggested ? <p className="inventory-hint is-warning">الكمية المدخلة أكبر من الموازنة المقترحة حسب الحساب</p> : null}
-      <div className="inventory-dialog-actions">
-        <button type="button" className="primary-button" onClick={accept}>تثبيت الموازنة</button>
-        <button type="button" className="ghost-button" onClick={onClose}>إلغاء</button>
-      </div>
+      <DialogActions accept="تثبيت الموازنة" onAccept={accept} onCancel={onClose} />
     </>
   );
 }
@@ -849,90 +910,226 @@ function DeleteFields({ item, onClose, onCommit }: {
   const [substitute, setSubstitute] = useState(item.substituteItemNumber ?? "");
   return (
     <>
-      <p>هل تريد نقل هذا الصنف إلى قائمة الحذف؟</p>
-      <label>الصنف البديل
+      <p className="shortage-action-muted">هل تريد نقل هذا الصنف إلى قائمة الحذف؟</p>
+      <label className="shortage-action-field">الصنف البديل
         <input value={substitute} maxLength={100} aria-label="الصنف البديل" placeholder="رقم الصنف" onChange={(event) => setSubstitute(event.target.value)} />
       </label>
-      <div className="inventory-dialog-actions">
-        <button type="button" className="shortage-chip is-danger" onClick={() => onCommit(
+      <DialogActions
+        accept="حذف"
+        danger
+        onAccept={() => onCommit(
           { purchaseQuantity: null, warehouseQuantity: null, balanceQuantity: null, delete: true, alreadySupplied: false, note: null, substituteItemNumber: normalizeDigits(substitute.trim()) || null },
           "نُقل الصنف إلى قائمة الحذف.",
-        )}>حذف</button>
-        <button type="button" className="ghost-button" onClick={onClose}>إلغاء</button>
-      </div>
+        )}
+        onCancel={onClose}
+      />
     </>
   );
 }
 
-function QuantityMath({ item }: { item: RunItem }) {
-  return (
-    <>
-      {item.branches.map((branch) => (
-        <section key={branch.branchId}>
-          <strong>{branch.branchName ?? "فرع"}</strong>
-          <p>الكمية وقت الحساب: {knownQuantity(branch.currentQuantity)}</p>
-          <p>{branch.dailySalesRate === null ? "السرعة اليومية: غير محسوبة" : `السرعة المستخدمة في الحساب: ${formatQuantity(branch.dailySalesRate)}`}</p>
-          <p>الهدف حسب أيام التوفير: {formatQuantity(branch.target)}</p>
-          <p>المطلوب حسب الحساب: {formatQuantity(branch.need)}</p>
-          <p>الفائض حسب الحساب: {formatQuantity(branch.surplus)}</p>
-        </section>
-      ))}
-      <p>إجمالي المطلوب: {formatQuantity(item.requiredQuantity)}</p>
-    </>
-  );
+/** خيارات «تغيير التصنيف» كما في التطبيق القديم: «مهم» ثم صفحة 1 إلى 12. */
+const CLASSIFICATION_OPTIONS: { key: string; label: string; important: boolean; page: number | null }[] = [
+  { key: "important", label: "مهم", important: true, page: null },
+  ...Array.from({ length: 12 }, (_, index) => ({ key: `page${index + 1}`, label: `صفحة ${index + 1}`, important: false, page: index + 1 })),
+];
+
+function classificationKey(value: ItemClassification): string {
+  if (value.isImportant) return "important";
+  return value.inventoryPage ? `page${value.inventoryPage}` : "";
 }
 
-function LiveBranchLines({ client, item, kind, onMessage }: { client: ShortageClient; item: RunItem; kind: "count" | "quantities"; onMessage: (message: string) => void }) {
-  const [branches, setBranches] = useState<ItemBranchState[] | null>(null);
+function classificationLabel(key: string): string {
+  return CLASSIFICATION_OPTIONS.find((option) => option.key === key)?.label ?? "بلا تصنيف";
+}
+
+function ReclassifyFields({ client, item, onClose, onMessage, onBusy }: {
+  client: ShortageClient;
+  item: RunItem;
+  onClose: () => void;
+  onMessage: (message: string) => void;
+  onBusy: (label: string) => void;
+}) {
+  const run = useAction(onMessage, onBusy);
+  const [current, setCurrent] = useState<ItemClassification | null>(null);
+  const [choice, setChoice] = useState("");
   useEffect(() => {
     let gone = false;
-    client.itemBranches(item.itemId).then((value) => {
-      if (!gone) setBranches(distinctBy(value.branches, (branch) => branch.branchName));
+    client.classification(item.itemNumber).then((value) => {
+      if (gone) return;
+      setCurrent(value);
+      setChoice(classificationKey(value));
     }).catch((error: Error) => { if (!gone) onMessage(error.message); });
     return () => { gone = true; };
-  }, [client, item.itemId, onMessage]);
+  }, [client, item.itemNumber, onMessage]);
 
-  const rows = item.branches.length > 0 ? item.branches : [];
+  const currentKey = current ? classificationKey(current) : "";
+  const unchanged = current !== null && choice === currentKey;
+  function accept() {
+    const option = CLASSIFICATION_OPTIONS.find((entry) => entry.key === choice);
+    if (!current || !option) { onMessage("اختر التصنيف الجديد."); return; }
+    if (unchanged) { onMessage("لا يوجد تغيير"); return; }
+    void run("جارٍ التنفيذ...", () => client.classify(current.itemId, option.important, option.page, current.supplyDays)).then((saved) => {
+      if (!saved) return;
+      onMessage(`تم تغيير التصنيف من ${classificationLabel(currentKey)} إلى ${option.label}`);
+      onClose();
+    });
+  }
   return (
     <>
-      {branches === null ? <p>جاري تحميل الكميات الحالية...</p> : null}
-      {rows.map((branch) => {
-        const live = branches?.find((entry) => entry.branchId === branch.branchId);
-        if (kind === "quantities") {
-          return (
-            <section key={branch.branchId}>
-              <strong>{branch.branchName ?? "فرع"}</strong>
-              <p>الكمية وقت الحساب: {knownQuantity(branch.currentQuantity)}</p>
-              <p>الكمية الحالية الآن: {branches === null ? "جاري تحميل الكميات الحالية..." : knownQuantity(live?.quantity ?? null)}</p>
-              <p>{branch.dailySalesRate === null ? "السرعة اليومية: غير محسوبة" : `السرعة المستخدمة في الحساب: ${formatQuantity(branch.dailySalesRate)}`}</p>
-              <p>الهدف حسب أيام التوفير: {formatQuantity(branch.target)}</p>
-              <p>المطلوب حسب الحساب: {formatQuantity(branch.need)}</p>
-              <p>الفائض حسب الحساب: {formatQuantity(branch.surplus)}</p>
-            </section>
-          );
-        }
-        const counted = live?.lastCountedQuantity;
+      <p className="shortage-action-strong">رقم الصنف: {item.itemNumber}</p>
+      <p className="shortage-action-strong">اسم الصنف: {item.itemName || "صنف بدون اسم"}</p>
+      <p className="shortage-action-strong">التصنيف الحالي: {current ? classificationLabel(currentKey) : "جاري التحميل..."}</p>
+      <p className="shortage-action-strong">التصنيف الجديد:</p>
+      <div className="shortage-class-options" role="radiogroup" aria-label="التصنيف الجديد">
+        {CLASSIFICATION_OPTIONS.map((option) => (
+          <button
+            key={option.key}
+            type="button"
+            role="radio"
+            aria-checked={choice === option.key}
+            className={choice === option.key ? "is-selected" : undefined}
+            onClick={() => setChoice(option.key)}
+          >{option.label}</button>
+        ))}
+      </div>
+      {unchanged ? <p className="shortage-action-note">لا يوجد تغيير</p> : null}
+      <DialogActions accept="تثبيت" onAccept={accept} onCancel={onClose} />
+    </>
+  );
+}
+
+/** كميات الفروع الحية من المركز. لا تُدمج الأسماء المكررة هنا: كل سطر من المعالجة يجد صفه بنفسه. */
+function useLiveBranches(client: ShortageClient, itemId: string, onMessage: (message: string) => void): [ItemBranchState[] | null, () => Promise<void>] {
+  const [branches, setBranches] = useState<ItemBranchState[] | null>(null);
+  const alive = useRef(true);
+  const load = useCallback(async () => {
+    try {
+      const value = await client.itemBranches(itemId);
+      if (alive.current) setBranches(value.branches);
+    } catch (error) {
+      if (alive.current) onMessage((error as Error).message);
+    }
+  }, [client, itemId, onMessage]);
+  useEffect(() => {
+    alive.current = true;
+    void load();
+    return () => { alive.current = false; };
+  }, [load]);
+  return [branches, load];
+}
+
+/**
+ * صف الفرع الحي لسطر من المعالجة. قد يتكرر اسم الفرع على المركز (فرعان بنفس الاسم)، فكانت «الكمية الحالية»
+ * تظهر «غير معروف» لأن الصف المحذوف بالتكرار هو صاحب الرصيد. الأولوية: الرصيد المعروف، ثم بيانات الجرد، ثم نفس المعرّف.
+ */
+function liveBranchFor(all: ItemBranchState[] | null, branch: { branchId: string; branchName: string | null }): ItemBranchState | undefined {
+  if (!all) return undefined;
+  const candidates = all.filter((entry) => entry.branchId === branch.branchId || (!!branch.branchName && entry.branchName === branch.branchName));
+  const score = (entry: ItemBranchState) =>
+    (entry.quantity !== null ? 4 : 0) + (entry.lastCountedQuantity !== null ? 2 : 0) + (entry.branchId === branch.branchId ? 1 : 0);
+  return [...candidates].sort((a, b) => score(b) - score(a))[0];
+}
+
+function currentQuantityText(live: ItemBranchState[] | null, branch: RunItemBranch): string {
+  if (live === null) return "جاري التحميل...";
+  return knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity);
+}
+
+function CountLines({ client, item, onMessage }: { client: ShortageClient; item: RunItem; onMessage: (message: string) => void }) {
+  const [live] = useLiveBranches(client, item.itemId, onMessage);
+  return (
+    <>
+      {item.branches.map((branch) => {
+        const row = liveBranchFor(live, branch);
+        const counted = row?.lastCountedQuantity;
         return (
-          <section key={branch.branchId}>
+          <section key={branch.branchId} className="shortage-action-branch is-start">
             <strong>{branch.branchName ?? "فرع"}</strong>
-            <p>الكمية الحالية: {branches === null ? "جاري تحميل الكميات الحالية..." : knownQuantity(live?.quantity ?? null)}</p>
-            {branches !== null && (counted === null || counted === undefined) ? <p>لا توجد بيانات جرد متاحة لهذا الفرع</p> : null}
+            <p>الكمية الحالية: {currentQuantityText(live, branch)}</p>
+            {live === null ? null : <p>تم الجرد: {counted !== null && counted !== undefined ? "نعم" : "لا"}</p>}
             {counted !== null && counted !== undefined ? (
               <>
-                <p>تم الجرد: نعم</p>
                 <p>الكمية المعدودة: {formatQuantity(counted)}</p>
-                <p>كمية النظام وقت الجرد: {knownQuantity(live?.systemQuantityAtCount)}</p>
-                <p>التعديل: {live?.quantityBeforePosting != null && live.quantityAfterPosting != null ? formatDifference(live.quantityAfterPosting - live.quantityBeforePosting) : "غير معروف"}</p>
-                <p>الكمية قبل التعديل: {knownQuantity(live?.quantityBeforePosting)}</p>
-                <p>الكمية بعد التعديل: {knownQuantity(live?.quantityAfterPosting)}</p>
-                <p>وقت الجرد: {formatDateTime(live?.lastCountedAt)}</p>
-                <p>الموظف: {live?.lastCountedBy || "غير معروف"}</p>
+                <p>كمية النظام وقت الجرد: {knownQuantity(row?.systemQuantityAtCount)}</p>
+                <p>التعديل: {row?.quantityBeforePosting != null && row.quantityAfterPosting != null ? formatDifference(row.quantityAfterPosting - row.quantityBeforePosting) : "غير معروف"}</p>
+                <p>الكمية قبل التعديل: {knownQuantity(row?.quantityBeforePosting)}</p>
+                <p>الكمية بعد التعديل: {knownQuantity(row?.quantityAfterPosting)}</p>
+                <p>وقت الجرد: {formatDateTime(row?.lastCountedAt)}</p>
+                <p>الموظف: {row?.lastCountedBy || "غير معروف"}</p>
               </>
+            ) : live !== null ? <p>لا توجد بيانات جرد متاحة لهذا الفرع</p> : null}
+          </section>
+        );
+      })}
+    </>
+  );
+}
+
+/**
+ * «الكميات والمطلوب» (المالك 4 ديسمبر): فروع المسار المختار فقط، لكل فرع أرقام الحساب و«المطلوب» في صندوق،
+ * و«تصحيح» يفتح خانة الكمية الموحّدة مع «تثبيت» و«إلغاء». التصحيح يُثبَّت على المركز بالفارق كما في «كمية صنف».
+ */
+function QuantitiesLines({ client, item, onMessage, onBusy }: { client: ShortageClient; item: RunItem; onMessage: (message: string) => void; onBusy: (label: string) => void }) {
+  const run = useAction(onMessage, onBusy);
+  const [live, reload] = useLiveBranches(client, item.itemId, onMessage);
+  const [target, setTarget] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [requestId, setRequestId] = useState(() => newRequestId());
+
+  function open(branchId: string) {
+    setTarget((current) => (current === branchId ? "" : branchId));
+    setQuantity("0");
+    setRequestId(newRequestId());
+  }
+
+  function correct(branch: RunItemBranch) {
+    const value = parseCountInput(quantity.trim() === "" ? "0" : quantity);
+    if (value === null) { onMessage("أدخل الكمية الصحيحة. الصفر مسموح والسالبة غير مسموحة."); return; }
+    const row = liveBranchFor(live, branch);
+    void run("جاري التصحيح...", () => client.correct(item.itemId, row?.branchId ?? branch.branchId, requestId, value, CORRECTION_REASON, row?.quantity ?? null)).then((result) => {
+      if (!result) return;
+      setTarget("");
+      setQuantity("");
+      setRequestId(newRequestId());
+      onMessage(result.pending ? "تم التصحيح على المركز، ويأخذه الفرع في أول مزامنة." : "تم تصحيح الكمية.");
+      void reload();
+    });
+  }
+
+  return (
+    <>
+      {item.branches.map((branch) => {
+        const row = liveBranchFor(live, branch);
+        const name = branch.branchName ?? "فرع";
+        const assumed = row?.quantity ?? null;
+        return (
+          <section key={branch.branchId} className="shortage-action-branch is-start">
+            <strong>{name}</strong>
+            <div className="shortage-figure"><span>الكمية الحالية الآن</span><strong>{currentQuantityText(live, branch)}</strong></div>
+            <div className="shortage-figure">
+              <span>السرعة المستخدمة في الحساب</span>
+              <strong>{branch.dailySalesRate === null ? "غير محسوبة" : `${formatQuantity(branch.dailySalesRate)} وحدة/يوم`}</strong>
+            </div>
+            <div className="shortage-figure"><span>الهدف حسب أيام التوفير</span><strong>{formatQuantity(branch.target)}</strong></div>
+            <div className="shortage-figure is-boxed"><span>المطلوب حسب الحساب</span><strong>{formatQuantity(branch.need)}</strong></div>
+            <div className="shortage-figure"><span>الفائض حسب الحساب</span><strong>{formatQuantity(branch.surplus)}</strong></div>
+            <button type="button" className="shortage-chip shortage-correct" aria-label={`تصحيح ${name}`} onClick={() => open(branch.branchId)}>تصحيح</button>
+            {target === branch.branchId ? (
+              <div className="shortage-correct-panel">
+                <strong>{name}</strong>
+                <p>الصنف: {item.itemNumber}</p>
+                <p>{item.itemName || "صنف بدون اسم"}</p>
+                <p>الكمية الحالية: {currentQuantityText(live, branch)}</p>
+                <QuantityStepper label="الكمية الصحيحة" ariaLabel={`الكمية الصحيحة ${name}`} value={quantity} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} autoSelect onEnter={() => correct(branch)} />
+                <p className="shortage-action-muted" aria-label="فارق التصحيح">
+                  المفترضة {knownQuantity(assumed)} · الفارق {formatDifference(correctionDifference(assumed, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
+                </p>
+                <DialogActions accept="تثبيت" onAccept={() => correct(branch)} onCancel={() => setTarget("")} />
+              </div>
             ) : null}
           </section>
         );
       })}
-      {kind === "quantities" ? <p>إجمالي المطلوب: {formatQuantity(item.requiredQuantity)}</p> : null}
     </>
   );
 }
