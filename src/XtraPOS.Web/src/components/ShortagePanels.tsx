@@ -1256,7 +1256,7 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
           ) : null}
           {target === branch.branchId ? (
             <div className="inventory-decision">
-              <label>الكمية الصحيحة<CountQuantityField label={`الكمية الصحيحة ${branch.branchName}`} saveOnConfirm={false} value={quantity} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} onEnter={() => correct(branch)} /></label>
+              <label>الكمية الصحيحة<CountQuantityField label={`الكمية الصحيحة ${branch.branchName}`} saveOnConfirm={false} value={quantity} onFocus={(event) => event.currentTarget.select()} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} onEnter={() => correct(branch)} /></label>
               <p className="inventory-hint" aria-label="فارق التصحيح">
                 المفترضة {formatQuantity(branch.quantity)} · الفارق {formatDifference(correctionDifference(branch.quantity, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
               </p>
