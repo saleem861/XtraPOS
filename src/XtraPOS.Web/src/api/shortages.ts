@@ -340,10 +340,14 @@ export function createShortageClient(session: DeviceSession) {
       readJson<{ itemId: string; branches: ItemBranchState[] }>(
         await fetch(`/api/shortages/items/${encodeURIComponent(itemId)}/branches`, { headers: { ...headers, [BACKGROUND_HEADER]: "1" } }),
         "تعذر تحميل كميات الفروع."),
-    classification: (itemNumber: string) =>
-      get<ItemClassification>(`/api/inventory/items/lookup?${new URLSearchParams({ code: itemNumber })}`, "الصنف غير موجود."),
+    classification: (itemId: string) =>
+      get<ItemClassification>(`/api/shortages/items/${encodeURIComponent(itemId)}/classification`, "تعذر تحميل تصنيف الصنف."),
     classify: (itemId: string, isImportant: boolean, inventoryPage: number | null, supplyDays: number | null) =>
-      send<ItemClassification>(`/api/inventory/items/${encodeURIComponent(itemId)}/classification`, { isImportant, inventoryPage, supplyDays }, "تعذر حفظ التصنيف.", "PUT"),
+      send<ItemClassification>(`/api/shortages/items/${encodeURIComponent(itemId)}/classification`, { isImportant, inventoryPage, supplyDays }, "تعذر حفظ التصنيف.", "PUT"),
+    /** بعد التصحيح: يعيد الخادم حساب سطر الصنف في المعالجة بالكمية الجديدة. */
+    recalculate: (runId: string, itemId: string, branchId: string, quantity: number) =>
+      send<{ recalculated: boolean; isRequired: boolean; totalNeed: number }>(
+        `/api/shortages/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/quantity`, { branchId, quantity }, "تعذر إعادة حساب الصنف.", "PUT"),
     correct: (itemId: string, branchId: string, requestId: string, quantity: number, reason: string, expectedQuantity: number | null = null) =>
       send<{ applied: boolean; pending: boolean }>(`/api/shortages/items/${encodeURIComponent(itemId)}/corrections`, { branchId, requestId, quantity, expectedQuantity, reason }, "تعذر تصحيح الكمية."),
     /** عدد مهام المتابعة المفتوحة لزر «متابعة النواقص (N)»، طلب خلفي بلا «يرجى الانتظار». */

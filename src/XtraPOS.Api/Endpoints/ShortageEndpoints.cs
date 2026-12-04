@@ -54,6 +54,14 @@ public static class ShortageEndpoints
             Run(http, auth, permissions, ["Inventory.CorrectQuantity"], token, caller => service.CorrectAsync(
                 caller.Context, body?.BranchId ?? Guid.Empty, itemId, body?.RequestId ?? Guid.Empty, body?.Quantity, body?.Reason, token, body?.ExpectedQuantity)));
 
+        group.MapGet("/items/{itemId:guid}/classification", (Guid itemId, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
+            Run(http, auth, permissions, ["Inventory.Classify"], token, caller => service.ClassificationAsync(caller.Context, itemId, token)));
+        group.MapPut("/items/{itemId:guid}/classification", (Guid itemId, ClassificationBody? body, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
+            Run(http, auth, permissions, ["Inventory.Classify"], token, caller => service.SaveClassificationAsync(
+                caller.Context, itemId, body?.IsImportant ?? false, body?.InventoryPage, body?.SupplyDays, token)));
+        group.MapPut("/runs/{runId:guid}/items/{itemId:guid}/quantity", (Guid runId, Guid itemId, RecalculateBody? body, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
+            Run(http, auth, permissions, [Process], token, caller => service.RecalculateItemAsync(
+                caller.Context, runId, itemId, body?.BranchId ?? Guid.Empty, body?.Quantity, token)));
         group.MapGet("/tasks/open-count", (HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
             Run(http, auth, permissions, [FollowUp], token, caller => service.OpenTaskCountAsync(caller.Context, token)));
         group.MapGet("/tasks", (string? tab, DateOnly? from, DateOnly? to, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
@@ -165,6 +173,19 @@ public static class ShortageEndpoints
         public decimal? Quantity { get; set; }
         public decimal? ExpectedQuantity { get; set; }
         public string? Reason { get; set; }
+    }
+
+    private sealed class ClassificationBody
+    {
+        public bool IsImportant { get; set; }
+        public int? InventoryPage { get; set; }
+        public int? SupplyDays { get; set; }
+    }
+
+    private sealed class RecalculateBody
+    {
+        public Guid? BranchId { get; set; }
+        public decimal? Quantity { get; set; }
     }
 
     private sealed class SupplyActionBody

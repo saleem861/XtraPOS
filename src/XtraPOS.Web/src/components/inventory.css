@@ -1941,3 +1941,110 @@
   color: #122033;
   font-weight: 700;
 }
+
+/* ============================================================
+   ملاحظات المالك 4 ديسمبر (2): رسائل داخل النوافذ، أيام التوفير، تصفية التقارير
+   ============================================================ */
+
+/* 9. رسالة الخطأ أو النتيجة داخل نافذة الإجراء، لا خلفها. */
+.shortage-action-error {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fdecea;
+  color: #8a1c13;
+  font-weight: 700;
+  text-align: center;
+}
+
+.shortage-action-accept:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 10. «عدد أيام التوفير» وأي رقم يُعاير: نفس خانة الكمية (الرقم معروض في output). */
+.shortage-qty .shortage-stepper output {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #c7d0db;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1d36;
+  font-size: 26px;
+  font-weight: 800;
+}
+
+.inventory-days .shortage-qty {
+  width: 100%;
+}
+
+/* أزرار −/+ في سطور العدّ على الكمبيوتر بنفس اللون الأزرق والمربع. */
+.inventory-qty > button:not(.primary-button) {
+  border: 0;
+  border-radius: 12px;
+  background: #1b4f8a;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+/* 13. تصفية التقارير على الموبايل: بطاقة بيضاء، التسمية فوق الخانة، التاريخان نصف/نصف، «عرض» بعرض البطاقة. */
+.inventory-screen.is-phone .inventory-filter {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: end;
+  gap: 12px 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #fff;
+  color: #122033;
+}
+
+.inventory-screen.is-phone .inventory-filter > label {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  color: #4d5b6b;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: start;
+}
+
+.inventory-screen.is-phone .inventory-filter > label:has(input[type="date"]) {
+  grid-column: auto;
+}
+
+.inventory-screen.is-phone .inventory-filter input,
+.inventory-screen.is-phone .inventory-filter select {
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  border-radius: 12px;
+  border-color: #c7d0db;
+  background: #fff;
+  color: #0b1d36;
+  font-size: 15px;
+}
+
+.inventory-screen.is-phone .inventory-filter > .primary-button,
+.inventory-screen.is-phone .inventory-filter > button[type="submit"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  height: 52px;
+  border-radius: 14px;
+  background: #0b1d36;
+  color: #fff;
+  font-size: 17px;
+}
+
+.inventory-screen.is-phone .inventory-filter + .inventory-hint {
+  white-space: normal;
+  overflow: visible;
+  text-align: start;
+}
