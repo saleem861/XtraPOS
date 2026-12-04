@@ -38,6 +38,7 @@ function stub() {
 
 function platformAuthenticator(available: boolean) {
   vi.stubGlobal("PublicKeyCredential", { isUserVerifyingPlatformAuthenticatorAvailable: () => Promise.resolve(available) });
+  Object.defineProperty(window.navigator, "credentials", { value: { create: vi.fn(), get: vi.fn() }, configurable: true });
 }
 
 beforeEach(() => {
