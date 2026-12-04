@@ -171,3 +171,156 @@ export function clearFollowerDevice(): void {
     // لا شيء.
   }
 }
+
+// ------------------------------------------------------------------
+// الدخول بالبصمة على الموبايل (WebAuthn، كما في تطبيق الجرد القديم)
+// ------------------------------------------------------------------
+
+const PASSKEY_KEY = (deviceId: string) => `xtrapos.centralHost.passkey.${deviceId}`;
+const PASSKEY_DISMISSED_KEY = (deviceId: string) => `xtrapos.centralHost.passkeyDismissed.${deviceId}`;
+
+function toBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(value: string): ArrayBuffer {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  const text = atob(padded);
+  const bytes = new Uint8Array(text.length);
+  for (let index = 0; index < text.length; index += 1) bytes[index] = text.charCodeAt(index);
+  return bytes.buffer;
+}
+
+/** هل يدعم هذا الجهاز البصمة أو الوجه (مُصادِق الجهاز مع تأكيد المستخدم)؟ */
+export async function fingerprintSupported(): Promise<boolean> {
+  try {
+    if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) return false;
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
+/** اسم من فعّل البصمة على هذا الموبايل (يظهر على زر الدخول)، أو null. */
+export function fingerprintOwner(deviceId: string): string | null {
+  try {
+    return localStorage.getItem(PASSKEY_KEY(deviceId));
+  } catch {
+    return null;
+  }
+}
+
+export function fingerprintDismissed(deviceId: string): boolean {
+  try {
+    return localStorage.getItem(PASSKEY_DISMISSED_KEY(deviceId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissFingerprint(deviceId: string): void {
+  try {
+    localStorage.setItem(PASSKEY_DISMISSED_KEY(deviceId), "1");
+  } catch {
+    // لا شيء.
+  }
+}
+
+function forgetFingerprint(deviceId: string): void {
+  try {
+    localStorage.removeItem(PASSKEY_KEY(deviceId));
+  } catch {
+    // لا شيء.
+  }
+}
+
+/** بعد الدخول بكلمة المرور: تسجيل بصمة هذا الموبايل لهذا المستخدم. */
+export async function enableFingerprint(session: DeviceSession): Promise<void> {
+  const options = await send<{ challenge: string; rpId: string; userHandle: string; userName: string; displayName: string }>(
+    "/api/central-host/passkey/register/options",
+    { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" },
+    "تعذر بدء تفعيل البصمة.",
+  );
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.create({
+      publicKey: {
+        challenge: fromBase64Url(options.challenge),
+        rp: { id: options.rpId, name: "VellPOS" },
+        user: { id: fromBase64Url(options.userHandle), name: options.userName, displayName: options.displayName },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+        attestation: "none",
+        timeout: 60000,
+      },
+    })) as PublicKeyCredential | null;
+  } catch {
+    throw new SetupClientError("لم يُفعَّل الدخول بالبصمة. أعد المحاولة.");
+  }
+  if (!credential) throw new SetupClientError("لم يُفعَّل الدخول بالبصمة.");
+  const response = credential.response as AuthenticatorAttestationResponse;
+  await send(
+    "/api/central-host/passkey/register",
+    {
+      method: "POST",
+      headers: { ...json, ...deviceHeaders(session) },
+      body: JSON.stringify({
+        challenge: options.challenge,
+        clientDataJSON: toBase64Url(response.clientDataJSON),
+        attestationObject: toBase64Url(response.attestationObject),
+      }),
+    },
+    "تعذر تفعيل الدخول بالبصمة.",
+  );
+  try {
+    localStorage.setItem(PASSKEY_KEY(session.deviceId), options.displayName || options.userName);
+  } catch {
+    // لا شيء.
+  }
+}
+
+/** الدخول بالبصمة على هذا الموبايل. */
+export async function fingerprintLogin(session: DeviceSession): Promise<CurrentUser> {
+  let options: { challenge: string; rpId: string; credentials: string[] };
+  try {
+    options = await send("/api/central-host/passkey/login/options", { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" }, "تعذر الدخول بالبصمة.");
+  } catch (error) {
+    forgetFingerprint(session.deviceId);
+    throw error;
+  }
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.get({
+      publicKey: {
+        challenge: fromBase64Url(options.challenge),
+        rpId: options.rpId,
+        allowCredentials: options.credentials.map((id) => ({ type: "public-key" as const, id: fromBase64Url(id) })),
+        userVerification: "required",
+        timeout: 60000,
+      },
+    })) as PublicKeyCredential | null;
+  } catch {
+    throw new SetupClientError("لم يتم التحقق بالبصمة. أعد المحاولة أو ادخل بكلمة المرور.");
+  }
+  if (!credential) throw new SetupClientError("لم يتم التحقق بالبصمة.");
+  const response = credential.response as AuthenticatorAssertionResponse;
+  const body = await send<{ user: CurrentUser }>(
+    "/api/central-host/passkey/login",
+    {
+      method: "POST",
+      headers: { ...json, ...deviceHeaders(session) },
+      body: JSON.stringify({
+        challenge: options.challenge,
+        credentialId: toBase64Url(credential.rawId),
+        clientDataJSON: toBase64Url(response.clientDataJSON),
+        authenticatorData: toBase64Url(response.authenticatorData),
+        signature: toBase64Url(response.signature),
+      }),
+    },
+    "تعذر الدخول بالبصمة.",
+  );
+  return body.user;
+}

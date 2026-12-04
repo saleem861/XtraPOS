@@ -4,7 +4,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import {
   clearFollowerDevice,
   currentFollower,
+  dismissFingerprint,
+  enableFingerprint,
   findCompany,
+  fingerprintDismissed,
+  fingerprintLogin,
+  fingerprintOwner,
+  fingerprintSupported,
   followerLogin,
   followerLogout,
   followerMe,
@@ -40,6 +46,7 @@ type View =
   | { kind: "pair" }
   | { kind: "choose"; pairing: Pairing }
   | { kind: "login"; session: DeviceSession }
+  | { kind: "fingerprint"; session: DeviceSession; user: CurrentUser }
   | { kind: "home"; session: DeviceSession; user: CurrentUser; inventory: boolean };
 
 function errorText(error: unknown, fallback: string): string {
@@ -198,7 +205,22 @@ export function CentralHostApp({
         {view.kind === "login" ? (
           <FollowerLoginScreen
             session={view.session}
-            onSignedIn={(signedIn) => setView({ kind: "home", session: view.session, user: signedIn, inventory: true })}
+            onSignedIn={(signedIn, withPassword) => {
+              const session = view.session;
+              const home = () => setView({ kind: "home", session, user: signedIn, inventory: true });
+              // كما في التطبيق القديم: بعد الدخول بكلمة المرور يُعرض تفعيل البصمة مرة، إن دعمها الجهاز.
+              if (!withPassword || fingerprintOwner(session.deviceId) || fingerprintDismissed(session.deviceId)) { home(); return; }
+              void fingerprintSupported().then((supported) => {
+                if (supported) setView({ kind: "fingerprint", session, user: signedIn });
+                else home();
+              });
+            }}
+          />
+        ) : null}
+        {view.kind === "fingerprint" ? (
+          <EnableFingerprintScreen
+            session={view.session}
+            onDone={() => setView({ kind: "home", session: view.session, user: view.user, inventory: true })}
           />
         ) : null}
         {view.kind === "home" ? (
@@ -483,18 +505,39 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   );
 }
 
-function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; onSignedIn: (user: CurrentUser) => void }) {
+function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [fingerprint, setFingerprint] = useState<string | null>(null);
+
+  useEffect(() => {
+    const owner = fingerprintOwner(session.deviceId);
+    if (!owner) return;
+    let active = true;
+    void fingerprintSupported().then((supported) => { if (active && supported) setFingerprint(owner); });
+    return () => { active = false; };
+  }, [session.deviceId]);
+
+  async function loginWithFingerprint() {
+    setPending(true);
+    setError("");
+    try {
+      onSignedIn(await fingerprintLogin(session), false);
+    } catch (failure) {
+      setError(errorText(failure, "تعذر الدخول بالبصمة."));
+      if (!fingerprintOwner(session.deviceId)) setFingerprint(null);
+      setPending(false);
+    }
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
     setError("");
     try {
-      onSignedIn(await followerLogin(session, username.trim(), password));
+      onSignedIn(await followerLogin(session, username.trim(), password), true);
     } catch (failure) {
       setError(errorText(failure, "تعذر تسجيل الدخول."));
       setPending(false);
@@ -514,8 +557,45 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "دخول"}</button>
         </div>
+        {fingerprint ? (
+          <button className="ghost-button fingerprint-login" type="button" disabled={pending} onClick={() => void loginWithFingerprint()}>
+            الدخول بالبصمة ({fingerprint})
+          </button>
+        ) : null}
         <InstallAppButton />
       </form>
+    </section>
+  );
+}
+
+/** كما في التطبيق القديم: «تفعيل الدخول بالبصمة» بعد الدخول بكلمة المرور، مرة لكل جهاز. */
+function EnableFingerprintScreen({ session, onDone }: { session: DeviceSession; onDone: () => void }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function enable() {
+    setPending(true);
+    setError("");
+    try {
+      await enableFingerprint(session);
+      onDone();
+    } catch (failure) {
+      setError(errorText(failure, "تعذر تفعيل الدخول بالبصمة."));
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="card">
+      <ScreenHeader title="الدخول بالبصمة" />
+      <header className="card-header">
+        <p>فعّل الدخول بالبصمة أو الوجه على هذا الموبايل، فتدخل بعدها بلا كلمة مرور.</p>
+      </header>
+      <div className="form">
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <button className="primary-button" type="button" disabled={pending} onClick={() => void enable()}>{pending ? "جاري التفعيل..." : "تفعيل الدخول بالبصمة"}</button>
+        <button className="ghost-button" type="button" disabled={pending} onClick={() => { dismissFingerprint(session.deviceId); onDone(); }}>ليس الآن</button>
+      </div>
     </section>
   );
 }

@@ -40,6 +40,10 @@ public static class CentralHostEndpoints
         group.MapPost("/auth/login", LoginAsync);
         group.MapGet("/auth/me", MeAsync);
         group.MapPost("/auth/logout", LogoutAsync);
+        group.MapPost("/passkey/register/options", PasskeyRegisterOptionsAsync);
+        group.MapPost("/passkey/register", PasskeyRegisterAsync);
+        group.MapPost("/passkey/login/options", PasskeyLoginOptionsAsync);
+        group.MapPost("/passkey/login", PasskeyLoginAsync);
     }
 
     private static async Task<IResult> StatusAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken)
@@ -380,6 +384,154 @@ public static class CentralHostEndpoints
     {
         await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         return Results.NoContent();
+    }
+
+    // ------------------------------------------------------------------
+    // الدخول بالبصمة (WebAuthn) على الموبايل — كما في تطبيق الجرد القديم
+    // ------------------------------------------------------------------
+
+    public sealed class PasskeyRegisterBody
+    {
+        public string? Challenge { get; set; }
+        public string? ClientDataJSON { get; set; }
+        public string? AttestationObject { get; set; }
+    }
+
+    public sealed class PasskeyLoginBody
+    {
+        public string? Challenge { get; set; }
+        public string? CredentialId { get; set; }
+        public string? ClientDataJSON { get; set; }
+        public string? AuthenticatorData { get; set; }
+        public string? Signature { get; set; }
+    }
+
+    private const string PasskeyUnavailable = "الدخول بالبصمة غير متاح على هذا الموقع.";
+
+    private static XtraPOS.Api.Platform.FollowerPasskeyService? Passkeys(HttpContext http) =>
+        http.RequestServices.GetService<XtraPOS.Api.Platform.FollowerPasskeyService>() is { Enabled: true } service ? service : null;
+
+    private static string RelyingParty(HttpContext http) => http.Request.Host.Host;
+
+    private static IReadOnlySet<string> PasskeyOrigins(HttpContext http) =>
+        new HashSet<string>(StringComparer.Ordinal) { $"{http.Request.Scheme}://{http.Request.Host}" };
+
+    private static string ClientText(string? base64Url)
+    {
+        try
+        {
+            return System.Text.Encoding.UTF8.GetString(XtraPOS.Api.Customers.PasskeyCeremony.Decode(base64Url ?? ""));
+        }
+        catch (FormatException)
+        {
+            throw new CentralHostException("بيانات البصمة غير صالحة.");
+        }
+    }
+
+    /// <summary>بعد دخول بكلمة المرور: تحدٍّ لتسجيل بصمة هذا الموبايل لهذا المستخدم.</summary>
+    private static async Task<IResult> PasskeyRegisterOptionsAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
+        await GuardAsync(async () =>
+        {
+            var passkeys = Passkeys(http);
+            if (passkeys is null || await identity.CurrentCompanyAsync(cancellationToken) is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
+            var context = await identity.GetPosDeviceContextAsync(http, cancellationToken);
+            var user = await identity.GetCurrentAsync(http, cancellationToken);
+            if (context is null || user is null) return Results.Unauthorized();
+            return Results.Ok(new
+            {
+                challenge = passkeys.RegistrationChallenge(context.DeviceId, context.UserId),
+                rpId = RelyingParty(http),
+                userHandle = XtraPOS.Api.Customers.PasskeyCeremony.Encode(context.UserId.ToByteArray()),
+                userName = user.Username,
+                displayName = user.DisplayName,
+            });
+        });
+
+    private static async Task<IResult> PasskeyRegisterAsync(PasskeyRegisterBody? body, HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
+        await GuardAsync(async () =>
+        {
+            var passkeys = Passkeys(http);
+            var company = await identity.CurrentCompanyAsync(cancellationToken);
+            if (passkeys is null || company is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
+            var context = await identity.GetPosDeviceContextAsync(http, cancellationToken);
+            var user = await identity.GetCurrentAsync(http, cancellationToken);
+            if (context is null || user is null) return Results.Unauthorized();
+            try
+            {
+                await passkeys.RegisterAsync(
+                    context.DeviceId, company.CompanyId, context.UserId, user.DisplayName,
+                    body?.Challenge ?? "", ClientText(body?.ClientDataJSON), body?.AttestationObject ?? "",
+                    RelyingParty(http), PasskeyOrigins(http), cancellationToken);
+            }
+            catch (XtraPOS.Api.Customers.PasskeyRejectedException exception)
+            {
+                return Problem(exception.Message);
+            }
+
+            return Results.Ok(new { enabled = true });
+        });
+
+    /// <summary>شاشة الدخول: هل على هذا الموبايل بصمة مفعّلة؟ ومعها التحدي.</summary>
+    private static async Task<IResult> PasskeyLoginOptionsAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
+        await GuardAsync(async () =>
+        {
+            var passkeys = Passkeys(http);
+            if (passkeys is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
+            var options = await passkeys.LoginOptionsAsync(device.DeviceId, cancellationToken);
+            if (options is null) return Problem("البصمة غير مفعّلة على هذا الجهاز.", StatusCodes.Status404NotFound);
+            return Results.Ok(new { challenge = options.Value.Challenge, rpId = RelyingParty(http), credentials = options.Value.Credentials });
+        });
+
+    private static async Task<IResult> PasskeyLoginAsync(
+        PasskeyLoginBody? body,
+        HttpContext http,
+        CentralHostIdentity identity,
+        CentralHostThrottle throttle,
+        CancellationToken cancellationToken)
+    {
+        var key = CentralHostThrottle.Key("passkey", http.Connection.RemoteIpAddress?.ToString());
+        var now = DateTime.UtcNow;
+        if (throttle.IsBlocked(key, now)) return Problem(AuthService.LockedMessage, StatusCodes.Status429TooManyRequests);
+        return await GuardAsync(async () =>
+        {
+            var passkeys = Passkeys(http);
+            if (passkeys is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
+            Guid userId;
+            try
+            {
+                userId = await passkeys.LoginAsync(
+                    device.DeviceId, body?.Challenge ?? "", body?.CredentialId ?? "", ClientText(body?.ClientDataJSON),
+                    body?.AuthenticatorData ?? "", body?.Signature ?? "", RelyingParty(http), PasskeyOrigins(http), cancellationToken);
+            }
+            catch (XtraPOS.Api.Customers.PasskeyRejectedException exception)
+            {
+                throttle.Fail(key, now);
+                return Problem(exception.Message, StatusCodes.Status401Unauthorized);
+            }
+
+            var user = await CentralHostIdentity.ReadUserAsync(central, userId, cancellationToken);
+            if (user is null) return Problem("هذا المستخدم غير فعّال. ادخل بكلمة المرور.", StatusCodes.Status401Unauthorized);
+            var permissions = await CentralHostIdentity.PermissionsAsync(central, user.UserId, cancellationToken);
+            if (!await CentralHostIdentity.HasBranchAccessAsync(central, user.UserId, device.BranchId, permissions, cancellationToken))
+            {
+                return Problem(CentralHostIdentity.InvalidCredentials, StatusCodes.Status401Unauthorized);
+            }
+
+            if (user.MustChangePassword)
+            {
+                return Problem("يجب تغيير كلمة المرور أولاً من جهاز الفرع، ثم الدخول من الموبايل.", StatusCodes.Status409Conflict);
+            }
+
+            throttle.Succeed(key);
+            await identity.SignInAsync(http, user, device);
+            return Results.Ok(new { user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
+        });
     }
 
     /// <summary>نفس شكل DeviceSession في الواجهة، فتعمل شاشات الجرد والنواقص كما هي.</summary>

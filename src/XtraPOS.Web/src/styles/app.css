@@ -7156,3 +7156,8 @@ html.pos-fit .app:has(.pos-workspace) {
   margin-top: 6px;
   text-align: center;
 }
+.fingerprint-login {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+}
