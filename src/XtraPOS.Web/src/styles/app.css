@@ -7162,25 +7162,38 @@ html.pos-fit .app:has(.pos-workspace) {
   margin-top: 8px;
 }
 
-/* خانة التاريخ الموحّدة dd/mm/yyyy (DateInput): النص من CSS، والخانة الأصلية شفافة فوقه. */
+/* خانة التاريخ الموحّدة dd/mm/yyyy (DateInput). الملاحظة 20: كروم أندرويد لا يخفي نص type=date باللون،
+   فالخانة الأصلية شفافة كلياً فوق الغلاف، والغلاف نفسه هو الإطار ويعرض النص. */
 .date-input {
   position: relative;
   display: inline-flex;
   align-items: center;
   min-width: 140px;
+  min-height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--xp-border, #c7d0db);
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1d36;
+  cursor: pointer;
 }
 
 .date-input::before {
   content: attr(data-display);
-  position: absolute;
-  inset-inline: 12px 34px;
+  flex: 1 1 auto;
   pointer-events: none;
-  color: inherit;
   font-weight: 600;
   direction: ltr;
-  text-align: start;
+  text-align: right;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.date-input::after {
+  content: "▾";
+  margin-inline-start: 8px;
+  color: #5b6b7c;
+  pointer-events: none;
 }
 
 .date-input[data-empty="true"]::before {
@@ -7188,10 +7201,19 @@ html.pos-fit .app:has(.pos-workspace) {
 }
 
 .date-input > input[type="date"] {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  color: transparent;
+  height: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
-.date-input > input[type="date"]::-webkit-datetime-edit {
-  color: transparent;
+.date-input:focus-within {
+  outline: 2px solid #1b4f8a;
+  outline-offset: 1px;
 }
