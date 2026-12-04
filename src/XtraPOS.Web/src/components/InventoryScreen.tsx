@@ -257,11 +257,14 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
     finishLeave(intent);
   }
 
-  /** الموبايل: «الرئيسية» تعود لقائمة الجرد. */
+  /**
+   * الموبايل: «الرئيسية» تعود دائماً إلى القائمة الرئيسية الأولى من أي شاشة (المالك 4 ديسمبر)،
+   * لا خطوة واحدة داخل الشاشة كما يفعل «رجوع». العدّ وحده يسأل أولاً إن بقي عمل غير محفوظ.
+   */
   function home() {
     setMessage("");
     if (step === "count") { leaveCount("home"); return; }
-    if (PANEL_TITLES[step] && panelBack.current?.()) return;
+    panelBack.current = null;
     setType(null);
     setOpenSession(null);
     setStep("menu");

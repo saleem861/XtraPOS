@@ -15,6 +15,7 @@ import { NumericKeypad } from "./NumericKeypad";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./quickItems.css";
+import { formatDateTime } from "../dateFormat";
 
 const ALL = "";
 
@@ -161,7 +162,7 @@ export function QuickItemsSettingsScreen({ session, onBack }: { session: DeviceS
               ? `لا توجد قائمة خاصة بفرع ${scopeName}؛ يظهر فيه الآن قائمة «كل الفروع». الحفظ هنا ينشئ قائمته الخاصة، وحفظ قائمة فارغة يعيده إلى «كل الفروع».`
               : `قائمة خاصة بفرع ${scopeName}. حفظ قائمة فارغة يعيده إلى قائمة «كل الفروع».`
             : "قائمة «كل الفروع» تظهر في كل فرع ليست له قائمة خاصة."}
-          {data?.set && !data.inherited ? ` آخر حفظ: ${data.set.createdByName ?? "—"} ${new Date(data.set.createdAt).toLocaleString("ar-PS-u-nu-latn")}.` : ""}
+          {data?.set && !data.inherited ? ` آخر حفظ: ${data.set.createdByName ?? "—"} ${formatDateTime(data.set.createdAt)}.` : ""}
           {` (${list.length} من ${max})`}
         </p>
 

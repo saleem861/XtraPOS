@@ -18,6 +18,8 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import "./customerPurchases.css";
+import { DateInput } from "./DateInput";
+import { formatDateTime } from "../dateFormat";
 
 export interface PurchaseCustomerSeed {
   customerId: string;
@@ -33,7 +35,7 @@ function stamp(value: string | null) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("ar-PS-u-nu-latn", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return formatDateTime(date);
 }
 
 /** الزبون العام لا تُعرض مشترياته (كما في النظام القديم). */
@@ -174,8 +176,8 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
         </div>
 
         <div className="customer-purchases-filters">
-          <label>من<input type="date" value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
-          <label>إلى<input type="date" value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
+          <label>من<DateInput value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
+          <label>إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
           <label>رقم الصنف<input value={filters.item} inputMode="search" placeholder="اختياري" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></label>
           <button type="button" onClick={() => setFilters({ from: "", to: "", item: "" })}>كل الفترات</button>
           <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters)}><RefreshCw aria-hidden="true" />تحديث</button>

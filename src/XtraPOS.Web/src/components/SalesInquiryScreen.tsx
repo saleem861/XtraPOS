@@ -8,6 +8,8 @@ import { FullKeyboard } from "./FullKeyboard";
 import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { DateInput } from "./DateInput";
+import { formatDate } from "../dateFormat";
 
 interface SalesLine {
   saleId: string;
@@ -365,9 +367,9 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
           <div className="sales-review-when">
             <div>
               <label><input type="checkbox" checked={useDate} onChange={(event) => { setUseDate(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب التاريخ من</label>
-              <label className="sales-review-field"><Calendar aria-hidden="true" /><input type="date" aria-label="من تاريخ" disabled={!useDate} value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+              <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="من تاريخ" disabled={!useDate} value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
               <span>إلى</span>
-              <label className="sales-review-field"><Calendar aria-hidden="true" /><input type="date" aria-label="إلى تاريخ" disabled={!useDate} value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+              <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="إلى تاريخ" disabled={!useDate} value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
             </div>
             <div>
               <label><input type="checkbox" checked={useTime} onChange={(event) => { setUseTime(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب الوقت من</label>
@@ -461,7 +463,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                     <td>{money(line.executedPrice)}</td>
                     <td>{money(line.total)}</td>
                     {seeEarns ? <><td>{money(line.unitCost)}</td><td className="is-earn">{money(line.unitProfit)}</td><td>{money(line.cost)}</td><td className="is-earn">{money(line.earn)}</td></> : null}
-                    <td>{line.completedAt ? new Date(line.completedAt).toLocaleDateString("en-GB", { timeZone: "Asia/Hebron" }) : "—"}</td>
+                    <td>{line.completedAt ? formatDate(line.completedAt) : "—"}</td>
                     <td>{line.customerName || "—"}</td>
                     <td>{line.customerNumber || "—"}</td>
                     <td>{line.stationNumber}</td>

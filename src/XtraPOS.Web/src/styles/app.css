@@ -7161,3 +7161,37 @@ html.pos-fit .app:has(.pos-workspace) {
   min-height: 48px;
   margin-top: 8px;
 }
+
+/* خانة التاريخ الموحّدة dd/mm/yyyy (DateInput): النص من CSS، والخانة الأصلية شفافة فوقه. */
+.date-input {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 140px;
+}
+
+.date-input::before {
+  content: attr(data-display);
+  position: absolute;
+  inset-inline: 12px 34px;
+  pointer-events: none;
+  color: inherit;
+  font-weight: 600;
+  direction: ltr;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.date-input[data-empty="true"]::before {
+  opacity: 0.45;
+}
+
+.date-input > input[type="date"] {
+  width: 100%;
+  color: transparent;
+}
+
+.date-input > input[type="date"]::-webkit-datetime-edit {
+  color: transparent;
+}

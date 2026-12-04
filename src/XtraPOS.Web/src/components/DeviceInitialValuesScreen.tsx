@@ -12,12 +12,13 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
 import { Waiting } from "./Waiting";
 import { ScreenHeader } from "./ScreenHeader";
+import { formatDateTime } from "../dateFormat";
 
 function formatTime(value: string | null) {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return formatDateTime(date);
 }
 
 function describeChange(setting: DeviceSettingValue | undefined) {

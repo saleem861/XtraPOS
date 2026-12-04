@@ -6,6 +6,8 @@ import { ArrowLeft } from "lucide-react";
 import { FullKeyboard } from "./FullKeyboard";
 import { Waiting } from "./Waiting";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { DateInput } from "./DateInput";
+import { formatDateTime } from "../dateFormat";
 
 export function HeldDraftsScreen({
   session,
@@ -100,8 +102,8 @@ export function HeldDraftsScreen({
           <label>ابحث برقم الزبون / اسم الزبون
             <input ref={searchRef} aria-label="ابحث برقم الزبون / اسم الزبون" value={customer} onChange={(event) => setCustomer(event.target.value)} />
           </label>
-          <label>من تاريخ<input aria-label="من تاريخ" type="date" value={from} onChange={(event) => { setFrom(event.target.value); setPreset("custom"); }} /></label>
-          <label>إلى تاريخ<input aria-label="إلى تاريخ" type="date" value={to} onChange={(event) => { setTo(event.target.value); setPreset("custom"); }} /></label>
+          <label>من تاريخ<DateInput aria-label="من تاريخ" value={from} onChange={(event) => { setFrom(event.target.value); setPreset("custom"); }} /></label>
+          <label>إلى تاريخ<DateInput aria-label="إلى تاريخ" value={to} onChange={(event) => { setTo(event.target.value); setPreset("custom"); }} /></label>
           <button className="primary-button" type="submit">بحث</button>
           <button className="nav-button" type="button" onClick={() => { setCustomer(""); void load("", from, to); }}>مسح البحث</button>
           <button className="nav-button" type="button" onClick={reset}>إعادة تعيين</button>
@@ -172,5 +174,5 @@ export function HeldDraftsScreen({
 function formatStamp(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("ar-EG", { timeZone: "Asia/Hebron", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(date);
+  return formatDateTime(date);
 }

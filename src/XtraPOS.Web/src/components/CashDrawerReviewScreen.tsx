@@ -7,6 +7,8 @@ import { distinctBy } from "../distinct";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { DateInput } from "./DateInput";
+import { formatDateTime } from "../dateFormat";
 
 interface ReviewLine {
   countId: string;
@@ -229,8 +231,8 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
         </aside>
         <div className="sales-review-main">
           <div className="sales-review-filters drawer-filters">
-            <label>من تاريخ<input data-review-field type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-            <label>إلى تاريخ<input data-review-field type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+            <label>من تاريخ<DateInput data-review-field value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+            <label>إلى تاريخ<DateInput data-review-field value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
             <label>الموظف<select data-review-field value={userId} onChange={(event) => setUserId(event.target.value)}><option value="">الكل</option>{distinctBy(options.users, (user) => user.name).map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
             <label>الفرع<select data-review-field value={branchId} onChange={(event) => { setBranchId(event.target.value); setStationId(""); }}><option value="">كل الفروع</option>{branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
             <label>النقطة<select data-review-field value={stationId} onChange={(event) => setStationId(event.target.value)}><option value="">كل النقاط</option>{stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}</select></label>
@@ -313,5 +315,5 @@ function money(value: number) {
 }
 
 function stamp(value: string) {
-  return new Date(value).toLocaleString("en-GB", { timeZone: "Asia/Hebron", hour12: false });
+  return formatDateTime(value);
 }

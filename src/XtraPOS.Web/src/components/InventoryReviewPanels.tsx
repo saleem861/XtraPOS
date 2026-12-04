@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { InventoryType } from "../api/inventory";
 import {
   type AuditLine,
@@ -14,6 +14,7 @@ import {
 import {
   defaultReportRange,
   filterReportLines,
+  formatDate,
   formatDateTime,
   formatDifference,
   formatQuantity,
@@ -33,6 +34,7 @@ import { Waiting } from "./Waiting";
 import { distinctBy } from "../distinct";
 import type { ShortageClient } from "../api/shortages";
 import { BranchQuantities } from "./ShortagePanels";
+import { DateInput } from "./DateInput";
 
 export interface PanelConfirmation {
   title: string;
@@ -73,6 +75,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
   onRegisterBack: (handler: BackHandler | null) => void;
 }) {
   const [view, setView] = useState<ReportView>({ kind: "list" });
+  const results = useRef<HTMLDivElement>(null);
   // الملاحظة 18: التقرير يفتح على «الكل» فيظهر جرد كل الفروع؛ الجهاز المنفرد يرجع جرده فقط.
   const [filter, setFilter] = useState<ReportFilter>(() => ({ branchId: "all", ...defaultReportRange(new Date()), type: "", userId: "", status: "" }));
   const [report, setReport] = useState<InventoryReport | null>(null);
@@ -143,7 +146,11 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
     <div className="inventory-report">
       <form
         className="inventory-filter"
-        onSubmit={(event) => { event.preventDefault(); void load(filter); }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          // المالك 4 ديسمبر: بعد «عرض» تنتقل الشاشة إلى النتائج (على الموبايل البطاقة تملأ الشاشة).
+          void load(filter).then(() => results.current?.scrollIntoView?.({ behavior: "smooth", block: "start" }));
+        }}
       >
         {branches.length > 0 ? (
           <label>الفرع
@@ -157,8 +164,8 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
             </select>
           </label>
         ) : null}
-        <label>من تاريخ<input type="date" value={filter.from} onChange={(event) => setFilter({ ...filter, from: event.target.value })} /></label>
-        <label>إلى تاريخ<input type="date" value={filter.to} onChange={(event) => setFilter({ ...filter, to: event.target.value })} /></label>
+        <label>من تاريخ<DateInput value={filter.from} onChange={(event) => setFilter({ ...filter, from: event.target.value })} /></label>
+        <label>إلى تاريخ<DateInput value={filter.to} onChange={(event) => setFilter({ ...filter, to: event.target.value })} /></label>
         <label>النوع
           <select value={filter.type} onChange={(event) => setFilter({ ...filter, type: event.target.value as InventoryType | "" })}>
             <option value="">الكل</option>
@@ -187,7 +194,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
         <p className="inventory-hint">من المركز، وهو مرجع الكميات والجرد لكل الفروع.</p>
       ) : null}
 
-      <div className="inventory-list">
+      <div className="inventory-list" ref={results}>
         {loading ? <Waiting compact label="جاري تحميل التقرير..." /> : null}
         {!loading && report && report.sessions.length === 0 ? <p className="inventory-hint">لا يوجد جرد في هذه الفترة.</p> : null}
         {!loading && report ? sessionsPaging.visible.map((entry) => (
@@ -196,7 +203,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
               <strong>{entry.inventoryTypeLabel}</strong>
               {entry.pages.length > 0 ? <small>الصفحات: {entry.pages.join("، ")}</small> : null}
             </span>
-            <span>{entry.branchName ? `${entry.branchName} · ` : ""}{entry.userName ?? "—"} · {entry.businessDate}</span>
+            <span>{entry.branchName ? `${entry.branchName} · ` : ""}{entry.userName ?? "—"} · {formatDate(entry.businessDate)}</span>
             <span>تم جرد {entry.countedItems}{entry.inventoryType === "Manual" ? "" : ` من ${entry.totalItems}`} ({entry.completionPercent}%)</span>
             <span className={entry.differences > 0 ? "inventory-badge is-warning" : "inventory-badge"}>الفروقات: {entry.differences}</span>
             <span className="inventory-badge">{sessionStatusLabel(entry.status)}{entry.audits > 0 ? ` · مُدقق ${entry.audits}` : ""}</span>
@@ -259,7 +266,7 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onO
       <header className="inventory-count-head">
         <div>
           <strong>{session.inventoryTypeLabel}</strong>
-          <span>{session.userName ?? "—"} · {session.businessDate} · {sessionStatusLabel(session.status)}</span>
+          <span>{session.userName ?? "—"} · {formatDate(session.businessDate)} · {sessionStatusLabel(session.status)}</span>
         </div>
         <span className="inventory-progress">
           تم جرد {counted}{session.inventoryType === "Manual" ? "" : ` من ${session.totalItems}`} · الفروقات {differences}
@@ -421,7 +428,7 @@ function AuditPanel({ client, auditId, onMessage, onBusy, onConfirm }: {
       <header className="inventory-count-head">
         <div>
           <strong>تدقيق: {audit.auditModeLabel}</strong>
-          <span>{audit.inventoryTypeLabel} · {audit.employeeName ?? "—"} · {audit.businessDate}</span>
+          <span>{audit.inventoryTypeLabel} · {audit.employeeName ?? "—"} · {formatDate(audit.businessDate)}</span>
         </div>
         <span className="inventory-progress">
           {audit.status === "Completed"

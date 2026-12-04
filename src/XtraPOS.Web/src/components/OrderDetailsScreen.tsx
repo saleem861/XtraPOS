@@ -4,6 +4,7 @@ import type { A4Document } from "../cart/saleA4";
 import { InvoicePreview } from "./SaleA4Sheet";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
+import { formatDateTime } from "../dateFormat";
 
 export interface DebtDocument {
   kind?: string;
@@ -47,7 +48,7 @@ export function OrderDetailsScreen({
         <div className="debt-facts">
           <Fact icon="user" label="اسم الزبون" value={sheet.customerName || "—"} />
           <Fact icon="id" label="رقم الزبون" value={sheet.customerNumber || "—"} />
-          <Fact icon="date" label="تاريخ الطلبية" value={sheet.when ? new Date(sheet.when).toLocaleString("en-GB") : "—"} />
+          <Fact icon="date" label="تاريخ الطلبية" value={sheet.when ? formatDateTime(sheet.when) : "—"} />
           <Fact icon="doc" label="رقم الطلبية" value={sheet.saleNumber || "—"} />
           <Fact icon="ok" label="حالة الطلبية" value="مكتملة" />
           <Fact icon="sum" label="المجموع بعد الخصم" value={money(sheet.total)} />
@@ -141,7 +142,7 @@ function toA4(title: string, sheet: DebtDocument): A4Document {
     cashierName: sheet.cashier || "—",
     customerNumber: sheet.customerNumber || "—",
     customerName: sheet.customerName || "—",
-    when: sheet.when ? new Date(sheet.when).toLocaleString("en-GB") : "—",
+    when: sheet.when ? formatDateTime(sheet.when) : "—",
     reference: sheet.saleNumber ?? null,
     lines: (sheet.lines ?? []).map((line, index) => ({
       number: line.itemNumber || String(line.number ?? index + 1),
