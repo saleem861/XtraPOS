@@ -28,6 +28,7 @@ import {
 import {
   correctionDifference,
   customShortageRefusal,
+  formatDate,
   formatDateTime,
   formatDifference,
   formatQuantity,
@@ -1451,7 +1452,8 @@ function PurchaseRowView({ row, suppliers, defaultSupplierId, onDefaultSupplier,
   onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
   onMessage: (message: string) => void;
 }) {
-  const [moved, setMoved] = useState("");
+  // المالك 4 ديسمبر: كمية «للمخزن» بالعدّاد الموحّد، تبدأ بالكمية المطلوبة.
+  const [moved, setMoved] = useState(() => String(row.quantity ?? 0));
   const [typed, setTyped] = useState<string | null>(null);
   const defaultName = suppliers.find((entry) => entry.supplierId === defaultSupplierId)?.name ?? "";
   const supplierText = typed ?? defaultName;
@@ -1465,24 +1467,24 @@ function PurchaseRowView({ row, suppliers, defaultSupplierId, onDefaultSupplier,
         {row.supplyRequestId ? <small className="inventory-saved">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</small> : null}
       </div>
       <div className="follow-actions">
-        <button type="button" className="shortage-chip is-success" onClick={() => void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId })}>تم الشراء</button>
+        <button type="button" className="shortage-action-accept is-success" onClick={() => void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId })}>تم الشراء</button>
         {!row.supplyRequestId ? (
           <>
-            <span className="follow-field">
-              <input inputMode="decimal" placeholder="للمخزن" value={moved} onChange={(event) => setMoved(event.target.value)} aria-label={`للمخزن ${row.itemNumber}`} />
+            <div className="follow-block">
+              <QuantityStepper label="الكمية للمخزن" ariaLabel={`للمخزن ${row.itemNumber}`} value={moved} onChange={setMoved} />
               <button
                 type="button"
                 className="shortage-chip"
                 onClick={() => {
                   const value = parseCountInput(moved);
                   if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
-                  void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(() => setMoved(""));
+                  void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(() => setMoved(String(row.quantity ?? 0)));
                 }}
               >
                 تحويل للمخزن
               </button>
-            </span>
-            <span className="follow-field is-wide">
+            </div>
+            <div className="follow-block">
               <input
                 list={listId}
                 placeholder="اسم التاجر"
@@ -1505,12 +1507,41 @@ function PurchaseRowView({ row, suppliers, defaultSupplierId, onDefaultSupplier,
               >
                 إحالة لتاجر
               </button>
-            </span>
+            </div>
           </>
         ) : null}
       </div>
     </article>
   );
+}
+
+function NameSearch({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  return (
+    <span className="inv-phone-search-field name-search">
+      <input value={value} onChange={(event) => onChange(event.target.value)} placeholder="ابحث عن موظف" aria-label="ابحث عن موظف" />
+      {value ? <button type="button" aria-label="مسح البحث" onClick={() => onChange("")}>×</button> : null}
+    </span>
+  );
+}
+
+function nameMatches(name: string | null | undefined, query: string): boolean {
+  const key = supplierKey(query);
+  return !key || supplierKey(name ?? "").includes(key);
+}
+
+/**
+ * رسالة واتساب للمستلم: من طلب التدقيق ولمن، وعدد الأصناف، ورابط الموقع. المستلم يفتح النظام بحسابه
+ * ويرد من «تقرير الكفاءة». (فتح الطلب من الرابط وحده بانتظار قرار المالك: صلاحية الرابط والدخول.)
+ */
+function auditWhatsAppLink(created: { requestId: string; employee: string; branch: string; recipient: string; items: AuditCandidate[] }): string {
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const text = [
+    `طلب تدقيق من VellPOS لـ ${created.recipient}`,
+    `مراجعة معالجة: ${created.employee} · الفرع: ${created.branch}`,
+    `عدد الأصناف: ${created.items.length}`,
+    `افتح VellPOS وسجّل الدخول ثم «تقرير الكفاءة» للرد خلال 7 أيام: ${origin}/?audit=${created.requestId}`,
+  ].join("\n");
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
 function supplierKey(text: string): string {
@@ -1838,9 +1869,12 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
           <strong>اختيار الأصناف</strong>
           {/* المالك 27 نوفمبر: البحث وأزراره شريط في الأعلى، والقائمة بعرض الشاشة تحته، و«تثبيت» شريط ثابت في الأسفل. */}
           <div className="inventory-define-toolbar">
-            <form className="inventory-search" onSubmit={(event) => void search(event)}>
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب اسم أو رقم الصنف" aria-label="اكتب اسم أو رقم الصنف" />
-              {query ? <button type="button" className="ghost-button" onClick={() => { setQuery(""); setResults(null); setSearched(""); }}>مسح</button> : null}
+            {/* المالك 4 ديسمبر: لا زر «مسح»؛ × داخل الخانة كما في الجرد، و«بحث» تحتها بعرض كامل على الموبايل. */}
+            <form className="inventory-search define-search" onSubmit={(event) => void search(event)}>
+              <span className="inv-phone-search-field">
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب اسم أو رقم الصنف" aria-label="اكتب اسم أو رقم الصنف" />
+                {query ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); setResults(null); setSearched(""); }}>×</button> : null}
+              </span>
               <button type="submit" className="primary-button">بحث</button>
             </form>
             <div className="inventory-row-actions">
@@ -1983,12 +2017,19 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
   const [users, setUsers] = useState<UserOption[]>([]);
   const [recipient, setRecipient] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
-  const [created, setCreated] = useState<{ employee: string; branch: string; recipient: string; items: AuditCandidate[] } | null>(null);
+  const [created, setCreated] = useState<{ requestId: string; employee: string; branch: string; recipient: string; items: AuditCandidate[] } | null>(null);
+  // المالك 4 ديسمبر: بحث عن موظف في قوائم الموظفين الطويلة.
+  const [nameQuery, setNameQuery] = useState("");
   const [requests, setRequests] = useState<AuditRequest[]>([]);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const requestsPaging = usePaging(requests, `${from}|${to}`);
-  const candidates = useMemo(() => employees?.find((entry) => entry.name === employee)?.items ?? [], [employees, employee]);
+  // نفس الصنف ونفس نوع المعالجة يظهر مرة واحدة (كان 0559 يتكرر).
+  const candidates = useMemo(
+    () => distinctBy(employees?.find((entry) => entry.name === employee)?.items ?? [], (item) => `${item.taskType}|${item.itemId}`),
+    [employees, employee],
+  );
+  useEffect(() => { setNameQuery(""); }, [step]);
   const types = useMemo(() => [...new Set(candidates.map((item) => item.taskType))], [candidates]);
 
   useEffect(() => {
@@ -2051,6 +2092,7 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
     }));
     if (!value) return;
     setCreated({
+      requestId: value.requestId,
       employee,
       branch: branches.find((branch) => branch.branchId === branchId)?.branchName ?? "",
       recipient: users.find((user) => user.userId === recipient)?.displayName ?? "",
@@ -2071,7 +2113,8 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
               <span>الموظف الذي تتم مراجعة معالجته: {created.employee}</span>
               <span>الفرع: {created.branch} · المستلم: {created.recipient} · عدد الأصناف: {created.items.length}</span>
               <span>{Object.entries(AUDIT_TYPE_LABELS).map(([type, label]) => `${label}: ${created.items.filter((item) => item.taskType === type).length}`).join(" · ")}</span>
-              <small className="inventory-hint">يرد المستلم من «تقرير الكفاءة» خلال 7 أيام. رابط واتساب العام غير مفعّل بعد (يحتاج عنواناً عاماً على HTTPS).</small>
+              <small className="inventory-hint">يرد المستلم من «تقرير الكفاءة» خلال 7 أيام.</small>
+              <a className="shortage-action-accept whatsapp-share" href={auditWhatsAppLink(created)} target="_blank" rel="noreferrer">مشاركة واتساب</a>
             </div>
           ) : null}
           <label>التاريخ<DateInput value={date} onChange={(event) => setDate(event.target.value)} aria-label="التاريخ" /></label>
@@ -2082,9 +2125,10 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
 
       {step === "employee" ? (
         <div className="inventory-menu" aria-label="الموظف">
-          <p className="inventory-hint">الموظف الذي تتم مراجعة معالجته · {date}</p>
+          <p className="inventory-hint">الموظف الذي تتم مراجعة معالجته · {formatDate(date)}</p>
           {employees?.length === 0 ? <p className="inventory-hint">لا توجد أصناف منجزة قابلة للتدقيق في هذا اليوم.</p> : null}
-          {(employees ?? []).map((entry) => (
+          {(employees?.length ?? 0) > 6 ? <NameSearch value={nameQuery} onChange={setNameQuery} /> : null}
+          {(employees ?? []).filter((entry) => nameMatches(entry.name, nameQuery)).map((entry) => (
             <button
               key={entry.name}
               type="button"
@@ -2118,7 +2162,8 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
         <div className="inventory-menu" aria-label="المستلم">
           <p className="inventory-hint">المستلم</p>
           {users.length === 0 ? <p className="inventory-hint">لا يوجد موظف لهذا الفرع.</p> : null}
-          {users.map((user) => (
+          {users.length > 6 ? <NameSearch value={nameQuery} onChange={setNameQuery} /> : null}
+          {users.filter((user) => nameMatches(user.displayName, nameQuery)).map((user) => (
             <button
               key={user.userId}
               type="button"
@@ -2132,7 +2177,7 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
       ) : null}
 
       {step === "items" ? (
-        <section className="inventory-section" aria-label="الأصناف">
+        <section className="inventory-section audit-items" aria-label="الأصناف">
           <strong>الأصناف</strong>
           <small className="inventory-hint">من صنف إلى 10 أصناف، وصنف واحد على الأقل من كل نوع معالجة متاح. تم اختيار {picked.length}.</small>
           {types.map((type) => (
@@ -2141,17 +2186,22 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
               {candidates.filter((item) => item.taskType === type).map((item) => {
                 const selected = picked.includes(item.taskId);
                 return (
-                  <label key={item.taskId} className={selected ? "inventory-select-row is-selected" : "inventory-select-row"}>
+                  <label key={item.taskId} className={selected ? "inventory-select-row audit-item is-selected" : "inventory-select-row audit-item"}>
                     <input type="checkbox" checked={selected} onChange={() => toggle(item.taskId)} aria-label={`تحديد ${item.itemNumber}`} />
-                    <span className="inventory-number">{item.itemNumber}</span>
-                    <span>{item.itemName || "صنف بدون اسم"}</span>
-                    {item.quantity !== null ? <small>{formatQuantity(item.quantity)}</small> : null}
+                    <span className="audit-item-text">
+                      <span className="inventory-number">{item.itemNumber}</span>
+                      <span>{item.itemName || "صنف بدون اسم"}</span>
+                    </span>
+                    <small className="audit-item-qty">{item.quantity !== null ? formatQuantity(item.quantity) : ""}</small>
                   </label>
                 );
               })}
             </div>
           ))}
-          <button type="button" className="primary-button" onClick={() => void create()}>إنشاء طلب التدقيق والمتابعة</button>
+          {/* المالك 4 ديسمبر: الزر عائم أسفل الشاشة بعرض كامل، والقائمة تأخذ باقي الطول. */}
+          <div className="audit-items-footer">
+            <button type="button" className="shortage-action-accept" onClick={() => void create()}>إنشاء طلب التدقيق والمتابعة</button>
+          </div>
         </section>
       ) : null}
 

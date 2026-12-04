@@ -2208,3 +2208,213 @@
 .inventory-decision .shortage-action-footer {
   width: 100%;
 }
+
+/* ============================================================
+   ملاحظات المالك 4 ديسمبر (4): 20–24
+   ============================================================ */
+
+/* 20. بطاقة «مطلوب شراء»: لا فراغ طولي، سطر أوضح، والإجراءات بعرض كامل. */
+.follow-row .inventory-row-name {
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
+.follow-row .inventory-row-name small {
+  color: #3d4b5c;
+  font-size: 15px;
+}
+
+.inventory-screen.is-phone .inventory-filter .date-input {
+  height: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+}
+
+.follow-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.follow-actions > .shortage-action-accept {
+  min-height: 46px;
+}
+
+.follow-actions .shortage-action-accept.is-success {
+  background: #13795b;
+}
+
+.follow-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.follow-block .shortage-chip,
+.follow-block .shortage-action-accept {
+  width: 100%;
+  min-height: 44px;
+  font-size: 15px;
+}
+
+.follow-block input {
+  width: 100%;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid #c7d0db;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1d36;
+  font: inherit;
+  font-size: 15px;
+}
+
+/* 21. تفاصيل الجرد: نفس الترتيب بمساحة طولية أقل. */
+.inventory-screen.is-phone .inventory-report > .inventory-count-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inventory-screen.is-phone .inventory-report > .inventory-count-head strong {
+  font-size: 17px;
+}
+
+.inventory-screen.is-phone .inventory-report > .inventory-count-head span {
+  font-size: 13px;
+}
+
+.inventory-screen.is-phone .inventory-audit-start {
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.inventory-screen.is-phone .inventory-audit-start > strong {
+  font-size: 15px;
+}
+
+.inventory-screen.is-phone .inventory-audit-start > .inventory-hint {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.inventory-screen.is-phone .inventory-audit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.inventory-screen.is-phone .inventory-audit-actions > button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+/* 22. بحث الموظفين، وأسماء أصغر. */
+.name-search {
+  flex: 0 0 auto;
+  border: 1px solid #c7d0db;
+}
+
+.inventory-screen.is-phone .inventory-menu[aria-label="الموظف"] .inventory-card,
+.inventory-screen.is-phone .inventory-menu[aria-label="المستلم"] .inventory-card,
+.inventory-screen.is-phone .inventory-menu[aria-label="الفرع"] .inventory-card {
+  min-height: 48px;
+  padding: 8px 14px;
+  font-size: 16px;
+}
+
+/* 23. «تحديد جرد»: البحث بعرض كامل و«بحث» تحته، بلا «مسح». */
+.define-search .inv-phone-search-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 1px solid #c7d0db;
+}
+
+.inventory-screen.is-phone .define-search {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.inventory-screen.is-phone .define-search > .primary-button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.inventory-screen.is-phone .inventory-define-toolbar .inventory-row-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.inventory-screen.is-phone .inventory-define-toolbar .inventory-row-actions > button {
+  flex: 1 1 0;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 8px;
+  font-size: 14px;
+}
+
+/* 24. أصناف التدقيق: صفوف متناسقة، والزر عائم أسفل الشاشة. */
+.audit-items {
+  padding-bottom: 76px;
+}
+
+.audit-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 12px;
+}
+
+.audit-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.audit-item-text > span:last-child {
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.audit-item-qty {
+  min-width: 32px;
+  font-weight: 800;
+  text-align: left;
+}
+
+.audit-items-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 0 -12px -12px;
+  padding: 10px 12px;
+  background: linear-gradient(to top, #fff 75%, rgba(255, 255, 255, 0));
+}
+
+.audit-items-footer .shortage-action-accept {
+  width: 100%;
+}
+
+.inventory-screen.is-phone .inventory-report:has(> .audit-items) {
+  overflow-y: auto;
+}
+
+.inventory-screen.is-phone .inventory-report > .audit-items {
+  flex: 0 0 auto;
+}
+
+.whatsapp-share {
+  display: grid;
+  place-items: center;
+  margin-top: 6px;
+  background: #1f9d55;
+  text-decoration: none;
+}
