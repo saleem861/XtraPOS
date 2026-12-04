@@ -106,4 +106,24 @@ describe("VendorApp", () => {
     expect(issue.disabled).toBe(true);
     expect((screen.getByRole("button", { name: "اختبار الاتصال" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("shows and renews an activated company's join code (owner, 4 December)", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/api/vendor/me") return reply(200, { username: "saleem" });
+      if (url === "/api/vendor/licenses") return reply(200, [{ ...license, activatedAt: "2026-12-01T10:00:00Z" }]);
+      if (url.endsWith("/join-code/renew")) return reply(200, { companyName: "عالم المدخن", joinCode: "NEW-2222", renewed: true });
+      if (url.endsWith("/join-code")) return reply(200, { companyName: "عالم المدخن", joinCode: "OLD-1111", renewed: false });
+      return reply(404, { message: "?" });
+    }));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<VendorApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "رمز الشركة" }));
+    expect(await screen.findByText("OLD-1111")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "تجديد الرمز" }));
+    expect(await screen.findByText("NEW-2222")).toBeTruthy();
+    expect(urls).toContain(`POST /api/vendor/licenses/${license.licenseId}/join-code/renew`);
+  });
 });

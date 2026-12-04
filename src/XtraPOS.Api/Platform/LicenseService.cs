@@ -350,6 +350,71 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         return await ReadCompanyAsync(connection, null, request, cancellationToken);
     }
 
+    /// <summary>
+    /// صفحة البائع (المالك 4 ديسمبر): عرض رمز شركة مفعّلة أو تجديده من أي جهاز، بعد دخول البائع.
+    /// كل عرض وكل تجديد يُسجَّل في سجل الأحداث. رمز لا يُفك تشفيره (مفاتيح حماية تغيرت) يُجدَّد.
+    /// </summary>
+    public async Task<VendorJoinCode> VendorJoinCodeAsync(Guid licenseId, bool renew, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        Guid companyId;
+        string companyName;
+        string? joinCode = null;
+        await using (var read = new SqlCommand(
+            """
+            SELECT company.CompanyID, COALESCE(company.DisplayName, company.Name), company.JoinCodeProtected
+            FROM dbo.Companies AS company WITH (UPDLOCK)
+            WHERE company.LicenseID = @license;
+            """,
+            connection,
+            transaction))
+        {
+            read.Parameters.Add("@license", SqlDbType.UniqueIdentifier).Value = licenseId;
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new PlatformException("هذا الترخيص لم يُفعَّل بعد، فلا توجد شركة ولا رمز.", StatusCodes.Status404NotFound);
+            }
+
+            companyId = reader.GetGuid(0);
+            companyName = reader.GetString(1);
+            if (!renew && !reader.IsDBNull(2))
+            {
+                try
+                {
+                    joinCode = JoinProtector.Unprotect(reader.GetString(2));
+                }
+                catch (System.Security.Cryptography.CryptographicException)
+                {
+                    joinCode = null;
+                }
+            }
+        }
+
+        var renewed = joinCode is null;
+        if (renewed)
+        {
+            joinCode = PlatformRules.NewJoinCode();
+            await using var update = new SqlCommand(
+                """
+                UPDATE dbo.Companies
+                SET JoinCodeProtected = @protected, JoinCodeHash = @hash, JoinCodeVersion = JoinCodeVersion + 1
+                WHERE CompanyID = @company;
+                """,
+                connection,
+                transaction);
+            update.Parameters.Add("@protected", SqlDbType.NVarChar).Value = JoinProtector.Protect(joinCode);
+            update.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(joinCode);
+            update.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await LogAsync(connection, transaction, licenseId, renewed ? "JoinCodeRenewedByVendor" : "JoinCodeViewedByVendor", companyName, address, cancellationToken, companyId);
+        await transaction.CommitAsync(cancellationToken);
+        return new VendorJoinCode(companyName, joinCode!, renewed);
+    }
+
     public async Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
@@ -471,3 +536,5 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         return string.IsNullOrEmpty(text) ? null : text.Length > max ? text[..max] : text;
     }
 }
+
+public sealed record VendorJoinCode(string CompanyName, string JoinCode, bool Renewed);

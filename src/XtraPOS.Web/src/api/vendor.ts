@@ -132,6 +132,19 @@ export const updateLicense = (licenseId: string, maxBranches: number, maxDevices
     "تعذر حفظ التعديل.",
   );
 
+/** رمز شركة مفعّلة (عرض أو تجديد) من صفحة البائع — المالك 4 ديسمبر. */
+export interface VendorJoinCode {
+  companyName: string;
+  joinCode: string;
+  renewed: boolean;
+}
+
+export const companyJoinCode = (licenseId: string) =>
+  send<VendorJoinCode>(`/api/vendor/licenses/${licenseId}/join-code`, { method: "GET" }, "تعذر قراءة رمز الشركة.");
+
+export const renewCompanyJoinCode = (licenseId: string) =>
+  send<VendorJoinCode>(`/api/vendor/licenses/${licenseId}/join-code/renew`, { method: "POST" }, "تعذر تجديد رمز الشركة.");
+
 export const setSuspended = (licenseId: string, suspended: boolean) =>
   send<void>(`/api/vendor/licenses/${licenseId}/${suspended ? "suspend" : "resume"}`, { method: "POST" }, "تعذر تنفيذ الطلب.");
 
@@ -180,4 +193,6 @@ export const eventLabel: Record<string, string> = {
   ActivationCentralMismatch: "تفعيل مرفوض: قاعدة مركز مختلفة",
   ActivationOverLimit: "تفعيل مرفوض: فوق الحد",
   JoinCodeRenewed: "تجديد رمز الشركة",
+  JoinCodeViewedByVendor: "عرض رمز الشركة (البائع)",
+  JoinCodeRenewedByVendor: "تجديد رمز الشركة (البائع)",
 };
