@@ -93,6 +93,12 @@ public static class VendorEndpoints
                 return Results.NoContent();
             }));
 
+        group.MapGet("/licenses/{licenseId:guid}/join-code", (Guid licenseId, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
+            Authorized(http, async _ => Results.Ok(await licenses.VendorJoinCodeAsync(licenseId, false, Address(http), cancellationToken))));
+
+        group.MapPost("/licenses/{licenseId:guid}/join-code/renew", (Guid licenseId, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
+            Authorized(http, async _ => Results.Ok(await licenses.VendorJoinCodeAsync(licenseId, true, Address(http), cancellationToken))));
+
         group.MapPost("/central-test", (CentralTestRequest request, HttpContext http, CancellationToken cancellationToken) =>
             Authorized(http, async _ => Results.Ok(await VendorService.TestCentralAsync(
                 request.Server, request.Port, request.Database, request.User, request.Password, cancellationToken))));

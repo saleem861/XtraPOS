@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import {
+  companyJoinCode,
   eventLabel,
   issueLicense,
   kindLabel,
   listEvents,
   listLicenses,
+  renewCompanyJoinCode,
   setSuspended,
   statusLabel,
   testCentral,
@@ -18,6 +20,7 @@ import {
   type LicenseKind,
   type NewLicense,
   type VendorEvent,
+  type VendorJoinCode,
   type VendorLicense,
 } from "../api/vendor";
 import { DateInput } from "./DateInput";
@@ -218,6 +221,21 @@ function LicenseList({
 
   useEffect(load, [load]);
 
+  const [code, setCode] = useState<(VendorJoinCode & { licenseId: string }) | null>(null);
+
+  const showCode = async (license: VendorLicense, renew: boolean) => {
+    if (renew && !window.confirm(`تجديد رمز شركة «${license.companyName}»؟ الرمز القديم يتوقف، والموبايلات المربوطة تبقى تعمل.`)) return;
+    setBusyId(license.licenseId);
+    try {
+      const value = renew ? await renewCompanyJoinCode(license.licenseId) : await companyJoinCode(license.licenseId);
+      setCode({ ...value, licenseId: license.licenseId });
+    } catch (caught) {
+      onError(caught, "تعذر قراءة رمز الشركة.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const toggle = async (license: VendorLicense) => {
     const suspend = license.status !== "Suspended";
     if (suspend && !window.confirm(`إيقاف ترخيص «${license.companyName}»؟ يتوقف البيع في كل أجهزتها.`)) return;
@@ -258,7 +276,8 @@ function LicenseList({
             </thead>
             <tbody>
               {licenses.map((license) => (
-                <tr key={license.licenseId}>
+                <Fragment key={license.licenseId}>
+                <tr>
                   <td>
                     <strong>{license.companyName}</strong>
                     {license.note ? <div className="vendor-muted">{license.note}</div> : null}
@@ -272,6 +291,9 @@ function LicenseList({
                   <td dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</td>
                   <td className="vendor-actions">
                     <button type="button" className="ghost-button" onClick={() => onEdit(license)}>تعديل</button>
+                    {license.activatedAt ? (
+                      <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showCode(license, false)}>رمز الشركة</button>
+                    ) : null}
                     <button
                       type="button"
                       className={license.status === "Suspended" ? "primary-button" : "danger-button"}
@@ -282,6 +304,20 @@ function LicenseList({
                     </button>
                   </td>
                 </tr>
+                {code?.licenseId === license.licenseId ? (
+                  <tr className="vendor-join-code-row">
+                    <td colSpan={9}>
+                      <div className="vendor-join-code" role="group" aria-label={`رمز شركة ${code.companyName}`}>
+                        <span>رمز شركة «{code.companyName}» لربط الموبايلات{code.renewed ? " (جديد)" : ""}:</span>
+                        <strong dir="ltr">{code.joinCode}</strong>
+                        <button type="button" className="ghost-button" onClick={() => void navigator.clipboard?.writeText(code.joinCode)}>نسخ</button>
+                        <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showCode(license, true)}>تجديد الرمز</button>
+                        <button type="button" className="ghost-button" onClick={() => setCode(null)}>إخفاء</button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>
