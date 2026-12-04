@@ -12,6 +12,7 @@ import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
 import { PosNumberPad } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
+import { formatDateTime } from "../dateFormat";
 
 interface Movement {
   operationId: string;
@@ -198,7 +199,7 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
                 {movements.map((row, index) => (
                   <tr key={row.operationId}>
                     <td>{index + 1}</td>
-                    <td>{new Date(row.confirmedAt).toLocaleString("en-GB")}</td>
+                    <td>{formatDateTime(row.confirmedAt)}</td>
                     <td><span className={row.signedEffect < 0 ? "debt-pill is-pay" : row.eventType.includes("Reversal") ? "debt-pill is-reverse" : "debt-pill is-debt"}>{typeLabel[row.eventType] ?? row.eventType}</span></td>
                     <td>{row.reference || "—"}</td>
                     <td className={row.signedEffect < 0 ? "is-pay" : "is-debt"}>{row.signedEffect < 0 ? "-" : ""}{money(row.amount)}</td>

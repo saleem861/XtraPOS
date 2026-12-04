@@ -145,3 +145,26 @@ describe("InventoryScreen on the phone (legacy look)", () => {
     expect(within(counted).getByText(/الفارق:/)).toBeTruthy();
   });
 });
+
+describe("«الرئيسية» من كل شاشة (المالك 4 ديسمبر)", () => {
+  it("returns to the first main menu from every inventory screen", async () => {
+    const empty = {
+      businessDate: "2026-12-03", periodType: "AM", cutoff: "16:00", pageCount: 12, defaultPage: 7, importantItems: 0, pageItems: [], customInventories: [],
+      branches: [], suppliers: [], rows: [], sessions: [], items: [], requests: [], employees: [], users: [], audits: [], draft: null, session: null,
+      counts: { purchase: 0, warehouse: 0, balance: 0, delete: 0, done: 0 }, from: "2026-12-01", to: "2026-12-03", count: 0,
+    };
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => empty })));
+    const permissions = [
+      "Inventory.Count", "Inventory.Define", "Shortages.Process", "Shortages.FollowUp", "Inventory.Classify",
+      "Inventory.Review", "Shortages.Audit", "Shortages.Efficiency", "Shortages.Report",
+    ];
+    render(<InventoryScreen session={session} permissions={permissions} onBack={() => undefined} userName="سليم" phone />);
+    const screens = ["تحديد جرد", "معالجة النواقص", "متابعة النواقص", "معالجة الأصناف", "تقرير الجرد", "التدقيق", "تقرير الكفاءة", "تقرير معالجة النواقص"];
+    for (const name of screens) {
+      await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      await userEvent.click(await screen.findByRole("button", { name: "الرئيسية" }));
+      expect(await screen.findByText("القائمة الرئيسية")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "الرئيسية" })).toBeNull();
+    }
+  });
+});

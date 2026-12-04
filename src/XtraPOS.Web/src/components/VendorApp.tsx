@@ -20,6 +20,8 @@ import {
   type VendorEvent,
   type VendorLicense,
 } from "../api/vendor";
+import { DateInput } from "./DateInput";
+import { formatDateTime } from "../dateFormat";
 
 type View =
   | { kind: "loading" }
@@ -50,7 +52,7 @@ function errorText(error: unknown, fallback: string): string {
 
 function dateText(value: string | null): string {
   if (!value) return "—";
-  return new Date(value).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" });
+  return formatDateTime(value);
 }
 
 /**
@@ -367,7 +369,7 @@ function NewLicenseForm({
         </div>
         <label className="field">
           <span>تاريخ الانتهاء (اختياري)</span>
-          <input type="date" value={input.expiresAt ?? ""} onChange={(event) => set("expiresAt", event.target.value || null)} />
+          <DateInput value={input.expiresAt ?? ""} onChange={(event) => set("expiresAt", event.target.value || null)} />
         </label>
         <label className="field">
           <span>ملاحظة (اختياري)</span>
@@ -500,7 +502,7 @@ function EditLicense({
         </div>
         <label className="field">
           <span>تاريخ الانتهاء (فارغ = بلا انتهاء)</span>
-          <input type="date" value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} />
+          <DateInput value={expiresAt} onChange={(event) => setExpiresAt(event.target.value)} />
         </label>
         <label className="field">
           <span>ملاحظة</span>

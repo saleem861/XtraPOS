@@ -2048,3 +2048,163 @@
   overflow: visible;
   text-align: start;
 }
+
+/* ============================================================
+   ملاحظات المالك 4 ديسمبر (3): 14–19
+   ============================================================ */
+
+/* 14. شاشات فيها تصفية (تقرير الجرد، متابعة النواقص): الشاشة كلها تتمرر، فلا تنضغط النتائج إلى صفر تحت البطاقة. */
+.inventory-screen.is-phone .inventory-report:has(> .inventory-filter) {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.inventory-screen.is-phone .inventory-report:has(> .inventory-filter) > * {
+  flex: 0 0 auto;
+}
+
+.inventory-screen.is-phone .inventory-report:has(> .inventory-filter) > .inventory-list {
+  min-height: auto;
+  overflow: visible;
+  scroll-margin-top: 8px;
+}
+
+/* 15. لا شيء أعرض من الموبايل. */
+.inventory-screen.is-phone .inventory-body {
+  overflow-x: hidden;
+}
+
+.inventory-screen.is-phone .inventory-body :is(input, select, textarea) {
+  max-width: 100%;
+}
+
+.inventory-screen.is-phone .inventory-filter .date-input {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 15. بطاقة «مطلوب شراء» المدمجة */
+.follow-row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.follow-row .inventory-row-name strong {
+  font-size: 16px;
+  line-height: 1.35;
+}
+
+.follow-row .inventory-row-name small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.follow-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.follow-actions .shortage-chip {
+  min-height: 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.follow-actions .shortage-chip.is-success {
+  background: #13795b;
+  color: #fff;
+}
+
+.follow-actions .shortage-chip:disabled {
+  opacity: 0.45;
+}
+
+.follow-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.follow-field.is-wide {
+  flex: 1 1 220px;
+}
+
+.follow-field input {
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid #c7d0db;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1d36;
+  font: inherit;
+  font-size: 14px;
+}
+
+.follow-field:not(.is-wide) input {
+  width: 72px;
+  text-align: center;
+}
+
+.follow-field.is-wide input {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+/* 17. تبويبات وأزرار تنقّل أصغر على الموبايل لتوفير المساحة الطولية. */
+.inventory-screen.is-phone .inventory-tabs {
+  gap: 6px;
+}
+
+.inventory-screen.is-phone .inventory-tabs button {
+  flex: 0 1 auto;
+  min-height: 34px;
+  height: auto;
+  padding: 5px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.inventory-screen.is-phone .inv-phone-nav button {
+  min-height: 36px;
+  font-size: 15px;
+}
+
+.inventory-screen.is-phone .inventory-filter {
+  gap: 8px 10px;
+  padding: 12px;
+}
+
+.inventory-screen.is-phone .inventory-filter input,
+.inventory-screen.is-phone .inventory-filter select {
+  height: 44px;
+}
+
+.inventory-screen.is-phone .inventory-filter > .primary-button,
+.inventory-screen.is-phone .inventory-filter > button[type="submit"] {
+  height: 46px;
+}
+
+/* 18. زر التثبيت تحت العدّاد بعرض كامل، بلا خط فاصل خارج النوافذ. */
+.shortage-action-footer.is-bare {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.inventory-days {
+  align-items: stretch;
+}
+
+.inventory-decision .shortage-action-footer {
+  width: 100%;
+}

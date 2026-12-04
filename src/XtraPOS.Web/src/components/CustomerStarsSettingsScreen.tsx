@@ -4,6 +4,7 @@ import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./customerPurchases.css";
+import { formatDateTime } from "../dateFormat";
 
 const LEVELS = [
   { key: "oneStar", label: "نجمة واحدة" },
@@ -96,7 +97,7 @@ export function CustomerStarsSettingsScreen({ session, onBack }: { session: Devi
             يُحسب مجموع مشتريات الزبون في كل الفروع خلال آخر عدد من الأيام، ويُقارن بالحدود أدناه. وتُقارن الفترة بالفترة التي قبلها لمعرفة تقدم الزبون أو تأخره.
           </p>
           {current.isDefault ? <p className="device-settings-hint">لم تُحدَّد حدود بعد؛ تُستعمل القيم الافتراضية المعروضة.</p> : (
-            <p className="device-settings-hint">آخر تعديل: {current.updatedByName ?? "—"} {current.updatedAt ? new Date(current.updatedAt).toLocaleString("ar-PS-u-nu-latn") : ""}</p>
+            <p className="device-settings-hint">آخر تعديل: {current.updatedByName ?? "—"} {current.updatedAt ? formatDateTime(current.updatedAt) : ""}</p>
           )}
           <label>مدة الاحتساب (يوم)
             <input type="number" min={7} max={730} value={windowDays} disabled={!canManage || pending} onChange={(event) => setWindowDays(event.target.value)} />

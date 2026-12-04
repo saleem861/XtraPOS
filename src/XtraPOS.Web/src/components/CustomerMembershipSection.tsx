@@ -6,6 +6,7 @@ import { pendingEnrollmentKey } from "../membership/newCustomerDraft";
 import { phoneMembershipUrl, publicMembershipOrigin } from "../membership/phoneMembershipUrl";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import type { DeviceSession } from "../types/setup";
+import { formatDateTime } from "../dateFormat";
 
 interface Summary {
   configured?: boolean;
@@ -198,7 +199,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       {open && linked ? (
         <div className="membership-compact-actions">
           <p>الجلسات النشطة: {summary?.activeSessions ?? 0}</p>
-          <p>آخر تعرف ناجح: {summary?.lastVerifiedAtUtc ? new Date(summary.lastVerifiedAtUtc).toLocaleString() : "—"}</p>
+          <p>آخر تعرف ناجح: {summary?.lastVerifiedAtUtc ? formatDateTime(summary.lastVerifiedAtUtc) : "—"}</p>
           <button type="button" onClick={() => void revoke()}>إلغاء الجلسات</button>
           {canUnlink ? <button type="button" onClick={() => void unlink()}>إلغاء الربط</button> : null}
         </div>

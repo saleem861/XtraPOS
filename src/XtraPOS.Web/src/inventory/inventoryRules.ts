@@ -155,12 +155,8 @@ export function filterReportLines<T extends { isCounted: boolean; difference: nu
   return lines.filter((line) => line.isCounted && (line.expectedQuantity === null || (line.difference ?? 0) !== 0));
 }
 
-export function formatDateTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return `${isoDate(date)} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
+/** المالك 4 ديسمبر: dd/mm/yyyy HH:mm في كل النظام (dateFormat.ts). */
+export { formatDate, formatDateTime } from "../dateFormat";
 
 /** أرقام أصناف من نص ملصق: سطر أو فاصلة أو مسافة لكل رقم، بلا تكرار. */
 export function parseItemCodes(text: string): string[] {

@@ -3,6 +3,7 @@ import { createUserClient, type ManagedUser, type UserAdminCatalog, type UserDra
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
+import { formatDateTime } from "../dateFormat";
 
 interface UserManagementScreenProps {
   session: DeviceSession;
@@ -39,7 +40,7 @@ function formatLogin(value: string | null) {
   if (Number.isNaN(date.getTime())) {
     return "—";
   }
-  return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  return formatDateTime(date);
 }
 
 export function TemporaryPasswordDialog({ secret, onClose }: { secret: Secret; onClose: () => void }) {

@@ -30,17 +30,19 @@ import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
+import { DateInput } from "./DateInput";
+import { formatDate, formatDateTime } from "../dateFormat";
 
 function stamp(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("ar-PS-u-nu-latn", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  return formatDateTime(date);
 }
 
 function day(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("ar-PS-u-nu-latn", { year: "numeric", month: "2-digit", day: "2-digit" });
+  return formatDate(date);
 }
 
 function amountClass(value: number) {
@@ -165,8 +167,8 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
       <ScreenHeader title="أخطاء الموظفين" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
         <div className="cash-errors-filters">
-          <label>من<input type="date" value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label>إلى<input type="date" value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label>من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label>إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
           <div className="cash-errors-presets">
             <button type="button" onClick={() => change({ from: monthStart(), to: monthEnd() })}>هذا الشهر</button>
             <button type="button" onClick={() => {

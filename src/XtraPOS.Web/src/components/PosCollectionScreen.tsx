@@ -7,6 +7,7 @@ import type { DeviceSession } from "../types/setup";
 import { PosNumberPad } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
+import { formatDateTime } from "../dateFormat";
 
 interface Movement {
   operationId: string;
@@ -257,7 +258,7 @@ export function PosCollectionScreen({ session, initialCustomerId, initialNumber,
                 {movements.map((row, index) => (
                   <tr key={row.operationId}>
                     <td>{index + 1}</td>
-                    <td>{new Date(row.confirmedAt).toLocaleString("en-GB")}</td>
+                    <td>{formatDateTime(row.confirmedAt)}</td>
                     <td>{typeLabel[row.eventType] ?? row.eventType}</td>
                     <td>{row.reference || "—"}</td>
                     <td>{money(row.amount)}</td>

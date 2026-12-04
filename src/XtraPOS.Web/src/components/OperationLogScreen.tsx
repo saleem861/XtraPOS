@@ -3,6 +3,8 @@ import { deviceHeaders } from "../api/client";
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
+import { DateInput } from "./DateInput";
+import { formatDateTime } from "../dateFormat";
 
 interface OperationLogRow {
   serial: number;
@@ -99,8 +101,8 @@ export function OperationLogScreen({ session, onBack }: { session: DeviceSession
     <section className="card operation-log-screen">
       <ScreenHeader title="سجل الترحيل" onBack={onBack} />
       <div className="operation-log-tools">
-        <label>من<input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-        <label>إلى<input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label>
+        <label>من<DateInput value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+        <label>إلى<DateInput value={to} onChange={(event) => setTo(event.target.value)} /></label>
         <label>الوجهة
           <select value={destination} onChange={(event) => setDestination(event.target.value)}>
             <option value="">الكل</option>
@@ -142,7 +144,7 @@ export function OperationLogScreen({ session, onBack }: { session: DeviceSession
             ) : page.rows.map((row) => (
               <tr key={row.operationId} className={row.serial === page.headSerial ? "operation-log-stuck" : undefined}>
                 <td>{row.referenceNumber || row.serial}</td>
-                <td>{new Date(row.createdAt).toLocaleString("ar")}</td>
+                <td>{formatDateTime(row.createdAt)}</td>
                 <td>{row.operationType}</td>
                 <td>{row.description}</td>
                 <td className="operation-log-command">{row.payload}</td>

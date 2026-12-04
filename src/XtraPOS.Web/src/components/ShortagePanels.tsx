@@ -45,6 +45,7 @@ import { hebronToday, shiftDate } from "../cart/heldDraftFilters";
 import { Pager, usePaging } from "./Pager";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { CountQuantityField } from "./CountQuantityField";
+import { DateInput } from "./DateInput";
 
 /** مرجع ثابت لقائمة فارغة. */
 const EMPTY: never[] = [];
@@ -75,8 +76,8 @@ function useAction(onMessage: (message: string) => void, onBusy: (label: string)
 function DateRange({ from, to, onChange, onSubmit }: { from: string; to: string; onChange: (from: string, to: string) => void; onSubmit: () => void }) {
   return (
     <form className="inventory-filter" onSubmit={(event) => { event.preventDefault(); onSubmit(); }}>
-      <label>من تاريخ<input type="date" value={from} onChange={(event) => onChange(event.target.value, to)} /></label>
-      <label>إلى تاريخ<input type="date" value={to} onChange={(event) => onChange(from, event.target.value)} /></label>
+      <label>من تاريخ<DateInput value={from} onChange={(event) => onChange(event.target.value, to)} /></label>
+      <label>إلى تاريخ<DateInput value={to} onChange={(event) => onChange(from, event.target.value)} /></label>
       <button type="submit" className="primary-button">عرض</button>
     </form>
   );
@@ -347,8 +348,8 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
       {step === "employees" ? (
         <section className="inventory-section" aria-label="الفترة والموظفون">
           <strong>الفترة والموظفون</strong>
-          <label>من تاريخ<input type="date" value={manualFrom} onChange={(event) => setManualFrom(event.target.value)} /></label>
-          <label>إلى تاريخ<input type="date" value={manualTo} onChange={(event) => setManualTo(event.target.value)} /></label>
+          <label>من تاريخ<DateInput value={manualFrom} onChange={(event) => setManualFrom(event.target.value)} /></label>
+          <label>إلى تاريخ<DateInput value={manualTo} onChange={(event) => setManualTo(event.target.value)} /></label>
           <div className="inventory-checklist">
             {counters === null ? <Waiting compact label="جاري تحميل الموظفين..." /> : null}
             {counters?.length === 0 ? <span className="inventory-hint">لا يوجد موظف نفّذ جرداً يدوياً في هذه الفترة.</span> : null}
@@ -380,7 +381,10 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
               <button type="button" aria-label="زيادة عدد الأيام" onClick={() => setDays((current) => Math.min(365, current + 1))}>+</button>
             </div>
           </div>
-          <button type="button" className="primary-button" onClick={() => (options.draft ? go("resume") : submit(false))}>تثبيت ومتابعة</button>
+          {/* المالك 4 ديسمبر: زر التثبيت تحت العدّاد في الوسط وبعرض كامل. */}
+          <div className="shortage-action-footer is-bare">
+            <button type="button" className="shortage-action-accept" onClick={() => (options.draft ? go("resume") : submit(false))}>تثبيت ومتابعة</button>
+          </div>
         </section>
       ) : null}
 
@@ -1260,10 +1264,7 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
               <p className="inventory-hint" aria-label="فارق التصحيح">
                 المفترضة {formatQuantity(branch.quantity)} · الفارق {formatDifference(correctionDifference(branch.quantity, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
               </p>
-              <div className="inventory-row-actions">
-                <button type="button" className="primary-button" onClick={() => correct(branch)}>تثبيت التصحيح</button>
-                <button type="button" className="ghost-button" onClick={() => setTarget("")}>إلغاء</button>
-              </div>
+              <DialogActions accept="تثبيت التصحيح" onAccept={() => correct(branch)} onCancel={() => setTarget("")} />
             </div>
           ) : null}
         </article>
@@ -1291,6 +1292,7 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [requests, setRequests] = useState<SupplyRequest[]>([]);
   const [requestStatus, setRequestStatus] = useState("Open");
+  const [defaultSupplierId, setDefaultSupplierId] = useState("");
   const rowsPaging = usePaging(view?.rows ?? EMPTY, `${tab}|${from}|${to}`);
 
   const loadSuppliers = useCallback(async () => {
@@ -1375,7 +1377,15 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
         <div className="inventory-list">
           {view && view.rows.length === 0 ? <p className="inventory-hint">لا توجد أصناف في هذا التبويب للفترة المختارة.</p> : null}
           {rowsPaging.visible.map((row) => isPurchaseRow(row) ? (
-            <PurchaseRowView key={`${row.itemId}-${row.supplyRequestId ?? ""}`} row={row} suppliers={suppliers.filter((supplier) => supplier.isActive)} onAct={act} onMessage={onMessage} />
+            <PurchaseRowView
+              key={`${row.itemId}-${row.supplyRequestId ?? ""}`}
+              row={row}
+              suppliers={suppliers.filter((supplier) => supplier.isActive)}
+              defaultSupplierId={defaultSupplierId}
+              onDefaultSupplier={setDefaultSupplierId}
+              onAct={act}
+              onMessage={onMessage}
+            />
           ) : (
             <article key={row.taskId} className="inventory-row">
               <div className="inventory-row-name">
@@ -1429,57 +1439,98 @@ function taskTypeLabel(type: string): string {
   return type === "Purchase" ? "شراء" : type === "Warehouse" ? "مخزن" : type === "Balance" ? "موازنة" : type === "Delete" ? "حذف" : type;
 }
 
-function PurchaseRowView({ row, suppliers, onAct, onMessage }: {
+/**
+ * بطاقة «مطلوب شراء» المدمجة (المالك 4 ديسمبر): الاسم، سطر رمادي واحد، ثم أزرار صغيرة.
+ * التاجر يُكتب مع اقتراحات بأقرب الأسماء، وآخر تاجر مختار يصبح افتراضياً لباقي الأصناف.
+ */
+function PurchaseRowView({ row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage }: {
   row: PurchaseRow;
   suppliers: Supplier[];
+  defaultSupplierId: string;
+  onDefaultSupplier: (supplierId: string) => void;
   onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
   onMessage: (message: string) => void;
 }) {
   const [moved, setMoved] = useState("");
-  const [supplier, setSupplier] = useState("");
+  const [typed, setTyped] = useState<string | null>(null);
+  const defaultName = suppliers.find((entry) => entry.supplierId === defaultSupplierId)?.name ?? "";
+  const supplierText = typed ?? defaultName;
+  const supplier = findSupplier(suppliers, supplierText);
+  const listId = `suppliers-${row.itemId}`;
   return (
-    <article className="inventory-row">
+    <article className="inventory-row follow-row">
       <div className="inventory-row-name">
-        <span className="inventory-number">{row.itemNumber}</span>
         <strong>{row.itemName || "صنف بدون اسم"}</strong>
-        <small>مطلوب شراء {formatQuantity(row.quantity)} · منذ {formatDateTime(row.assignedAt)}</small>
+        <small>الصنف: {row.itemNumber} · مطلوب شراء {formatQuantity(row.quantity)} · منذ {formatDateTime(row.assignedAt)}</small>
         {row.supplyRequestId ? <small className="inventory-saved">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</small> : null}
       </div>
-      <div className="inventory-decision">
-        <button type="button" className="primary-button" onClick={() => void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId })}>تم الشراء</button>
+      <div className="follow-actions">
+        <button type="button" className="shortage-chip is-success" onClick={() => void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId })}>تم الشراء</button>
         {!row.supplyRequestId ? (
           <>
-            <label>للمخزن<input inputMode="decimal" value={moved} onChange={(event) => setMoved(event.target.value)} aria-label={`للمخزن ${row.itemNumber}`} /></label>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={() => {
-                const value = parseCountInput(moved);
-                if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
-                void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(() => setMoved(""));
-              }}
-            >
-              تحويل للمخزن
-            </button>
-            <label>التاجر
-              <select value={supplier} onChange={(event) => setSupplier(event.target.value)}>
-                <option value="">اختر التاجر</option>
-                {suppliers.map((entry) => <option key={entry.supplierId} value={entry.supplierId}>{entry.name}</option>)}
-              </select>
-            </label>
-            <button
-              type="button"
-              className="ghost-button"
-              disabled={!supplier}
-              onClick={() => void onAct({ action: "refer", itemId: row.itemId, supplierId: supplier })}
-            >
-              إحالة لتاجر
-            </button>
+            <span className="follow-field">
+              <input inputMode="decimal" placeholder="للمخزن" value={moved} onChange={(event) => setMoved(event.target.value)} aria-label={`للمخزن ${row.itemNumber}`} />
+              <button
+                type="button"
+                className="shortage-chip"
+                onClick={() => {
+                  const value = parseCountInput(moved);
+                  if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
+                  void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(() => setMoved(""));
+                }}
+              >
+                تحويل للمخزن
+              </button>
+            </span>
+            <span className="follow-field is-wide">
+              <input
+                list={listId}
+                placeholder="اسم التاجر"
+                aria-label={`التاجر ${row.itemNumber}`}
+                value={supplierText}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                  const match = findSupplier(suppliers, event.target.value);
+                  if (match) onDefaultSupplier(match.supplierId);
+                }}
+              />
+              <datalist id={listId}>
+                {suggestSuppliers(suppliers, supplierText).map((entry) => <option key={entry.supplierId} value={entry.name} />)}
+              </datalist>
+              <button
+                type="button"
+                className="shortage-chip"
+                disabled={!supplier}
+                onClick={() => supplier && void onAct({ action: "refer", itemId: row.itemId, supplierId: supplier.supplierId })}
+              >
+                إحالة لتاجر
+              </button>
+            </span>
           </>
         ) : null}
       </div>
     </article>
   );
+}
+
+function supplierKey(text: string): string {
+  return normalizeDigits(text).trim().replace(/\s+/g, " ").replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").toLowerCase();
+}
+
+function findSupplier(suppliers: Supplier[], text: string): Supplier | undefined {
+  const key = supplierKey(text);
+  return key ? suppliers.find((entry) => supplierKey(entry.name) === key) : undefined;
+}
+
+/** أقرب الأسماء: ما يبدأ بالنص أولاً، ثم ما يحتويه، ثم الباقي؛ 8 اقتراحات. */
+function suggestSuppliers(suppliers: Supplier[], text: string): Supplier[] {
+  const key = supplierKey(text);
+  if (!key) return suppliers.slice(0, 8);
+  const rank = (entry: Supplier) => {
+    const name = supplierKey(entry.name);
+    return name.startsWith(key) ? 0 : name.includes(key) ? 1 : 2;
+  };
+  return suppliers.filter((entry) => rank(entry) < 2).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, "ar")).slice(0, 8);
 }
 
 function SupplyRequestsView({ requests, suppliers, status, onStatus, onAction }: {
@@ -2023,7 +2074,7 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
               <small className="inventory-hint">يرد المستلم من «تقرير الكفاءة» خلال 7 أيام. رابط واتساب العام غير مفعّل بعد (يحتاج عنواناً عاماً على HTTPS).</small>
             </div>
           ) : null}
-          <label>التاريخ<input type="date" value={date} onChange={(event) => setDate(event.target.value)} aria-label="التاريخ" /></label>
+          <label>التاريخ<DateInput value={date} onChange={(event) => setDate(event.target.value)} aria-label="التاريخ" /></label>
           <button type="button" className="primary-button" onClick={() => void loadEmployees()}>متابعة</button>
           <button type="button" className="link-button" onClick={() => { setStep("requests"); void loadRequests(); }}>طلبات التدقيق</button>
         </section>
