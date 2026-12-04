@@ -114,6 +114,15 @@ export interface ShortageDecisionBody {
   clear?: boolean;
 }
 
+/** تصنيف الصنف للجرد (مهم أو صفحة 1–12) من «معالجة الأصناف»، لزر «تغيير التصنيف» في معالجة النواقص. */
+export interface ItemClassification {
+  itemId: string;
+  itemNumber: string;
+  isImportant: boolean;
+  inventoryPage: number | null;
+  supplyDays: number | null;
+}
+
 export interface ItemBranchState {
   branchId: string;
   branchName: string;
@@ -331,6 +340,10 @@ export function createShortageClient(session: DeviceSession) {
       readJson<{ itemId: string; branches: ItemBranchState[] }>(
         await fetch(`/api/shortages/items/${encodeURIComponent(itemId)}/branches`, { headers: { ...headers, [BACKGROUND_HEADER]: "1" } }),
         "تعذر تحميل كميات الفروع."),
+    classification: (itemNumber: string) =>
+      get<ItemClassification>(`/api/inventory/items/lookup?${new URLSearchParams({ code: itemNumber })}`, "الصنف غير موجود."),
+    classify: (itemId: string, isImportant: boolean, inventoryPage: number | null, supplyDays: number | null) =>
+      send<ItemClassification>(`/api/inventory/items/${encodeURIComponent(itemId)}/classification`, { isImportant, inventoryPage, supplyDays }, "تعذر حفظ التصنيف.", "PUT"),
     correct: (itemId: string, branchId: string, requestId: string, quantity: number, reason: string, expectedQuantity: number | null = null) =>
       send<{ applied: boolean; pending: boolean }>(`/api/shortages/items/${encodeURIComponent(itemId)}/corrections`, { branchId, requestId, quantity, expectedQuantity, reason }, "تعذر تصحيح الكمية."),
     /** عدد مهام المتابعة المفتوحة لزر «متابعة النواقص (N)»، طلب خلفي بلا «يرجى الانتظار». */
