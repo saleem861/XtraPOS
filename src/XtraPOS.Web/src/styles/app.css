@@ -7100,3 +7100,9 @@ html.pos-fit .app:has(.pos-workspace) {
 }
 /* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
 .follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+
+.fingerprint-login {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 8px;
+}

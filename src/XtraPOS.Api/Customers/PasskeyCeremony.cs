@@ -47,7 +47,11 @@ public static class PasskeyCeremony
             Curve = ECCurve.NamedCurves.nistP256,
             Q = new ECPoint { X = publicX, Y = publicY },
         });
-        if (!ecdsa.VerifyData(signed, signature, HashAlgorithmName.SHA256))
+        // WebAuthn يعيد توقيع ES256 بصيغة DER؛ ويُقبل أيضاً الشكل الخام (r||s) احتياطاً.
+        var valid = signature.Length > 0 && signature[0] == 0x30
+            ? ecdsa.VerifyData(signed, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence)
+            : ecdsa.VerifyData(signed, signature, HashAlgorithmName.SHA256);
+        if (!valid)
         {
             throw new PasskeyRejectedException("BAD_SIGNATURE", "توقيع Passkey غير صالح.");
         }
