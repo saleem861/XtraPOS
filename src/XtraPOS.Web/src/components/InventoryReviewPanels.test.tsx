@@ -151,12 +151,14 @@ describe("item processing", () => {
     expect((await screen.findByRole("checkbox", { name: /صنف مهم/ }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("refuses a correction without a reason before calling the server", async () => {
-    const fetchMock = vi.fn((url: string) => {
+  it("corrects without asking for a reason (the owner, 3 December) and sends a fixed reason", async () => {
+    const bodies: string[] = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
       if (url.startsWith("/api/shortages/custom-inventories/items")) return reply({ truncated: false, items: [{ itemId: "i1", itemNumber: "1360", itemName: "معسل فرنسي وقية" }] });
       if (url.startsWith("/api/inventory/items/lookup")) return reply(itemView);
       if (url === "/api/shortages/items/i1/branches") return reply(branchQuantities);
+      if (url.includes("/corrections")) { bodies.push(String(init?.body)); return reply({ applied: true, pending: false }); }
       return reply({});
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -166,9 +168,12 @@ describe("item processing", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "رقم الصنف" }), "1360{Enter}");
     await userEvent.click(await screen.findByRole("button", { name: "تصحيح فرع نابلس" }));
     await userEvent.type(await screen.findByRole("textbox", { name: "الكمية الصحيحة فرع نابلس" }), "10");
+    expect(screen.queryByRole("textbox", { name: /سبب التصحيح/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "تثبيت التصحيح" }));
-    expect(await screen.findByText("يرجى كتابة سبب التصحيح.")).toBeTruthy();
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/corrections"))).toBe(false);
+    const confirm = await screen.findByRole("dialog", { name: "تصحيح الكمية" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "تصحيح" }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(1));
+    expect(JSON.parse(bodies[0])).toMatchObject({ quantity: 10, reason: "تصحيح كمية من الجرد" });
   });
 });
 

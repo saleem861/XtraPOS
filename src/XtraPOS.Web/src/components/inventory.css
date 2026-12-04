@@ -1064,7 +1064,7 @@
 
 .inv-phone-nav button {
   flex: 1 1 0;
-  min-height: 48px;
+  min-height: 40px;
   border: 1px solid #fff;
   border-radius: 14px;
   background: transparent;
@@ -1087,19 +1087,19 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: 4px;
+  margin-bottom: 4px;
   text-align: center;
 }
 
 .inv-phone-heading strong {
-  font-size: 26px;
-  font-weight: 800;
+  font-size: 17px;
+  font-weight: 700;
 }
 
 .inv-phone-heading span {
-  font-size: 22px;
-  font-weight: 700;
+  font-size: 18px;
+  font-weight: 800;
 }
 
 /* بطاقات القائمة والفروع والأنواع والصفحات */
@@ -1238,39 +1238,26 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  margin: 0 -16px -16px;
+  margin: 0 -16px;
 }
 
 .inv-phone-head {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 20px 12px;
+  gap: 2px;
+  padding: 0 16px 8px;
   text-align: center;
 }
 
 .inv-phone-head strong {
-  font-size: 24px;
+  font-size: 16px;
   font-weight: 800;
 }
 
 .inv-phone-head span {
-  margin-top: 6px;
-  color: #d6dee8;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.inv-phone-head b {
-  margin-top: 12px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.inv-phone-head small {
-  margin-top: 4px;
-  color: #9eb0c4;
-  font-size: 14px;
+  color: #c5d0dc;
+  font-size: 13px;
   font-weight: 700;
 }
 
@@ -1595,4 +1582,70 @@
 .inv-phone-exit-actions button {
   flex: 1 1 0;
   min-height: 48px;
+}
+
+/* الموبايل: العدّ يملأ الشاشة، والقائمة وحدها تتحرك (الرأس والشريط السفلي ثابتان). */
+.inventory-screen.is-phone .inventory-body:has(> .inv-phone-count) {
+  overflow: hidden;
+  padding-bottom: 0;
+  gap: 8px;
+}
+
+.inv-phone-bar {
+  padding: 6px 16px 10px;
+}
+
+.inv-phone-bar > small {
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.inv-phone-bar-actions button {
+  min-height: 48px;
+}
+
+/* الموبايل: لوحات الأدوات (النواقص، معالجة الأصناف، التقارير...) بخلفية فاتحة ونص داكن، فلا يختفي النص الأبيض داخل البطاقات البيضاء. */
+.inventory-screen.is-phone.is-phone-light {
+  background: #e7eef3;
+  color: #122033;
+}
+
+.inventory-screen.is-phone.is-phone-light .inventory-hint {
+  color: var(--muted);
+  text-align: start;
+}
+
+.inventory-screen.is-phone.is-phone-light .inventory-message {
+  color: #b42318;
+}
+
+.inventory-screen.is-phone.is-phone-light .inv-phone-nav button {
+  border-color: #0b1d36;
+  color: #0b1d36;
+}
+
+.inventory-screen.is-phone .inventory-tabs {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+}
+
+.inventory-screen.is-phone .inventory-tabs button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  min-height: 40px;
+  font-size: 14px;
+}
+
+.inventory-screen.is-phone .inventory-stepper {
+  justify-content: center;
+  gap: 12px;
+}
+
+.inventory-screen.is-phone .inventory-stepper output {
+  min-width: 72px;
+  color: #122033;
+  font-size: 24px;
+  font-weight: 800;
+  text-align: center;
 }

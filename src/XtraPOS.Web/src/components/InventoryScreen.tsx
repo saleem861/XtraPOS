@@ -386,7 +386,11 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
       : PANEL_TITLES[step] ?? (type ? inventoryTypeLabel(type) : "الجرد");
 
   return (
-    <section className={phone ? "new-customer sales-review inventory-screen is-phone" : "new-customer sales-review inventory-screen"} dir="rtl" aria-label="الجرد">
+    <section
+      className={["new-customer sales-review inventory-screen", phone ? "is-phone" : "", phone && PANEL_TITLES[step] ? "is-phone-light" : ""].filter(Boolean).join(" ")}
+      dir="rtl"
+      aria-label="الجرد"
+    >
       <ScreenHeader title={title} context={branch && step !== "menu" && !PANEL_TITLES[step] ? branch.branchName : session.branchName} onBack={phone && step !== "menu" ? undefined : back} />
       <div className="inventory-body">
         {phone && step !== "menu" ? (
@@ -1143,10 +1147,8 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
     return (
       <div className="inventory-count inv-phone-count">
         <header className="inv-phone-head">
-          <strong>{branchName}</strong>
-          <span>{typeLine}</span>
-          <b>{progress}</b>
-          {manual ? null : <small>{percent}%</small>}
+          <strong>{branchName} — {typeLine}</strong>
+          <span>{manual ? progress : `${progress} · ${percent}%`}</span>
         </header>
 
         <div className="inventory-list inv-phone-list">
@@ -1226,7 +1228,6 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
         </div>
 
         <footer className="inv-phone-bar">
-          <span>{progress}</span>
           {!allCounted ? (
             <small>{manual ? "احفظ عدّ الأصناف المضافة لتفعيل «تثبيت»." : `احفظ عدّ كل الأصناف لتفعيل «تثبيت» (بقي ${remaining}).`}</small>
           ) : null}
