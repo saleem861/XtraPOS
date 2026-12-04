@@ -238,8 +238,14 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onO
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, sessionId, branchId]);
 
-  const lines = useMemo(() => filterReportLines(detail?.items ?? [], picking ? "counted" : tab), [detail, tab, picking]);
-  const linesPaging = usePaging(lines, `${tab}|${picking}`);
+  // المالك 4 ديسمبر: بحث عن صنف (رقم أو اسم) داخل التبويب الحالي.
+  const [query, setQuery] = useState("");
+  const lines = useMemo(() => {
+    const text = normalizeDigits(query.trim()).toLowerCase();
+    const rows = filterReportLines(detail?.items ?? [], picking ? "counted" : tab);
+    return text ? rows.filter((line) => line.itemNumber.toLowerCase().includes(text) || (line.itemName ?? "").toLowerCase().includes(text)) : rows;
+  }, [detail, tab, picking, query]);
+  const linesPaging = usePaging(lines, `${tab}|${picking}|${query}`);
 
   async function startAudit(mode: AuditMode) {
     if (mode === "Manual" && !picking) { setPicking(true); setPicked([]); return; }
@@ -316,8 +322,13 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onO
         </div>
       ) : null}
 
+      <span className="inv-phone-search-field session-search">
+        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث برقم أو اسم الصنف" aria-label="ابحث عن صنف" />
+        {query ? <button type="button" aria-label="مسح البحث" onClick={() => setQuery("")}>×</button> : null}
+      </span>
+
       <div className="inventory-list">
-        {lines.length === 0 ? <p className="inventory-hint">لا توجد أصناف في هذا التبويب.</p> : null}
+        {lines.length === 0 ? <p className="inventory-hint">{query ? "لا يوجد صنف مطابق." : "لا توجد أصناف في هذا التبويب."}</p> : null}
         {linesPaging.visible.map((line) => (
           <article key={line.sessionItemId} className={picking && picked.includes(line.sessionItemId) ? "inventory-row is-selected" : "inventory-row"}>
             <div className="inventory-row-name">

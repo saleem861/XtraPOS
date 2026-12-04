@@ -2418,3 +2418,160 @@
   background: #1f9d55;
   text-decoration: none;
 }
+
+/* ============================================================
+   ملاحظات المالك 4 ديسمبر (5): 26–31 — جُرّبت بعرض 412 في Chrome قبل الدمج
+   ============================================================ */
+
+/* 26. بطاقة «مطلوب شراء» العمودية: كان .inventory-row يلتف (flex-wrap) فتتوزع العناصر أعمدةً أعرض من البطاقة. */
+.follow-row {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+
+.follow-row > *,
+.follow-actions > *,
+.follow-block > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.follow-row > * {
+  width: 100%;
+}
+
+.follow-actions {
+  flex-wrap: nowrap;
+}
+
+.follow-block .shortage-chip:disabled {
+  border: 1px solid #c7d0db;
+  background: #fff;
+  color: #8a97a8;
+  opacity: 1;
+}
+
+/* 27. تفاصيل الجرد: العنوان وسطر المعلومات تحته، وأزرار التدقيق صف واحد صغير، وبحث عن صنف. */
+.inventory-screen.is-phone .inventory-report > .inventory-count-head > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.inventory-screen.is-phone .inventory-report > .inventory-count-head strong {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.inventory-screen.is-phone .inventory-report > .inventory-count-head span,
+.inventory-screen.is-phone .inventory-report > .inventory-count-head .inventory-progress {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.inventory-screen.is-phone .inventory-audit-start .inventory-hint {
+  display: none;
+}
+
+.inventory-screen.is-phone .inventory-audit-actions {
+  flex-wrap: nowrap;
+}
+
+.inventory-screen.is-phone .inventory-audit-actions > button,
+.inventory-screen.is-phone .inventory-audit-actions > button.ghost-button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.session-search {
+  flex: 0 0 auto;
+  min-height: 42px;
+  border: 1px solid #c7d0db;
+}
+
+.session-search input {
+  min-height: 40px;
+  font-size: 14px;
+}
+
+/* 28. أصناف التدقيق: القائمة بكامل الطول بصفوف متساوية، والزر مثبّت أسفل الشاشة. */
+.audit-items .inventory-checklist {
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 6px;
+  max-height: none;
+  overflow: visible;
+}
+
+.audit-items .inventory-checklist > .audit-item {
+  width: 100%;
+}
+
+.audit-items {
+  padding-bottom: 96px;
+}
+
+.audit-items-footer {
+  position: fixed;
+  right: 12px;
+  left: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  z-index: 30;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+.audit-items-footer .shortage-action-accept {
+  min-height: 52px;
+  box-shadow: 0 6px 20px rgba(11, 29, 54, 0.25);
+}
+
+/* 29. رسالة إنشاء الطلب مختصرة. */
+.audit-created {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 30. طلبات التدقيق: بطاقة مختصرة، والأصناف عند الطلب. */
+.audit-request {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.audit-request .inventory-row-name {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.audit-request .inventory-counted {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.audit-request .inventory-counted .ghost-button {
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.audit-request-items summary {
+  color: #1b4f8a;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* 31. تبويبات بتسميات قصيرة؛ ثلاثة أو أكثر في السطر. */
+.inventory-screen.is-phone .inventory-tabs button {
+  padding: 5px 10px;
+}
