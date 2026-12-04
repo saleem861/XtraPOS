@@ -1330,10 +1330,10 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
 
   const counts = view?.counts;
   const tabs: [FollowTab, string][] = [
-    ["Purchase", `مطلوب شراء${counts ? ` (${counts.purchase})` : ""}`],
+    ["Purchase", `شراء${counts ? ` (${counts.purchase})` : ""}`],
     ["Warehouse", `المخزن${counts ? ` (${counts.warehouse})` : ""}`],
-    ["Balance", `مطلوب موازنة${counts ? ` (${counts.balance})` : ""}`],
-    ["Delete", `مطلوب حذف${counts ? ` (${counts.delete})` : ""}`],
+    ["Balance", `موازنة${counts ? ` (${counts.balance})` : ""}`],
+    ["Delete", `حذف${counts ? ` (${counts.delete})` : ""}`],
     ["Done", `تمت المعالجة${counts ? ` (${counts.done})` : ""}`],
     ["Requests", "طلبات التزويد"],
     ["Suppliers", "التجار"],
@@ -2108,12 +2108,10 @@ export function AuditRequestsPanel({ client, onMessage, onBusy, onConfirm, onReg
         <section className="inventory-section" aria-label="تدقيق معالجة النواقص">
           <strong>تدقيق معالجة النواقص</strong>
           {created ? (
-            <div className="inventory-notice" role="status">
+            // المالك 4 ديسمبر: سطر مختصر بدل كل التفاصيل.
+            <div className="inventory-notice audit-created" role="status">
               <strong>تم إنشاء طلب التدقيق.</strong>
-              <span>الموظف الذي تتم مراجعة معالجته: {created.employee}</span>
-              <span>الفرع: {created.branch} · المستلم: {created.recipient} · عدد الأصناف: {created.items.length}</span>
-              <span>{Object.entries(AUDIT_TYPE_LABELS).map(([type, label]) => `${label}: ${created.items.filter((item) => item.taskType === type).length}`).join(" · ")}</span>
-              <small className="inventory-hint">يرد المستلم من «تقرير الكفاءة» خلال 7 أيام.</small>
+              <span>{created.recipient} · {created.items.length} صنف</span>
               <a className="shortage-action-accept whatsapp-share" href={auditWhatsAppLink(created)} target="_blank" rel="noreferrer">مشاركة واتساب</a>
             </div>
           ) : null}
@@ -2238,11 +2236,15 @@ function auditStatusLabel(request: AuditRequest): string {
 
 function AuditRequestView({ request, onCancel }: { request: AuditRequest; onCancel?: () => void }) {
   return (
-    <article className={request.status === "Answered" && (request.score ?? 0) < 10 ? "inventory-row is-mismatch" : "inventory-row"}>
+    // المالك 4 ديسمبر: بطاقة مختصرة بالتفاصيل المهمة؛ الأصناف تُفتح عند الطلب فقط.
+    <article className={request.status === "Answered" && (request.score ?? 0) < 10 ? "inventory-row audit-request is-mismatch" : "inventory-row audit-request"}>
       <div className="inventory-row-name">
-        <strong>المستلم: {request.recipientName ?? "—"} · الفرع: {request.branchName ?? "—"}</strong>
-        {request.processedByName ? <small>الموظف الذي تمت مراجعة معالجته: {request.processedByName}{request.processedDate ? ` · ${request.processedDate}` : ""}</small> : null}
-        <small>تاريخ إنشاء الطلب: {formatDateTime(request.createdAt)} · {request.createdByName ?? "—"}{request.note ? ` · ${request.note}` : ""}</small>
+        <strong>{request.recipientName ?? "—"} · {request.branchName ?? "—"}</strong>
+        <small>
+          {request.processedByName ? `مراجعة: ${request.processedByName} · ` : ""}{formatDate(request.processedDate ?? request.createdAt)} · {request.items.length} صنف
+        </small>
+        <details className="audit-request-items">
+          <summary>الأصناف</summary>
         <ul className="inventory-history">
           {request.items.map((item) => (
             <li key={item.requestItemId}>
@@ -2254,6 +2256,7 @@ function AuditRequestView({ request, onCancel }: { request: AuditRequest; onCanc
             </li>
           ))}
         </ul>
+        </details>
       </div>
       <div className="inventory-counted">
         <span className="inventory-badge">{auditStatusLabel(request)}</span>

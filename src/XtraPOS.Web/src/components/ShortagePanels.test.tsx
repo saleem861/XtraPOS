@@ -178,7 +178,7 @@ describe("follow-up", () => {
     stub();
     render(<InventoryScreen session={device} permissions={["Inventory.Count", "Shortages.FollowUp"]} onBack={() => undefined} />);
     await userEvent.click(screen.getByRole("button", { name: /^متابعة النواقص/ }));
-    await userEvent.click(await screen.findByRole("tab", { name: /مطلوب حذف/ }));
+    await userEvent.click(await screen.findByRole("tab", { name: /^حذف/ }));
     expect(await screen.findByText("بانتظار موافقة المدير")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "اعتماد الحذف" })).toBeNull();
     cleanup();
@@ -186,7 +186,7 @@ describe("follow-up", () => {
     stub();
     render(<InventoryScreen session={device} permissions={["Inventory.Count", "Shortages.FollowUp", "Shortages.Approve"]} onBack={() => undefined} />);
     await userEvent.click(screen.getByRole("button", { name: /^متابعة النواقص/ }));
-    await userEvent.click(await screen.findByRole("tab", { name: /مطلوب حذف/ }));
+    await userEvent.click(await screen.findByRole("tab", { name: /^حذف/ }));
     expect(await screen.findByRole("button", { name: "اعتماد الحذف" })).toBeTruthy();
   });
 });
