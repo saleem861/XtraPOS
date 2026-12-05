@@ -1,0 +1,121 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PurchaseInvoice, PurchaseItemInfo } from "../api/purchases";
+import type { CurrentUser, DeviceSession } from "../types/setup";
+import { HomeScreen } from "./HomeScreen";
+import { PurchasesScreen } from "./PurchasesScreen";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const session = {
+  deviceId: "d1", businessId: "b", branchId: "br", stationId: "s", deviceName: "المخزن", deviceType: "POS", deviceToken: "token",
+  registeredAt: "2026-01-01", businessName: "المتجر", branchName: "المخزن", branchType: "Warehouse", stationName: "كاونتر 1", stationNumber: 1,
+} as DeviceSession;
+
+function makeUser(permissions: string[]): CurrentUser {
+  return {
+    userId: "u", username: "sup", displayName: "مشرف", roles: [], permissions,
+    businessName: "المتجر", branchName: "المخزن", stationName: "كاونتر 1", deviceName: "المخزن",
+  } as CurrentUser;
+}
+
+const sugar: PurchaseItemInfo = {
+  itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", valid: true, ownerItemId: "i1", ownerItemNumber: "100", ownerItemName: "سكر 1 كغ",
+  unitsPerItem: 1, currentCost: 9, onHand: 40, ownerOnHand: 40, salePrice: 12, lastCost: 9.5, lastSupplier: "مؤسسة الأمل", lastDate: "2026-11-01",
+};
+
+function invoice(status: PurchaseInvoice["status"], quantity: number, unitCost: number): PurchaseInvoice {
+  return {
+    invoiceId: "inv1", invoiceNumber: 7, supplierName: "مؤسسة الأمل", supplierInvoiceNumber: null, paymentMethod: "Credit",
+    invoiceDate: "2026-12-05", notes: null, status, totalCost: quantity * unitCost, approvalRound: status === "Approved" ? 1 : 0,
+    createdByName: "مشرف", createdAt: "2026-12-05T08:00:00Z", approvedByName: status === "Approved" ? "مشرف" : null,
+    approvedAt: status === "Approved" ? "2026-12-05T08:05:00Z" : null, unapprovedByName: null, unapprovedAt: null,
+    centralPending: 0, centralError: null,
+    lines: [{
+      lineId: "l1", lineNo: 1, itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", quantity, unitCost, lineTotal: quantity * unitCost,
+      costBefore: status === "Approved" ? 9 : null, costAfter: status === "Approved" ? 9.2 : null,
+      companyQuantityBefore: status === "Approved" ? 90 : null, ownerQuantity: status === "Approved" ? quantity : null, item: sugar,
+    }],
+  };
+}
+
+describe("PurchasesScreen", () => {
+  it("enters an invoice for a supplier from the record, then saves and approves it", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+      if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers: ["مؤسسة الأمل", "شركة النور"] });
+      if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
+      if (url === "/api/purchases/invoices" && method === "POST") return reply(invoice("Draft", 10, 11));
+      if (url.endsWith("/approve")) return reply(invoice("Approved", 10, 11));
+      return reply({});
+    }));
+
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+
+    await user.type(screen.getByLabelText("التاجر"), "مؤسسه الامل");
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+
+    await user.type(screen.getByLabelText("إضافة صنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    expect(await screen.findByText("سكر 1 كغ")).toBeTruthy();
+    expect(screen.getByText(/آخر تكلفة 9.50/)).toBeTruthy();
+
+    const quantity = screen.getByLabelText("كمية 100");
+    await user.clear(quantity);
+    await user.type(quantity, "10");
+    await user.type(screen.getByLabelText("تكلفة 100"), "11");
+    expect(screen.getByText("المجموع 110.00")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /تثبيت/ }));
+    const dialog = screen.getByRole("dialog", { name: "تثبيت الفاتورة" });
+    await user.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/approve"))).toBe(true));
+    const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
+    expect(save?.body).toMatchObject({
+      supplierName: "مؤسسة الأمل",
+      paymentMethod: "Credit",
+      lines: [{ itemId: "i1", quantity: 10, unitCost: 11 }],
+    });
+    expect(await screen.findByText(/ثُبّتت الفاتورة/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /إلغاء التثبيت/ })).toBeTruthy();
+    expect(screen.getByText("9.20")).toBeTruthy();
+  });
+
+  it("refuses a line without a positive quantity before saving", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+      if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers: [] });
+      if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
+      return reply({});
+    }));
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+    await user.type(screen.getByLabelText("التاجر"), "تاجر جديد");
+    expect(screen.getByText(/تاجر جديد: يُضاف إلى السجل/)).toBeTruthy();
+    await user.type(screen.getByLabelText("إضافة صنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await user.clear(await screen.findByLabelText("كمية 100"));
+    await user.click(screen.getByRole("button", { name: /حفظ/ }));
+    expect((await screen.findByRole("alert")).textContent).toBe("الكمية يجب أن تكون أكبر من صفر.");
+  });
+
+  it("shows the home card only with the purchases permission", () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}), headers: new Headers() })));
+    const { unmount } = render(<HomeScreen session={session} user={makeUser([])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
+    expect(screen.queryByRole("button", { name: /الفواتير والتجار/ })).toBeNull();
+    unmount();
+    render(<HomeScreen session={session} user={makeUser(["Purchases.Manage"])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
+    expect(screen.getByRole("button", { name: /الفواتير والتجار/ })).toBeTruthy();
+  });
+});

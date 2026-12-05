@@ -350,6 +350,12 @@
     <EmbeddedResource Include="Data\Central\Migrations\048_CentralMobileDevices.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.048_CentralMobileDevices.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\049_CentralPurchases.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.049_CentralPurchases.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Migrations\060_PurchaseInvoices.sql">
+      <LogicalName>XtraPOS.Api.Data.Migrations.060_PurchaseInvoices.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>

@@ -160,6 +160,37 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
         CancellationToken cancellationToken) =>
         ExecuteAsync(session, (active, token) => SetAbsoluteCoreAsync(active, request, token), cancellationToken);
 
+    /// <summary>
+    /// Sets the owner cost on this branch and recalculates every sellable unit that resolves to the owner
+    /// (owner cost × BaseQuantityFactor). Quantity is not touched. Used by purchase invoices for the company cost.
+    /// </summary>
+    public async Task SetOwnerCostAsync(
+        StockPostingSession session,
+        Guid branchId,
+        Guid ownerItemId,
+        decimal ownerCost,
+        CancellationToken cancellationToken)
+    {
+        var cost = decimal.Round(ownerCost, 4, MidpointRounding.AwayFromZero);
+        await LockOrCreateUnknownAsync(session, branchId, ownerItemId, cancellationToken);
+        await using (var command = new SqlCommand(
+            """
+            UPDATE dbo.BranchStockBalances
+            SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
+            WHERE BranchID = @branch AND ItemID = @item;
+            """,
+            session.Connection,
+            session.Transaction))
+        {
+            AddDecimal(command, "@cost", cost, 19, 4);
+            command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+            command.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = ownerItemId;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await RefreshSkuCostsAsync(session, branchId, ownerItemId, cost, cancellationToken);
+    }
+
     private async Task<StockPostingResult> ExecuteAsync(
         StockPostingSession? session,
         Func<StockPostingSession, CancellationToken, Task<StockPostingResult>> action,

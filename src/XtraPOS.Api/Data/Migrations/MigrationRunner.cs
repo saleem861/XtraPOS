@@ -126,6 +126,8 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Owner decision, 27 November 2026: Shop1/Shop2 speeds stay and are not replaced by the daily job.
     public const string LegacySalesRateLockMigrationId = "059_LegacySalesRateLock";
     public const string LegacySalesRateLockMigrationName = "Lock item speeds copied from the original shop databases";
+    public const string PurchaseInvoicesMigrationId = "060_PurchaseInvoices";
+    public const string PurchaseInvoicesMigrationName = "Purchase invoices, company cost on approval and the central outbox";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -372,6 +374,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             LegacySalesRateLockMigrationId,
             LegacySalesRateLockMigrationName,
             "XtraPOS.Api.Data.Migrations.059_LegacySalesRateLock.sql"),
+        new(
+            PurchaseInvoicesMigrationId,
+            PurchaseInvoicesMigrationName,
+            "XtraPOS.Api.Data.Migrations.060_PurchaseInvoices.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

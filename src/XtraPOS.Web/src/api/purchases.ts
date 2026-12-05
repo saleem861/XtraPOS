@@ -1,0 +1,292 @@
+import type { DeviceSession } from "../types/setup";
+import { deviceHeaders, SetupClientError } from "./client";
+
+export type PurchaseStatus = "Draft" | "Approved";
+export type PaymentMethod = "Cash" | "Credit" | "Cheque";
+
+export const PAYMENT_TEXT: Record<PaymentMethod, string> = {
+  Credit: "آجل",
+  Cash: "نقداً",
+  Cheque: "شيك",
+};
+
+export const STATUS_TEXT: Record<PurchaseStatus, string> = {
+  Draft: "غير مثبّتة",
+  Approved: "مثبّتة",
+};
+
+/** معلومات الصنف الحية في هذا الفرع: الوحدة الداخلية، التكلفة والكمية، سعر البيع، آخر شراء. */
+export interface PurchaseItemInfo {
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+  valid: boolean;
+  ownerItemId: string | null;
+  ownerItemNumber: string;
+  ownerItemName: string;
+  unitsPerItem: number;
+  currentCost: number | null;
+  onHand: number | null;
+  ownerOnHand: number | null;
+  salePrice: number | null;
+  lastCost: number | null;
+  lastSupplier: string | null;
+  lastDate: string | null;
+}
+
+export interface PurchaseLine {
+  lineId: string;
+  lineNo: number;
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+  quantity: number;
+  unitCost: number;
+  lineTotal: number;
+  costBefore: number | null;
+  costAfter: number | null;
+  companyQuantityBefore: number | null;
+  ownerQuantity: number | null;
+  item: PurchaseItemInfo | null;
+}
+
+export interface PurchaseInvoiceSummary {
+  invoiceId: string;
+  invoiceNumber: number;
+  supplierName: string;
+  supplierInvoiceNumber: string | null;
+  paymentMethod: PaymentMethod;
+  invoiceDate: string;
+  status: PurchaseStatus;
+  totalCost: number;
+  lineCount: number;
+  createdByName: string | null;
+  createdAt: string;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  notes: string | null;
+  centralPending: number;
+  centralError: string | null;
+}
+
+export interface PurchaseInvoice {
+  invoiceId: string;
+  invoiceNumber: number;
+  supplierName: string;
+  supplierInvoiceNumber: string | null;
+  paymentMethod: PaymentMethod;
+  invoiceDate: string;
+  notes: string | null;
+  status: PurchaseStatus;
+  totalCost: number;
+  approvalRound: number;
+  createdByName: string | null;
+  createdAt: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  unapprovedByName: string | null;
+  unapprovedAt: string | null;
+  centralPending: number;
+  centralError: string | null;
+  lines: PurchaseLine[];
+}
+
+export interface SaveInvoiceRequest {
+  invoiceId?: string | null;
+  supplierName: string;
+  supplierInvoiceNumber: string;
+  paymentMethod: PaymentMethod;
+  invoiceDate: string;
+  notes: string;
+  lines: { itemId: string; quantity: number; unitCost: number }[];
+}
+
+export interface InvoiceFilters {
+  from: string;
+  to: string;
+  supplier: string;
+  status: "" | PurchaseStatus;
+  search: string;
+}
+
+export interface LedgerEntry {
+  entryId: string;
+  entryType: "Invoice" | "InvoiceReversal";
+  amount: number;
+  balance: number;
+  invoiceId: string | null;
+  invoiceNumber: number | null;
+  supplierInvoiceNumber: string | null;
+  paymentMethod: PaymentMethod | null;
+  entryDate: string;
+  createdByName: string | null;
+  createdAt: string;
+  branchName: string | null;
+}
+
+export interface SupplierBalance {
+  supplierName: string;
+  balance: number;
+  pendingTotal: number;
+  entries: LedgerEntry[];
+  pending: { invoiceId: string; invoiceNumber: number; amount: number; entryDate: string; createdAt: string; error: string | null }[];
+}
+
+/** سطر في نموذج الإدخال قبل الحفظ: الكمية والتكلفة نصوص كما كتبها المستخدم. */
+export interface DraftLine {
+  key: string;
+  item: PurchaseItemInfo;
+  quantity: string;
+  unitCost: string;
+}
+
+export function parseAmount(value: string): number | null {
+  const normalized = value
+    .trim()
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/[٫,]/g, ".");
+  if (!normalized || !/^-?\d*(\.\d*)?$/.test(normalized) || normalized === "." || normalized === "-") return null;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function round4(value: number): number {
+  return Math.round((value + Number.EPSILON) * 10000) / 10000;
+}
+
+export function lineTotal(line: Pick<DraftLine, "quantity" | "unitCost">): number {
+  const quantity = parseAmount(line.quantity) ?? 0;
+  const cost = parseAmount(line.unitCost) ?? 0;
+  return round4(quantity * cost);
+}
+
+/** تعديل الإجمالي يحسب التكلفة = الإجمالي ÷ الكمية (كما في النظام القديم). */
+export function costFromTotal(quantity: string, total: string): string {
+  const amount = parseAmount(quantity);
+  const sum = parseAmount(total);
+  if (amount === null || amount <= 0 || sum === null) return "";
+  return String(round4(sum / amount));
+}
+
+export function invoiceTotal(lines: DraftLine[]): number {
+  return round4(lines.reduce((sum, line) => sum + lineTotal(line), 0));
+}
+
+/** أخطاء تمنع الحفظ: كمية غير موجبة أو تكلفة سالبة أو غير رقمية. التكلفة صفر مسموحة في المسودة وممنوعة عند التثبيت. */
+export function lineError(line: Pick<DraftLine, "quantity" | "unitCost">): string {
+  const quantity = parseAmount(line.quantity);
+  if (quantity === null || quantity <= 0) return "الكمية يجب أن تكون أكبر من صفر.";
+  const cost = parseAmount(line.unitCost);
+  if (cost === null || cost < 0) return "أدخل تكلفة صحيحة.";
+  return "";
+}
+
+/** تحذير فقط: سعر البيع الأساسي أقل من تكلفة الشراء (كما في النظام القديم). */
+export function priceWarning(line: DraftLine): string {
+  const cost = parseAmount(line.unitCost);
+  if (cost === null || cost <= 0 || line.item.salePrice === null) return "";
+  return line.item.salePrice < cost ? "سعر البيع أقل من التكلفة." : "";
+}
+
+/** التاجر كما يكتبه المستخدم يُطابَق مع السجل بلا فرق الهمزات والتاء المربوطة والمسافات. */
+export function supplierKey(name: string): string {
+  return name
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[ً-ٰٟـ]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/[ىی]/g, "ي")
+    .replace(/ک/g, "ك")
+    .split(" ")
+    .map((word) => word.replace(/[ةه]$/, "ه"))
+    .join(" ")
+    .toUpperCase();
+}
+
+export function matchSuppliers(suppliers: string[], text: string, limit = 8): string[] {
+  const key = supplierKey(text);
+  if (!key) return suppliers.slice(0, limit);
+  return suppliers.filter((name) => supplierKey(name).includes(key)).slice(0, limit);
+}
+
+export function exactSupplier(suppliers: string[], text: string): string | null {
+  const key = supplierKey(text);
+  return key ? suppliers.find((name) => supplierKey(name) === key) ?? null : null;
+}
+
+export function toDraftLines(invoice: PurchaseInvoice): DraftLine[] {
+  return invoice.lines.map((line) => ({
+    key: line.lineId,
+    item: line.item ?? {
+      itemId: line.itemId,
+      itemNumber: line.itemNumber,
+      itemName: line.itemName,
+      valid: true,
+      ownerItemId: null,
+      ownerItemNumber: line.itemNumber,
+      ownerItemName: line.itemName,
+      unitsPerItem: 1,
+      currentCost: null,
+      onHand: null,
+      ownerOnHand: null,
+      salePrice: null,
+      lastCost: null,
+      lastSupplier: null,
+      lastDate: null,
+    },
+    quantity: String(line.quantity),
+    unitCost: String(line.unitCost),
+  }));
+}
+
+async function readJson<T>(response: Response, fallback: string): Promise<T> {
+  if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+  if (!response.ok) {
+    let message = fallback;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message?.trim()) message = body.message;
+    } catch {
+      message = response.status === 403 ? "ليست لديك صلاحية للفواتير والتجار." : fallback;
+    }
+    throw new SetupClientError(message);
+  }
+  return (await response.json()) as T;
+}
+
+export function createPurchaseClient(session: DeviceSession) {
+  const headers = deviceHeaders(session);
+  const json = { ...headers, "Content-Type": "application/json" };
+  const get = async <T,>(url: string, fallback: string) => readJson<T>(await fetch(url, { headers }), fallback);
+  const send = async <T,>(url: string, body: unknown, fallback: string, method = "POST") =>
+    readJson<T>(await fetch(url, { method, headers: json, body: JSON.stringify(body ?? {}) }), fallback);
+  return {
+    list: (filters: InvoiceFilters) => {
+      const params = new URLSearchParams();
+      if (filters.from) params.set("from", filters.from);
+      if (filters.to) params.set("to", filters.to);
+      if (filters.supplier.trim()) params.set("supplier", filters.supplier.trim());
+      if (filters.status) params.set("status", filters.status);
+      if (filters.search.trim()) params.set("search", filters.search.trim());
+      return get<{ invoices: PurchaseInvoiceSummary[] }>(`/api/purchases/invoices?${params}`, "تعذر تحميل الفواتير.");
+    },
+    get: (invoiceId: string) => get<PurchaseInvoice>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}`, "تعذر تحميل الفاتورة."),
+    save: (request: SaveInvoiceRequest) => send<PurchaseInvoice>("/api/purchases/invoices", request, "تعذر حفظ الفاتورة."),
+    remove: (invoiceId: string) =>
+      send<{ deleted: boolean }>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}`, {}, "تعذر حذف الفاتورة.", "DELETE"),
+    approve: (invoiceId: string) =>
+      send<PurchaseInvoice>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}/approve`, {}, "تعذر تثبيت الفاتورة."),
+    unapprove: (invoiceId: string) =>
+      send<PurchaseInvoice>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}/unapprove`, {}, "تعذر إلغاء تثبيت الفاتورة."),
+    suppliers: () => get<{ centralAvailable: boolean; suppliers: string[] }>("/api/purchases/suppliers", "تعذر تحميل التجار."),
+    balance: (name: string) =>
+      get<SupplierBalance>(`/api/purchases/suppliers/balance?name=${encodeURIComponent(name)}`, "تعذر تحميل رصيد التاجر."),
+    items: (search: string) =>
+      get<{ items: PurchaseItemInfo[] }>(`/api/purchases/items?search=${encodeURIComponent(search)}`, "تعذر البحث عن الصنف."),
+    retryCentral: () =>
+      send<{ sent: number; remaining: number; error: string | null }>("/api/purchases/central/retry", {}, "تعذر الإرسال إلى المركز."),
+  };
+}
+
+export type PurchaseClient = ReturnType<typeof createPurchaseClient>;
