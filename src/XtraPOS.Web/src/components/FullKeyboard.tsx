@@ -16,7 +16,7 @@ function KeyButton({ label, onPress, special, enter, space }: { label: string; o
   return <button type="button" className={enter ? "is-enter" : space ? "is-space" : special ? "is-special" : undefined} onMouseDown={(event) => event.preventDefault()} onClick={onPress}>{label}</button>;
 }
 
-function writeFocused(text: string, remove = false, clear = false) {
+export function writeFocused(text: string, remove = false, clear = false) {
   const field = document.activeElement;
   if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly) return;
   const start = field.selectionStart ?? field.value.length;

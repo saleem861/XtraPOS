@@ -43,28 +43,41 @@ function invoice(status: PurchaseInvoice["status"], quantity: number, unitCost: 
   };
 }
 
-describe("PurchasesScreen", () => {
-  it("enters an invoice for a supplier from the record, then saves and approves it", async () => {
-    const calls: { url: string; method: string; body: unknown }[] = [];
-    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
-      if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers: ["مؤسسة الأمل", "شركة النور"] });
-      if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
-      if (url === "/api/purchases/invoices" && method === "POST") return reply(invoice("Draft", 10, 11));
-      if (url.endsWith("/approve")) return reply(invoice("Approved", 10, 11));
-      return reply({});
-    }));
+function fresh(): PurchaseInvoice {
+  return { ...invoice("Draft", 0, 0), supplierName: "", invoiceNumber: 125, lines: [], totalCost: 0 };
+}
 
+function stub(calls: { url: string; method: string; body: unknown }[], suppliers: string[] = ["مؤسسة الأمل", "شركة النور"]) {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers });
+    if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
+    if (url === "/api/purchases/invoices/new") return reply(fresh());
+    if (url === "/api/purchases/invoices" && method === "POST") return reply({ ...invoice("Draft", 10, 11), invoiceNumber: 125 });
+    if (url.endsWith("/approve")) return reply({ ...invoice("Approved", 10, 11), invoiceNumber: 125 });
+    if (method === "DELETE") return reply({ deleted: true });
+    return reply({});
+  }));
+}
+
+describe("PurchasesScreen", () => {
+  it("reserves the invoice number, enters an invoice for a supplier from the record, then saves and approves it", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
     const user = userEvent.setup();
-    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
     await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+
+    expect(await screen.findByDisplayValue("125")).toBeTruthy();
+    expect((screen.getByLabelText("رقم الفاتورة") as HTMLInputElement).readOnly).toBe(true);
+    expect(screen.getByLabelText("رقم فاتورة التاجر (اختياري)")).toBeTruthy();
 
     await user.type(screen.getByLabelText("التاجر"), "مؤسسه الامل");
     await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
 
-    await user.type(screen.getByLabelText("إضافة صنف"), "100");
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
     await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
     expect(await screen.findByText("سكر 1 كغ")).toBeTruthy();
     expect(screen.getByText(/آخر تكلفة 9.50/)).toBeTruthy();
@@ -75,38 +88,78 @@ describe("PurchasesScreen", () => {
     await user.type(screen.getByLabelText("تكلفة 100"), "11");
     expect(screen.getByText("المجموع 110.00")).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: /تثبيت/ }));
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
     const dialog = screen.getByRole("dialog", { name: "تثبيت الفاتورة" });
     await user.click(within(dialog).getByRole("button", { name: "تثبيت" }));
 
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/approve"))).toBe(true));
     const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
     expect(save?.body).toMatchObject({
+      invoiceId: "inv1",
       supplierName: "مؤسسة الأمل",
       paymentMethod: "Credit",
       lines: [{ itemId: "i1", quantity: 10, unitCost: 11 }],
     });
     expect(await screen.findByText(/ثُبّتت الفاتورة/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /إلغاء التثبيت/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
     expect(screen.getByText("9.20")).toBeTruthy();
   });
 
-  it("refuses a line without a positive quantity before saving", async () => {
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
-      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
-      if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers: [] });
-      if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
-      return reply({});
-    }));
+  it("adds an item from the search window like the sale screen", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
     await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+    await screen.findByDisplayValue("125");
+    await user.click(screen.getByRole("button", { name: /بحث عن صنف/ }));
+    const dialog = screen.getByRole("dialog", { name: "بحث عن صنف" });
+    await user.type(within(dialog).getByLabelText("نص البحث"), "سكر");
+    await user.click(within(dialog).getByRole("button", { name: "عرض النتائج" }));
+    await user.click(await within(dialog).findByRole("button", { name: /سكر 1 كغ/ }));
+    expect(screen.queryByRole("dialog", { name: "بحث عن صنف" })).toBeNull();
+    expect(screen.getByLabelText("كمية 100")).toBeTruthy();
+  });
+
+  it("hides the number pad and the keyboard independently", async () => {
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+    await screen.findByDisplayValue("125");
+    expect(screen.getByRole("button", { name: "مفتاح 7" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /إخفاء لوحة الأرقام/ }));
+    expect(screen.queryByRole("button", { name: "مفتاح 7" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /إظهار لوحة المفاتيح/ }));
+    expect(screen.getByLabelText("لوحة المفاتيح")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "مفتاح 7" })).toBeNull();
+    window.localStorage.clear();
+  });
+
+  it("deletes a new invoice left empty when leaving it", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+    await screen.findByDisplayValue("125");
+    await user.click(screen.getByRole("button", { name: "رجوع" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "DELETE" && call.url.includes("inv1"))).toBe(true));
+    expect(await screen.findByRole("button", { name: /إضافة فاتورة/ })).toBeTruthy();
+  });
+
+  it("refuses a line without a positive quantity before saving", async () => {
+    stub([], []);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+    await screen.findByDisplayValue("125");
     await user.type(screen.getByLabelText("التاجر"), "تاجر جديد");
     expect(screen.getByText(/تاجر جديد: يُضاف إلى السجل/)).toBeTruthy();
-    await user.type(screen.getByLabelText("إضافة صنف"), "100");
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
     await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
     await user.clear(await screen.findByLabelText("كمية 100"));
-    await user.click(screen.getByRole("button", { name: /حفظ/ }));
+    await user.click(screen.getByRole("button", { name: "حفظ" }));
     expect((await screen.findByRole("alert")).textContent).toBe("الكمية يجب أن تكون أكبر من صفر.");
   });
 

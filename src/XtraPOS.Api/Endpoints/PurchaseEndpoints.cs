@@ -21,6 +21,8 @@ public static class PurchaseEndpoints
             Run(http, auth, permissions, token, actor => service.ListAsync(actor, from, to, supplier, status, search, token)));
         group.MapGet("/invoices/{invoiceId:guid}", (Guid invoiceId, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.GetAsync(actor, invoiceId, token)));
+        group.MapPost("/invoices/new", (HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, actor => service.CreateAsync(actor, token)));
         group.MapPost("/invoices", (PurchaseService.SaveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.SaveAsync(actor, body ?? new(), token)));
         group.MapDelete("/invoices/{invoiceId:guid}", (Guid invoiceId, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>

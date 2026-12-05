@@ -1,4 +1,4 @@
-import { CheckCheck, CircleCheck, Pencil, Plus, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Keyboard, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   costFromTotal,
@@ -22,14 +22,20 @@ import {
   type PurchaseItemInfo,
   type SupplierBalance,
 } from "../api/purchases";
+import { createItemClient } from "../api/items";
 import { formatDate, formatDateTime } from "../dateFormat";
+import { openPrintHtml } from "../inventory/followUpPrint";
+import { buildPurchaseInvoiceHtml } from "../inventory/purchaseInvoicePrint";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
+import { FullKeyboard, writeFocused } from "./FullKeyboard";
+import { ItemCatalogScreen } from "./ItemCatalogScreen";
+import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View } | { kind: "browse" } | { kind: "balance"; supplier: string };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number } | { kind: "browse" } | { kind: "balance"; supplier: string };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -52,7 +58,7 @@ function message(error: unknown, fallback: string): string {
 }
 
 /** «الفواتير والتجار»: إضافة فاتورة شراء، واستعراض الفواتير، ورصيد التاجر. */
-export function PurchasesScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
+export function PurchasesScreen({ session, userName = "", onBack }: { session: DeviceSession; userName?: string; onBack: () => void }) {
   const client = useMemo(() => createPurchaseClient(session), [session]);
   const [view, setView] = useState<View>({ kind: "menu" });
   const [suppliers, setSuppliers] = useState<string[]>([]);
@@ -73,11 +79,14 @@ export function PurchasesScreen({ session, onBack }: { session: DeviceSession; o
   if (view.kind === "edit") {
     return (
       <InvoiceEditor
-        key={view.invoiceId ?? "new"}
+        key={view.invoiceId ?? `new-${view.nonce}`}
         client={client}
+        session={session}
+        userName={userName}
         invoiceId={view.invoiceId}
         suppliers={suppliers}
         onSaved={() => void loadSuppliers()}
+        onSupplierBalance={(supplier) => setView({ kind: "balance", supplier })}
         onBack={() => setView(view.back)}
       />
     );
@@ -110,7 +119,7 @@ export function PurchasesScreen({ session, onBack }: { session: DeviceSession; o
     <section className="card home-menu purchases" dir="rtl" aria-label="الفواتير والتجار">
       <ScreenHeader title="الفواتير والتجار" onBack={onBack} />
       <div className="home-nav">
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", invoiceId: null, back: { kind: "menu" } })}>
+        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", invoiceId: null, back: { kind: "menu" }, nonce: Date.now() })}>
           <span className="home-nav-icon" aria-hidden="true"><Plus /></span>
           <span><strong>إضافة فاتورة</strong><small>فاتورة شراء جديدة من تاجر</small></span>
         </button>
@@ -176,13 +185,35 @@ function SupplierField({ value, suppliers, disabled, onChange, label = "التا
 // إدخال الفاتورة
 // ---------------------------------------------------------------------------
 
-type Confirm = "approve" | "unapprove" | "delete" | "leave" | null;
+type Confirm = "approve" | "unapprove" | "delete" | "leave" | "transfer" | null;
 
-function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
+const PAD_KEY = "vellpos.purchases.numberPad";
+const KEYBOARD_KEY = "vellpos.purchases.keyboard";
+
+/** لوحة الأرقام ولوحة المفاتيح: كل واحدة تُخفى وحدها، وتبقى كما تركها المستخدم على هذا الجهاز. */
+function useStoredToggle(key: string, initial: boolean): [boolean, () => void] {
+  const [value, setValue] = useState(() => {
+    try {
+      const stored = window.localStorage.getItem(key);
+      return stored === null ? initial : stored === "1";
+    } catch {
+      return initial;
+    }
+  });
+  return [value, () => setValue((current) => {
+    try { window.localStorage.setItem(key, current ? "0" : "1"); } catch { /* الحالة تبقى للجلسة فقط */ }
+    return !current;
+  })];
+}
+
+function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSaved, onSupplierBalance, onBack }: {
   client: PurchaseClient;
+  session: DeviceSession;
+  userName: string;
   invoiceId: string | null;
   suppliers: string[];
   onSaved: () => void;
+  onSupplierBalance: (supplier: string) => void;
   onBack: () => void;
 }) {
   const [invoice, setInvoice] = useState<PurchaseInvoice | null>(null);
@@ -193,15 +224,21 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
   const [dirty, setDirty] = useState(false);
-  const [loading, setLoading] = useState(invoiceId !== null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [confirm, setConfirm] = useState<Confirm>(null);
-  const [search, setSearch] = useState("");
-  const [results, setResults] = useState<PurchaseItemInfo[] | null>(null);
+  const [entry, setEntry] = useState("");
+  const [choices, setChoices] = useState<PurchaseItemInfo[] | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [itemsOpen, setItemsOpen] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
+  const [padVisible, togglePad] = useStoredToggle(PAD_KEY, true);
+  const [keyboardVisible, toggleKeyboard] = useStoredToggle(KEYBOARD_KEY, false);
+  const entryRef = useRef<HTMLInputElement>(null);
+  const itemClient = useMemo(() => createItemClient(session), [session]);
   const approved = invoice?.status === "Approved";
 
   const fill = useCallback((loaded: PurchaseInvoice) => {
@@ -215,19 +252,21 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
     setDirty(false);
   }, []);
 
+  // فاتورة جديدة: يُحجز رقمها من المركز فور فتحها. إن تعذر، يُعطى الرقم عند الحفظ الأول.
   useEffect(() => {
-    if (!invoiceId) return;
     let alive = true;
     setLoading(true);
-    client.get(invoiceId)
+    (invoiceId ? client.get(invoiceId) : client.create())
       .then((loaded) => { if (alive) fill(loaded); })
-      .catch((cause) => { if (alive) setError(message(cause, "تعذر تحميل الفاتورة.")); })
+      .catch((cause) => { if (alive) setError(message(cause, invoiceId ? "تعذر تحميل الفاتورة." : "تعذر حجز رقم الفاتورة. يُعطى الرقم عند الحفظ.")); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [client, fill, invoiceId]);
 
   const total = invoiceTotal(lines);
   const firstError = lines.map((line) => lineError(line)).find(Boolean) ?? "";
+  // الفاتورة كما حُفظت على الخادم فارغة: الخروج بدون حفظ يحذفها.
+  const emptyDraft = !!invoice && invoice.status === "Draft" && invoice.lines.length === 0 && !invoice.supplierName;
 
   function touch() {
     setDirty(true);
@@ -240,8 +279,9 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
   }
 
   function addItem(item: PurchaseItemInfo) {
-    setResults(null);
-    setSearch("");
+    setChoices(null);
+    setSearchOpen(false);
+    setEntry("");
     if (!item.valid) {
       setError(`سلسلة وحدات الصنف ${item.itemNumber} غير صالحة. صحّح وحداته أولاً.`);
       return;
@@ -257,11 +297,12 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
     setLines((current) => [...current, { key, item, quantity: "1", unitCost: "" }]);
     setHighlight(key);
     touch();
+    window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="quantity"]`)?.select(), 0);
   }
 
-  async function find() {
-    const text = search.trim();
-    if (!text) return;
+  async function addByEntry() {
+    const text = entry.trim();
+    if (!text || approved) return;
     setBusy("search");
     setError("");
     try {
@@ -269,16 +310,29 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
       const exact = found.items.filter((item) => item.itemNumber === text);
       if (exact.length === 1) addItem(exact[0]);
       else if (found.items.length === 1) addItem(found.items[0]);
-      else setResults(found.items);
+      else if (found.items.length === 0) setError("لا يوجد صنف بهذا الرقم أو الاسم.");
+      else setChoices(found.items);
     } catch (cause) {
       setError(message(cause, "تعذر البحث عن الصنف."));
     } finally {
       setBusy("");
-      searchRef.current?.focus();
+      entryRef.current?.focus();
     }
   }
 
-  async function save(): Promise<PurchaseInvoice | null> {
+  function pressPad(key: string) {
+    const active = document.activeElement;
+    if (key === "Enter") {
+      if (active === entryRef.current) void addByEntry();
+      else entryRef.current?.focus();
+      return;
+    }
+    if (key === "Del") writeFocused("", true, true);
+    else if (key === "BS") writeFocused("", true);
+    else writeFocused(key);
+  }
+
+  async function save(quiet = false): Promise<PurchaseInvoice | null> {
     setError("");
     setInfo("");
     if (!approved) {
@@ -302,7 +356,7 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
       });
       fill(saved);
       onSaved();
-      setInfo(`حُفظت الفاتورة رقم ${saved.invoiceNumber}.`);
+      if (!quiet) setInfo("تم الحفظ بنجاح.");
       return saved;
     } catch (cause) {
       setError(message(cause, "تعذر حفظ الفاتورة."));
@@ -314,7 +368,7 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
 
   async function approve() {
     setConfirm(null);
-    const saved = dirty || !invoice ? await save() : invoice;
+    const saved = dirty || !invoice || invoice.lines.length !== lines.length ? await save(true) : invoice;
     if (!saved) return;
     setBusy("approve");
     setError("");
@@ -338,8 +392,7 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
     setBusy("unapprove");
     setError("");
     try {
-      const result = await client.unapprove(invoice.invoiceId);
-      fill(result);
+      fill(await client.unapprove(invoice.invoiceId));
       setInfo("أُلغي التثبيت: عادت الكميات والتكلفة كما كانت، وخُصمت الفاتورة من رصيد التاجر.");
     } catch (cause) {
       setError(message(cause, "تعذر إلغاء التثبيت."));
@@ -354,11 +407,21 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
     setBusy("delete");
     try {
       await client.remove(invoice.invoiceId);
+      onSaved();
       onBack();
     } catch (cause) {
       setError(message(cause, "تعذر حذف الفاتورة."));
       setBusy("");
     }
+  }
+
+  /** الخروج: الفاتورة الجديدة التي بقيت فارغة تُحذف ولا تبقى في الاستعراض. */
+  async function leave() {
+    setConfirm(null);
+    if (emptyDraft && invoice) {
+      try { await client.remove(invoice.invoiceId); } catch { /* تُحذف من الاستعراض بعد يوم */ }
+    }
+    onBack();
   }
 
   async function retry() {
@@ -374,192 +437,294 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
     }
   }
 
+  function printDocument(withButton: boolean) {
+    return buildPurchaseInvoiceHtml({
+      companyName: session.businessName,
+      branchName: session.branchName,
+      invoiceNumber: invoice?.invoiceNumber ?? null,
+      supplierName: supplier,
+      supplierInvoiceNumber: supplierInvoice,
+      paymentText: PAYMENT_TEXT[payment],
+      invoiceDate: date,
+      statusText: invoice ? STATUS_TEXT[invoice.status] : STATUS_TEXT.Draft,
+      notes,
+      userName,
+      lines: lines.map((line) => ({
+        itemNumber: line.item.itemNumber,
+        itemName: line.item.itemName,
+        quantity: parseAmount(line.quantity) ?? 0,
+        unitCost: parseAmount(line.unitCost) ?? 0,
+        lineTotal: lineTotal(line),
+      })),
+    }, withButton);
+  }
+
+  function print() {
+    if (!openPrintHtml(printDocument(true))) setError("تعذر فتح نافذة الطباعة. اسمح للمتصفح بفتح النوافذ المنبثقة.");
+  }
+
+  async function supplierBalance() {
+    const name = exactSupplier(suppliers, supplier) ?? supplier.trim();
+    if (!name) { setError("اختر التاجر أولاً."); return; }
+    if (dirty && !(await save(true))) return;
+    onSupplierBalance(name);
+  }
+
   const title = invoice ? `فاتورة شراء رقم ${invoice.invoiceNumber}` : "فاتورة شراء جديدة";
+  const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
+    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice, run: () => setConfirm("delete") },
+    { key: "save", label: "حفظ", icon: Save, disabled: approved && !dirty, run: () => void save() },
+    approved
+      ? { key: "unapprove", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", run: () => setConfirm("unapprove") }
+      : { key: "approve", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: () => setConfirm("approve") },
+    { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument(false)) },
+    { key: "print", label: "طباعة", icon: Printer, disabled: lines.length === 0, run: print },
+    { key: "items", label: "الأصناف", icon: Package, run: () => setItemsOpen(true) },
+    { key: "balance", label: "رصيد التاجر", icon: Scale, run: () => void supplierBalance() },
+    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved, run: () => setConfirm("transfer") },
+  ];
 
   return (
-    <section className="new-customer sales-review purchases" dir="rtl" aria-label={title}>
-      <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : onBack())} />
-      <div className="purchases-body" style={{ position: "relative" }}>
-        {loading ? <Waiting label="جاري تحميل الفاتورة…" /> : null}
-        {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
+    <section className="new-customer purchase-screen" dir="rtl" aria-label={title}>
+      {itemsOpen ? null : <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : void leave())} />}
+      <div className="pos-desktop-shell purchase-layout">
+        <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
+          {loading ? <Waiting label="جاري تجهيز الفاتورة…" /> : null}
+          {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
 
-        {invoice ? (
-          <div className={approved ? "purchase-status is-approved" : "purchase-status"}>
-            {approved ? <CheckCheck aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-            <strong>{STATUS_TEXT[invoice.status]}</strong>
-            {approved && invoice.approvedAt ? <span>ثبّتها {invoice.approvedByName ?? "—"} في {formatDateTime(invoice.approvedAt)}</span> : null}
-            {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
-            {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
+          <div className="purchase-header">
+            <label className="purchase-field purchase-number">رقم الفاتورة
+              <input value={invoice ? String(invoice.invoiceNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
+            </label>
+            <SupplierField value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} />
+            <label className="purchase-field">رقم فاتورة التاجر (اختياري)
+              <input value={supplierInvoice} maxLength={100} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
+            </label>
+            <label className="purchase-field">طريقة الدفع
+              <select value={payment} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
+                {(Object.keys(PAYMENT_TEXT) as PaymentMethod[]).map((method) => <option key={method} value={method}>{PAYMENT_TEXT[method]}</option>)}
+              </select>
+            </label>
+            <label className="purchase-field">التاريخ
+              <DateInput value={date} disabled={approved} onChange={(event) => { setDate(event.target.value); touch(); }} />
+            </label>
+            <label className="purchase-field purchase-notes">ملاحظات
+              <input value={notes} maxLength={1000} onChange={(event) => { setNotes(event.target.value); touch(); }} />
+            </label>
           </div>
-        ) : null}
 
-        {invoice && invoice.centralPending > 0 ? (
-          <div className="purchase-central" role="status">
-            <span>قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}</span>
-            <button type="button" onClick={() => void retry()}><RefreshCw aria-hidden="true" />إعادة الإرسال</button>
-          </div>
-        ) : null}
+          {invoice ? (
+            <div className={approved ? "purchase-status is-approved" : "purchase-status"}>
+              {approved ? <CheckCheck aria-hidden="true" /> : <Pencil aria-hidden="true" />}
+              <strong>{STATUS_TEXT[invoice.status]}</strong>
+              {approved && invoice.approvedAt ? <span>ثبّتها {invoice.approvedByName ?? "—"} في {formatDateTime(invoice.approvedAt)}</span> : null}
+              {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
+              {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
+              {invoice.centralPending > 0 ? (
+                <span className="purchase-central-inline">
+                  قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}
+                  <button type="button" onClick={() => void retry()}><RefreshCw aria-hidden="true" />إعادة الإرسال</button>
+                </span>
+              ) : null}
+            </div>
+          ) : null}
 
-        <div className="purchase-header">
-          <SupplierField value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} />
-          <label className="purchase-field">رقم فاتورة التاجر
-            <input value={supplierInvoice} maxLength={100} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
-          </label>
-          <label className="purchase-field">طريقة الدفع
-            <select value={payment} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
-              {(Object.keys(PAYMENT_TEXT) as PaymentMethod[]).map((method) => <option key={method} value={method}>{PAYMENT_TEXT[method]}</option>)}
-            </select>
-          </label>
-          <label className="purchase-field">التاريخ
-            <DateInput value={date} disabled={approved} onChange={(event) => { setDate(event.target.value); touch(); }} />
-          </label>
-          <label className="purchase-field purchase-notes">ملاحظات
-            <input value={notes} maxLength={1000} onChange={(event) => { setNotes(event.target.value); touch(); }} />
-          </label>
-        </div>
+          {!approved ? (
+            <div className="pos-toolbar purchase-toolbar">
+              <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
+                <label htmlFor="purchase-entry">رقم الصنف</label>
+                <input
+                  id="purchase-entry"
+                  ref={entryRef}
+                  dir="ltr"
+                  autoComplete="off"
+                  aria-label="رقم الصنف"
+                  value={entry}
+                  placeholder="أدخل رقم الصنف أو امسح الباركود..."
+                  onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
+                />
+                <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
+              </form>
+              <button className="nav-button" type="button" onClick={() => setSearchOpen(true)}><Search aria-hidden="true" />بحث عن صنف</button>
+            </div>
+          ) : null}
 
-        {!approved ? (
-          <form className="purchase-search" onSubmit={(event) => { event.preventDefault(); void find(); }}>
-            <input
-              ref={searchRef}
-              value={search}
-              placeholder="رقم الصنف أو اسمه"
-              aria-label="إضافة صنف"
-              autoFocus={invoiceId === null}
-              onChange={(event) => { setSearch(event.target.value); setResults(null); }}
-            />
-            <button type="submit" disabled={!search.trim() || busy === "search"}><Search aria-hidden="true" />إضافة</button>
-          </form>
-        ) : null}
+          {choices ? (
+            <div className="purchase-results" role="listbox" aria-label="نتائج البحث">
+              {choices.map((item) => (
+                <button key={item.itemId} type="button" role="option" aria-selected={false} onClick={() => addItem(item)}>
+                  <strong>{item.itemNumber}</strong>
+                  <span>{item.itemName}</span>
+                  <small>التكلفة {money(item.currentCost)} · الكمية {qty(item.onHand)}</small>
+                </button>
+              ))}
+              <button type="button" className="purchase-results-close" onClick={() => setChoices(null)}><X aria-hidden="true" />إغلاق</button>
+            </div>
+          ) : null}
 
-        {results ? (
-          <div className="purchase-results" role="listbox" aria-label="نتائج البحث">
-            {results.length === 0 ? <p className="purchase-empty">لا يوجد صنف بهذا الرقم أو الاسم.</p> : results.map((item) => (
-              <button key={item.itemId} type="button" role="option" aria-selected={false} onClick={() => addItem(item)}>
-                <strong>{item.itemNumber}</strong>
-                <span>{item.itemName}</span>
-                <small>التكلفة {money(item.currentCost)} · الكمية {qty(item.onHand)}</small>
-              </button>
-            ))}
-            <button type="button" className="purchase-results-close" onClick={() => setResults(null)}><X aria-hidden="true" />إغلاق</button>
-          </div>
-        ) : null}
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
 
-        {error ? <p className="form-error" role="alert">{error}</p> : null}
-        {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
-
-        <div className="purchase-lines">
-          {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. ابحث برقم الصنف أو اسمه لإضافته.</p> : (
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th>
-                  <th>الصنف</th>
-                  <th>الكمية</th>
-                  <th>التكلفة</th>
-                  <th>الإجمالي</th>
-                  <th>{approved ? "التكلفة قبل ← بعد" : "معلومات"}</th>
-                  {!approved ? <th aria-label="حذف" /> : null}
-                </tr>
-              </thead>
-              <tbody>
-                {lines.map((line, index) => {
-                  const source = invoice?.lines.find((candidate) => candidate.lineId === line.key);
-                  const problem = approved ? "" : lineError(line);
-                  const warning = priceWarning(line);
-                  return (
-                    <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
-                      <td>{index + 1}</td>
-                      <td className="purchase-item">
-                        <strong>{line.item.itemNumber}</strong>
-                        <span>{line.item.itemName}</span>
-                        {line.item.unitsPerItem !== 1 ? <small>= {qty(line.item.unitsPerItem)} × {line.item.ownerItemName}</small> : null}
-                      </td>
-                      <td>
-                        {approved ? qty(parseAmount(line.quantity)) : (
-                          <input
-                            inputMode="decimal"
-                            aria-label={`كمية ${line.item.itemNumber}`}
-                            value={line.quantity}
-                            aria-invalid={problem.startsWith("الكمية") || undefined}
-                            onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                          />
-                        )}
-                      </td>
-                      <td>
-                        {approved ? money(parseAmount(line.unitCost)) : (
-                          <input
-                            inputMode="decimal"
-                            aria-label={`تكلفة ${line.item.itemNumber}`}
-                            value={line.unitCost}
-                            placeholder="0"
-                            aria-invalid={problem.startsWith("أدخل") || undefined}
-                            onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
-                          />
-                        )}
-                      </td>
-                      <td>
-                        {approved ? money(lineTotal(line)) : (
-                          <input
-                            inputMode="decimal"
-                            aria-label={`إجمالي ${line.item.itemNumber}`}
-                            value={line.unitCost === "" ? "" : String(lineTotal(line))}
-                            onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
-                          />
-                        )}
-                      </td>
-                      <td className="purchase-info">
-                        {approved && source ? (
-                          <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore !== null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
-                        ) : (
-                          <>
-                            <span>الحالية {money(line.item.currentCost)} · الكمية {qty(line.item.onHand)}</span>
-                            {line.item.lastCost !== null ? (
-                              <span>
-                                آخر تكلفة {money(line.item.lastCost)}{line.item.lastSupplier ? ` (${line.item.lastSupplier})` : ""}
-                                {!approved && line.unitCost === "" ? (
-                                  <button type="button" className="purchase-link" onClick={() => updateLine(line.key, { unitCost: String(line.item.lastCost) })}>استعملها</button>
-                                ) : null}
-                              </span>
-                            ) : null}
-                            {line.item.salePrice !== null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
-                            {warning ? <span className="purchase-warning">{warning}</span> : null}
-                          </>
-                        )}
-                      </td>
-                      {!approved ? (
-                        <td>
-                          <button type="button" className="purchase-remove" aria-label={`حذف ${line.item.itemNumber}`} onClick={() => { setLines((current) => current.filter((candidate) => candidate.key !== line.key)); touch(); }}>
-                            <Trash2 aria-hidden="true" />
-                          </button>
+          <div className="purchase-lines">
+            {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>#</th>
+                    <th>الصنف</th>
+                    <th>الكمية</th>
+                    <th>التكلفة</th>
+                    <th>الإجمالي</th>
+                    <th>{approved ? "التكلفة قبل ← بعد" : "معلومات"}</th>
+                    {!approved ? <th aria-label="حذف" /> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((line, index) => {
+                    const source = invoice?.lines.find((candidate) => candidate.lineId === line.key);
+                    const problem = approved ? "" : lineError(line);
+                    const warning = priceWarning(line);
+                    return (
+                      <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
+                        <td>{index + 1}</td>
+                        <td className="purchase-item">
+                          <strong>{line.item.itemNumber}</strong>
+                          <span>{line.item.itemName}</span>
+                          {line.item.unitsPerItem !== 1 ? <small>= {qty(line.item.unitsPerItem)} × {line.item.ownerItemName}</small> : null}
                         </td>
-                      ) : null}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
+                        <td>
+                          {approved ? qty(parseAmount(line.quantity)) : (
+                            <input
+                              inputMode="decimal"
+                              data-line={line.key}
+                              data-field="quantity"
+                              aria-label={`كمية ${line.item.itemNumber}`}
+                              value={line.quantity}
+                              aria-invalid={problem.startsWith("الكمية") || undefined}
+                              onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                            />
+                          )}
+                        </td>
+                        <td>
+                          {approved ? money(parseAmount(line.unitCost)) : (
+                            <input
+                              inputMode="decimal"
+                              data-line={line.key}
+                              data-field="cost"
+                              aria-label={`تكلفة ${line.item.itemNumber}`}
+                              value={line.unitCost}
+                              placeholder="0"
+                              aria-invalid={problem.startsWith("أدخل") || undefined}
+                              onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
+                            />
+                          )}
+                        </td>
+                        <td>
+                          {approved ? money(lineTotal(line)) : (
+                            <input
+                              inputMode="decimal"
+                              aria-label={`إجمالي ${line.item.itemNumber}`}
+                              value={line.unitCost === "" ? "" : String(lineTotal(line))}
+                              onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
+                            />
+                          )}
+                        </td>
+                        <td className="purchase-info">
+                          {approved && source ? (
+                            <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore !== null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
+                          ) : (
+                            <>
+                              <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand !== undefined && line.item.companyOnHand !== null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
+                              {line.item.lastCost !== null ? (
+                                <span>
+                                  آخر تكلفة {money(line.item.lastCost)}{line.item.lastSupplier ? ` (${line.item.lastSupplier})` : ""}
+                                  {line.unitCost === "" ? (
+                                    <button type="button" className="purchase-link" onClick={() => updateLine(line.key, { unitCost: String(line.item.lastCost) })}>استعملها</button>
+                                  ) : null}
+                                </span>
+                              ) : null}
+                              {line.item.salePrice !== null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
+                              {warning ? <span className="purchase-warning">{warning}</span> : null}
+                            </>
+                          )}
+                        </td>
+                        {!approved ? (
+                          <td>
+                            <button type="button" className="purchase-remove" aria-label={`حذف ${line.item.itemNumber}`} onClick={() => { setLines((current) => current.filter((candidate) => candidate.key !== line.key)); touch(); }}>
+                              <Trash2 aria-hidden="true" />
+                            </button>
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
 
-        <div className="purchase-footer">
-          <div className="purchase-total">
+          <div className="purchase-footer">
             <span>{lines.length} صنف</span>
             <strong>المجموع {money(total)}</strong>
           </div>
-          <div className="purchase-actions">
-            <button type="button" className="primary-button" disabled={!!busy || (approved && !dirty)} onClick={() => void save()}><Save aria-hidden="true" />حفظ</button>
-            {!approved ? (
-              <button type="button" className="purchase-approve" disabled={!!busy || lines.length === 0} onClick={() => setConfirm("approve")}><CircleCheck aria-hidden="true" />تثبيت</button>
-            ) : (
-              <button type="button" className="purchase-unapprove" disabled={!!busy} onClick={() => setConfirm("unapprove")}><RotateCcw aria-hidden="true" />إلغاء التثبيت</button>
-            )}
-            {!approved && invoice ? (
-              <button type="button" className="purchase-delete" disabled={!!busy} onClick={() => setConfirm("delete")}><Trash2 aria-hidden="true" />حذف</button>
-            ) : null}
+
+          {keyboardVisible ? <FullKeyboard onEnter={() => pressPad("Enter")} /> : null}
+        </div>
+
+        <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
+          <section className="pos-side-card">
+            <h3>الإجراءات</h3>
+            <div className="pos-quick-grid purchase-actions-grid">
+              {actions.map(({ key, label, icon: Icon, disabled, tone, run }) => (
+                <button key={key} type="button" className={tone} disabled={!!busy || loading || disabled} onClick={run}>
+                  <Icon aria-hidden="true" /><span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <section className="pos-side-card purchase-toggles">
+            <button type="button" aria-pressed={padVisible} onClick={togglePad}><Calculator aria-hidden="true" />{padVisible ? "إخفاء لوحة الأرقام" : "إظهار لوحة الأرقام"}</button>
+            <button type="button" aria-pressed={keyboardVisible} onClick={toggleKeyboard}><Keyboard aria-hidden="true" />{keyboardVisible ? "إخفاء لوحة المفاتيح" : "إظهار لوحة المفاتيح"}</button>
+          </section>
+          {padVisible ? (
+            <section className="pos-side-card pos-pad-card purchase-pad-card">
+              <h3><Calculator aria-hidden="true" />لوحة الأرقام</h3>
+              <div className="pos-side-pad" dir="ltr">
+                {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
+                    onMouseDown={(event) => event.preventDefault()}
+                    aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
+                    onClick={() => pressPad(key)}
+                  >{key === "Enter" ? "إدخال" : key}</button>
+                ))}
+              </div>
+            </section>
+          ) : null}
+        </aside>
+      </div>
+
+      {searchOpen ? <PurchaseItemSearch client={client} onPick={addItem} onClose={() => setSearchOpen(false)} /> : null}
+
+      {itemsOpen ? (
+        <div className="purchase-overlay-screen" role="dialog" aria-modal="true" aria-label="الأصناف">
+          <ItemCatalogScreen client={itemClient} onHome={() => setItemsOpen(false)} />
+        </div>
+      ) : null}
+
+      {preview ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog purchase-preview" role="dialog" aria-modal="true" aria-label="معاينة الفاتورة">
+            <iframe title="معاينة الفاتورة" srcDoc={preview} />
+            <div className="purchase-dialog-actions">
+              <button type="button" className="primary-button" onClick={() => { setPreview(null); print(); }}><Printer aria-hidden="true" />طباعة</button>
+              <button type="button" onClick={() => setPreview(null)}>إغلاق</button>
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
 
       {confirm ? (
         <ConfirmDialog
@@ -567,12 +732,14 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
           total={total}
           count={lines.length}
           supplier={supplier}
+          approved={approved}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
             if (confirm === "approve") void approve();
             else if (confirm === "unapprove") void unapprove();
             else if (confirm === "delete") void remove();
-            else { setConfirm(null); onBack(); }
+            else if (confirm === "transfer") setConfirm(null);
+            else void leave();
           }}
         />
       ) : null}
@@ -580,11 +747,12 @@ function InvoiceEditor({ client, invoiceId, suppliers, onSaved, onBack }: {
   );
 }
 
-function ConfirmDialog({ kind, total, count, supplier, onCancel, onConfirm }: {
+function ConfirmDialog({ kind, total, count, supplier, approved, onCancel, onConfirm }: {
   kind: Exclude<Confirm, null>;
   total: number;
   count: number;
   supplier: string;
+  approved: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -599,17 +767,29 @@ function ConfirmDialog({ kind, total, count, supplier, onCancel, onConfirm }: {
       body: "تنقص الكمية التي أضافتها الفاتورة، وتعود التكلفة كما كانت قبلها (أو تُعكس إن تغيّرت بعدها)، ويُخصم المبلغ من رصيد التاجر. تبقى الفاتورة مسودة يمكن تعديلها أو حذفها.",
       action: "إلغاء التثبيت",
     },
-    delete: { title: "حذف الفاتورة", body: "تُحذف المسودة نهائياً. لا يتغير المخزون ولا رصيد التاجر.", action: "حذف" },
+    delete: {
+      title: "حذف الفاتورة",
+      body: approved
+        ? "الفاتورة مثبّتة: يُلغى تثبيتها أولاً (تنقص الكمية، تعود التكلفة، ويُخصم المبلغ من رصيد التاجر)، ثم تُحذف نهائياً."
+        : "تُحذف الفاتورة نهائياً. لا يتغير المخزون ولا رصيد التاجر.",
+      action: "حذف",
+    },
     leave: { title: "تغييرات غير محفوظة", body: "الخروج بدون حفظ يُضيّع التعديلات.", action: "خروج بدون حفظ" },
+    transfer: {
+      title: "تحويل الفاتورة",
+      body: "تحويل أصناف الفاتورة إلى فرع بسعر التكلفة يأتي في الإصدار القادم، مع شاشة التحويل بين الفروع.",
+      action: "حسناً",
+    },
   }[kind];
+  const single = kind === "transfer";
   return (
     <div className="purchase-dialog-backdrop" role="presentation">
       <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label={text.title}>
         <h3>{text.title}</h3>
         <p>{text.body}</p>
         <div className="purchase-dialog-actions">
-          <button type="button" className={kind === "approve" ? "primary-button" : "purchase-delete"} onClick={onConfirm}>{text.action}</button>
-          <button type="button" onClick={onCancel}>رجوع</button>
+          <button type="button" className={kind === "approve" || single ? "primary-button" : "purchase-delete"} onClick={onConfirm}>{text.action}</button>
+          {single ? null : <button type="button" onClick={onCancel}>رجوع</button>}
         </div>
       </div>
     </div>

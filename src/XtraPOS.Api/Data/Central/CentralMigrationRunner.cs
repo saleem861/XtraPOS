@@ -119,6 +119,9 @@ public sealed class CentralMigrationRunner
     // Purchase invoices phase 1: the supplier ledger and the purchases permission. New table only. Back up first.
     public const string PurchasesMigrationId = "049_CentralPurchases";
     public const string PurchasesMigrationName = "Supplier ledger for purchase invoices approved on branch devices";
+    // Company-wide purchase invoice numbers. New table only. Back up first.
+    public const string PurchaseNumbersMigrationId = "050_CentralPurchaseNumbers";
+    public const string PurchaseNumbersMigrationName = "Company-wide purchase invoice numbers";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -171,6 +174,7 @@ public sealed class CentralMigrationRunner
         (LegacySalesRateLockMigrationId, LegacySalesRateLockMigrationName, "XtraPOS.Api.Data.Central.Migrations.047_CentralLegacySalesRateLock.sql"),
         (MobileDevicesMigrationId, MobileDevicesMigrationName, "XtraPOS.Api.Data.Central.Migrations.048_CentralMobileDevices.sql"),
         (PurchasesMigrationId, PurchasesMigrationName, "XtraPOS.Api.Data.Central.Migrations.049_CentralPurchases.sql"),
+        (PurchaseNumbersMigrationId, PurchaseNumbersMigrationName, "XtraPOS.Api.Data.Central.Migrations.050_CentralPurchaseNumbers.sql"),
     ];
 
     private static readonly string ApplicationVersion =

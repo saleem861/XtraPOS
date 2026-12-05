@@ -119,7 +119,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   }
 
   if (showPurchases && canManagePurchases) {
-    return <PurchasesScreen session={session} onBack={() => setShowPurchases(false)} />;
+    return <PurchasesScreen session={session} userName={user.displayName} onBack={() => setShowPurchases(false)} />;
   }
 
   if (showItems && showQuickItems && canManageQuickItems) {

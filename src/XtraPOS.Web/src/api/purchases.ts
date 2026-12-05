@@ -28,6 +28,8 @@ export interface PurchaseItemInfo {
   currentCost: number | null;
   onHand: number | null;
   ownerOnHand: number | null;
+  companyOnHand?: number | null;
+  fromCentral?: boolean;
   salePrice: number | null;
   lastCost: number | null;
   lastSupplier: string | null;
@@ -72,6 +74,7 @@ export interface PurchaseInvoiceSummary {
 export interface PurchaseInvoice {
   invoiceId: string;
   invoiceNumber: number;
+  localNumber?: number;
   supplierName: string;
   supplierInvoiceNumber: string | null;
   paymentMethod: PaymentMethod;
@@ -271,6 +274,7 @@ export function createPurchaseClient(session: DeviceSession) {
       if (filters.search.trim()) params.set("search", filters.search.trim());
       return get<{ invoices: PurchaseInvoiceSummary[] }>(`/api/purchases/invoices?${params}`, "تعذر تحميل الفواتير.");
     },
+    create: () => send<PurchaseInvoice>("/api/purchases/invoices/new", {}, "تعذر فتح فاتورة جديدة."),
     get: (invoiceId: string) => get<PurchaseInvoice>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}`, "تعذر تحميل الفاتورة."),
     save: (request: SaveInvoiceRequest) => send<PurchaseInvoice>("/api/purchases/invoices", request, "تعذر حفظ الفاتورة."),
     remove: (invoiceId: string) =>
