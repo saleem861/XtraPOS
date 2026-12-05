@@ -66,7 +66,7 @@ public sealed class PurchaseService(
 
     private sealed record InvoiceLine(
         Guid LineId,
-        int LineNo,
+        int LineNumber,
         Guid ItemId,
         string ItemNumber,
         string ItemName,
@@ -313,7 +313,7 @@ public sealed class PurchaseService(
             {
                 await using var insert = new SqlCommand(
                     """
-                    INSERT INTO dbo.PurchaseInvoiceLines (LineID, InvoiceID, LineNo, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal)
+                    INSERT INTO dbo.PurchaseInvoiceLines (LineID, InvoiceID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal)
                     VALUES (NEWID(), @invoice, @no, @item, @number, @name, @quantity, @cost, @total);
                     """,
                     connection,
@@ -1115,7 +1115,7 @@ public sealed class PurchaseService(
             lines = lines.Select(line => new
             {
                 lineId = line.LineId,
-                lineNo = line.LineNo,
+                lineNo = line.LineNumber,
                 itemId = line.ItemId,
                 itemNumber = line.ItemNumber,
                 itemName = line.ItemName,
@@ -1301,9 +1301,9 @@ public sealed class PurchaseService(
         var lines = new List<InvoiceLine>();
         await using var command = new SqlCommand(
             """
-            SELECT LineID, LineNo, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal,
+            SELECT LineID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal,
                    OwnerItemID, OwnerQuantity, OwnerUnitCost, CostBefore, CostAfter, CompanyQuantityBefore
-            FROM dbo.PurchaseInvoiceLines WHERE InvoiceID = @id ORDER BY LineNo;
+            FROM dbo.PurchaseInvoiceLines WHERE InvoiceID = @id ORDER BY LineNumber;
             """,
             connection,
             transaction);

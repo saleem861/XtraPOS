@@ -52,7 +52,7 @@ BEGIN
     (
         LineID uniqueidentifier NOT NULL CONSTRAINT PK_PurchaseInvoiceLines PRIMARY KEY,
         InvoiceID uniqueidentifier NOT NULL,
-        LineNo int NOT NULL,
+        LineNumber int NOT NULL,
         ItemID uniqueidentifier NOT NULL,
         ItemNumber nvarchar(100) NOT NULL,
         ItemName nvarchar(500) NOT NULL,
@@ -71,7 +71,7 @@ BEGIN
         CONSTRAINT CK_PurchaseInvoiceLines_Quantity CHECK (Quantity > 0),
         CONSTRAINT CK_PurchaseInvoiceLines_Cost CHECK (UnitCost >= 0)
     );
-    CREATE INDEX IX_PurchaseInvoiceLines_Invoice ON dbo.PurchaseInvoiceLines (InvoiceID, LineNo);
+    CREATE INDEX IX_PurchaseInvoiceLines_Invoice ON dbo.PurchaseInvoiceLines (InvoiceID, LineNumber);
     CREATE INDEX IX_PurchaseInvoiceLines_Item ON dbo.PurchaseInvoiceLines (ItemID);
 END;
 
