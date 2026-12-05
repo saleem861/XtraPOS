@@ -1044,7 +1044,7 @@ public sealed class ShortageService(InventoryCountService counting)
                 """
                 SELECT task.ItemID, MAX(task.ItemNumber), MAX(task.ItemName), SUM(task.Quantity), COUNT(*), MIN(task.AssignedAt),
                        task.SupplyRequestID, MAX(request.RequestNumber), MAX(supplier.SupplierName),
-                       CAST(MAX(CAST(task.RunID AS binary(16))) AS uniqueidentifier)
+                       CAST(MAX(CAST(task.RunID AS binary(16))) AS uniqueidentifier), MAX(task.AssignedByName)
                 FROM dbo.ShortageTasks AS task
                 LEFT JOIN dbo.SupplyRequests AS request ON request.RequestID = task.SupplyRequestID
                 LEFT JOIN dbo.Suppliers AS supplier ON supplier.SupplierID = request.SupplierID
@@ -1072,6 +1072,7 @@ public sealed class ShortageService(InventoryCountService counting)
                     requestNumber = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7),
                     supplierName = Str(reader, 8),
                     runId = reader.IsDBNull(9) ? (Guid?)null : reader.GetGuid(9),
+                    assignedByName = Str(reader, 10),
                 });
             }
         }

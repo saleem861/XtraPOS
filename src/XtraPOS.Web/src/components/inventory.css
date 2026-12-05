@@ -3415,3 +3415,10 @@
   font-size: 24px;
   font-weight: 800;
 }
+
+.lf-print-meta {
+  margin: 0 0 6px !important;
+  color: #0b1d36;
+  font-weight: 700;
+  text-align: right;
+}

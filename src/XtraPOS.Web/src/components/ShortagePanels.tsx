@@ -41,6 +41,7 @@ import {
   SHORTAGE_TYPES,
   togglePage,
 } from "../inventory/inventoryRules";
+import { buildFollowUpPrintHtml, buildSupplyRequestPrintHtml, openPrintHtml, PRINT_FAILURE } from "../inventory/followUpPrint";
 import type { BackHandler, PanelConfirmation } from "./InventoryReviewPanels";
 import { Waiting } from "./Waiting";
 import { distinctBy } from "../distinct";
@@ -1498,6 +1499,79 @@ function warehouseParts(note: string | null): { branch: string; quantity: string
   });
 }
 
+const FOLLOW_TAB_TITLES: Record<FollowUpTab, string> = {
+  Purchase: "مطلوب شراء",
+  Warehouse: "المخزن",
+  Balance: "مطلوب موازنة",
+  Delete: "مطلوب حذف",
+  Done: "تمت المعالجة",
+};
+
+function originalTypeLabel(type: string): string {
+  return type === "Purchase" ? "مسؤول الشراء" : type === "Warehouse" ? "المخزن" : type === "Balance" ? "موازنة" : type === "Delete" ? "حذف" : type;
+}
+
+function doneResultLabel(row: TaskRow): string {
+  if (row.status === "Cancelled") return "أُلغي";
+  if (row.taskType === "Balance") return "تمت الموازنة";
+  if (row.taskType === "Delete") return row.approvalStatus === "Rejected" ? "رُفض الحذف" : "اعتُمد الحذف";
+  return "تم التزويد";
+}
+
+function deleteStatusLabel(row: TaskRow): string {
+  return row.approvalStatus === "Approved" ? "اعتُمد الحذف" : row.approvalStatus === "Rejected" ? "رُفض الحذف" : "بانتظار موافقة المدير";
+}
+
+/** أعمدة وصفوف «طباعة PDF» لكل تبويب كما في pendingItemsPrint.ts القديم (المخزن: صف لكل فرع). */
+function followUpPrintRows(tab: FollowUpTab, rows: (PurchaseRow | TaskRow)[]): { columns: string[]; rows: string[][] } {
+  const name = (row: { itemName: string | null }) => row.itemName?.trim() || "—";
+  if (tab === "Purchase") {
+    return {
+      columns: ["رقم الصنف", "اسم الصنف", "الكمية المطلوب شراؤها", "الموظف", "تاريخ الإحالة", "منذ", "الحالة"],
+      rows: rows.filter(isPurchaseRow).map((row) => [
+        row.itemNumber, name(row), formatQuantity(row.quantity), row.assignedByName || "—", formatDateTime(row.assignedAt), ageLabel(row.assignedAt),
+        row.supplyRequestId ? `طلب تزويد #${row.requestNumber ?? "—"} لدى ${row.supplierName ?? "—"}` : "مطلوب شراء",
+      ]),
+    };
+  }
+  const tasks = rows.filter((row): row is TaskRow => !isPurchaseRow(row));
+  if (tab === "Warehouse") {
+    return {
+      columns: ["رقم الصنف", "اسم الصنف", "الفرع", "الكمية", "الموظف", "تاريخ الإحالة", "منذ"],
+      rows: tasks.flatMap((row) => {
+        const parts = warehouseParts(row.note);
+        const lines = parts.length > 0 ? parts : [{ branch: "—", quantity: formatQuantity(row.quantity) }];
+        return lines.map((part) => [row.itemNumber, name(row), part.branch, part.quantity, row.assignedByName || "—", formatDateTime(row.assignedAt), ageLabel(row.assignedAt)]);
+      }),
+    };
+  }
+  if (tab === "Balance") {
+    return {
+      columns: ["رقم الصنف", "اسم الصنف", "من", "إلى", "الكمية المطلوب موازنتها", "الموظف", "تاريخ الإحالة"],
+      rows: tasks.map((row) => {
+        const route = balanceRoute(row.note);
+        return [row.itemNumber, name(row), route?.from ?? "—", route?.to ?? "—", formatQuantity(row.quantity), row.assignedByName || "—", formatDateTime(row.assignedAt)];
+      }),
+    };
+  }
+  if (tab === "Delete") {
+    return {
+      columns: ["رقم الصنف", "اسم الصنف", "الحالة", "أحاله", "منذ", "البديل"],
+      rows: tasks.map((row) => [
+        row.itemNumber, name(row), deleteStatusLabel(row), row.assignedByName || "—", ageLabel(row.assignedAt),
+        row.substituteItemNumber ? `${row.substituteItemNumber}${row.substituteItemName ? ` — ${row.substituteItemName}` : ""}` : "—",
+      ]),
+    };
+  }
+  return {
+    columns: ["رقم الصنف", "اسم الصنف", "نوع المعالجة الأصلية", "النتيجة", "تاريخ الإحالة", "من قام بالإحالة", "تاريخ الإكمال", "من قام بالإكمال"],
+    rows: tasks.map((row) => [
+      row.itemNumber, name(row), originalTypeLabel(row.taskType), doneResultLabel(row), formatDateTime(row.assignedAt), row.assignedByName || "—",
+      row.completedAt ? formatDateTime(row.completedAt) : "—", row.completedByName || "—",
+    ]),
+  };
+}
+
 /**
  * «متابعة النواقص» مطابقة للنظام القديم (PendingItemsScreen في inventory.sharbelfashion.com):
  * العنوان و«طباعة PDF»، «متابعة المعالجة / طلبات التزويد»، التاريخان و«اليوم»، البحث، التبويبات الملتصقة
@@ -1519,6 +1593,8 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
   const [requests, setRequests] = useState<SupplyRequest[]>([]);
   const [requestStatus, setRequestStatus] = useState("Open");
   const [defaultSupplierId, setDefaultSupplierId] = useState("");
+  const [printOpen, setPrintOpen] = useState(false);
+  const [printError, setPrintError] = useState("");
   const loaded = useRef(false);
 
   const loadSuppliers = useCallback(async () => {
@@ -1582,6 +1658,20 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
     return true;
   });
   const rowsPaging = usePaging(rows, `${tab}|${from}|${to}|${search}|${routeFrom}|${routeTo}`);
+  const printTab: FollowUpTab = tab === "Requests" || tab === "Suppliers" ? "Purchase" : tab;
+  const printCount = printTab === "Warehouse" ? followUpPrintRows(printTab, rows).rows.length : rows.length;
+
+  // كالقديم: «إنشاء PDF» يبني التقرير من كل أصناف التبويب ضمن الفلاتر (لا الصفحة الظاهرة فقط) ويفتحه في نافذة جديدة.
+  function createPdf() {
+    const table = followUpPrintRows(printTab, rows);
+    const filters = [`من تاريخ: ${formatDate(from)}`, `إلى تاريخ: ${formatDate(to)}`];
+    if (search.trim()) filters.push(`بحث: ${search.trim()}`);
+    if (printTab === "Balance" && routeFrom) filters.push(`من: ${routeFrom}`);
+    if ((printTab === "Balance" || printTab === "Warehouse") && routeTo) filters.push(`إلى: ${routeTo}`);
+    const html = buildFollowUpPrintHtml({ tabTitle: FOLLOW_TAB_TITLES[printTab], ...table, filters, generatedAt: formatDateTime(new Date()) });
+    if (openPrintHtml(html)) setPrintOpen(false);
+    else setPrintError(PRINT_FAILURE);
+  }
   const routeBranches = [...new Set((view?.rows ?? EMPTY).flatMap((row) => {
     if (isPurchaseRow(row)) return [];
     if (tab === "Balance") { const route = balanceRoute(row.note); return route ? [route.from, route.to] : []; }
@@ -1593,7 +1683,7 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
       <div className="lf-title-row">
         <h2 className="lf-title">متابعة النواقص</h2>
         {section === "processing" ? (
-          <button type="button" className="lf-print" onClick={() => window.print()}>🖨 طباعة PDF</button>
+          <button type="button" className="lf-print" onClick={() => { setPrintError(""); setPrintOpen(true); }}>🖨 طباعة PDF</button>
         ) : null}
       </div>
       <div className="lf-tabs">
@@ -1663,6 +1753,18 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
           <Pager {...rowsPaging} />
         </>
       )}
+      {printOpen ? createPortal(
+        <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label="🖨 طباعة PDF">
+          <div className="inventory-dialog-card shortage-action-card">
+            <h2 className="shortage-action-title">🖨 طباعة PDF</h2>
+            <p className="lf-print-meta">اسم التبويب: {FOLLOW_TAB_TITLES[printTab]}</p>
+            <p className="lf-print-meta">عدد الأصناف: {printCount}</p>
+            {printError ? <p className="shortage-action-note" role="alert">{printError}</p> : null}
+            <DialogActions accept="إنشاء PDF" onAccept={createPdf} onCancel={() => setPrintOpen(false)} />
+          </div>
+        </div>,
+        document.body,
+      ) : null}
     </div>
   );
 }
@@ -1687,7 +1789,7 @@ function LegacyTaskCard({ client, row, tab, canApprove, onAct, onConfirm }: {
           <p className="lf-line">اسم الصنف: {row.itemName || "—"}</p>
           <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
           <p className="lf-line">أحاله: {row.assignedByName ?? "—"}</p>
-          <p className="lf-line">الحالة: {row.approvalStatus === "Approved" ? "اعتُمد الحذف" : row.approvalStatus === "Rejected" ? "رُفض الحذف" : "بانتظار موافقة المدير"}</p>
+          <p className="lf-line">الحالة: {deleteStatusLabel(row)}</p>
           {row.substituteItemNumber ? <p className="lf-line">البديل: {row.substituteItemNumber}{row.substituteItemName ? ` — ${row.substituteItemName}` : ""}</p> : null}
         </>
       ) : (
@@ -1714,8 +1816,8 @@ function LegacyTaskCard({ client, row, tab, canApprove, onAct, onConfirm }: {
       ) : null}
       {tab === "Done" ? (
         <>
-          <p className="lf-line">نوع المعالجة الأصلية: {row.taskType === "Purchase" ? "مسؤول الشراء" : row.taskType === "Warehouse" ? "المخزن" : row.taskType === "Balance" ? "موازنة" : row.taskType === "Delete" ? "حذف" : row.taskType}</p>
-          <p className="lf-line">النتيجة: {row.status === "Cancelled" ? "أُلغي" : row.taskType === "Balance" ? "تمت الموازنة" : row.taskType === "Delete" ? (row.approvalStatus === "Rejected" ? "رُفض الحذف" : "اعتُمد الحذف") : "تم التزويد"}</p>
+          <p className="lf-line">نوع المعالجة الأصلية: {originalTypeLabel(row.taskType)}</p>
+          <p className="lf-line">النتيجة: {doneResultLabel(row)}</p>
           <p className="lf-line">تاريخ الإحالة: {formatDateTime(row.assignedAt)}</p>
           <p className="lf-line">من قام بالإحالة: {row.assignedByName ?? "—"}</p>
           <p className="lf-line">تاريخ الإكمال: {row.completedAt ? formatDateTime(row.completedAt) : "—"}</p>
@@ -1805,6 +1907,7 @@ function LegacyPurchaseCard({ client, row, suppliers, defaultSupplierId, onDefau
     <article className="lf-card">
       <p className="lf-line">{row.itemNumber} · {row.itemName || "صنف بدون اسم"}</p>
       <p className="lf-line">الكمية المطلوب شراؤها: {formatQuantity(row.quantity)}</p>
+      <p className="lf-line">الموظف: {row.assignedByName || "—"}</p>
       <p className="lf-line">التاريخ: {formatDateTime(row.assignedAt)}</p>
       <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
       {row.supplyRequestId ? <p className="lf-line">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</p> : null}
@@ -2115,7 +2218,7 @@ function SupplyRequestsView({ requests, suppliers, status, onStatus, onAction }:
             </ul>
           </div>
           <div className="inventory-decision">
-            <button type="button" className="ghost-button" onClick={() => printSupplyRequest(request)}>طباعة</button>
+            <button type="button" className="ghost-button" onClick={() => printSupplyRequest(request)}>طباعة PDF</button>
             {request.status === "Open" ? (
               <>
                 <button type="button" className="primary-button" onClick={() => onAction(request.requestId, "purchased")}>تم الشراء</button>
@@ -2144,29 +2247,14 @@ function SupplyRequestsView({ requests, suppliers, status, onStatus, onAction }:
   );
 }
 
-/** طباعة طلب التزويد (أو حفظه PDF من نافذة الطباعة). */
+/** «طباعة PDF» لطلب التزويد كالقديم: «طلب تزويد بضاعة» في نافذة جديدة بزر «طباعة / حفظ PDF». */
 function printSupplyRequest(request: SupplyRequest) {
-  const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
-  const escape = (text: string) => text.replace(/[&<>"]/g, (char) => entities[char] ?? char);
-  const rows = request.items.map((item) => `<tr><td>${escape(item.itemNumber)}</td><td>${escape(item.itemName ?? "")}</td><td>${formatQuantity(item.quantity)}</td></tr>`).join("");
-  const html = `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>طلب تزويد ${request.requestNumber}</title>
-    <style>body{font-family:Tahoma,Arial,sans-serif;padding:24px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:6px;text-align:right}</style></head>
-    <body><h2>طلب تزويد #${request.requestNumber}</h2><p>التاجر: ${escape(request.supplierName)}${request.supplierPhone ? ` · ${escape(request.supplierPhone)}` : ""}</p>
-    <p>التاريخ: ${formatDateTime(request.createdAt)}</p><table><thead><tr><th>رقم الصنف</th><th>الصنف</th><th>الكمية</th></tr></thead><tbody>${rows}</tbody></table></body></html>`;
-  const frame = document.createElement("iframe");
-  frame.style.position = "fixed";
-  frame.style.width = "0";
-  frame.style.height = "0";
-  frame.style.border = "0";
-  document.body.appendChild(frame);
-  const target = frame.contentWindow;
-  if (!target) { frame.remove(); return; }
-  target.document.open();
-  target.document.write(html);
-  target.document.close();
-  target.focus();
-  target.print();
-  window.setTimeout(() => frame.remove(), 1000);
+  openPrintHtml(buildSupplyRequestPrintHtml({
+    requestNumber: String(request.requestNumber),
+    supplierName: request.supplierPhone ? `${request.supplierName} · ${request.supplierPhone}` : request.supplierName,
+    referralTime: formatDateTime(request.createdAt),
+    items: request.items.map((item) => ({ itemNumber: item.itemNumber, itemName: item.itemName, quantity: formatQuantity(item.quantity), amount: item.quantity ?? 0 })),
+  }));
 }
 
 function SuppliersView({ suppliers, onSave }: { suppliers: Supplier[]; onSave: (supplier: Partial<Supplier> & { name: string }) => Promise<void> }) {

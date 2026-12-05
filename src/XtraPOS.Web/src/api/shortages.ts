@@ -157,6 +157,7 @@ export interface PurchaseRow {
   supplierName: string | null;
   /** المعالجة التي أحالت الصنف، لـ«الكميات والمطلوب». */
   runId?: string | null;
+  assignedByName?: string | null;
 }
 
 export interface TaskRow {
