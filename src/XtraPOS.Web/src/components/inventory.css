@@ -3076,3 +3076,231 @@
   margin: 0 -16px -16px;
   padding: 10px 16px 14px;
 }
+
+/* ============================================================
+   مطابقة النظام القديم (المالك 5 ديسمبر): متابعة النواقص — PendingItemsScreen.styles
+   ============================================================ */
+
+.lf-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lf-title {
+  flex: 1 1 auto;
+  margin: 0;
+  color: #fff;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.lf-print {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1d36;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.lf-tabs button {
+  flex: 1 1 110px;
+  min-height: 44px;
+  border: 1px solid #fff;
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-tabs button.is-active {
+  background: #fff;
+  color: #0b1d36;
+}
+
+/* التبويبات ملتصقة بأعلى الشاشة عند التمرير (tabsStickyStyle في القديم)، تحت «الرئيسية / رجوع». */
+.lf-tabs.is-sticky {
+  position: sticky;
+  top: 44px;
+  z-index: 35;
+  padding: 4px 0;
+  background: #0b1d36;
+}
+
+.lf-caption {
+  margin-bottom: 6px !important;
+  color: #fff;
+  font-weight: 800;
+}
+
+.lf-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lf-dates label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lf-dates label > span {
+  color: #d6dee8;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.lf-dates .date-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1d36;
+  font-size: 16px;
+}
+
+.lf-today {
+  align-self: flex-start;
+  min-height: 44px;
+  margin-top: 4px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: #1e6f5c;
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-search {
+  width: 100%;
+  min-height: 44px;
+  margin-bottom: 10px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  color: #0b1d36;
+  font: inherit;
+}
+
+.lf-search::placeholder {
+  color: #8a97a8;
+}
+
+.lf-empty {
+  margin-top: 16px !important;
+  color: #fff;
+  text-align: center;
+}
+
+.lf-card {
+  margin-bottom: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #fff;
+  color: #0b1d36;
+}
+
+.lf-line {
+  margin-bottom: 4px !important;
+  color: #0b1d36;
+  font-weight: 700;
+  white-space: pre-line;
+}
+
+.lf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  margin-top: 8px;
+}
+
+.lf-button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #0b1d36;
+  color: #fff;
+  font: inherit;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-complete {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: #b42318;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.lf-link {
+  align-self: flex-start;
+  margin-bottom: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8ec5ff;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.legacy-follow .inventory-row,
+.legacy-follow .inventory-card {
+  color: #0b1d36;
+}
+
+.lf-tabs button {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.lf-dates label > span {
+  text-align: start;
+}
+
+.lf-today {
+  align-self: flex-end;
+}
+
+.legacy-follow .lf-dates label {
+  align-items: stretch;
+  text-align: right;
+}
+
+.legacy-follow .lf-dates label > span:first-child {
+  align-self: flex-start;
+}
