@@ -23,6 +23,7 @@ import {
   type ShortageScopeSummary,
   type Supplier,
   type SupplyRequest,
+  type TaskQuantityBranch,
   type TaskRow,
   type UserOption,
 } from "../api/shortages";
@@ -1647,6 +1648,7 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
           {rowsPaging.visible.map((row) => isPurchaseRow(row) ? (
             <LegacyPurchaseCard
               key={`${row.itemId}-${row.supplyRequestId ?? ""}`}
+              client={client}
               row={row}
               suppliers={suppliers.filter((supplier) => supplier.isActive)}
               defaultSupplierId={defaultSupplierId}
@@ -1656,7 +1658,7 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
               onConfirm={onConfirm}
             />
           ) : (
-            <LegacyTaskCard key={row.taskId} row={row} tab={tab} canApprove={canApprove} onAct={act} onConfirm={onConfirm} />
+            <LegacyTaskCard key={row.taskId} client={client} row={row} tab={tab} canApprove={canApprove} onAct={act} onConfirm={onConfirm} />
           ))}
           <Pager {...rowsPaging} />
         </>
@@ -1665,7 +1667,8 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
   );
 }
 
-function LegacyTaskCard({ row, tab, canApprove, onAct, onConfirm }: {
+function LegacyTaskCard({ client, row, tab, canApprove, onAct, onConfirm }: {
+  client: ShortageClient;
   row: TaskRow;
   tab: FollowTab;
   canApprove: boolean;
@@ -1674,6 +1677,8 @@ function LegacyTaskCard({ row, tab, canApprove, onAct, onConfirm }: {
 }) {
   const route = balanceRoute(row.note);
   const parts = warehouseParts(row.note);
+  const [quantities, setQuantities] = useState(false);
+  const undecided = row.approvalStatus !== "Approved" && row.approvalStatus !== "Rejected";
   return (
     <article className="lf-card">
       {tab === "Delete" ? (
@@ -1717,8 +1722,40 @@ function LegacyTaskCard({ row, tab, canApprove, onAct, onConfirm }: {
           <p className="lf-line">من قام بالإكمال: {row.completedByName ?? "—"}</p>
         </>
       ) : null}
+      {tab === "Delete" || tab === "Warehouse" || tab === "Balance" ? (
+        <div className="lf-actions">
+          <button type="button" className="lf-button" onClick={() => setQuantities(true)}>الكميات والمطلوب</button>
+          {tab === "Delete" && undecided ? (
+            <button
+              type="button"
+              className="lf-button"
+              onClick={() => onConfirm({
+                title: "تراجع",
+                message: "إرجاع الصنف إلى مسؤول الشراء؟",
+                accept: "تأكيد",
+                onAccept: () => { void onAct({ action: "undoDelete", taskId: row.taskId }); },
+              })}
+            >تراجع</button>
+          ) : null}
+          {tab === "Warehouse" || tab === "Balance" ? (
+            <button
+              type="button"
+              className="lf-button"
+              onClick={() => onConfirm({
+                title: "مسؤول الشراء",
+                message: "تحويل الكمية إلى مسؤول الشراء؟",
+                accept: "تأكيد",
+                onAccept: () => { void onAct({ action: "toPurchase", taskId: row.taskId }); },
+              })}
+            >مسؤول الشراء</button>
+          ) : null}
+        </div>
+      ) : null}
+      {quantities ? (
+        <TaskQuantitiesDialog client={client} itemId={row.itemId} runId={row.runId ?? null} itemNumber={row.itemNumber} itemName={row.itemName} onClose={() => setQuantities(false)} />
+      ) : null}
       {tab === "Delete" ? (
-        canApprove && row.approvalStatus !== "Approved" && row.approvalStatus !== "Rejected" ? (
+        canApprove && undecided ? (
           <div className="lf-actions">
             <button
               type="button"
@@ -1751,7 +1788,8 @@ function LegacyTaskCard({ row, tab, canApprove, onAct, onConfirm }: {
 }
 
 /** بطاقة «مطلوب شراء» كالقديم، والزر الأحمر «إحالة لتاجر» بعرض كامل يفتح نافذة التاجر (مع اقتراحات). */
-function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage, onConfirm }: {
+function LegacyPurchaseCard({ client, row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage, onConfirm }: {
+  client: ShortageClient;
   row: PurchaseRow;
   suppliers: Supplier[];
   defaultSupplierId: string;
@@ -1760,7 +1798,9 @@ function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSuppli
   onMessage: (message: string) => void;
   onConfirm: PanelProps["onConfirm"];
 }) {
-  const [dialog, setDialog] = useState<"warehouse" | "refer" | null>(null);
+  const [dialog, setDialog] = useState<"warehouse" | "refer" | "quantities" | null>(null);
+  const [alternative, setAlternative] = useState(false);
+  const open = !row.supplyRequestId;
   return (
     <article className="lf-card">
       <p className="lf-line">{row.itemNumber} · {row.itemName || "صنف بدون اسم"}</p>
@@ -1769,6 +1809,21 @@ function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSuppli
       <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
       {row.supplyRequestId ? <p className="lf-line">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</p> : null}
       <div className="lf-actions">
+        <button type="button" className="lf-button" onClick={() => setDialog("quantities")}>الكميات والمطلوب</button>
+        {open ? <button type="button" className="lf-button" onClick={() => setDialog("warehouse")}>المخزن</button> : null}
+        {open ? <button type="button" className="lf-button" aria-pressed={alternative} onClick={() => setAlternative((value) => !value)}>بديل</button> : null}
+        {open ? (
+          <button
+            type="button"
+            className="lf-button"
+            onClick={() => onConfirm({
+              title: "حذف",
+              message: "هل تريد طلب حذف هذا الصنف وإرساله لموافقة الإدارة؟",
+              accept: "تأكيد",
+              onAccept: () => { void onAct({ action: "toDelete", itemId: row.itemId }); },
+            })}
+          >حذف</button>
+        ) : null}
         <button
           type="button"
           className="lf-button"
@@ -1779,10 +1834,12 @@ function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSuppli
             onAccept: () => { void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId }); },
           })}
         >تم الشراء</button>
-        {!row.supplyRequestId ? <button type="button" className="lf-button" onClick={() => setDialog("warehouse")}>المخزن</button> : null}
       </div>
-      {!row.supplyRequestId ? <button type="button" className="lf-complete" onClick={() => setDialog("refer")}>إحالة لتاجر</button> : null}
-      {dialog ? createPortal(
+      {open && alternative ? <AlternativeBox client={client} row={row} onAct={onAct} onConfirm={onConfirm} /> : null}
+      {open ? <button type="button" className="lf-complete" onClick={() => setDialog("refer")}>إحالة لتاجر</button> : null}
+      {dialog === "quantities" ? (
+        <TaskQuantitiesDialog client={client} itemId={row.itemId} runId={row.runId ?? null} itemNumber={row.itemNumber} itemName={row.itemName} onClose={() => setDialog(null)} />
+      ) : dialog ? createPortal(
         <FollowPurchaseDialog
           kind={dialog}
           row={row}
@@ -1796,6 +1853,126 @@ function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSuppli
         document.body,
       ) : null}
     </article>
+  );
+}
+
+/** «بديل» كالقديم: رقم الصنف البديل، «تحقق» يعرض اسمه، و«اعتماد البديل» يرسله لموافقة الإدارة في «مطلوب حذف». */
+function AlternativeBox({ client, row, onAct, onConfirm }: {
+  client: ShortageClient;
+  row: PurchaseRow;
+  onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
+  onConfirm: PanelProps["onConfirm"];
+}) {
+  const [number, setNumber] = useState("");
+  const [found, setFound] = useState<{ itemNumber: string; itemName: string | null } | null>(null);
+  const [note, setNote] = useState("");
+  const [checking, setChecking] = useState(false);
+  async function check() {
+    const text = normalizeDigits(number.trim());
+    if (!text) { setNote("يرجى إدخال رقم الصنف البديل."); return; }
+    setChecking(true);
+    try {
+      const value = await client.checkSubstitute(row.itemId, text);
+      setFound({ itemNumber: value.itemNumber, itemName: value.itemName });
+      setNote("");
+    } catch (error) {
+      setFound(null);
+      setNote((error as Error).message || "الصنف البديل غير موجود.");
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <div className="lf-alt">
+      <input
+        value={number}
+        inputMode="numeric"
+        placeholder="رقم الصنف البديل"
+        aria-label={`رقم الصنف البديل ${row.itemNumber}`}
+        onChange={(event) => { setNumber(event.target.value); setFound(null); }}
+        onKeyDown={(event) => { if (event.key === "Enter") void check(); }}
+      />
+      <button type="button" className="lf-button" disabled={checking} onClick={() => void check()}>تحقق</button>
+      {found ? <p className="lf-alt-name">{found.itemName || found.itemNumber}</p> : null}
+      {note ? <p className="lf-alt-note" role="alert">{note}</p> : null}
+      <button
+        type="button"
+        className="lf-button"
+        disabled={!found || checking}
+        onClick={() => found && onConfirm({
+          title: "بديل",
+          message: "هل تريد اعتماد طلب البديل وإرساله لموافقة الإدارة؟",
+          accept: "تأكيد",
+          onAccept: () => { void onAct({ action: "toDelete", itemId: row.itemId, substituteItemNumber: found.itemNumber }); },
+        })}
+      >اعتماد البديل</button>
+    </div>
+  );
+}
+
+function dailySpeed(value: number | null): string {
+  return value === null ? "—" : `${value.toFixed(2)} وحدة/يوم`;
+}
+
+/**
+ * «الكميات والمطلوب» كالقديم (ShortageLiveQuantitiesPanel): لكل فرع الكمية الحالية الآن، والسرعة والهدف
+ * والمطلوب والفائض حسب المعالجة التي أحالت الصنف.
+ */
+function TaskQuantitiesDialog({ client, itemId, runId, itemNumber, itemName, onClose }: {
+  client: ShortageClient;
+  itemId: string;
+  runId: string | null;
+  itemNumber: string;
+  itemName: string | null;
+  onClose: () => void;
+}) {
+  const [branches, setBranches] = useState<TaskQuantityBranch[] | null>(null);
+  const [live, setLive] = useState<ItemBranchState[] | null>(null);
+  const [error, setError] = useState(runId ? "" : "لا يوجد سياق حساب لهذا الصنف.");
+  useEffect(() => {
+    if (!runId) return undefined;
+    let alive = true;
+    client.taskQuantities(runId, itemId)
+      .then((value) => { if (alive) setBranches(value.branches); })
+      .catch((caught: unknown) => { if (alive) setError((caught as Error).message || "تعذر تحميل الكميات الحالية."); });
+    client.itemBranches(itemId)
+      .then((value) => { if (alive) setLive(value.branches); })
+      .catch(() => { if (alive) setLive([]); });
+    return () => { alive = false; };
+  }, [client, itemId, runId]);
+  return createPortal(
+    <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label="الكميات والمطلوب">
+      <div className="inventory-dialog-card shortage-action-card lf-qty-card">
+        <h2 className="shortage-action-title">الكميات والمطلوب</h2>
+        <p className="shortage-action-number">{itemNumber}{itemName ? ` · ${itemName}` : ""}</p>
+        {error ? <p className="shortage-action-note" role="alert">{error}</p> : null}
+        {!error && branches === null ? <p className="lf-qty-loading">جاري التحميل...</p> : null}
+        {!error && branches?.length === 0 ? <p className="lf-qty-loading">لا توجد فروع.</p> : null}
+        {!error && branches && branches.length > 0 ? (
+          <div className="lf-qty-list">
+            {branches.map((branch) => (
+              <section key={branch.branchId} className="lf-qty-branch">
+                <h3>{branch.branchName || "فرع"}</h3>
+                <span className="lf-qty-label">الكمية الحالية الآن</span>
+                <span className="lf-qty-value">{live === null ? "جاري التحميل..." : knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity)}</span>
+                <span className="lf-qty-label">السرعة المستخدمة في الحساب</span>
+                <span className="lf-qty-value">{dailySpeed(branch.dailySalesRate)}</span>
+                <span className="lf-qty-label">الهدف حسب SupplyDays</span>
+                <span className="lf-qty-value">{formatQuantity(branch.target)}</span>
+                <div className="lf-qty-required">
+                  <span>المطلوب حسب الحساب</span>
+                  <strong>{formatQuantity(branch.need)}</strong>
+                </div>
+                <span className="lf-qty-label">الفائض حسب الحساب</span>
+                <span className="lf-qty-value">{formatQuantity(branch.surplus)}</span>
+              </section>
+            ))}
+          </div>
+        ) : null}
+        <DialogActions cancel="إغلاق" onCancel={onClose} />
+      </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -1043,7 +1043,8 @@ public sealed class ShortageService(InventoryCountService counting)
             await using var command = new SqlCommand(
                 """
                 SELECT task.ItemID, MAX(task.ItemNumber), MAX(task.ItemName), SUM(task.Quantity), COUNT(*), MIN(task.AssignedAt),
-                       task.SupplyRequestID, MAX(request.RequestNumber), MAX(supplier.SupplierName)
+                       task.SupplyRequestID, MAX(request.RequestNumber), MAX(supplier.SupplierName),
+                       CAST(MAX(CAST(task.RunID AS binary(16))) AS uniqueidentifier)
                 FROM dbo.ShortageTasks AS task
                 LEFT JOIN dbo.SupplyRequests AS request ON request.RequestID = task.SupplyRequestID
                 LEFT JOIN dbo.Suppliers AS supplier ON supplier.SupplierID = request.SupplierID
@@ -1070,6 +1071,7 @@ public sealed class ShortageService(InventoryCountService counting)
                     supplyRequestId = reader.IsDBNull(6) ? (Guid?)null : reader.GetGuid(6),
                     requestNumber = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7),
                     supplierName = Str(reader, 8),
+                    runId = reader.IsDBNull(9) ? (Guid?)null : reader.GetGuid(9),
                 });
             }
         }
@@ -1080,7 +1082,7 @@ public sealed class ShortageService(InventoryCountService counting)
                 $"""
                  SELECT task.TaskID, task.ItemID, task.ItemNumber, task.ItemName, task.TaskType, task.Quantity, task.Note, task.Status,
                         task.AssignedAt, task.AssignedByName, task.ApprovalStatus, task.DecidedByName, task.CompletedAt, task.CompletedByName,
-                        task.SubstituteItemNumber, substitute.ItemName
+                        task.SubstituteItemNumber, substitute.ItemName, task.RunID
                  FROM dbo.ShortageTasks AS task
                  LEFT JOIN dbo.Items AS substitute ON substitute.ItemID = task.SubstituteItemID
                  WHERE task.BusinessID = @business
@@ -1115,6 +1117,7 @@ public sealed class ShortageService(InventoryCountService counting)
                     completedByName = Str(reader, 13),
                     substituteItemNumber = Str(reader, 14),
                     substituteItemName = Str(reader, 15),
+                    runId = reader.IsDBNull(16) ? (Guid?)null : reader.GetGuid(16),
                 });
             }
         }
@@ -1144,11 +1147,14 @@ public sealed class ShortageService(InventoryCountService counting)
         public Guid? SupplyRequestId { get; set; }
         public Guid? SupplierId { get; set; }
         public decimal? Quantity { get; set; }
+        /// <summary>رقم الصنف البديل في «بديل» (طلب حذف مع بديل بانتظار موافقة الإدارة).</summary>
+        public string? SubstituteItemNumber { get; set; }
     }
 
     /// <summary>
     /// إجراءات المتابعة: purchased (تم شراء الصنف)، toWarehouse (جزء للمخزن)، refer (إحالة لتاجر)، done (تم المخزن/الموازنة)،
-    /// approveDelete / rejectDelete (بصلاحية Shortages.Approve فقط).
+    /// approveDelete / rejectDelete (بصلاحية Shortages.Approve فقط)، وكالنظام القديم: toPurchase («مسؤول الشراء» من المخزن/الموازنة)،
+    /// toDelete («حذف» أو «بديل» من مطلوب شراء، بانتظار موافقة الإدارة)، undoDelete («تراجع» يعيد الصنف لمسؤول الشراء).
     /// </summary>
     public async Task<object> TaskActionAsync(PosDeviceContext actor, TaskActionRequest request, bool canApprove, CancellationToken cancellationToken)
     {
@@ -1185,9 +1191,10 @@ public sealed class ShortageService(InventoryCountService counting)
                     var moved = request.Quantity ?? 0m;
                     var open = new List<(Guid, decimal)>();
                     string? number = null, name = null;
+                    Guid? runId = null;
                     await using (var read = new SqlCommand(
                         """
-                        SELECT TaskID, ISNULL(Quantity, 0), ItemNumber, ItemName FROM dbo.ShortageTasks
+                        SELECT TaskID, ISNULL(Quantity, 0), ItemNumber, ItemName, RunID FROM dbo.ShortageTasks
                         WHERE BusinessID = @business AND ItemID = @item AND TaskType = N'Purchase' AND Status = N'Open' AND SupplyRequestID IS NULL
                         ORDER BY AssignedAt;
                         """,
@@ -1202,6 +1209,7 @@ public sealed class ShortageService(InventoryCountService counting)
                             open.Add((reader.GetGuid(0), reader.GetDecimal(1)));
                             number = reader.GetString(2);
                             name = Str(reader, 3);
+                            if (!reader.IsDBNull(4)) runId = reader.GetGuid(4);
                         }
                     }
 
@@ -1227,12 +1235,13 @@ public sealed class ShortageService(InventoryCountService counting)
 
                     await ExecuteAsync(central, transaction,
                         """
-                        INSERT INTO dbo.ShortageTasks (TaskID, BusinessID, ItemID, ItemNumber, ItemName, TaskType, Quantity, Note, AssignedByName)
-                        VALUES (NEWID(), @business, @item, @number, @name, N'Warehouse', @quantity, N'محوّل من الشراء', @by);
+                        INSERT INTO dbo.ShortageTasks (TaskID, BusinessID, RunID, ItemID, ItemNumber, ItemName, TaskType, Quantity, Note, AssignedByName)
+                        VALUES (NEWID(), @business, @run, @item, @number, @name, N'Warehouse', @quantity, N'محوّل من الشراء', @by);
                         """,
                         command =>
                         {
                             Id(command, "@business", actor.BusinessId);
+                            NullableGuid(command, "@run", runId);
                             Id(command, "@item", item);
                             Text(command, "@number", number, 100);
                             Text(command, "@name", name, 500);
@@ -1317,6 +1326,71 @@ public sealed class ShortageService(InventoryCountService counting)
                     break;
                 }
 
+                case "toPurchase":
+                {
+                    // «مسؤول الشراء» من بطاقة المخزن أو الموازنة: تُلغى المهمة وتُحال كميتها نفسها للشراء.
+                    var task = request.TaskId ?? throw new InventoryException("يرجى اختيار المهمة.");
+                    var source = await OpenTaskAsync(central, transaction, actor, task, "N'Warehouse', N'Balance'", cancellationToken);
+                    await CancelTaskAsync(central, transaction, actor, task, cancellationToken);
+                    await InsertTaskAsync(central, transaction, actor, source, ShortageTaskTypes.Purchase, source.Quantity,
+                        source.Type == ShortageTaskTypes.Warehouse ? "محوّل من المخزن" : "محوّل من الموازنة", null, cancellationToken);
+                    break;
+                }
+
+                case "toDelete":
+                {
+                    // «حذف» أو «بديل» من مطلوب شراء: تُلغى مهام الشراء غير المحالة لتاجر، ويُفتح طلب حذف بانتظار موافقة الإدارة.
+                    var item = request.ItemId ?? throw new InventoryException("يرجى اختيار الصنف.");
+                    InventoryCountService.OwnerResolution? substitute = null;
+                    var code = request.SubstituteItemNumber?.Trim();
+                    if (!string.IsNullOrEmpty(code))
+                    {
+                        substitute = await InventoryCountService.ResolveOwnerAsync(central, transaction, code, cancellationToken)
+                            ?? throw new InventoryException($"الصنف البديل {code} غير موجود.", StatusCodes.Status404NotFound);
+                        if (substitute.OwnerItemId == item) throw new InventoryException("الصنف البديل لا يكون نفس الصنف المطلوب حذفه.");
+                    }
+
+                    var tasks = new List<Guid>();
+                    decimal? total = null;
+                    OpenTask? first = null;
+                    await using (var read = new SqlCommand(
+                        """
+                        SELECT TaskID, RunID, ItemID, ItemNumber, ItemName, TaskType, Quantity FROM dbo.ShortageTasks
+                        WHERE BusinessID = @business AND ItemID = @item AND TaskType = N'Purchase' AND Status = N'Open' AND SupplyRequestID IS NULL
+                        ORDER BY AssignedAt DESC;
+                        """,
+                        central,
+                        transaction))
+                    {
+                        Id(read, "@business", actor.BusinessId);
+                        Id(read, "@item", item);
+                        await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                        while (await reader.ReadAsync(cancellationToken))
+                        {
+                            var row = ReadOpenTask(reader);
+                            first ??= row;
+                            tasks.Add(row.TaskId);
+                            if (row.Quantity is decimal quantity) total = (total ?? 0m) + quantity;
+                        }
+                    }
+
+                    if (first is null) throw new InventoryException("الصنف غير موجود في «مطلوب شراء» أو أُحيل لتاجر.", StatusCodes.Status404NotFound);
+                    foreach (var id in tasks) await CancelTaskAsync(central, transaction, actor, id, cancellationToken);
+                    await InsertTaskAsync(central, transaction, actor, first, ShortageTaskTypes.Delete, total,
+                        substitute is null ? "محوّل من الشراء" : "بديل من الشراء", substitute, cancellationToken);
+                    break;
+                }
+
+                case "undoDelete":
+                {
+                    // «تراجع» في مطلوب حذف: قبل قرار الإدارة فقط، يعود الصنف لمسؤول الشراء بكميته.
+                    var task = request.TaskId ?? throw new InventoryException("يرجى اختيار المهمة.");
+                    var source = await OpenTaskAsync(central, transaction, actor, task, "N'Delete'", cancellationToken);
+                    await CancelTaskAsync(central, transaction, actor, task, cancellationToken);
+                    await InsertTaskAsync(central, transaction, actor, source, ShortageTaskTypes.Purchase, source.Quantity, "مُرجع من الحذف", null, cancellationToken);
+                    break;
+                }
+
                 default:
                     throw new InventoryException("الإجراء غير صالح.");
             }
@@ -1389,6 +1463,142 @@ public sealed class ShortageService(InventoryCountService counting)
     // ------------------------------------------------------------------
     // التجار وطلبات التزويد
     // ------------------------------------------------------------------
+
+    private sealed record OpenTask(Guid TaskId, Guid? RunId, Guid ItemId, string Number, string? Name, string Type, decimal? Quantity);
+
+    private static OpenTask ReadOpenTask(SqlDataReader reader) => new(
+        reader.GetGuid(0),
+        reader.IsDBNull(1) ? null : reader.GetGuid(1),
+        reader.GetGuid(2),
+        reader.GetString(3),
+        Str(reader, 4),
+        reader.GetString(5),
+        Dec(reader, 6));
+
+    /// <summary>مهمة مفتوحة من الأنواع المسموحة (نص SQL ثابت من الكود). طلب الحذف بعد قرار الإدارة لا يُعاد.</summary>
+    private static async Task<OpenTask> OpenTaskAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid task, string types, CancellationToken cancellationToken)
+    {
+        await using var read = new SqlCommand(
+            $"""
+             SELECT TaskID, RunID, ItemID, ItemNumber, ItemName, TaskType, Quantity FROM dbo.ShortageTasks
+             WHERE TaskID = @task AND BusinessID = @business AND Status = N'Open' AND TaskType IN ({types})
+               AND (TaskType <> N'Delete' OR ApprovalStatus IS NULL OR ApprovalStatus = N'Pending');
+             """,
+            central,
+            transaction);
+        Id(read, "@task", task);
+        Id(read, "@business", actor.BusinessId);
+        await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+            throw new InventoryException("المهمة غير موجودة أو تمت معالجتها.", StatusCodes.Status404NotFound);
+        return ReadOpenTask(reader);
+    }
+
+    private static Task CancelTaskAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid task, CancellationToken cancellationToken) =>
+        ExecuteAsync(central, transaction,
+            """
+            UPDATE dbo.ShortageTasks SET Status = N'Cancelled', CompletedAt = SYSUTCDATETIME(), CompletedByName = @by
+            WHERE TaskID = @task AND Status = N'Open';
+            """,
+            command =>
+            {
+                Id(command, "@task", task);
+                Text(command, "@by", actor.DisplayName, 200);
+            },
+            cancellationToken);
+
+    private static Task InsertTaskAsync(
+        SqlConnection central,
+        SqlTransaction transaction,
+        PosDeviceContext actor,
+        OpenTask source,
+        string type,
+        decimal? quantity,
+        string note,
+        InventoryCountService.OwnerResolution? substitute,
+        CancellationToken cancellationToken) =>
+        ExecuteAsync(central, transaction,
+            """
+            INSERT INTO dbo.ShortageTasks
+                (TaskID, BusinessID, RunID, ItemID, ItemNumber, ItemName, TaskType, Quantity, Note, AssignedByName, ApprovalStatus, SubstituteItemID, SubstituteItemNumber)
+            VALUES (NEWID(), @business, @run, @item, @number, @name, @type, @quantity, @note, @by,
+                    CASE WHEN @type = N'Delete' THEN N'Pending' END, @substitute, @substituteNumber);
+            """,
+            command =>
+            {
+                Id(command, "@business", actor.BusinessId);
+                NullableGuid(command, "@run", source.RunId);
+                Id(command, "@item", source.ItemId);
+                Text(command, "@number", source.Number, 100);
+                Text(command, "@name", source.Name, 500);
+                Text(command, "@type", type, 20);
+                Num(command, "@quantity", quantity);
+                Text(command, "@note", note, 500);
+                Text(command, "@by", actor.DisplayName, 200);
+                NullableGuid(command, "@substitute", substitute?.OwnerItemId);
+                Text(command, "@substituteNumber", substitute?.OwnerItemNumber, 100);
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// «الكميات والمطلوب» في المتابعة كالنظام القديم: سطور الفروع من المعالجة التي أحالت الصنف
+    /// (السرعة والهدف والمطلوب والفائض). الكمية الحالية الآن تأتي من /items/{id}/branches.
+    /// </summary>
+    public async Task<object> TaskQuantitiesAsync(PosDeviceContext actor, Guid runId, Guid itemId, CancellationToken cancellationToken)
+    {
+        await using var central = await CentralAsync(cancellationToken);
+        int? supplyDays = null;
+        await using (var command = new SqlCommand("SELECT SupplyDays FROM dbo.ShortageRuns WHERE RunID = @run AND BusinessID = @business;", central))
+        {
+            Id(command, "@run", runId);
+            Id(command, "@business", actor.BusinessId);
+            supplyDays = await command.ExecuteScalarAsync(cancellationToken) as int?
+                ?? throw new InventoryException("لا يوجد سياق حساب لهذا الصنف.", StatusCodes.Status404NotFound);
+        }
+
+        var branches = new List<object>();
+        await using (var command = new SqlCommand(
+            """
+            SELECT row.BranchID, target.BranchName, row.CurrentQuantity, row.DailySalesRate, row.TargetQuantity, row.NeedQuantity, row.SurplusQuantity
+            FROM dbo.ShortageRunItemBranches AS row
+            INNER JOIN dbo.ShortageRunBranches AS target ON target.RunID = row.RunID AND target.BranchID = row.BranchID
+            WHERE row.RunID = @run AND row.ItemID = @item
+            ORDER BY target.BranchName;
+            """,
+            central))
+        {
+            Id(command, "@run", runId);
+            Id(command, "@item", itemId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                branches.Add(new
+                {
+                    branchId = reader.GetGuid(0),
+                    branchName = Str(reader, 1),
+                    currentQuantity = Dec(reader, 2),
+                    dailySalesRate = Dec(reader, 3),
+                    target = reader.GetDecimal(4),
+                    need = reader.GetDecimal(5),
+                    surplus = reader.GetDecimal(6),
+                });
+            }
+        }
+
+        return new { runId, itemId, supplyDays, branches };
+    }
+
+    /// <summary>«تحقق» في «بديل»: يعرض اسم الصنف البديل قبل الاعتماد.</summary>
+    public async Task<object> CheckSubstituteAsync(PosDeviceContext actor, Guid itemId, string? number, CancellationToken cancellationToken)
+    {
+        var code = number?.Trim();
+        if (string.IsNullOrEmpty(code)) throw new InventoryException("يرجى إدخال رقم الصنف البديل.");
+        await using var central = await CentralAsync(cancellationToken);
+        var found = await InventoryCountService.ResolveOwnerAsync(central, null, code, cancellationToken)
+            ?? throw new InventoryException("الصنف البديل غير موجود.", StatusCodes.Status404NotFound);
+        if (found.OwnerItemId == itemId) throw new InventoryException("الصنف البديل لا يكون نفس الصنف المطلوب حذفه.");
+        return new { itemId = found.OwnerItemId, itemNumber = found.OwnerItemNumber, itemName = found.OwnerItemName };
+    }
 
     public async Task<object> SuppliersAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
