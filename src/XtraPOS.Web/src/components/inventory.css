@@ -3304,3 +3304,114 @@
 .legacy-follow .lf-dates label > span:first-child {
   align-self: flex-start;
 }
+
+/* متابعة النواقص: «بديل» و«الكميات والمطلوب» كالنظام القديم */
+.lf-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lf-button[aria-pressed="true"] {
+  background: #1f6feb;
+}
+
+.lf-alt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.lf-alt input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid #0b1d36;
+  border-radius: 10px;
+  background: #fff;
+  color: #0b1d36;
+  font: inherit;
+  direction: rtl;
+}
+
+.lf-alt-name {
+  margin: 0 !important;
+  color: #0b1d36;
+  font-weight: 800;
+}
+
+.lf-alt-note {
+  margin: 0 !important;
+  color: #b42318;
+  font-weight: 700;
+}
+
+.lf-qty-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+
+.lf-qty-loading {
+  margin: 8px 0 !important;
+  color: #4a5a6d;
+  text-align: center;
+}
+
+.lf-qty-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.lf-qty-branch {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 0;
+  border-bottom: 1px solid #d7dee8;
+  text-align: right;
+}
+
+.lf-qty-branch h3 {
+  margin: 0 0 8px;
+  color: #0b1d36;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.lf-qty-label {
+  color: #4a5a6d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lf-qty-value {
+  margin-bottom: 8px;
+  color: #0b1d36;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.lf-qty-required {
+  display: flex;
+  flex-direction: column;
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #f3f6fb;
+  color: #0b1d36;
+}
+
+.lf-qty-required span {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.lf-qty-required strong {
+  margin-top: 2px;
+  font-size: 24px;
+  font-weight: 800;
+}

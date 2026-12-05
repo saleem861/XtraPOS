@@ -195,6 +195,72 @@ describe("follow-up", () => {
     await userEvent.click(await screen.findByRole("tab", { name: /^مطلوب حذف/ }));
     expect(await screen.findByRole("button", { name: "اعتماد الحذف" })).toBeTruthy();
   });
+
+  it("offers the legacy follow-up buttons: quantities, alternative, delete, and move back to purchase", async () => {
+    const calls: { method: string; url: string; body?: unknown }[] = [];
+    const purchaseRow = {
+      itemId: "i1", itemNumber: "650", itemName: "فحم سريع", quantity: 4, tasks: 1, assignedAt: "2026-11-24T06:00:00Z",
+      supplyRequestId: null, requestNumber: null, supplierName: null, runId: "r1",
+    };
+    const warehouseRow = {
+      taskId: "t2", itemId: "i2", itemNumber: "224", itemName: "رأس أرجيلة", taskType: "Warehouse", quantity: 3, note: "فرع نابلس 3", status: "Open",
+      assignedAt: "2026-11-24T06:00:00Z", assignedByName: "المشرف", approvalStatus: null, decidedByName: null, completedAt: null, completedByName: null, runId: "r1",
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url.startsWith("/api/shortages/tasks?")) {
+        const tab = new URL(url, "http://x").searchParams.get("tab") ?? "Purchase";
+        return reply({
+          tab, from: "2026-11-10", to: "2026-11-24", counts: { purchase: 1, warehouse: 1, balance: 0, delete: 0, done: 0 },
+          rows: tab === "Purchase" ? [purchaseRow] : tab === "Warehouse" ? [warehouseRow] : [],
+        });
+      }
+      if (url.startsWith("/api/shortages/tasks/quantities")) {
+        return reply({ runId: "r1", itemId: "i1", supplyDays: 7, branches: [{ branchId: "br", branchName: "فرع نابلس", currentQuantity: 4, dailySalesRate: 2, target: 14, need: 10, surplus: 0 }] });
+      }
+      if (url === "/api/shortages/items/i1/branches") return reply({ itemId: "i1", branches: [] });
+      if (url.startsWith("/api/shortages/tasks/substitute")) return reply({ itemId: "i9", itemNumber: "651", itemName: "فحم بديل" });
+      if (url === "/api/shortages/suppliers") return reply({ suppliers: [] });
+      if (url === "/api/shortages/tasks/actions") return reply({ done: true });
+      return reply({});
+    }));
+    const actions = () => calls.filter((call) => call.url === "/api/shortages/tasks/actions").map((call) => call.body);
+
+    render(<InventoryScreen session={device} permissions={["Inventory.Count", "Shortages.FollowUp"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^متابعة النواقص/ }));
+    const card = (await screen.findByText("650 · فحم سريع")).closest("article") as HTMLElement;
+
+    await userEvent.click(within(card).getByRole("button", { name: "الكميات والمطلوب" }));
+    const quantities = await screen.findByRole("dialog", { name: "الكميات والمطلوب" });
+    expect(await within(quantities).findByText("المطلوب حسب الحساب")).toBeTruthy();
+    expect(within(quantities).getByText("2.00 وحدة/يوم")).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/shortages/tasks/quantities?runId=r1&itemId=i1")).toBe(true);
+    await userEvent.click(within(quantities).getByRole("button", { name: "إغلاق" }));
+
+    await userEvent.click(within(card).getByRole("button", { name: "بديل" }));
+    expect((within(card).getByRole("button", { name: "اعتماد البديل" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.type(within(card).getByRole("textbox", { name: "رقم الصنف البديل 650" }), "651");
+    await userEvent.click(within(card).getByRole("button", { name: "تحقق" }));
+    expect(await within(card).findByText("فحم بديل")).toBeTruthy();
+    await userEvent.click(within(card).getByRole("button", { name: "اعتماد البديل" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "بديل" })).getByRole("button", { name: "تأكيد" }));
+    await vi.waitFor(() => expect(actions()).toContainEqual({ action: "toDelete", itemId: "i1", substituteItemNumber: "651" }));
+
+    await userEvent.click(within(card).getByRole("button", { name: "حذف" }));
+    const remove = await screen.findByRole("dialog", { name: "حذف" });
+    expect(within(remove).getByText("هل تريد طلب حذف هذا الصنف وإرساله لموافقة الإدارة؟")).toBeTruthy();
+    await userEvent.click(within(remove).getByRole("button", { name: "تأكيد" }));
+    await vi.waitFor(() => expect(actions()).toContainEqual({ action: "toDelete", itemId: "i1" }));
+
+    await userEvent.click(screen.getByRole("tab", { name: /^المخزن/ }));
+    const stock = (await screen.findByText("224 · رأس أرجيلة")).closest("article") as HTMLElement;
+    await userEvent.click(within(stock).getByRole("button", { name: "مسؤول الشراء" }));
+    const move = await screen.findByRole("dialog", { name: "مسؤول الشراء" });
+    expect(within(move).getByText("تحويل الكمية إلى مسؤول الشراء؟")).toBeTruthy();
+    await userEvent.click(within(move).getByRole("button", { name: "تأكيد" }));
+    await vi.waitFor(() => expect(actions()).toContainEqual({ action: "toPurchase", taskId: "t2" }));
+  });
 });
 
 describe("receipt audits", () => {

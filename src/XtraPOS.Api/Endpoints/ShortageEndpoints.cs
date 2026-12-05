@@ -66,6 +66,10 @@ public static class ShortageEndpoints
             Run(http, auth, permissions, [FollowUp], token, caller => service.OpenTaskCountAsync(caller.Context, token)));
         group.MapGet("/tasks", (string? tab, DateOnly? from, DateOnly? to, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
             Run(http, auth, permissions, [FollowUp, Approve], token, caller => service.TasksAsync(caller.Context, tab, from, to, token)));
+        group.MapGet("/tasks/quantities", (Guid runId, Guid itemId, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
+            Run(http, auth, permissions, [FollowUp, Approve], token, caller => service.TaskQuantitiesAsync(caller.Context, runId, itemId, token)));
+        group.MapGet("/tasks/substitute", (Guid itemId, string? number, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
+            Run(http, auth, permissions, [FollowUp, Approve], token, caller => service.CheckSubstituteAsync(caller.Context, itemId, number, token)));
         group.MapPost("/tasks/actions", (ShortageService.TaskActionRequest? body, HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>
             Run(http, auth, permissions, [FollowUp, Approve], token, caller => service.TaskActionAsync(caller.Context, body ?? new(), caller.Has(Approve), token)));
         group.MapGet("/suppliers", (HttpContext http, AuthService auth, PermissionService permissions, ShortageService service, CancellationToken token) =>

@@ -155,6 +155,8 @@ export interface PurchaseRow {
   supplyRequestId: string | null;
   requestNumber: number | null;
   supplierName: string | null;
+  /** المعالجة التي أحالت الصنف، لـ«الكميات والمطلوب». */
+  runId?: string | null;
 }
 
 export interface TaskRow {
@@ -175,6 +177,18 @@ export interface TaskRow {
   /** البديل في طلب الحذف. */
   substituteItemNumber?: string | null;
   substituteItemName?: string | null;
+  runId?: string | null;
+}
+
+/** سطر فرع من المعالجة التي أحالت الصنف («الكميات والمطلوب» في المتابعة). */
+export interface TaskQuantityBranch {
+  branchId: string;
+  branchName: string | null;
+  currentQuantity: number | null;
+  dailySalesRate: number | null;
+  target: number;
+  need: number;
+  surplus: number;
 }
 
 export interface FollowUpView {
@@ -359,8 +373,14 @@ export function createShortageClient(session: DeviceSession) {
     },
     tasks: (tab: FollowUpTab, from: string, to: string) =>
       get<FollowUpView>(`/api/shortages/tasks?tab=${tab}&${range(from, to)}`, "تعذر تحميل متابعة النواقص."),
-    taskAction: (body: { action: string; taskId?: string; itemId?: string; supplyRequestId?: string | null; supplierId?: string; quantity?: number }) =>
+    taskAction: (body: { action: string; taskId?: string; itemId?: string; supplyRequestId?: string | null; supplierId?: string; quantity?: number; substituteItemNumber?: string }) =>
       send<{ done: boolean }>("/api/shortages/tasks/actions", body, "تعذر تنفيذ الإجراء."),
+    taskQuantities: (runId: string, itemId: string) =>
+      get<{ runId: string; itemId: string; supplyDays: number; branches: TaskQuantityBranch[] }>(
+        `/api/shortages/tasks/quantities?runId=${encodeURIComponent(runId)}&itemId=${encodeURIComponent(itemId)}`, "تعذر تحميل الكميات الحالية."),
+    checkSubstitute: (itemId: string, number: string) =>
+      get<{ itemId: string; itemNumber: string; itemName: string | null }>(
+        `/api/shortages/tasks/substitute?itemId=${encodeURIComponent(itemId)}&number=${encodeURIComponent(number)}`, "الصنف البديل غير موجود."),
     suppliers: () => get<{ suppliers: Supplier[] }>("/api/shortages/suppliers", "تعذر تحميل التجار."),
     saveSupplier: (supplier: Partial<Supplier> & { name: string }) =>
       send<{ suppliers: Supplier[] }>("/api/shortages/suppliers", supplier, "تعذر حفظ التاجر."),
