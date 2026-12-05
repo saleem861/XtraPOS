@@ -489,6 +489,9 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
   const [pageSize, setPageSize] = useState<number>(25);
   const [page, setPage] = useState(1);
   const [pageSizeOpen, setPageSizeOpen] = useState(false);
+  // المالك 5 ديسمبر: فلتر الموازنة «من/إلى» وفلتر المخزن «إلى» («الكل» = فارغ).
+  const [routeFrom, setRouteFrom] = useState("");
+  const [routeTo, setRouteTo] = useState("");
 
   const load = useCallback(async () => {
     const value = await run("جاري تحميل الأصناف...", () => client.run(runId));
@@ -496,7 +499,8 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
   }, [client, runId, run]);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { setPage(1); }, [filter, query, showAll, pageSize]);
+  useEffect(() => { setPage(1); }, [filter, query, showAll, pageSize, routeFrom, routeTo]);
+  useEffect(() => { setRouteFrom(""); setRouteTo(""); }, [filter]);
 
   const required = useMemo(() => (data?.items ?? []).filter((item) => item.isRequired !== false), [data]);
   const shown = showAll ? data?.items ?? [] : required;
@@ -504,8 +508,9 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
     const text = normalizeDigits(query.trim()).toLowerCase();
     return shown.filter((item) =>
       inRunTab(item, filter)
-      && (!text || item.itemNumber.toLowerCase().includes(text) || (item.itemName ?? "").toLowerCase().includes(text)));
-  }, [shown, filter, query]);
+      && (!text || item.itemNumber.toLowerCase().includes(text) || (item.itemName ?? "").toLowerCase().includes(text))
+      && matchesRoute(item, filter, routeFrom, routeTo, data?.run.branches.map((branch) => branch.branchName ?? "") ?? []));
+  }, [shown, filter, query, routeFrom, routeTo, data]);
 
   if (!data) return <Waiting compact label="جاري التحميل..." />;
   const header = data.run;
@@ -566,6 +571,9 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
             </button>
           ))}
         </div>
+        {filter === "balance" || filter === "warehouse" ? (
+          <RouteFilter branches={branchNames} showFrom={filter === "balance"} from={routeFrom} to={routeTo} onFrom={setRouteFrom} onTo={setRouteTo} />
+        ) : null}
         <div className="ls-summary">
           <button type="button" className="ls-page-size" aria-label={`عرض: ${pageSize}`} onClick={() => setPageSizeOpen(true)}>عرض: {pageSize} ▼</button>
           <p>{visible.length > 0 ? `الصفحة ${current} من ${totalPages}` : "لا توجد أصناف"}</p>
@@ -648,6 +656,50 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
       ) : null}
     </div>
   );
+}
+
+/** فلتر «من: [الكل] إلى: [الكل]» (الموازنة) و«إلى: [الكل]» (المخزن) — المالك 5 ديسمبر. */
+function RouteFilter({ branches, showFrom, from, to, onFrom, onTo }: {
+  branches: string[];
+  showFrom: boolean;
+  from: string;
+  to: string;
+  onFrom: (value: string) => void;
+  onTo: (value: string) => void;
+}) {
+  return (
+    <div className="ls-route-filter">
+      {showFrom ? (
+        <label>من:
+          <select value={from} onChange={(event) => onFrom(event.target.value)} aria-label="من الفرع">
+            <option value="">الكل</option>
+            {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
+        </label>
+      ) : null}
+      <label>إلى:
+        <select value={to} onChange={(event) => onTo(event.target.value)} aria-label="إلى الفرع">
+          <option value="">الكل</option>
+          {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** هل يطابق الصنف فلتر «من/إلى»؟ الموازنة من ملاحظتها «من X إلى Y»؛ المخزن من توزيعه على الفروع. */
+function matchesRoute(item: RunItem, tab: RunFilter, from: string, to: string, runBranches: string[]): boolean {
+  if (tab === "balance") {
+    if (!from && !to) return true;
+    const route = balanceRoute(item.note);
+    return !!route && (!from || route.from === from) && (!to || route.to === to);
+  }
+  if (tab === "warehouse") {
+    if (!to) return true;
+    if (item.note) return item.note.split("، ").some((part) => part.startsWith(`${to} `));
+    return runBranches.length === 1 ? runBranches[0] === to : item.branches.some((branch) => branch.branchName === to && (branch.need ?? 0) > 0);
+  }
+  return true;
 }
 
 /** حساب الموازنة كما في النظام القديم (proposedBalanceTransfer): أكبر كمية بين فرع فائض وفرع محتاج. */
