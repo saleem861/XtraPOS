@@ -23,6 +23,7 @@ import {
   type ShortageScopeSummary,
   type Supplier,
   type SupplyRequest,
+  type TaskRow,
   type UserOption,
 } from "../api/shortages";
 import {
@@ -1472,101 +1473,179 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
 
 type FollowTab = FollowUpTab | "Requests" | "Suppliers";
 
+/** «منذ» كما في النظام القديم: اليوم، أو عدد الأيام. */
+function ageLabel(value: string | null | undefined): string {
+  if (!value) return "—";
+  const start = new Date(value);
+  if (Number.isNaN(start.getTime())) return "—";
+  const today = new Date();
+  const days = Math.floor((Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) / 86_400_000);
+  return days <= 0 ? "اليوم" : days === 1 ? "أمس" : `${days} يوم`;
+}
+
+function todayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+/** فروع توزيع المخزن من الملاحظة «فرع 5، فرع 3». */
+function warehouseParts(note: string | null): { branch: string; quantity: string }[] {
+  if (!note) return [];
+  return note.split("، ").map((part) => {
+    const index = part.lastIndexOf(" ");
+    return index > 0 ? { branch: part.slice(0, index), quantity: part.slice(index + 1) } : { branch: part, quantity: "—" };
+  });
+}
+
+/**
+ * «متابعة النواقص» مطابقة للنظام القديم (PendingItemsScreen في inventory.sharbelfashion.com):
+ * العنوان و«طباعة PDF»، «متابعة المعالجة / طلبات التزويد»، التاريخان و«اليوم»، البحث، التبويبات الملتصقة
+ * بأعلى الشاشة عند التمرير، وبطاقات القديم بسطورها وأزرارها والزر الأحمر بعرض كامل.
+ * زائد بطلب المالك (5 ديسمبر): فلتر «من/إلى» للموازنة و«إلى» للمخزن.
+ */
 export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm }: PanelProps & { canApprove: boolean }) {
   const run = useAction(onMessage, onBusy);
+  const [section, setSection] = useState<"processing" | "requests">("processing");
   const [tab, setTab] = useState<FollowTab>("Purchase");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [search, setSearch] = useState("");
+  const [routeFrom, setRouteFrom] = useState("");
+  const [routeTo, setRouteTo] = useState("");
   const [view, setView] = useState<FollowUpView | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
+  const [showSuppliers, setShowSuppliers] = useState(false);
   const [requests, setRequests] = useState<SupplyRequest[]>([]);
   const [requestStatus, setRequestStatus] = useState("Open");
   const [defaultSupplierId, setDefaultSupplierId] = useState("");
-  const rowsPaging = usePaging(view?.rows ?? EMPTY, `${tab}|${from}|${to}`);
+  const loaded = useRef(false);
 
   const loadSuppliers = useCallback(async () => {
     const value = await run("جاري تحميل التجار...", () => client.suppliers());
     if (value) setSuppliers(distinctBy(value.suppliers, (supplier) => supplier.name));
   }, [client, run]);
 
-  const load = useCallback(async (next: FollowTab = tab) => {
-    if (next === "Suppliers") { await loadSuppliers(); return; }
-    if (next === "Requests") {
-      const value = await run("جاري تحميل طلبات التزويد...", () => client.supplyRequests(requestStatus));
-      if (value) setRequests(value.requests);
-      return;
-    }
-    const value = await run("جاري التحميل...", () => client.tasks(next, from, to));
+  const loadRequests = useCallback(async (status: string) => {
+    const value = await run("جاري تحميل طلبات التزويد...", () => client.supplyRequests(status));
+    if (value) setRequests(value.requests);
+  }, [client, run]);
+
+  const load = useCallback(async (next: FollowTab, nextFrom: string, nextTo: string) => {
+    const value = await run("جاري التحميل...", () => client.tasks(next as FollowUpTab, nextFrom, nextTo));
     if (value) {
       setView(value);
-      if (!from) setFrom(value.from);
-      if (!to) setTo(value.to);
+      if (!nextFrom) setFrom(value.from);
+      if (!nextTo) setTo(value.to);
     }
-  }, [client, run, tab, from, to, requestStatus, loadSuppliers]);
+  }, [client, run]);
 
-  useEffect(() => { void load(tab); void loadSuppliers(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { void load(tab, "", "").then(() => { loaded.current = true; }); void loadSuppliers(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // القديم: تغيير التاريخ يعيد التحميل مباشرة (بلا زر «عرض»).
+  function changeDates(nextFrom: string, nextTo: string) {
+    setFrom(nextFrom);
+    setTo(nextTo);
+    if (loaded.current && nextFrom && nextTo) void load(tab, nextFrom, nextTo);
+  }
 
   function choose(next: FollowTab) {
     setTab(next);
-    void load(next);
+    setRouteFrom("");
+    setRouteTo("");
+    void load(next, from, to);
   }
 
   async function act(body: Parameters<ShortageClient["taskAction"]>[0]) {
     const done = await run("جاري التنفيذ...", () => client.taskAction(body));
-    if (done) await load(tab);
+    if (done) await load(tab, from, to);
   }
 
   const counts = view?.counts;
   const tabs: [FollowTab, string][] = [
-    ["Purchase", `شراء${counts ? ` (${counts.purchase})` : ""}`],
+    ["Purchase", `مطلوب شراء${counts ? ` (${counts.purchase})` : ""}`],
     ["Warehouse", `المخزن${counts ? ` (${counts.warehouse})` : ""}`],
-    ["Balance", `موازنة${counts ? ` (${counts.balance})` : ""}`],
-    ["Delete", `حذف${counts ? ` (${counts.delete})` : ""}`],
+    ["Balance", `مطلوب موازنة${counts ? ` (${counts.balance})` : ""}`],
+    ["Delete", `مطلوب حذف${counts ? ` (${counts.delete})` : ""}`],
     ["Done", `تمت المعالجة${counts ? ` (${counts.done})` : ""}`],
-    ["Requests", "طلبات التزويد"],
-    ["Suppliers", "التجار"],
   ];
 
+  const text = normalizeDigits(search.trim()).toLowerCase();
+  const rows = (view?.rows ?? EMPTY).filter((row) => {
+    if (text && !row.itemNumber.toLowerCase().includes(text) && !(row.itemName ?? "").toLowerCase().includes(text)) return false;
+    if (isPurchaseRow(row)) return true;
+    if (tab === "Balance" && (routeFrom || routeTo)) {
+      const route = balanceRoute(row.note);
+      return !!route && (!routeFrom || route.from === routeFrom) && (!routeTo || route.to === routeTo);
+    }
+    if (tab === "Warehouse" && routeTo) return warehouseParts(row.note).some((part) => part.branch === routeTo);
+    return true;
+  });
+  const rowsPaging = usePaging(rows, `${tab}|${from}|${to}|${search}|${routeFrom}|${routeTo}`);
+  const routeBranches = [...new Set((view?.rows ?? EMPTY).flatMap((row) => {
+    if (isPurchaseRow(row)) return [];
+    if (tab === "Balance") { const route = balanceRoute(row.note); return route ? [route.from, route.to] : []; }
+    return warehouseParts(row.note).map((part) => part.branch);
+  }))];
+
   return (
-    <div className="inventory-report">
-      <div className="inventory-tabs" role="tablist">
-        {tabs.map(([value, label]) => (
-          <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "is-active" : undefined} onClick={() => choose(value)}>{label}</button>
-        ))}
+    <div className="legacy-shortage legacy-follow">
+      <div className="lf-title-row">
+        <h2 className="lf-title">متابعة النواقص</h2>
+        {section === "processing" ? (
+          <button type="button" className="lf-print" onClick={() => window.print()}>🖨 طباعة PDF</button>
+        ) : null}
+      </div>
+      <div className="lf-tabs">
+        <button type="button" className={section === "processing" ? "is-active" : undefined} aria-pressed={section === "processing"} onClick={() => setSection("processing")}>متابعة المعالجة</button>
+        <button type="button" className={section === "requests" ? "is-active" : undefined} aria-pressed={section === "requests"} onClick={() => { setSection("requests"); void loadRequests(requestStatus); }}>طلبات التزويد</button>
       </div>
 
-      {tab !== "Requests" && tab !== "Suppliers" ? (
-        <DateRange from={from} to={to} onChange={(nextFrom, nextTo) => { setFrom(nextFrom); setTo(nextTo); }} onSubmit={() => void load(tab)} />
-      ) : null}
-
-      {tab === "Suppliers" ? <SuppliersView suppliers={suppliers} onSave={async (supplier) => {
-        const value = await run("جاري الحفظ...", () => client.saveSupplier(supplier));
-        if (value) setSuppliers(distinctBy(value.suppliers, (entry) => entry.name));
-      }} /> : null}
-
-      {tab === "Requests" ? (
-        <SupplyRequestsView
-          requests={requests}
-          suppliers={suppliers}
-          status={requestStatus}
-          onStatus={(status) => { setRequestStatus(status); void run("جاري التحميل...", () => client.supplyRequests(status)).then((value) => { if (value) setRequests(value.requests); }); }}
-          onAction={(requestId, action, supplierId) => {
-            const label = action === "purchased" ? "تم الشراء" : action === "revert" ? "تراجع" : "إحالة لتاجر آخر";
-            onConfirm({
-              title: label,
-              message: action === "revert" ? "ستعود الأصناف إلى «مطلوب شراء». هل تريد المتابعة؟" : `${label} لهذا الطلب؟`,
-              accept: label,
-              onAccept: () => { void run("جاري التنفيذ...", () => client.supplyAction(requestId, action, supplierId)).then(() => load("Requests")); },
-            });
-          }}
-        />
-      ) : null}
-
-      {tab !== "Requests" && tab !== "Suppliers" ? (
-        <div className="inventory-list">
-          {view && view.rows.length === 0 ? <p className="inventory-hint">لا توجد أصناف في هذا التبويب للفترة المختارة.</p> : null}
+      {section === "requests" ? (
+        <>
+          <button type="button" className="lf-link" onClick={() => setShowSuppliers((value) => !value)}>{showSuppliers ? "طلبات التزويد" : "التجار"}</button>
+          {showSuppliers ? (
+            <SuppliersView suppliers={suppliers} onSave={async (supplier) => {
+              const value = await run("جاري الحفظ...", () => client.saveSupplier(supplier));
+              if (value) setSuppliers(distinctBy(value.suppliers, (entry) => entry.name));
+            }} />
+          ) : (
+            <SupplyRequestsView
+              requests={requests}
+              suppliers={suppliers}
+              status={requestStatus}
+              onStatus={(status) => { setRequestStatus(status); void loadRequests(status); }}
+              onAction={(requestId, action, supplierId) => {
+                const label = action === "purchased" ? "تم الشراء" : action === "revert" ? "تراجع" : "إحالة لتاجر آخر";
+                onConfirm({
+                  title: label,
+                  message: action === "revert" ? "ستعود الأصناف إلى «مطلوب شراء». هل تريد المتابعة؟" : `${label} لهذا الطلب؟`,
+                  accept: label,
+                  onAccept: () => { void run("جاري التنفيذ...", () => client.supplyAction(requestId, action, supplierId)).then(() => loadRequests(requestStatus)); },
+                });
+              }}
+            />
+          )}
+        </>
+      ) : (
+        <>
+          {tab === "Done" ? <p className="lf-caption">تاريخ الإكمال</p> : null}
+          <div className="lf-dates">
+            <label><span>من تاريخ</span><DateInput value={from} aria-label="من تاريخ" onChange={(event) => changeDates(event.target.value, to)} /></label>
+            <label><span>إلى تاريخ</span><DateInput value={to} aria-label="إلى تاريخ" onChange={(event) => changeDates(from, event.target.value)} /></label>
+            <button type="button" className="lf-today" onClick={() => changeDates(todayIso(), todayIso())}>اليوم</button>
+          </div>
+          <input className="lf-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="بحث برقم الصنف أو الاسم" aria-label="بحث برقم الصنف أو الاسم" />
+          <div className="lf-tabs is-sticky" role="tablist">
+            {tabs.map(([value, label]) => (
+              <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "is-active" : undefined} onClick={() => choose(value)}>{label}</button>
+            ))}
+          </div>
+          {tab === "Balance" || tab === "Warehouse" ? (
+            <RouteFilter branches={routeBranches} showFrom={tab === "Balance"} from={routeFrom} to={routeTo} onFrom={setRouteFrom} onTo={setRouteTo} />
+          ) : null}
+          {view && rows.length === 0 ? <p className="lf-empty">لا توجد أصناف محالة ضمن الفترة المحددة.</p> : null}
           {rowsPaging.visible.map((row) => isPurchaseRow(row) ? (
-            <PurchaseRowView
+            <LegacyPurchaseCard
               key={`${row.itemId}-${row.supplyRequestId ?? ""}`}
               row={row}
               suppliers={suppliers.filter((supplier) => supplier.isActive)}
@@ -1574,134 +1653,210 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
               onDefaultSupplier={setDefaultSupplierId}
               onAct={act}
               onMessage={onMessage}
+              onConfirm={onConfirm}
             />
           ) : (
-            <article key={row.taskId} className="inventory-row">
-              <div className="inventory-row-name">
-                <span className="inventory-number">{row.itemNumber}</span>
-                <strong>{row.itemName || "صنف بدون اسم"}</strong>
-                <small>
-                  {row.quantity !== null ? `الكمية ${formatQuantity(row.quantity)} · ` : ""}{formatDateTime(row.assignedAt)} · {row.assignedByName ?? "—"}
-                  {row.note ? ` · ${row.note}` : ""}
-                </small>
-                {row.substituteItemNumber ? <small className="inventory-saved">البديل: {row.substituteItemNumber} {row.substituteItemName ?? ""}</small> : null}
-                {tab === "Done" ? (
-                  <small>{taskTypeLabel(row.taskType)} · {row.status === "Cancelled" ? "أُلغي" : "تم"} · {row.completedByName ?? "—"} · {formatDateTime(row.completedAt)}
-                    {row.approvalStatus === "Approved" ? " · اعتُمد الحذف" : row.approvalStatus === "Rejected" ? " · رُفض الحذف" : ""}</small>
-                ) : null}
-              </div>
-              <div className="inventory-counted">
-                {tab === "Warehouse" || tab === "Balance" ? (
-                  <button type="button" className="primary-button" onClick={() => void act({ action: "done", taskId: row.taskId })}>
-                    {tab === "Warehouse" ? "تم التزويد من المخزن" : "تمت الموازنة"}
-                  </button>
-                ) : null}
-                {tab === "Delete" && canApprove ? (
-                  <>
-                    <button
-                      type="button"
-                      className="primary-button"
-                      onClick={() => onConfirm({
-                        title: "اعتماد الحذف",
-                        message: `سيُوقف الصنف ${row.itemNumber} في كل الفروع (لا يُمحى، ويُعاد تفعيله من شاشة الأصناف). هل تريد المتابعة؟`,
-                        accept: "اعتماد الحذف",
-                        onAccept: () => { void act({ action: "approveDelete", taskId: row.taskId }); },
-                      })}
-                    >
-                      اعتماد الحذف
-                    </button>
-                    <button type="button" className="ghost-button" onClick={() => void act({ action: "rejectDelete", taskId: row.taskId })}>رفض</button>
-                  </>
-                ) : null}
-                {tab === "Delete" && !canApprove ? <span className="inventory-badge">بانتظار موافقة المدير</span> : null}
-              </div>
-            </article>
+            <LegacyTaskCard key={row.taskId} row={row} tab={tab} canApprove={canApprove} onAct={act} onConfirm={onConfirm} />
           ))}
           <Pager {...rowsPaging} />
-        </div>
-      ) : null}
+        </>
+      )}
     </div>
   );
 }
 
-function taskTypeLabel(type: string): string {
-  return type === "Purchase" ? "شراء" : type === "Warehouse" ? "مخزن" : type === "Balance" ? "موازنة" : type === "Delete" ? "حذف" : type;
+function LegacyTaskCard({ row, tab, canApprove, onAct, onConfirm }: {
+  row: TaskRow;
+  tab: FollowTab;
+  canApprove: boolean;
+  onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
+  onConfirm: PanelProps["onConfirm"];
+}) {
+  const route = balanceRoute(row.note);
+  const parts = warehouseParts(row.note);
+  return (
+    <article className="lf-card">
+      {tab === "Delete" ? (
+        <>
+          <p className="lf-line">رقم الصنف: {row.itemNumber}</p>
+          <p className="lf-line">اسم الصنف: {row.itemName || "—"}</p>
+          <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
+          <p className="lf-line">أحاله: {row.assignedByName ?? "—"}</p>
+          <p className="lf-line">الحالة: {row.approvalStatus === "Approved" ? "اعتُمد الحذف" : row.approvalStatus === "Rejected" ? "رُفض الحذف" : "بانتظار موافقة المدير"}</p>
+          {row.substituteItemNumber ? <p className="lf-line">البديل: {row.substituteItemNumber}{row.substituteItemName ? ` — ${row.substituteItemName}` : ""}</p> : null}
+        </>
+      ) : (
+        <p className="lf-line">{row.itemNumber} · {row.itemName || "صنف بدون اسم"}</p>
+      )}
+      {tab === "Warehouse" ? (
+        <>
+          {parts.map((part) => <p key={part.branch} className="lf-line">{part.branch}{"\n"}مطلوب من المخزن: {part.quantity}</p>)}
+          <p className="lf-line">الإجمالي من المخزن: {formatQuantity(row.quantity)}</p>
+          <p className="lf-line">أحاله: {row.assignedByName ?? "—"}</p>
+          <p className="lf-line">التاريخ: {formatDateTime(row.assignedAt)}</p>
+          <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
+        </>
+      ) : null}
+      {tab === "Balance" ? (
+        <>
+          <p className="lf-line">من:{"\n"}{route?.from ?? "—"}</p>
+          <p className="lf-line">إلى:{"\n"}{route?.to ?? "—"}</p>
+          <p className="lf-line">الكمية المطلوب موازنتها:{"\n"}{formatQuantity(row.quantity)}</p>
+          <p className="lf-line">الموظف: {row.assignedByName ?? "—"}</p>
+          <p className="lf-line">التاريخ: {formatDateTime(row.assignedAt)}</p>
+          <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
+        </>
+      ) : null}
+      {tab === "Done" ? (
+        <>
+          <p className="lf-line">نوع المعالجة الأصلية: {row.taskType === "Purchase" ? "مسؤول الشراء" : row.taskType === "Warehouse" ? "المخزن" : row.taskType === "Balance" ? "موازنة" : row.taskType === "Delete" ? "حذف" : row.taskType}</p>
+          <p className="lf-line">النتيجة: {row.status === "Cancelled" ? "أُلغي" : row.taskType === "Balance" ? "تمت الموازنة" : row.taskType === "Delete" ? (row.approvalStatus === "Rejected" ? "رُفض الحذف" : "اعتُمد الحذف") : "تم التزويد"}</p>
+          <p className="lf-line">تاريخ الإحالة: {formatDateTime(row.assignedAt)}</p>
+          <p className="lf-line">من قام بالإحالة: {row.assignedByName ?? "—"}</p>
+          <p className="lf-line">تاريخ الإكمال: {row.completedAt ? formatDateTime(row.completedAt) : "—"}</p>
+          <p className="lf-line">من قام بالإكمال: {row.completedByName ?? "—"}</p>
+        </>
+      ) : null}
+      {tab === "Delete" ? (
+        canApprove && row.approvalStatus !== "Approved" && row.approvalStatus !== "Rejected" ? (
+          <div className="lf-actions">
+            <button
+              type="button"
+              className="lf-button"
+              onClick={() => onConfirm({
+                title: "اعتماد الحذف",
+                message: `سيُوقف الصنف ${row.itemNumber} في كل الفروع (لا يُمحى، ويُعاد تفعيله من شاشة الأصناف). هل تريد المتابعة؟`,
+                accept: "اعتماد الحذف",
+                onAccept: () => { void onAct({ action: "approveDelete", taskId: row.taskId }); },
+              })}
+            >اعتماد الحذف</button>
+            <button type="button" className="lf-button" onClick={() => void onAct({ action: "rejectDelete", taskId: row.taskId })}>رفض</button>
+          </div>
+        ) : !canApprove ? <span className="inventory-badge">بانتظار موافقة المدير</span> : null
+      ) : null}
+      {tab === "Warehouse" || tab === "Balance" ? (
+        <button
+          type="button"
+          className="lf-complete"
+          onClick={() => onConfirm({
+            title: tab === "Warehouse" ? "تم التزويد" : "تمت الموازنة",
+            message: tab === "Warehouse" ? "تأكيد تزويد هذا الصنف من المخزن؟" : "تأكيد إتمام الموازنة لهذا الصنف؟",
+            accept: "تأكيد",
+            onAccept: () => { void onAct({ action: "done", taskId: row.taskId }); },
+          })}
+        >{tab === "Warehouse" ? "تم التزويد" : "تمت الموازنة"}</button>
+      ) : null}
+    </article>
+  );
 }
 
-/**
- * بطاقة «مطلوب شراء» المدمجة (المالك 4 ديسمبر): الاسم، سطر رمادي واحد، ثم أزرار صغيرة.
- * التاجر يُكتب مع اقتراحات بأقرب الأسماء، وآخر تاجر مختار يصبح افتراضياً لباقي الأصناف.
- */
-function PurchaseRowView({ row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage }: {
+/** بطاقة «مطلوب شراء» كالقديم، والزر الأحمر «إحالة لتاجر» بعرض كامل يفتح نافذة التاجر (مع اقتراحات). */
+function LegacyPurchaseCard({ row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage, onConfirm }: {
   row: PurchaseRow;
   suppliers: Supplier[];
   defaultSupplierId: string;
   onDefaultSupplier: (supplierId: string) => void;
   onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
   onMessage: (message: string) => void;
+  onConfirm: PanelProps["onConfirm"];
 }) {
-  // المالك 4 ديسمبر: كمية «للمخزن» بالعدّاد الموحّد، تبدأ بالكمية المطلوبة.
-  const [moved, setMoved] = useState(() => String(row.quantity ?? 0));
+  const [dialog, setDialog] = useState<"warehouse" | "refer" | null>(null);
+  return (
+    <article className="lf-card">
+      <p className="lf-line">{row.itemNumber} · {row.itemName || "صنف بدون اسم"}</p>
+      <p className="lf-line">الكمية المطلوب شراؤها: {formatQuantity(row.quantity)}</p>
+      <p className="lf-line">التاريخ: {formatDateTime(row.assignedAt)}</p>
+      <p className="lf-line">منذ: {ageLabel(row.assignedAt)}</p>
+      {row.supplyRequestId ? <p className="lf-line">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</p> : null}
+      <div className="lf-actions">
+        <button
+          type="button"
+          className="lf-button"
+          onClick={() => onConfirm({
+            title: "تم الشراء",
+            message: `تأكيد شراء ${row.itemName || row.itemNumber}؟`,
+            accept: "تأكيد",
+            onAccept: () => { void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId }); },
+          })}
+        >تم الشراء</button>
+        {!row.supplyRequestId ? <button type="button" className="lf-button" onClick={() => setDialog("warehouse")}>المخزن</button> : null}
+      </div>
+      {!row.supplyRequestId ? <button type="button" className="lf-complete" onClick={() => setDialog("refer")}>إحالة لتاجر</button> : null}
+      {dialog ? createPortal(
+        <FollowPurchaseDialog
+          kind={dialog}
+          row={row}
+          suppliers={suppliers}
+          defaultSupplierId={defaultSupplierId}
+          onDefaultSupplier={onDefaultSupplier}
+          onClose={() => setDialog(null)}
+          onAct={onAct}
+          onMessage={onMessage}
+        />,
+        document.body,
+      ) : null}
+    </article>
+  );
+}
+
+function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefaultSupplier, onClose, onAct, onMessage }: {
+  kind: "warehouse" | "refer";
+  row: PurchaseRow;
+  suppliers: Supplier[];
+  defaultSupplierId: string;
+  onDefaultSupplier: (supplierId: string) => void;
+  onClose: () => void;
+  onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
+  onMessage: (message: string) => void;
+}) {
+  const [quantity, setQuantity] = useState(String(row.quantity ?? 0));
   const [typed, setTyped] = useState<string | null>(null);
   const defaultName = suppliers.find((entry) => entry.supplierId === defaultSupplierId)?.name ?? "";
   const supplierText = typed ?? defaultName;
   const supplier = findSupplier(suppliers, supplierText);
-  const listId = `suppliers-${row.itemId}`;
+  const title = kind === "warehouse" ? "المخزن" : "إحالة لتاجر";
+  function accept() {
+    if (kind === "warehouse") {
+      const value = parseCountInput(quantity);
+      if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
+      void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(onClose);
+      return;
+    }
+    if (!supplier) { onMessage("اختر التاجر من الاقتراحات."); return; }
+    void onAct({ action: "refer", itemId: row.itemId, supplierId: supplier.supplierId }).then(onClose);
+  }
   return (
-    <article className="inventory-row follow-row">
-      <div className="inventory-row-name">
-        <strong>{row.itemName || "صنف بدون اسم"}</strong>
-        <small>الصنف: {row.itemNumber} · مطلوب شراء {formatQuantity(row.quantity)} · منذ {formatDateTime(row.assignedAt)}</small>
-        {row.supplyRequestId ? <small className="inventory-saved">طلب تزويد #{row.requestNumber} لدى {row.supplierName}</small> : null}
+    <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="inventory-dialog-card shortage-action-card">
+        <h2 className="shortage-action-title">{title}</h2>
+        <p className="shortage-action-name">{row.itemName || "صنف بدون اسم"}</p>
+        <p className="shortage-action-number">الصنف: {row.itemNumber}</p>
+        {kind === "warehouse" ? (
+          <QuantityStepper label="الكمية من المخزن" ariaLabel={`للمخزن ${row.itemNumber}`} value={quantity} onChange={setQuantity} autoSelect onEnter={accept} />
+        ) : (
+          <div className="follow-block">
+            <input
+              list={`suppliers-${row.itemId}`}
+              placeholder="اسم التاجر"
+              aria-label={`التاجر ${row.itemNumber}`}
+              value={supplierText}
+              onChange={(event) => {
+                setTyped(event.target.value);
+                const match = findSupplier(suppliers, event.target.value);
+                if (match) onDefaultSupplier(match.supplierId);
+              }}
+            />
+            <datalist id={`suppliers-${row.itemId}`}>
+              {suggestSuppliers(suppliers, supplierText).map((entry) => <option key={entry.supplierId} value={entry.name} />)}
+            </datalist>
+          </div>
+        )}
+        <DialogActions accept="تثبيت" onAccept={accept} disabled={kind === "refer" && !supplier} onCancel={onClose} />
       </div>
-      <div className="follow-actions">
-        <button type="button" className="shortage-action-accept is-success" onClick={() => void onAct({ action: "purchased", itemId: row.itemId, supplyRequestId: row.supplyRequestId })}>تم الشراء</button>
-        {!row.supplyRequestId ? (
-          <>
-            <div className="follow-block">
-              <QuantityStepper label="الكمية للمخزن" ariaLabel={`للمخزن ${row.itemNumber}`} value={moved} onChange={setMoved} />
-              <button
-                type="button"
-                className="shortage-chip"
-                onClick={() => {
-                  const value = parseCountInput(moved);
-                  if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
-                  void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(() => setMoved(String(row.quantity ?? 0)));
-                }}
-              >
-                تحويل للمخزن
-              </button>
-            </div>
-            <div className="follow-block">
-              <input
-                list={listId}
-                placeholder="اسم التاجر"
-                aria-label={`التاجر ${row.itemNumber}`}
-                value={supplierText}
-                onChange={(event) => {
-                  setTyped(event.target.value);
-                  const match = findSupplier(suppliers, event.target.value);
-                  if (match) onDefaultSupplier(match.supplierId);
-                }}
-              />
-              <datalist id={listId}>
-                {suggestSuppliers(suppliers, supplierText).map((entry) => <option key={entry.supplierId} value={entry.name} />)}
-              </datalist>
-              <button
-                type="button"
-                className="shortage-chip"
-                disabled={!supplier}
-                onClick={() => supplier && void onAct({ action: "refer", itemId: row.itemId, supplierId: supplier.supplierId })}
-              >
-                إحالة لتاجر
-              </button>
-            </div>
-          </>
-        ) : null}
-      </div>
-    </article>
+    </div>
   );
 }
+
 
 function NameSearch({ value, onChange }: { value: string; onChange: (next: string) => void }) {
   return (
