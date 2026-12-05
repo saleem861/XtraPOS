@@ -196,6 +196,40 @@ describe("follow-up", () => {
     expect(await screen.findByRole("button", { name: "اعتماد الحذف" })).toBeTruthy();
   });
 
+  it("creates the legacy PDF report of the current tab in a new window", async () => {
+    const purchaseRow = {
+      itemId: "i1", itemNumber: "650", itemName: "فحم سريع", quantity: 4, tasks: 1, assignedAt: "2026-11-24T06:00:00Z",
+      supplyRequestId: null, requestNumber: null, supplierName: null, runId: "r1", assignedByName: "المشرف",
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url.startsWith("/api/shortages/tasks?")) {
+        return reply({ tab: "Purchase", from: "2026-11-10", to: "2026-11-24", counts: { purchase: 1, warehouse: 0, balance: 0, delete: 0, done: 0 }, rows: [purchaseRow] });
+      }
+      if (url === "/api/shortages/suppliers") return reply({ suppliers: [] });
+      return reply({});
+    }));
+    let written = "";
+    const popup = { document: { open: vi.fn(), write: (html: string) => { written += html; }, close: vi.fn() } };
+    const open = vi.spyOn(window, "open").mockReturnValue(popup as unknown as Window);
+
+    render(<InventoryScreen session={device} permissions={["Inventory.Count", "Shortages.FollowUp"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^متابعة النواقص/ }));
+    expect(await screen.findByText("الموظف: المشرف")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "🖨 طباعة PDF" }));
+    const dialog = await screen.findByRole("dialog", { name: "🖨 طباعة PDF" });
+    expect(within(dialog).getByText("اسم التبويب: مطلوب شراء")).toBeTruthy();
+    expect(within(dialog).getByText("عدد الأصناف: 1")).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole("button", { name: "إنشاء PDF" }));
+
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(written).toContain("تقرير معالجة النواقص");
+    expect(written).toContain("فحم سريع");
+    expect(written).toContain("من تاريخ: 10/11/2026");
+    expect(screen.queryByRole("dialog", { name: "🖨 طباعة PDF" })).toBeNull();
+    open.mockRestore();
+  });
+
   it("offers the legacy follow-up buttons: quantities, alternative, delete, and move back to purchase", async () => {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     const purchaseRow = {
