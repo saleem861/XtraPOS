@@ -2575,3 +2575,447 @@
 .inventory-screen.is-phone .inventory-tabs button {
   padding: 5px 10px;
 }
+
+/* ============================================================
+   مطابقة النظام القديم (المالك 5 ديسمبر): شاشة أصناف معالجة النواقص
+   القيم منقولة من ShortageWorkflowResults.styles في inventory.sharbelfashion.com
+   ============================================================ */
+
+.inventory-screen:has(.legacy-shortage) .inventory-body,
+.inventory-screen.is-phone.is-phone-light:has(.legacy-shortage) .inventory-body {
+  background: #0b1d36;
+  color: #fff;
+}
+
+.inventory-screen:has(.legacy-shortage) .inv-phone-nav button {
+  border-color: #fff;
+  background: transparent;
+  color: #fff;
+}
+
+.legacy-shortage {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  direction: rtl;
+  color: #fff;
+  text-align: right;
+}
+
+.legacy-shortage p {
+  margin: 0;
+}
+
+.ls-scroll {
+  flex: 1 1 auto;
+  padding-bottom: 12px;
+}
+
+.ls-title {
+  margin: 0 0 10px;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 800;
+  text-align: center;
+}
+
+.ls-show-all {
+  display: block;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #1e3a5f;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.legacy-shortage .ls-show-all {
+  margin-inline-start: auto;
+  margin-inline-end: 0;
+}
+
+.ls-path {
+  margin-bottom: 10px !important;
+  color: #d7dee8;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ls-context {
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: #132846;
+}
+
+.ls-context p {
+  margin-bottom: 4px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.ls-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.ls-search {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 44px;
+  padding-left: 4px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.ls-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: #0b1d36;
+  font: inherit;
+  font-size: 15px;
+  text-align: right;
+  outline: none;
+}
+
+.ls-search input::placeholder {
+  color: #8a94a6;
+}
+
+.ls-search button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: #5b6b7c;
+  font-size: 28px;
+  line-height: 32px;
+  cursor: pointer;
+}
+
+.ls-scan {
+  min-width: 72px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px;
+  background: #1f6feb;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ls-scan:disabled {
+  opacity: 0.5;
+}
+
+.ls-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.ls-nav button {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: 4px 0;
+  border: 1px solid #6b7a8d;
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ls-nav button.is-selected {
+  border-color: #fff;
+  background: #fff;
+}
+
+.ls-nav-icon {
+  color: #fff;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.ls-nav-count {
+  margin-top: 2px;
+  color: #c5d0dc;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.ls-nav button.is-selected .ls-nav-icon,
+.ls-nav button.is-selected .ls-nav-count {
+  color: #0b1d36;
+}
+
+.ls-summary {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #132846;
+}
+
+.ls-page-size {
+  padding: 6px 10px;
+  border: 1px solid #6b7a8d;
+  border-radius: 10px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ls-summary p {
+  margin-top: 6px !important;
+  color: #d7dee8;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ls-notice {
+  margin-bottom: 16px !important;
+  color: #f8e8c8;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+}
+
+.ls-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  background: #fff;
+  color: #0b1d36;
+}
+
+.ls-pending {
+  align-self: flex-start;
+  margin-bottom: 4px;
+  color: #8a5a00;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.ls-name {
+  color: #0b1d36;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.ls-meta {
+  margin-top: 3px !important;
+  color: #4a5a6d;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ls-qty {
+  margin-top: 4px !important;
+  color: #1e6f5c;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.ls-balance {
+  margin-top: 6px !important;
+  color: #0b5cab;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.ls-not-required {
+  margin-top: 6px !important;
+  color: #1b7f3a;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.ls-warning {
+  margin-top: 4px !important;
+  color: #8a5a00;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ls-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.ls-card .shortage-chip,
+.ls-card .shortage-chips .shortage-chip {
+  min-height: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: #0b1d36;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.ls-card .shortage-chip.is-danger {
+  background: #b42318;
+}
+
+.ls-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.ls-pager button {
+  min-width: 88px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid #fff;
+  border-radius: 12px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ls-pager button:disabled {
+  border-color: #3e5168;
+  color: #6b7a8d;
+  cursor: default;
+}
+
+.ls-pager span {
+  color: #fff;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.ls-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 30;
+  margin: 0 -12px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid #2a3f5c;
+  background: #0b1d36;
+}
+
+.ls-progress {
+  margin-bottom: 6px !important;
+  color: #f8e8c8;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.ls-remaining {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin-bottom: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ls-remaining > span:first-child {
+  color: #f8d7da;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.ls-remaining-link {
+  margin-top: 2px;
+  color: #8ec5ff;
+  font-size: 12px;
+  font-weight: 800;
+  text-decoration: underline;
+}
+
+.ls-session-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.ls-save-exit {
+  flex: 1 1 0;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #1e6f5c;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ls-save-exit.is-finalize {
+  background: #1f6feb;
+}
+
+.ls-save-exit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ls-page-size-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 18px;
+}
+
+.ls-page-size-card button {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: #f7f9fc;
+  color: #0b1d36;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ls-page-size-card button.is-selected {
+  background: #0b1d36;
+  color: #fff;
+}

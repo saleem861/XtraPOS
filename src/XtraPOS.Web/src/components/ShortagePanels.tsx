@@ -418,15 +418,6 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
 /** تبويبات شاشة المعالجة كما في النظام القديم. */
 type RunFilter = "open" | "purchase" | "warehouse" | "supplied" | "balance" | "delete" | "all";
 
-const RUN_TABS: [RunFilter, string][] = [
-  ["open", "النواقص الحالية"],
-  ["purchase", "مسؤول الشراء"],
-  ["warehouse", "المخزن"],
-  ["supplied", "تم التزويد"],
-  ["balance", "موازنة"],
-  ["delete", "حذف"],
-  ["all", "عرض الكل"],
-];
 
 function inRunTab(item: RunItem, filter: RunFilter): boolean {
   switch (filter) {
@@ -461,6 +452,28 @@ function ScopeSummaryNote({ summary }: { summary: ShortageScopeSummary }) {
   );
 }
 
+/** تبويبات النظام القديم: أيقونة وعدد فقط (ShortageWorkflowResults.CATEGORY_NAV). */
+const LEGACY_TABS: { filter: RunFilter; icon: string; label: string; empty: string }[] = [
+  { filter: "open", icon: "☰", label: "النواقص الحالية", empty: "" },
+  { filter: "warehouse", icon: "⌂", label: "المخزن", empty: "لا توجد أصناف في قائمة المخزن." },
+  { filter: "purchase", icon: "👤", label: "مسؤول الشراء", empty: "لا توجد أصناف في قائمة مسؤول الشراء." },
+  { filter: "balance", icon: "⇄", label: "موازنة", empty: "لا توجد أصناف في قائمة الموازنة." },
+  { filter: "delete", icon: "✕", label: "حذف", empty: "لا توجد أصناف في قائمة الحذف." },
+  { filter: "supplied", icon: "✓", label: "تم التزويد", empty: "لا توجد أصناف في قائمة التزويد." },
+];
+
+const LEGACY_PAGE_SIZES = [5, 10, 15, 20, 25] as const;
+
+function currentEmptyMessage(type: string): string {
+  if (type === "Manual") return "لا توجد نواقص ضمن الجردات اليدوية المحددة.";
+  if (type === "Important") return "لا توجد نواقص لهذه الأصناف في الفروع المحددة";
+  return "لا توجد نواقص لهذه الصفحات في الفروع المحددة";
+}
+
+/**
+ * شاشة أصناف معالجة النواقص مطابقة للنظام القديم (inventory.sharbelfashion.com، ShortageWorkflowResults):
+ * العنوان، «عرض الكل»، بطاقة السياق، البحث، تبويبات الأيقونات، «عرض: N ▼»، البطاقات، التنقل، والشريط السفلي.
+ */
 function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onConfirm, onFinished, onDiscarded }: PanelProps & {
   runId: string;
   canClassify: boolean;
@@ -472,8 +485,10 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
   const [data, setData] = useState<{ run: RunHeader; items: RunItem[] } | null>(null);
   const [filter, setFilter] = useState<RunFilter>("open");
   const [query, setQuery] = useState("");
-  // المالك 27 نوفمبر: المطلوب فقط افتراضياً؛ «إظهار الكل» يضيف غير المطلوب بعلامة «غير مطلوب».
   const [showAll, setShowAll] = useState(false);
+  const [pageSize, setPageSize] = useState<number>(25);
+  const [page, setPage] = useState(1);
+  const [pageSizeOpen, setPageSizeOpen] = useState(false);
 
   const load = useCallback(async () => {
     const value = await run("جاري تحميل الأصناف...", () => client.run(runId));
@@ -481,6 +496,7 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
   }, [client, runId, run]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setPage(1); }, [filter, query, showAll, pageSize]);
 
   const required = useMemo(() => (data?.items ?? []).filter((item) => item.isRequired !== false), [data]);
   const shown = showAll ? data?.items ?? [] : required;
@@ -490,59 +506,84 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
       inRunTab(item, filter)
       && (!text || item.itemNumber.toLowerCase().includes(text) || (item.itemName ?? "").toLowerCase().includes(text)));
   }, [shown, filter, query]);
-  const runPaging = usePaging(visible, `${filter}|${query}|${showAll}`);
 
   if (!data) return <Waiting compact label="جاري التحميل..." />;
   const header = data.run;
   const processed = required.filter((item) => item.isProcessed).length;
+  const remaining = required.length - processed;
   const notRequired = data.items.length - required.length;
   const editable = header.status === "Draft" && header.mine;
+  const totalPages = Math.max(1, Math.ceil(visible.length / pageSize));
+  const current = Math.min(page, totalPages);
+  const pageItems = visible.slice((current - 1) * pageSize, current * pageSize);
+  const branchNames = header.branches.map((branch) => branch.branchName ?? "").filter(Boolean);
+  const tab = LEGACY_TABS.find((entry) => entry.filter === filter) ?? LEGACY_TABS[0];
+  const ready = remaining <= 0;
 
   function replace(itemId: string, change: Partial<RunItem>) {
-    setData((current) => current ? { ...current, items: current.items.map((item) => item.itemId === itemId ? { ...item, ...change } : item) } : current);
+    setData((value) => value ? { ...value, items: value.items.map((item) => item.itemId === itemId ? { ...item, ...change } : item) } : value);
   }
 
   return (
-    <div className="inventory-count">
-      <header className="inventory-count-head">
-        <div>
-          <strong>{header.shortageTypeLabel}{header.customInventoryName ? `: ${header.customInventoryName}` : ""}</strong>
-          <span>{header.supplyDays} يوم توفير · {header.branches.map((branch) => branch.branchName).join("، ")}</span>
-        </div>
-        <span className="inventory-progress">عولج {processed} من {required.length}</span>
-        {notRequired > 0 ? (
-          <button
-            type="button"
-            className={showAll ? "ghost-button is-active" : "ghost-button"}
-            aria-pressed={showAll}
-            onClick={() => setShowAll((current) => !current)}
-          >{showAll ? `إظهار النواقص (${required.length})` : `إظهار الكل (${data.items.length})`}</button>
-        ) : null}
-      </header>
-
-      <div className="inventory-tabs" role="tablist">
-        {RUN_TABS.map(([value, label]) => (
-          <button key={value} type="button" role="tab" aria-selected={filter === value} className={filter === value ? "is-active" : undefined} onClick={() => setFilter(value)}>
-            {label} ({shown.filter((item) => inRunTab(item, value)).length})
+    <div className="legacy-shortage">
+      <div className="ls-scroll">
+        <h2 className="ls-title">النواقص المطلوبة</h2>
+        {notRequired > 0 || showAll ? (
+          <button type="button" className="ls-show-all" aria-pressed={showAll} onClick={() => setShowAll((value) => !value)}>
+            {showAll ? "عرض النواقص فقط" : "عرض الكل"}
           </button>
-        ))}
-      </div>
-      <form className="inventory-search" onSubmit={(event) => event.preventDefault()}>
-        <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="بحث باسم الصنف أو رقم الصنف" aria-label="بحث" />
-      </form>
-
-      <div className="inventory-list">
-        {required.length === 0 ? <p className="inventory-hint">لا توجد نواقص في هذا النطاق. يمكنك التثبيت مباشرة.</p> : null}
-        {required.length === 0 && summary && !showAll ? <ScopeSummaryNote summary={summary} /> : null}
-        {runPaging.visible.map((item) => (
+        ) : null}
+        {showAll ? <p className="ls-path">إجمالي أصناف المسار: {data.items.length} · غير مطلوب: {notRequired}</p> : null}
+        <div className="ls-context">
+          <p>النوع: {header.shortageTypeLabel}{header.customInventoryName ? `: ${header.customInventoryName}` : ""}</p>
+          {header.shortageType === "Periodic" && header.pages.length > 0 ? <p>الصفحات: {header.pages.join("، ")}</p> : null}
+          {header.shortageType === "Manual"
+            ? <p>الفترة: {formatDate(header.manualFrom)} → {formatDate(header.manualTo)}</p>
+            : <p>عدد أيام التوفير: {header.supplyDays}</p>}
+          <p>الفروع: {branchNames.join("، ")}</p>
+        </div>
+        <div className="ls-search-row">
+          <span className="ls-search">
+            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="بحث برقم الصنف أو الاسم أو الباركود" aria-label="بحث" />
+            {query ? <button type="button" aria-label="مسح البحث" onClick={() => setQuery("")}>×</button> : null}
+          </span>
+          {/* مسح الباركود بالكاميرا في PR مستقل (مؤجل بقرار المالك). */}
+          <button type="button" className="ls-scan" aria-label="مسح باركود" disabled title="قريباً">كاميرا</button>
+        </div>
+        <div className="ls-nav" role="tablist">
+          {LEGACY_TABS.map((entry) => (
+            <button
+              key={entry.filter}
+              type="button"
+              role="tab"
+              aria-label={entry.label}
+              aria-selected={filter === entry.filter}
+              className={filter === entry.filter ? "is-selected" : undefined}
+              onClick={() => setFilter(entry.filter)}
+            >
+              <span className="ls-nav-icon">{entry.icon}</span>
+              <span className="ls-nav-count">{shown.filter((item) => inRunTab(item, entry.filter)).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ls-summary">
+          <button type="button" className="ls-page-size" aria-label={`عرض: ${pageSize}`} onClick={() => setPageSizeOpen(true)}>عرض: {pageSize} ▼</button>
+          <p>{visible.length > 0 ? `الصفحة ${current} من ${totalPages}` : "لا توجد أصناف"}</p>
+        </div>
+        {visible.length === 0 ? (
+          <p className="ls-notice">{filter === "open" ? currentEmptyMessage(header.shortageType) : tab.empty}</p>
+        ) : null}
+        {filter === "open" && required.length === 0 && summary && !showAll ? <ScopeSummaryNote summary={summary} /> : null}
+        {pageItems.map((item) => (
           <ShortageItemRow
             key={item.itemId}
             client={client}
             runId={runId}
             item={item}
+            tab={filter}
             editable={editable}
             canClassify={canClassify}
-            runBranchNames={header.branches.map((branch) => branch.branchName ?? "")}
+            runBranchNames={branchNames}
             onSaved={(change) => replace(item.itemId, change)}
             onReload={() => void load()}
             onMessage={onMessage}
@@ -550,44 +591,114 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
             onConfirm={onConfirm}
           />
         ))}
-        <Pager {...runPaging} />
+        {totalPages > 1 ? (
+          <div className="ls-pager">
+            <button type="button" disabled={current >= totalPages} onClick={() => setPage(current + 1)}>التالي</button>
+            <span>{current} / {totalPages}</span>
+            <button type="button" disabled={current <= 1} onClick={() => setPage(current - 1)}>السابق</button>
+          </div>
+        ) : null}
       </div>
 
-      {editable ? (
-        <footer className="inventory-actions">
-          <button
-            type="button"
-            className="ghost-button"
-            onClick={() => onConfirm({
-              title: "إلغاء المعالجة",
-              message: "ستُلغى هذه المعالجة ولن تُنشأ أي مهام. هل تريد المتابعة؟",
-              accept: "إلغاء المعالجة",
-              onAccept: () => { void run("جاري الإلغاء...", () => client.discard(runId)).then((value) => { if (value) onDiscarded(); }); },
-            })}
-          >
-            إلغاء المعالجة
+      <div className="ls-sticky" role="group" aria-label="ملخص المعالجة">
+        <p className="ls-progress">
+          تمت معالجة {processed} من {required.length} — {ready ? "جاهز للتثبيت" : `متبقي ${remaining}`}
+        </p>
+        {remaining > 0 ? (
+          <button type="button" className="ls-remaining" onClick={() => { setShowAll(false); setFilter("open"); }}>
+            <span>متبقي {remaining} أصناف للمعالجة</span>
+            <span className="ls-remaining-link">عرض الأصناف المتبقية</span>
           </button>
+        ) : null}
+        <div className="ls-session-actions">
+          <button type="button" className="ls-save-exit" onClick={() => onDiscarded()}>حفظ وخروج</button>
           <button
             type="button"
-            className="primary-button"
+            className="ls-save-exit is-finalize"
+            disabled={!editable || !ready}
             onClick={() => onConfirm({
-              title: "التثبيت النهائي",
-              message: processed < required.length
-                ? `لم تتم معالجة ${required.length - processed} صنف. عالج كل الأصناف المطلوبة قبل التثبيت.`
-                : "سيتم تثبيت المعالجة وإنشاء مهام الشراء والمخزن والموازنة والحذف. هل تريد المتابعة؟",
-              accept: "تثبيت نهائي",
+              title: "تثبيت المعالجة",
+              message: "سيتم تثبيت المعالجة الحالية ولن يمكن تعديلها لاحقًا.",
+              accept: "تثبيت",
               onAccept: () => {
-                if (processed < required.length) return;
-                void run("جاري التثبيت النهائي...", () => client.finalize(runId)).then((value) => { if (value) onFinished(value); });
+                void run("جارٍ تثبيت المعالجة… يرجى الانتظار", () => client.finalize(runId)).then((value) => { if (value) onFinished(value); });
               },
             })}
           >
-            تثبيت نهائي
+            تثبيت المعالجة
           </button>
-        </footer>
+        </div>
+      </div>
+
+      {pageSizeOpen ? createPortal(
+        <div className="inventory-dialog" role="dialog" aria-modal="true" aria-label="عدد الأصناف في الصفحة" onClick={() => setPageSizeOpen(false)}>
+          <div className="inventory-dialog-card ls-page-size-card" onClick={(event) => event.stopPropagation()}>
+            <h2 className="shortage-action-title">عدد الأصناف في الصفحة</h2>
+            {LEGACY_PAGE_SIZES.map((size) => (
+              <button
+                key={size}
+                type="button"
+                className={size === pageSize ? "is-selected" : undefined}
+                onClick={() => { setPageSize(size); setPageSizeOpen(false); }}
+              >{size}</button>
+            ))}
+          </div>
+        </div>,
+        document.body,
       ) : null}
     </div>
   );
+}
+
+/** حساب الموازنة كما في النظام القديم (proposedBalanceTransfer): أكبر كمية بين فرع فائض وفرع محتاج. */
+function proposedBalance(item: RunItem): { from: RunItemBranch; to: RunItemBranch; quantity: number } | null {
+  let best: { from: RunItemBranch; to: RunItemBranch; quantity: number } | null = null;
+  for (const from of item.branches) {
+    if ((from.surplus ?? 0) <= 0) continue;
+    for (const to of item.branches) {
+      if (to.branchId === from.branchId || (to.need ?? 0) <= 0) continue;
+      const quantity = Math.min(from.surplus ?? 0, to.need ?? 0);
+      if (quantity > 0 && (!best || quantity > best.quantity)) best = { from, to, quantity };
+    }
+  }
+  return best;
+}
+
+/** سطور «المطلوب» في البطاقة (ShortageItemCountInfo في النظام القديم). */
+function RequirementLines({ item }: { item: RunItem }) {
+  const requiredQuantity = item.requiredQuantity ?? item.totalNeed ?? 0;
+  const balance = item.balanceQuantity ?? 0;
+  if (requiredQuantity > 0 && balance <= 0) {
+    const rows = item.branches.filter((branch) => (branch.need ?? 0) > 0);
+    const line = rows.length > 0
+      ? `المطلوب: ${rows.map((branch) => `${branch.branchName ?? "فرع"} ${formatQuantity(branch.need)}`).join(" · ")}`
+      : `إجمالي المطلوب: ${formatQuantity(requiredQuantity)}`;
+    return <p className="ls-qty shortage-need">{line}</p>;
+  }
+  if (balance > 0) {
+    const route = proposedBalance(item);
+    const first = requiredQuantity > 0
+      ? `المطلوب: ${formatQuantity(requiredQuantity)}`
+      : route ? `المطلوب: موازنة من ${route.from.branchName ?? "فرع"} إلى ${route.to.branchName ?? "فرع"}` : "المطلوب: موازنة";
+    return (
+      <>
+        <p className="ls-balance">{first}</p>
+        <p className="ls-balance">موازنة مقترحة: {formatQuantity(balance)}</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="ls-qty shortage-need">المطلوب: {formatQuantity(requiredQuantity)}</p>
+      {item.isRequired === false ? <p className="ls-not-required">غير مطلوب الحمدلله</p> : null}
+    </>
+  );
+}
+
+/** «من … إلى …» المحفوظة مع قرار الموازنة (الملاحظة تُحفظ «من X إلى Y»). */
+function balanceRoute(note: string | null): { from: string; to: string } | null {
+  const match = /^من (.+) إلى (.+)$/.exec(note ?? "");
+  return match ? { from: match[1], to: match[2] } : null;
 }
 
 function knownQuantity(value: number | null | undefined): string {
@@ -607,9 +718,10 @@ function decisionSummary(item: RunItem): string | null {
 
 type ShortageDialog = "warehouse" | "purchase" | "balance" | "delete" | "count" | "quantities" | "reclassify";
 
-function ShortageItemRow({ client, runId, item, editable, canClassify, runBranchNames, onSaved, onReload, onMessage, onBusy, onConfirm }: PanelProps & {
+function ShortageItemRow({ client, runId, item, tab, editable, canClassify, runBranchNames, onSaved, onReload, onMessage, onBusy, onConfirm }: PanelProps & {
   runId: string;
   item: RunItem;
+  tab: RunFilter;
   editable: boolean;
   canClassify: boolean;
   runBranchNames: string[];
@@ -645,42 +757,58 @@ function ShortageItemRow({ client, runId, item, editable, canClassify, runBranch
   }
 
   return (
-    <article className={item.isProcessed ? "inventory-row shortage-row is-processed" : "inventory-row shortage-row"}>
-      <div className="inventory-row-name">
-        <strong>{item.itemName || "صنف بدون اسم"}</strong>
-        <span>الصنف: {item.itemNumber}</span>
-        {branchLine ? <span>الفرع: {branchLine}</span> : null}
-        <span className="shortage-need">المطلوب: {formatQuantity(item.totalNeed)}</span>
-        {item.isRequired === false ? <span>غير مطلوب</span> : null}
-        {item.missingRate ? <small className="inventory-hint is-warning">سرعة البيع غير محسوبة في فرع أو أكثر (حُسبت صفراً).</small> : null}
-        {item.missingQuantity ? <small className="inventory-hint is-warning">الرصيد غير معروف في فرع أو أكثر (حُسب صفراً).</small> : null}
-        {summary ? <small className="inventory-saved">{summary}{item.processedByName ? ` · ${item.processedByName}` : ""}</small> : null}
-      </div>
-      {/* المالك 4 ديسمبر: أزرار صغيرة بعرض النص كما في التطبيق القديم، بنفس الترتيب. */}
-      <div className="shortage-chips">
+    // بطاقة النظام القديم: بيضاء، «غير مثبت» للقرار غير المثبت، والسطور حسب التبويب.
+    <article className={item.isProcessed ? "ls-card shortage-row is-processed" : "ls-card shortage-row"}>
+      {item.isProcessed && editable ? <span className="ls-pending">غير مثبت</span> : null}
+      {tab === "balance" ? (
+        <p className="ls-name">{item.itemNumber} · {item.itemName || "صنف بدون اسم"}</p>
+      ) : (
+        <>
+          <p className="ls-name">{item.itemName || "صنف بدون اسم"}</p>
+          <p className="ls-meta">الصنف: {item.itemNumber}</p>
+        </>
+      )}
+      {runBranchNames.length <= 1 && branchLine ? <p className="ls-meta">الفرع: {branchLine}</p> : null}
+      {tab === "balance" ? null : <RequirementLines item={item} />}
+      {tab === "warehouse" && item.note ? <p className="ls-meta">{item.note}</p> : null}
+      {tab === "warehouse" ? <p className="ls-qty">الإجمالي من المخزن: {formatQuantity(item.warehouseQuantity)}</p> : null}
+      {tab === "purchase" ? <p className="ls-qty">الكمية المطلوب شراؤها: {formatQuantity(item.purchaseQuantity)}</p> : null}
+      {tab === "supplied" ? <p className="ls-qty">كمية التزويد</p> : null}
+      {tab === "balance" ? (
+        <>
+          <p className="ls-qty">موازنة: {formatQuantity(item.balanceDecision)}</p>
+          {balanceRoute(item.note) ? <p className="ls-meta">من: {balanceRoute(item.note)?.from}</p> : null}
+          {balanceRoute(item.note) ? <p className="ls-meta">إلى: {balanceRoute(item.note)?.to}</p> : null}
+        </>
+      ) : null}
+      {tab === "delete" && item.substituteItemNumber ? <p className="ls-meta">الصنف البديل: {item.substituteItemNumber}</p> : null}
+      {item.missingRate ? <p className="ls-warning">سرعة البيع غير محسوبة في فرع أو أكثر (حُسبت صفراً).</p> : null}
+      {item.missingQuantity ? <p className="ls-warning">الرصيد غير معروف في فرع أو أكثر (حُسب صفراً).</p> : null}
+      {tab === "open" && summary ? <p className="ls-meta">{summary}{item.processedByName ? ` · ${item.processedByName}` : ""}</p> : null}
+      <div className="ls-actions shortage-chips">
         {editable && !item.isProcessed ? (
           <>
             <button type="button" className="shortage-chip" onClick={() => setDialog("warehouse")}>المخزن</button>
             <button type="button" className="shortage-chip" onClick={() => setDialog("purchase")}>مسؤول الشراء</button>
             <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>موازنة</button>
             <button type="button" className="shortage-chip is-danger" onClick={() => setDialog("delete")}>حذف</button>
+            {canClassify ? <button type="button" className="shortage-chip" onClick={() => setDialog("reclassify")}>تغيير التصنيف</button> : null}
           </>
-        ) : null}
-        {editable && canClassify ? (
-          <button type="button" className="shortage-chip" onClick={() => setDialog("reclassify")}>تغيير التصنيف</button>
         ) : null}
         <button type="button" className="shortage-chip" onClick={() => setDialog("count")}>الجرد</button>
         <button type="button" className="shortage-chip" onClick={() => setDialog("quantities")}>الكميات والمطلوب</button>
-        {editable && item.isProcessed && (item.balanceDecision ?? 0) > 0 ? (
-          <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>تعديل الموازنة</button>
-        ) : null}
-        {editable && item.isProcessed ? (
+      </div>
+      {editable && item.isProcessed ? (
+        <div className="ls-actions">
           <button type="button" className="shortage-chip" onClick={() => void commit(
             { purchaseQuantity: null, warehouseQuantity: null, balanceQuantity: null, delete: false, alreadySupplied: false, note: null, clear: true },
             "أُعيد الصنف إلى النواقص.",
-          )}>إعادة إلى النواقص</button>
-        ) : null}
-      </div>
+          )}>تراجع</button>
+          {tab === "warehouse" ? <button type="button" className="shortage-chip" onClick={() => setDialog("warehouse")}>المخزن</button> : null}
+          {tab === "purchase" ? <button type="button" className="shortage-chip" onClick={() => setDialog("purchase")}>مسؤول الشراء</button> : null}
+          {(item.balanceDecision ?? 0) > 0 ? <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>تعديل الموازنة</button> : null}
+        </div>
+      ) : null}
       {dialog ? createPortal(
         <ShortageActionDialog
           kind={dialog}
@@ -884,10 +1012,18 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
   onCommit: (body: ShortageDecisionBody, done: string) => void;
   onMessage: (message: string) => void;
 }) {
+  // النظام القديم (resolveBalanceDialogValues): المصدر والهدف والكمية المقترحة محددة افتراضياً،
+  // وعند «تعديل الموازنة» تُستعاد القيم المحفوظة.
   const suggested = item.balanceQuantity ?? 0;
-  const [fromId, setFromId] = useState("");
-  const [toId, setToId] = useState("");
-  const [qty, setQty] = useState(suggested > 0 ? String(suggested) : "0");
+  const route = proposedBalance(item);
+  const saved = balanceRoute(item.note);
+  const idOf = (name: string | undefined) => item.branches.find((branch) => branch.branchName === name)?.branchId;
+  const [fromId, setFromId] = useState(() => idOf(saved?.from) ?? route?.from.branchId ?? "");
+  const [toId, setToId] = useState(() => idOf(saved?.to) ?? route?.to.branchId ?? "");
+  const [qty, setQty] = useState(() => {
+    const initial = (item.balanceDecision ?? 0) > 0 ? item.balanceDecision : suggested > 0 ? suggested : route?.quantity ?? 0;
+    return String(initial ?? 0);
+  });
   const from = item.branches.find((branch) => branch.branchId === fromId);
   const to = item.branches.find((branch) => branch.branchId === toId);
   const value = parseCountInput(qty.trim() === "" ? "0" : qty);
