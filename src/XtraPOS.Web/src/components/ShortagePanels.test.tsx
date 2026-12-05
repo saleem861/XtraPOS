@@ -57,15 +57,17 @@ describe("shortage processing", () => {
 
     expect(await screen.findByText("فحم سريع")).toBeTruthy();
     expect(screen.queryByText("رأس أرجيلة")).toBeNull();
-    expect(screen.getByText("عولج 0 من 1")).toBeTruthy();
+    expect(screen.getByText("تمت معالجة 0 من 1 — متبقي 1")).toBeTruthy();
 
-    const toggle = screen.getByRole("button", { name: "إظهار الكل (2)" });
+    // النظام القديم: «عرض الكل» / «عرض النواقص فقط» و«غير مطلوب الحمدلله».
+    const toggle = screen.getByRole("button", { name: "عرض الكل" });
     await userEvent.click(toggle);
-    expect(screen.getByRole("button", { name: "إظهار النواقص (1)" })).toBe(toggle);
+    expect(screen.getByRole("button", { name: "عرض النواقص فقط" })).toBe(toggle);
     const idleRow = (await screen.findByText("رأس أرجيلة")).closest("article") as HTMLElement;
-    expect(within(idleRow).getByText("غير مطلوب")).toBeTruthy();
+    expect(within(idleRow).getByText("غير مطلوب الحمدلله")).toBeTruthy();
+    expect(screen.getByText("إجمالي أصناف المسار: 2 · غير مطلوب: 1")).toBeTruthy();
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText("عولج 0 من 1")).toBeTruthy();
+    expect(screen.getByText("تمت معالجة 0 من 1 — متبقي 1")).toBeTruthy();
 
     await userEvent.click(toggle);
     expect(screen.queryByText("رأس أرجيلة")).toBeNull();
@@ -124,7 +126,9 @@ describe("shortage processing", () => {
     await vi.waitFor(() => expect(calls.find((call) => call.url === "/api/shortages/runs")?.body).toMatchObject({ shortageType: "Important", branchIds: ["br"], supplyDays: 7 }));
 
     const row = (await screen.findByText("فحم سريع")).closest("article") as HTMLElement;
-    expect(within(row).getByText("المطلوب: 10")).toBeTruthy();
+    // النظام القديم: المطلوب الصافي والموازنة المقترحة (ShortageItemCountInfo).
+    expect(within(row).getByText("المطلوب: 4")).toBeTruthy();
+    expect(within(row).getByText("موازنة مقترحة: 6")).toBeTruthy();
     expect(within(row).queryByRole("textbox")).toBeNull();
     expect(within(row).getByText(/سرعة البيع غير محسوبة/)).toBeTruthy();
 
@@ -140,9 +144,11 @@ describe("shortage processing", () => {
     expect(purchaseQty.value).toBe("5");
     await userEvent.click(within(purchase).getByRole("button", { name: "تثبيت" }));
     expect(calls.find((call) => call.method === "PUT")?.body).toMatchObject({ purchaseQuantity: 5, warehouseQuantity: null, balanceQuantity: null });
-    await userEvent.click(screen.getByRole("tab", { name: "مسؤول الشراء (1)" }));
+    await userEvent.click(screen.getByRole("tab", { name: "مسؤول الشراء" }));
     expect(await screen.findByText("الكمية المطلوب شراؤها: 5")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "إعادة إلى النواقص" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "تراجع" })).toBeTruthy();
+    expect(screen.getByText("غير مثبت")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "تثبيت المعالجة" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });
 
