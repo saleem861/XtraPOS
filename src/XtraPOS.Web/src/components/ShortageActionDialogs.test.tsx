@@ -41,7 +41,7 @@ const live = (branchId: string, quantity: number | null, counted: number | null)
   pendingCorrection: null, pendingSince: null, pendingExpected: null, pendingDelta: null,
 });
 
-function stub(calls: { method: string; url: string; body?: unknown }[]) {
+function stub(calls: { method: string; url: string; body?: unknown }[], item: Record<string, unknown> = runItem) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
@@ -49,7 +49,7 @@ function stub(calls: { method: string; url: string; body?: unknown }[]) {
       return reply({ branches: [{ branchId: "br", branchName: "فرع نابلس", current: true, lastPushAt: null, stale: false }], customInventories: [], users: [], draft: null, pageCount: 12 });
     }
     if (url === "/api/shortages/runs") return reply({ resumed: false, draft: runHeader });
-    if (url === "/api/shortages/runs/r1") return reply({ run: runHeader, items: [runItem] });
+    if (url === "/api/shortages/runs/r1") return reply({ run: runHeader, items: [item] });
     // فرعان بنفس الاسم على المركز: الأول بلا رصيد، والثاني صاحب الرصيد والجرد.
     if (url === "/api/shortages/items/i1/branches") return reply({ itemId: "i1", branches: [live("br", null, null), live("br2", 9, 9)] });
     if (url === "/api/shortages/items/i1/classification") {
@@ -165,5 +165,18 @@ describe("shortage item dialogs (owner notes 4 December)", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "إنقاص" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "تثبيت" }));
     expect(calls.find((call) => call.url === "/api/shortages/runs/r1/items/i1")?.body).toMatchObject({ warehouseQuantity: 9 });
+  });
+
+  it("filters the balance tab by «من / إلى» (owner, 5 December)", async () => {
+    stub([], { ...runItem, isProcessed: true, balanceDecision: 3, note: "من فرع نابلس إلى فرع جنين" });
+    await openRun(["Inventory.Count", "Shortages.Process"]).catch(() => undefined);
+    await userEvent.click(await screen.findByRole("tab", { name: "موازنة" }));
+    expect(await screen.findByText("650 · فحم سريع")).toBeTruthy();
+    expect(screen.getByText("من: فرع نابلس")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "إلى الفرع" }), "فرع نابلس");
+    expect(screen.queryByText("650 · فحم سريع")).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "إلى الفرع" }), "");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "من الفرع" }), "فرع نابلس");
+    expect(screen.getByText("650 · فحم سريع")).toBeTruthy();
   });
 });
