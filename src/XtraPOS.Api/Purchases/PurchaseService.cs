@@ -193,8 +193,7 @@ public sealed class PurchaseService(
     // ------------------------------------------------------------------
 
     /// <summary>
-    /// فاتورة جديدة: يُحجز رقمها التالي للشركة كلها من المركز (كما في الأنظمة المحاسبية)، ويظهر فوراً.
-    /// الفاتورة التي تُغلق فارغة تُحذف (من الشاشة، أو بعد يوم من الاستعراض)، ورقمها لا يُعاد استعماله.
+    /// (غير مستعملة من الشاشة بعد 6 ديسمبر) فاتورة فارغة برقم محجوز. الشاشة تحجز الرقم عند أول حفظ في SaveAsync.
     /// </summary>
     public async Task<object> CreateAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
@@ -358,6 +357,14 @@ public sealed class PurchaseService(
             }
 
             var invoiceId = existing?.InvoiceId ?? Guid.NewGuid();
+            // رقم الفاتورة الموحّد للشركة يُحجز عند أول حفظ فقط (بعد اجتياز كل الفحوص)، فلا تُحجز أرقام لفواتير تُتجاهل.
+            int? newNumber = null;
+            if (existing is null)
+            {
+                await using var numberSource = await OpenCentralAsync(cancellationToken);
+                newNumber = await ReserveNumberAsync(numberSource, actor.BusinessId, cancellationToken);
+            }
+
             var total = prepared.Sum(line => line.Total);
             var date = request.InvoiceDate ?? existing?.InvoiceDate ?? DateOnly.FromDateTime(DateTime.Now);
             await using (var header = new SqlCommand(
@@ -365,9 +372,9 @@ public sealed class PurchaseService(
                     ? """
                       INSERT INTO dbo.PurchaseInvoices
                           (InvoiceID, BusinessID, BranchID, StationID, DeviceID, SupplierName, SupplierKey, SupplierInvoiceNumber,
-                           PaymentMethod, InvoiceDate, Notes, Status, TotalCost, LineCount, CreatedByUserID, CreatedByName, UpdatedByName)
+                           PaymentMethod, InvoiceDate, Notes, Status, TotalCost, LineCount, CreatedByUserID, CreatedByName, UpdatedByName, DocumentNumber)
                       VALUES (@id, @business, @branch, @station, @device, @supplier, @key, @supplierInvoice,
-                              @payment, @date, @notes, N'Draft', @total, @count, @user, @by, @by);
+                              @payment, @date, @notes, N'Draft', @total, @count, @user, @by, @by, @number);
                       """
                     : """
                       UPDATE dbo.PurchaseInvoices
@@ -395,6 +402,7 @@ public sealed class PurchaseService(
                 Money(header, "@total", total);
                 header.Parameters.Add("@count", SqlDbType.Int).Value = prepared.Count;
                 Text(header, "@by", actor.DisplayName, 200);
+                header.Parameters.Add("@number", SqlDbType.Int).Value = (object?)newNumber ?? DBNull.Value;
                 await header.ExecuteNonQueryAsync(cancellationToken);
             }
 

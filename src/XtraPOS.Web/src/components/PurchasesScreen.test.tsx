@@ -47,13 +47,13 @@ function fresh(): PurchaseInvoice {
   return { ...invoice("Draft", 0, 0), supplierName: "", invoiceNumber: 125, lines: [], totalCost: 0 };
 }
 
-function stub(calls: { url: string; method: string; body: unknown }[], suppliers: string[] = ["مؤسسة الأمل", "شركة النور"]) {
+function stub(calls: { url: string; method: string; body: unknown }[], suppliers: string[] = ["مؤسسة الأمل", "شركة النور"], itemsDelay = 0) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
     if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers });
-    if (url.startsWith("/api/purchases/items")) return reply({ items: [sugar] });
+    if (url.startsWith("/api/purchases/items")) return itemsDelay ? new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ items: [sugar] }), headers: new Headers() }), itemsDelay)) : reply({ items: [sugar] });
     if (url === "/api/purchases/invoices/new") return reply(fresh());
     if (url === "/api/purchases/invoices" && method === "POST") return reply({ ...invoice("Draft", 10, 11), invoiceNumber: 125 });
     if (url.endsWith("/approve")) return reply({ ...invoice("Approved", 10, 11), invoiceNumber: 125 });
@@ -64,7 +64,7 @@ function stub(calls: { url: string; method: string; body: unknown }[], suppliers
 
 async function openNew(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-  await screen.findByDisplayValue("125");
+  await screen.findByDisplayValue("عند الحفظ");
 }
 
 describe("PurchasesScreen", () => {
@@ -108,7 +108,7 @@ describe("PurchasesScreen", () => {
     expect(screen.getByText("9.20")).toBeTruthy();
   });
 
-  it("starts on the supplier and moves with Enter: item number, quantity, unit cost, total, then the item number again", async () => {
+  it("starts on the supplier and moves with Enter: item number, quantity, unit cost, then the item number again", async () => {
     stub([]);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
@@ -125,10 +125,39 @@ describe("PurchasesScreen", () => {
     expect((quantity as HTMLInputElement).value).toBe("10");
     expect(document.activeElement).toBe(screen.getByLabelText("تكلفة 100"));
     await user.keyboard("11{Enter}");
-    expect(document.activeElement).toBe(screen.getByLabelText("إجمالي 100"));
-    await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف"));
     expect(within(screen.getByLabelText("مجموع الفاتورة")).getByText("110.00")).toBeTruthy();
+  });
+
+  it("moves to the quantity even when the server answers late (the line is drawn after the reply)", async () => {
+    stub([], undefined, 80);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
+    await user.click(screen.getByLabelText("رقم الصنف"));
+    await user.keyboard("100{Enter}");
+    const quantity = await screen.findByLabelText("كمية 100");
+    await waitFor(() => expect(document.activeElement).toBe(quantity));
+    await user.keyboard("5{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("تكلفة 100"));
+    await user.keyboard("2{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف"));
+  });
+
+  it("does not reserve an invoice number when the screen opens; the number comes with the first save", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    expect(calls.some((call) => call.url === "/api/purchases/invoices/new")).toBe(false);
+    expect((screen.getByLabelText("رقم الفاتورة") as HTMLInputElement).value).toBe("عند الحفظ");
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
+    await user.type(screen.getByLabelText("رقم الصنف"), "100{Enter}");
+    await screen.findByLabelText("كمية 100");
+    await user.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect((screen.getByLabelText("رقم الفاتورة") as HTMLInputElement).value).toBe("125"));
   });
 
   it("refuses items until a supplier is entered", async () => {
@@ -206,15 +235,15 @@ describe("PurchasesScreen", () => {
     expect(screen.queryByRole("button", { name: /إخفاء لوحة الأرقام/ })).toBeNull();
   });
 
-  it("deletes a new invoice left empty when leaving it", async () => {
+  it("leaves a new untouched invoice without creating or deleting anything", async () => {
     const calls: { url: string; method: string; body: unknown }[] = [];
     stub(calls);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
     await openNew(user);
     await user.click(screen.getByRole("button", { name: "رجوع" }));
-    await waitFor(() => expect(calls.some((call) => call.method === "DELETE" && call.url.includes("inv1"))).toBe(true));
     expect(await screen.findByRole("button", { name: /إضافة فاتورة/ })).toBeTruthy();
+    expect(calls.some((call) => call.method === "DELETE" || call.url === "/api/purchases/invoices/new" || (call.url === "/api/purchases/invoices" && call.method === "POST"))).toBe(false);
   });
 
   it("saves a draft whose cost is still empty", async () => {

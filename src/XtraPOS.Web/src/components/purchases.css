@@ -258,7 +258,7 @@
 .purchase-toggles button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 8px; border: 1px solid #c9d7e8; border-radius: 10px; background: #f4f8fc; color: #14365c; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 .purchase-toggles button[aria-pressed="true"] { background: #e6f0fb; border-color: #8fb3dc; }
 .purchase-toggles svg { width: 16px; height: 16px; }
-.purchase-pad-card { flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; }
+.purchase-pad-card { flex: 0 0 auto; margin-top: auto; min-height: 0; display: flex; flex-direction: column; }
 /* لوحة الأرقام بحجم شاشة البيع: أزرارها بارتفاع أزرار الإجراءات، لا تتمدد على كل الارتفاع. */
 .purchase-pad-card .pos-side-pad { flex: 0 0 auto; grid-template-rows: repeat(5, clamp(46px, 6.5vh, 60px)); }
 .purchase-pad-card .pos-side-pad button { height: 100%; font-size: 16px; }
@@ -320,3 +320,8 @@
 .purchase-main > .sales-review-keyboard-toggle { flex: 0 0 32px; border: 1px solid #d5e1ee; border-radius: 10px; }
 .purchase-main > .new-customer-keys { flex: 0 0 auto; height: clamp(190px, 30vh, 280px); border-radius: 12px; }
 .new-customer-keys.is-letters-only { grid-template-columns: minmax(0, 1fr); }
+
+/* أزرار النوافذ بحجم وشكل واحد: عرض متساوٍ وارتفاع واحد، واللون وحده يميّز الرئيسي. */
+.purchase-dialog .purchase-dialog-actions button { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 14px; border: 1px solid #c9d7e8; border-radius: 10px; background: #f4f8fc; color: #14365c; font: inherit; font-size: 15px; font-weight: 700; line-height: 1; }
+.purchase-dialog .purchase-dialog-actions .primary-button { border-color: #0b3f6b; background: #0b3f6b; color: #fff; }
+.purchase-dialog .purchase-dialog-actions .purchase-delete { border-color: #b42318; background: #fff; color: #b42318; }
