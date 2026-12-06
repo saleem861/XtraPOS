@@ -145,7 +145,7 @@ public sealed class PurchaseService(
                    OR invoice.SupplierInvoiceNumber = @text
                    OR EXISTS (SELECT 1 FROM dbo.PurchaseInvoiceLines AS line
                               WHERE line.InvoiceID = invoice.InvoiceID AND line.ItemNumber = @text))
-            ORDER BY invoice.InvoiceDate DESC, COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber) DESC;
+            ORDER BY invoice.InvoiceDate DESC, invoice.CreatedAt DESC;
             """,
             connection);
         Id(command, "@business", actor.BusinessId);

@@ -355,3 +355,12 @@
 .pay-badge-Partial { background: #fef0c7; color: #b54708; }
 .pay-badge-Paid { background: #d1fadf; color: #067647; }
 .pay-badge-Reversed { background: #eaecf0; color: #475467; }
+
+/* لوحة الأرقام في أسفل الشريط الجانبي: الشبكة والشريط يملآن الارتفاع المتاح (القاعدة العامة height:100% لا تعمل داخل عمود flex غير محدد الارتفاع). */
+@media (pointer: fine) and (hover: hover),
+       (orientation: landscape) and (min-width: 1000px) and (min-height: 640px) {
+  .purchase-screen .pos-desktop-shell.purchase-layout { height: auto; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+  .purchase-screen .pos-main-workspace.purchase-main { height: auto; }
+  .purchase-screen .pos-sidebar.pos-pro.purchase-sidebar { height: auto; align-self: stretch; justify-content: flex-start; overflow: auto; }
+  .purchase-screen .purchase-sidebar .purchase-pad-card { margin-top: auto; }
+}
