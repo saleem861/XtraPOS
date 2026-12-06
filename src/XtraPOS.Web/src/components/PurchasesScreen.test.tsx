@@ -108,12 +108,13 @@ describe("PurchasesScreen", () => {
     expect(screen.getByText("9.20")).toBeTruthy();
   });
 
-  it("starts on the supplier and moves with Enter: item number, quantity, cost, then the item number again", async () => {
+  it("starts on the supplier and moves with Enter: item number, quantity, unit cost, total, then the item number again", async () => {
     stub([]);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
     await openNew(user);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("التاجر")));
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
     await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByLabelText("رقم فاتورة التاجر (اختياري)"));
     await user.click(screen.getByLabelText("رقم الصنف"));
@@ -124,8 +125,51 @@ describe("PurchasesScreen", () => {
     expect((quantity as HTMLInputElement).value).toBe("10");
     expect(document.activeElement).toBe(screen.getByLabelText("تكلفة 100"));
     await user.keyboard("11{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("إجمالي 100"));
+    await user.keyboard("{Enter}");
     expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف"));
     expect(within(screen.getByLabelText("مجموع الفاتورة")).getByText("110.00")).toBeTruthy();
+  });
+
+  it("refuses items until a supplier is entered", async () => {
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    await user.type(screen.getByLabelText("رقم الصنف"), "100{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toContain("قبل إدخال الأصناف");
+    expect(screen.queryByLabelText("كمية 100")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /بحث عن صنف/ }));
+    expect(screen.queryByRole("dialog", { name: "بحث عن صنف" })).toBeNull();
+  });
+
+  it("accepts only the exact item number in the item number field, not a similar one", async () => {
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
+    await user.type(screen.getByLabelText("رقم الصنف"), "10{Enter}");
+    expect((await screen.findByRole("alert")).textContent).toContain("لا يوجد صنف برقم 10");
+    expect(screen.queryByLabelText("كمية 100")).toBeNull();
+    await user.clear(screen.getByLabelText("رقم الصنف"));
+    await user.type(screen.getByLabelText("رقم الصنف"), "١٠٠{Enter}");
+    expect(await screen.findByLabelText("كمية 100")).toBeTruthy();
+  });
+
+  it("shows only the letters keyboard under the items table, next to the always-visible number pad", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined }));
+    stub([]);
+    const user = userEvent.setup();
+    const { container } = render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    expect(container.querySelector(".purchase-main .sales-keyboard")).toBeTruthy();
+    expect(container.querySelector(".sales-keyboard .nc-pad")).toBeNull();
+    expect(screen.getByRole("button", { name: "مفتاح 7" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /إخفاء لوحة المفاتيح/ }));
+    expect(container.querySelector(".sales-keyboard")).toBeNull();
+    expect(screen.getByRole("button", { name: "مفتاح 7" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /إظهار لوحة المفاتيح/ }));
   });
 
   it("completes the supplier name from the record while typing", async () => {
@@ -143,6 +187,7 @@ describe("PurchasesScreen", () => {
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
     await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
     await user.click(screen.getByRole("button", { name: /بحث عن صنف/ }));
     const dialog = screen.getByRole("dialog", { name: "بحث عن صنف" });
     await user.type(within(dialog).getByLabelText("نص البحث"), "سكر{Enter}");

@@ -46,12 +46,12 @@ export function useFullKeyboardVisible(): [boolean, () => void] {
   return [current, () => setFullKeyboardVisible(!current)];
 }
 
-export function KeyboardToggle() {
+export function KeyboardToggle({ lettersOnly = false }: { lettersOnly?: boolean } = {}) {
   const [open, toggle] = useFullKeyboardVisible();
   return (
     <button type="button" className="sales-review-keyboard-toggle" aria-pressed={open} onClick={toggle}>
       <ChevronDown aria-hidden="true" style={{ transform: open ? "none" : "rotate(180deg)" }} />
-      {open ? "إخفاء لوحة المفاتيح والأرقام" : "إظهار لوحة المفاتيح والأرقام"}
+      {open ? (lettersOnly ? "إخفاء لوحة المفاتيح" : "إخفاء لوحة المفاتيح والأرقام") : (lettersOnly ? "إظهار لوحة المفاتيح" : "إظهار لوحة المفاتيح والأرقام")}
     </button>
   );
 }
