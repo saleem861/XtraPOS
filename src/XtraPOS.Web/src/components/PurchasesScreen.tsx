@@ -54,6 +54,14 @@ function monthStart(): string {
   return `${today().slice(0, 8)}01`;
 }
 
+/** وقت إدخال الفاتورة HH:mm (24 ساعة) بتوقيت الجهاز. */
+function timeOf(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
 function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
@@ -260,10 +268,12 @@ function focusStep(step: number) {
   if (field instanceof HTMLInputElement && field.type !== "date") field.select();
 }
 
-function focusLine(key: string, field: "quantity" | "cost" | "total") {
+function focusLine(key: string, field: "quantity" | "cost" | "total"): boolean {
   const input = document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="${field}"]`);
-  input?.focus();
-  input?.select();
+  if (!input) return false;
+  input.focus();
+  input.select();
+  return document.activeElement === input;
 }
 
 function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSaved, onSupplierBalance, onBack }: {
@@ -298,6 +308,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const entryRef = useRef<HTMLInputElement>(null);
+  // التركيز المطلوب بعد رسم السطر: الإضافة من خانة رقم الصنف تتم بعد ردّ الخادم، فقد لا يكون السطر مرسوماً بعد.
+  const pendingFocus = useRef<{ key: string; field: "quantity" | "cost" } | null>(null);
   const itemClient = useMemo(() => createItemClient(session), [session]);
   const approved = invoice?.status === "Approved";
 
@@ -312,13 +324,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setDirty(false);
   }, []);
 
-  // فاتورة جديدة: يُحجز رقمها من المركز فور فتحها. إن تعذر، يُعطى الرقم عند الحفظ الأول.
-  useEffect(() => {
+    useEffect(() => {
     let alive = true;
     setLoading(true);
-    (invoiceId ? client.get(invoiceId) : client.create())
-      .then((loaded) => { if (alive) fill(loaded); })
-      .catch((cause) => { if (alive) setError(message(cause, invoiceId ? "تعذر تحميل الفاتورة." : "تعذر حجز رقم الفاتورة. يُعطى الرقم عند الحفظ.")); })
+    // فاتورة جديدة: لا يُحجز لها رقم عند الفتح (قد تُتجاهل). يُحجز رقم الشركة عند أول حفظ.
+    (invoiceId ? client.get(invoiceId) : Promise.resolve(null))
+      .then((loaded) => { if (alive && loaded) fill(loaded); })
+      .catch((cause) => { if (alive) setError(message(cause, "تعذر تحميل الفاتورة.")); })
       .finally(() => {
         if (!alive) return;
         setLoading(false);
@@ -326,6 +338,21 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
       });
     return () => { alive = false; };
   }, [client, fill, invoiceId]);
+
+  const applyPendingFocus = useCallback(() => {
+    const wanted = pendingFocus.current;
+    if (wanted && focusLine(wanted.key, wanted.field)) pendingFocus.current = null;
+  }, []);
+
+  function requestLineFocus(key: string, field: "quantity" | "cost") {
+    pendingFocus.current = { key, field };
+    applyPendingFocus();
+    for (const delay of [0, 40, 120, 300]) window.setTimeout(applyPendingFocus, delay);
+  }
+
+  useEffect(() => {
+    applyPendingFocus();
+  }, [lines, searchOpen, choices, applyPendingFocus]);
 
   const total = invoiceTotal(lines);
   const firstError = lines.map((line) => lineError(line)).find(Boolean) ?? "";
@@ -355,7 +382,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     if (existing) {
       setError(`الصنف ${item.itemNumber} موجود في الفاتورة. عدّل كميته.`);
       setHighlight(existing.key);
-      window.setTimeout(() => focusLine(existing.key, "quantity"), 0);
+      requestLineFocus(existing.key, "quantity");
       return;
     }
     setError("");
@@ -363,7 +390,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setLines((current) => [...current, { key, item, quantity: "1", unitCost: "" }]);
     setHighlight(key);
     touch();
-    window.setTimeout(() => focusLine(key, "quantity"), 0);
+    requestLineFocus(key, "quantity");
   }
 
   async function addByEntry() {
@@ -387,14 +414,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     }
   }
 
-  /** Enter: رقم الصنف ← الكمية ← التكلفة ← رقم الصنف من جديد. ومن خانات الرأس إلى الخانة التالية. */
+  /** Enter: رقم الصنف ← الكمية ← سعر الوحدة ← رقم الصنف من جديد. ومن خانات الرأس إلى الخانة التالية. */
   function enterFrom(target: Element | null) {
     if (!(target instanceof HTMLElement)) { focusStep(ENTRY_STEP); return; }
     if (target === entryRef.current) { void addByEntry(); return; }
     const line = target.dataset.line;
     const field = target.dataset.field;
     if (line && field === "quantity") { focusLine(line, "cost"); return; }
-    if (line && field === "cost") { focusLine(line, "total"); return; }
     if (line) { focusStep(ENTRY_STEP); return; }
     const step = Number(target.dataset.step);
     if (step > 0 && step < ENTRY_STEP) { focusStep(step + 1); return; }
@@ -957,6 +983,7 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
                   <tr>
                     <th>الرقم</th>
                     <th>التاريخ</th>
+                    <th>الوقت</th>
                     <th>التاجر</th>
                     <th>فاتورة التاجر</th>
                     <th>الدفع</th>
@@ -970,6 +997,7 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
                     <tr key={row.invoiceId} className="is-clickable" tabIndex={0} onClick={() => onOpen(row.invoiceId)} onKeyDown={(event) => { if (event.key === "Enter") onOpen(row.invoiceId); }}>
                       <td>{row.invoiceNumber}</td>
                       <td>{formatDate(row.invoiceDate)}</td>
+                      <td>{timeOf(row.createdAt)}</td>
                       <td>{row.supplierName}</td>
                       <td>{row.supplierInvoiceNumber ?? "—"}</td>
                       <td>{PAYMENT_TEXT[row.paymentMethod]}</td>
