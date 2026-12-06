@@ -64,6 +64,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin" || role.roleCode === "Manager");
   const canManageStars = isAdmin || user.permissions.includes("Customers.Manage");
   const canManagePurchases = isAdmin || user.permissions.includes("Purchases.Manage");
+  const canReversePayment = isAdmin || user.permissions.includes("Purchases.ReversePayment");
   const canConfigureDevice = isAdmin || user.permissions.includes("Devices.ConfigureCurrent") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
 
   useEffect(() => {
@@ -119,7 +120,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   }
 
   if (showPurchases && canManagePurchases) {
-    return <PurchasesScreen session={session} userName={user.displayName} onBack={() => setShowPurchases(false)} />;
+    return <PurchasesScreen session={session} userName={user.displayName} canReversePayment={canReversePayment} onBack={() => setShowPurchases(false)} />;
   }
 
   if (showItems && showQuickItems && canManageQuickItems) {

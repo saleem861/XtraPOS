@@ -112,9 +112,19 @@ export interface InvoiceFilters {
   search: string;
 }
 
+export type LedgerEntryType = "Invoice" | "InvoiceReversal" | "Payment" | "PaymentReversal" | "OpeningBalance";
+
+export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
+  Invoice: "فاتورة",
+  InvoiceReversal: "إلغاء تثبيت فاتورة",
+  Payment: "دفعة شيك",
+  PaymentReversal: "إلغاء دفعة",
+  OpeningBalance: "رصيد افتتاحي",
+};
+
 export interface LedgerEntry {
   entryId: string;
-  entryType: "Invoice" | "InvoiceReversal";
+  entryType: LedgerEntryType;
   amount: number;
   balance: number;
   invoiceId: string | null;

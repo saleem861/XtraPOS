@@ -1,5 +1,5 @@
-import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   costFromTotal,
   createPurchaseClient,
@@ -7,7 +7,6 @@ import {
   invoiceTotal,
   lineError,
   lineTotal,
-  matchSuppliers,
   parseAmount,
   PAYMENT_TEXT,
   priceWarning,
@@ -21,6 +20,7 @@ import {
   type PurchaseInvoiceSummary,
   type PurchaseItemInfo,
   type SupplierBalance,
+  LEDGER_TEXT,
 } from "../api/purchases";
 import { createItemClient } from "../api/items";
 import { formatDate, formatDateTime } from "../dateFormat";
@@ -33,10 +33,12 @@ import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ScreenHeader } from "./ScreenHeader";
+import { SupplierField } from "./SupplierField";
+import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number } | { kind: "browse" } | { kind: "balance"; supplier: string };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments" };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -67,7 +69,7 @@ function message(error: unknown, fallback: string): string {
 }
 
 /** «الفواتير والتجار»: إضافة فاتورة شراء، واستعراض الفواتير، ورصيد التاجر. */
-export function PurchasesScreen({ session, userName = "", onBack }: { session: DeviceSession; userName?: string; onBack: () => void }) {
+export function PurchasesScreen({ session, userName = "", canReversePayment = false, onBack }: { session: DeviceSession; userName?: string; canReversePayment?: boolean; onBack: () => void }) {
   const client = useMemo(() => createPurchaseClient(session), [session]);
   const [view, setView] = useState<View>({ kind: "menu" });
   const [suppliers, setSuppliers] = useState<string[]>([]);
@@ -112,6 +114,18 @@ export function PurchasesScreen({ session, userName = "", onBack }: { session: D
     );
   }
 
+  if (view.kind === "payments") {
+    return (
+      <SupplierPaymentsScreen
+        session={session}
+        suppliers={suppliers}
+        canReverse={canReversePayment}
+        onOpenBalance={(supplier) => setView({ kind: "balance", supplier })}
+        onBack={() => setView({ kind: "menu" })}
+      />
+    );
+  }
+
   if (view.kind === "balance") {
     return (
       <SupplierBalanceView
@@ -138,112 +152,14 @@ export function PurchasesScreen({ session, userName = "", onBack }: { session: D
         </button>
         <button className="home-nav-card" type="button" onClick={() => setView({ kind: "balance", supplier: "" })}>
           <span className="home-nav-icon" aria-hidden="true"><Scale /></span>
-          <span><strong>رصيد التاجر</strong><small>فواتير التاجر ورصيده</small></span>
+          <span><strong>رصيد التاجر</strong><small>فواتير التاجر ودفعاته ورصيده</small></span>
+        </button>
+        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "payments" })}>
+          <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
+          <span><strong>دفع التجار</strong><small>دفعة بشيك وتوزيعها على فواتير التاجر</small></span>
         </button>
       </div>
     </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// اختيار التاجر: من سجل التجار الذين لهم فواتير سابقة، أو اسم جديد لأول فاتورة.
-// ---------------------------------------------------------------------------
-
-/**
- * التاجر: الاقتراحات تظهر أثناء الكتابة، والتعبئة تلقائية: يُكمَل أول اسم يبدأ بما كُتب ويبقى الباقي محدداً.
- * الأسهم تتنقل بين الاقتراحات، وEnter يعتمد المحدد ثم ينتقل للخانة التالية.
- */
-function SupplierField({ value, suppliers, disabled, onChange, onEnter, step, label = "التاجر" }: {
-  value: string;
-  suppliers: string[];
-  disabled?: boolean;
-  onChange: (value: string) => void;
-  onEnter?: () => void;
-  step?: number;
-  label?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const id = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const completion = useRef<{ typed: string; full: string } | null>(null);
-  const matches = matchSuppliers(suppliers, value);
-  const known = exactSupplier(suppliers, value);
-
-  useEffect(() => {
-    const pending = completion.current;
-    const input = inputRef.current;
-    if (!pending || !input || input.value !== pending.full || document.activeElement !== input) return;
-    input.setSelectionRange(pending.typed.length, pending.full.length);
-  }, [value]);
-
-  function type(next: string, native: Event) {
-    setActive(0);
-    setOpen(true);
-    const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
-    const lower = next.toLocaleLowerCase();
-    const full = adding && next.trim() ? suppliers.find((name) => name.toLocaleLowerCase().startsWith(lower) && name.length > next.length) : undefined;
-    completion.current = full ? { typed: next, full } : null;
-    onChange(full ?? next);
-  }
-
-  function choose(name: string) {
-    completion.current = null;
-    onChange(name);
-    setOpen(false);
-  }
-
-  return (
-    <div className="purchase-field purchase-supplier">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        ref={inputRef}
-        data-step={step}
-        value={value}
-        disabled={disabled}
-        maxLength={200}
-        autoComplete="off"
-        role="combobox"
-        aria-expanded={open && matches.length > 0}
-        placeholder="اكتب أو اختر من السجل"
-        onFocus={(event) => { setOpen(true); event.currentTarget.select(); }}
-        onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onChange={(event) => type(event.target.value, event.nativeEvent)}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((index) => Math.min(matches.length - 1, index + 1)); }
-          else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); }
-          else if (event.key === "Escape") setOpen(false);
-          else if (event.key === "Enter") {
-            event.preventDefault();
-            event.stopPropagation();
-            const picked = open && value.trim() && !known && matches[active] ? matches[active] : null;
-            if (picked) choose(picked);
-            else setOpen(false);
-            onEnter?.();
-          }
-        }}
-      />
-      {value.trim() && !known && !disabled ? <small className="purchase-hint">تاجر جديد: يُضاف إلى السجل مع أول فاتورة.</small> : null}
-      {open && !disabled && matches.length > 0 ? (
-        <ul className="purchase-suggestions" role="listbox" aria-label="التجار">
-          {matches.map((name, index) => (
-            <li key={name}>
-              <button
-                type="button"
-                role="option"
-                tabIndex={-1}
-                aria-selected={name === known || index === active}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => { choose(name); onEnter?.(); }}
-              >
-                {name}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
   );
 }
 
@@ -1093,8 +1009,8 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                   <tbody>
                     {data.entries.map((entry) => (
                       <tr key={entry.entryId} className={entry.invoiceId ? "is-clickable" : undefined} onClick={() => { if (entry.invoiceId) onOpen(entry.invoiceId, data.supplierName); }}>
-                        <td>{formatDate(entry.entryDate)}</td>
-                        <td>{entry.entryType === "Invoice" ? "فاتورة" : "إلغاء تثبيت فاتورة"} {entry.invoiceNumber ?? ""}</td>
+                        <td>{formatDate(entry.entryDate)} {timeOf(entry.createdAt)}</td>
+                        <td>{LEDGER_TEXT[entry.entryType]} {entry.invoiceNumber ?? ""}</td>
                         <td>{entry.supplierInvoiceNumber ?? "—"}</td>
                         <td>{entry.branchName ?? "—"}</td>
                         <td className={entry.amount < 0 ? "is-negative" : undefined}>{money(entry.amount)}</td>
@@ -1105,7 +1021,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                 </table>
               )}
             </div>
-            <p className="purchase-hint">الدفعات والشيكات تأتي في المرحلة التالية. الرصيد الآن مجموع الفواتير المثبّتة.</p>
+            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات.</p>
           </>
         ) : null}
       </div>

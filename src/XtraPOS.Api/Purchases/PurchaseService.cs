@@ -875,7 +875,7 @@ public sealed class PurchaseService(
     }
 
     /// <summary>
-    /// رصيد التاجر من دفتر المركز: قيد موجب عند التثبيت وسالب عند الإلغاء. الدفعات في مرحلة لاحقة.
+    /// رصيد التاجر من دفتر المركز: الفاتورة والدفعة العكسية موجبتان، والدفعة والإلغاء سالبان. القيود الأحدث أولاً.
     /// القيود التي لم تصل المركز بعد من هذا الجهاز تظهر «بانتظار الإرسال».
     /// </summary>
     public async Task<object> SupplierBalanceAsync(PosDeviceContext actor, string? supplier, CancellationToken cancellationToken)
@@ -950,6 +950,8 @@ public sealed class PurchaseService(
             }
         }
 
+        // الأحدث أولاً (التاريخ والوقت). الرصيد الجاري حُسب بالترتيب التصاعدي أعلاه.
+        entries.Reverse();
         return new
         {
             supplierName = name ?? PurchaseRules.CleanName(supplier),
