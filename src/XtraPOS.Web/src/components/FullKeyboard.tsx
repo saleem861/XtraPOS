@@ -47,11 +47,12 @@ function pressPad(key: string, onEnter: () => void) {
   else writeFocused(key);
 }
 
-export function FullKeyboard({ onEnter }: { onEnter: () => void }) {
+/** withPad=false: الأحرف فقط، لشاشة فيها لوحة أرقام ثابتة أصلاً (فاتورة الشراء). */
+export function FullKeyboard({ onEnter, withPad = true }: { onEnter: () => void; withPad?: boolean }) {
   const [layer, setLayer] = useState<"letters" | "shift" | "symbols">("letters");
   const middle = layer === "symbols" ? symbolRows : layer === "shift" ? shiftRows : salesLetterRows;
   return (
-      <div className="new-customer-keys full-keyboard-screen-keyboard sales-keyboard" dir="ltr" aria-label="لوحة المفاتيح">
+      <div className={withPad ? "new-customer-keys full-keyboard-screen-keyboard sales-keyboard" : "new-customer-keys full-keyboard-screen-keyboard sales-keyboard is-letters-only"} dir="ltr" aria-label="لوحة المفاتيح">
         <div className="nc-letters">
           <div style={{ gridTemplateColumns: `repeat(${salesDigitRow.length + 1}, minmax(0, 1fr))` }}>
             {salesDigitRow.map((key) => <KeyButton key={key} label={key} onPress={() => writeFocused(key)} />)}
@@ -77,11 +78,11 @@ export function FullKeyboard({ onEnter }: { onEnter: () => void }) {
             <KeyButton label="^" special onPress={() => writeFocused("^")} />
           </div>
         </div>
-        <div className="nc-pad sales-pad" dir="ltr">
+        {withPad ? <div className="nc-pad sales-pad" dir="ltr">
           {salesPad.map((key) => (
             <button key={key} type="button" className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => pressPad(key, onEnter)}>{key === "Enter" ? "إدخال" : key}</button>
           ))}
-        </div>
+        </div> : null}
       </div>
   );
 }

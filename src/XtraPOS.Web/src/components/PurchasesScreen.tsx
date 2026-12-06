@@ -248,6 +248,11 @@ type Confirm = "approve" | "unapprove" | "delete" | "leave" | "transfer" | null;
 /** الخانات بترتيب Enter: التاجر ← رقم فاتورة التاجر ← طريقة الدفع ← التاريخ ← الملاحظات ← رقم الصنف. */
 const ENTRY_STEP = 6;
 
+/** الأرقام العربية الهندية تُقرأ لاتينية، فتطابق رقم الصنف المخزَّن. */
+function latinDigits(text: string): string {
+  return text.replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
+}
+
 function focusStep(step: number) {
   const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
   if (!field) return;
@@ -255,7 +260,7 @@ function focusStep(step: number) {
   if (field instanceof HTMLInputElement && field.type !== "date") field.select();
 }
 
-function focusLine(key: string, field: "quantity" | "cost") {
+function focusLine(key: string, field: "quantity" | "cost" | "total") {
   const input = document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="${field}"]`);
   input?.focus();
   input?.select();
@@ -338,6 +343,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   }
 
   function addItem(item: PurchaseItemInfo) {
+    if (!supplier.trim()) { setSearchOpen(false); setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; }
     setChoices(null);
     setSearchOpen(false);
     setEntry("");
@@ -361,17 +367,18 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   }
 
   async function addByEntry() {
-    const text = entry.trim();
+    const text = latinDigits(entry.trim());
     if (!text || approved) return;
+    if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; }
     setBusy("search");
     setError("");
     try {
+      // خانة رقم الصنف مطابقة تامة لرقم الصنف فقط، ولا يُعتمد ما يشبهه في الاسم. البحث بالاسم من «بحث عن صنف».
       const found = await client.items(text);
       const exact = found.items.filter((item) => item.itemNumber === text);
       if (exact.length === 1) addItem(exact[0]);
-      else if (found.items.length === 1) addItem(found.items[0]);
-      else if (found.items.length === 0) { setError("لا يوجد صنف بهذا الرقم أو الاسم."); entryRef.current?.select(); }
-      else setChoices(found.items);
+      else if (exact.length === 0) { setError(`لا يوجد صنف برقم ${text}. للبحث بالاسم استعمل «بحث عن صنف».`); entryRef.current?.select(); }
+      else setChoices(exact);
     } catch (cause) {
       setError(message(cause, "تعذر البحث عن الصنف."));
       entryRef.current?.focus();
@@ -387,6 +394,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     const line = target.dataset.line;
     const field = target.dataset.field;
     if (line && field === "quantity") { focusLine(line, "cost"); return; }
+    if (line && field === "cost") { focusLine(line, "total"); return; }
     if (line) { focusStep(ENTRY_STEP); return; }
     const step = Number(target.dataset.step);
     if (step > 0 && step < ENTRY_STEP) { focusStep(step + 1); return; }
@@ -623,13 +631,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                   autoComplete="off"
                   aria-label="رقم الصنف"
                   value={entry}
-                  placeholder="أدخل رقم الصنف أو امسح الباركود..."
+                  placeholder="أدخل رقم الصنف..."
                   onKeyDown={onEnterKey}
                   onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
                 />
                 <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
               </form>
-              <button className="nav-button" type="button" onClick={() => setSearchOpen(true)}><Search aria-hidden="true" />بحث عن صنف</button>
+              <button className="nav-button" type="button" onClick={() => { if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; } setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>
             </div>
           ) : null}
 
@@ -751,6 +759,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
               </table>
             )}
           </div>
+
+          {desktopKeyboard && !itemsOpen ? <KeyboardToggle lettersOnly /> : null}
+          {desktopKeyboard && keyboardVisible && !itemsOpen && !searchOpen ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -781,9 +792,6 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
           </section>
         </aside>
       </div>
-
-      {desktopKeyboard && !itemsOpen ? <KeyboardToggle /> : null}
-      {desktopKeyboard && keyboardVisible && !itemsOpen && !searchOpen ? <FullKeyboard onEnter={() => pressPad("Enter")} /> : null}
 
       {searchOpen ? <PurchaseItemSearch client={client} onPick={addItem} onClose={() => setSearchOpen(false)} /> : null}
 
