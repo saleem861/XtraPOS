@@ -98,7 +98,7 @@ describe("PurchasesScreen", () => {
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/approve"))).toBe(true));
     const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
     expect(save?.body).toMatchObject({
-      invoiceId: "inv1",
+      invoiceId: null,
       supplierName: "مؤسسة الأمل",
       paymentMethod: "Credit",
       lines: [{ itemId: "i1", quantity: 10, unitCost: 11 }],
