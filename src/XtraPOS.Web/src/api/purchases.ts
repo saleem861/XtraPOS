@@ -176,10 +176,12 @@ export function invoiceTotal(lines: DraftLine[]): number {
   return round4(lines.reduce((sum, line) => sum + lineTotal(line), 0));
 }
 
-/** أخطاء تمنع الحفظ: كمية غير موجبة أو تكلفة سالبة أو غير رقمية. التكلفة صفر مسموحة في المسودة وممنوعة عند التثبيت. */
+/** أخطاء تمنع الحفظ: كمية غير موجبة أو تكلفة سالبة أو غير رقمية. التكلفة الفارغة أو صفر مسموحة في المسودة وممنوعة عند التثبيت. */
 export function lineError(line: Pick<DraftLine, "quantity" | "unitCost">): string {
   const quantity = parseAmount(line.quantity);
   if (quantity === null || quantity <= 0) return "الكمية يجب أن تكون أكبر من صفر.";
+  // التكلفة الفارغة تُحفظ صفراً في المسودة؛ التثبيت وحده يطلبها.
+  if (!line.unitCost.trim()) return "";
   const cost = parseAmount(line.unitCost);
   if (cost === null || cost < 0) return "أدخل تكلفة صحيحة.";
   return "";
@@ -188,7 +190,7 @@ export function lineError(line: Pick<DraftLine, "quantity" | "unitCost">): strin
 /** تحذير فقط: سعر البيع الأساسي أقل من تكلفة الشراء (كما في النظام القديم). */
 export function priceWarning(line: DraftLine): string {
   const cost = parseAmount(line.unitCost);
-  if (cost === null || cost <= 0 || line.item.salePrice === null) return "";
+  if (cost === null || cost <= 0 || line.item.salePrice == null) return "";
   return line.item.salePrice < cost ? "سعر البيع أقل من التكلفة." : "";
 }
 

@@ -784,8 +784,28 @@ public sealed class PurchaseService(
                     """,
                     central);
                 Id(command, "@business", actor.BusinessId);
-                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-                while (await reader.ReadAsync(cancellationToken)) Add(reader.GetString(0), reader.GetString(1), reader.GetDateTime(2));
+                await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+                {
+                    while (await reader.ReadAsync(cancellationToken)) Add(reader.GetString(0), reader.GetString(1), reader.GetDateTime(2));
+                }
+
+                // سجل التجار في المركز (المستورد من النظام القديم، وتجار متابعة النواقص). المفتاح نفسه يمنع التكرار.
+                await using var registered = new SqlCommand(
+                    """
+                    IF OBJECT_ID(N'dbo.Suppliers', N'U') IS NOT NULL
+                        SELECT SupplierName, UpdatedAt FROM dbo.Suppliers
+                        WHERE BusinessID = @business AND IsActive = 1 AND LEN(LTRIM(RTRIM(SupplierName))) > 0;
+                    """,
+                    central);
+                Id(registered, "@business", actor.BusinessId);
+                await using var rows = await registered.ExecuteReaderAsync(cancellationToken);
+                while (await rows.ReadAsync(cancellationToken))
+                {
+                    var name = PurchaseRules.CleanName(rows.GetString(0));
+                    var key = PurchaseRules.SupplierKey(name);
+                    // كتابة الفواتير السابقة تُقدَّم على كتابة السجل.
+                    if (key.Length > 0 && !names.ContainsKey(key)) names[key] = (name, DateTime.MinValue);
+                }
             }
         }
         catch (SqlException)

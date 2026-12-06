@@ -137,6 +137,8 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
       if (target.type === "button" || target.type === "submit" || target.type === "checkbox") return;
       if (target.closest(".pos-screen") && !target.closest(".debt-screen")) return;
+      // شاشات ترتّب Enter بنفسها (فاتورة الشراء: رقم الصنف ← الكمية ← التكلفة ← رقم الصنف).
+      if (target.closest("[data-own-enter]")) return;
       const root = target.closest("form, section, .card") ?? document.body;
       const fields = [...root.querySelectorAll<HTMLElement>("input, select, textarea")].filter((field) => {
         if (field instanceof HTMLInputElement && (field.type === "hidden" || field.type === "button" || field.type === "submit")) return false;

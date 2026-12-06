@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PurchaseInvoice, PurchaseItemInfo } from "../api/purchases";
@@ -62,31 +62,34 @@ function stub(calls: { url: string; method: string; body: unknown }[], suppliers
   }));
 }
 
+async function openNew(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
+  await screen.findByDisplayValue("125");
+}
+
 describe("PurchasesScreen", () => {
   it("reserves the invoice number, enters an invoice for a supplier from the record, then saves and approves it", async () => {
     const calls: { url: string; method: string; body: unknown }[] = [];
     stub(calls);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-
-    expect(await screen.findByDisplayValue("125")).toBeTruthy();
+    await openNew(user);
     expect((screen.getByLabelText("رقم الفاتورة") as HTMLInputElement).readOnly).toBe(true);
     expect(screen.getByLabelText("رقم فاتورة التاجر (اختياري)")).toBeTruthy();
 
-    await user.type(screen.getByLabelText("التاجر"), "مؤسسه الامل");
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
     await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
 
     await user.type(screen.getByLabelText("رقم الصنف"), "100");
     await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
     expect(await screen.findByText("سكر 1 كغ")).toBeTruthy();
-    expect(screen.getByText(/آخر تكلفة 9.50/)).toBeTruthy();
+    expect(screen.getByLabelText("آخر تكلفة 100").textContent).toContain("9.50");
 
     const quantity = screen.getByLabelText("كمية 100");
     await user.clear(quantity);
     await user.type(quantity, "10");
     await user.type(screen.getByLabelText("تكلفة 100"), "11");
-    expect(screen.getByText("المجموع 110.00")).toBeTruthy();
+    expect(within(screen.getByLabelText("مجموع الفاتورة")).getByText("110.00")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "تثبيت" }));
     const dialog = screen.getByRole("dialog", { name: "تثبيت الفاتورة" });
@@ -105,35 +108,57 @@ describe("PurchasesScreen", () => {
     expect(screen.getByText("9.20")).toBeTruthy();
   });
 
-  it("adds an item from the search window like the sale screen", async () => {
-    const calls: { url: string; method: string; body: unknown }[] = [];
-    stub(calls);
+  it("starts on the supplier and moves with Enter: item number, quantity, cost, then the item number again", async () => {
+    stub([]);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-    await screen.findByDisplayValue("125");
+    await openNew(user);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("التاجر")));
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("رقم فاتورة التاجر (اختياري)"));
+    await user.click(screen.getByLabelText("رقم الصنف"));
+    await user.keyboard("100{Enter}");
+    const quantity = await screen.findByLabelText("كمية 100");
+    await waitFor(() => expect(document.activeElement).toBe(quantity));
+    await user.keyboard("10{Enter}");
+    expect((quantity as HTMLInputElement).value).toBe("10");
+    expect(document.activeElement).toBe(screen.getByLabelText("تكلفة 100"));
+    await user.keyboard("11{Enter}");
+    expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف"));
+    expect(within(screen.getByLabelText("مجموع الفاتورة")).getByText("110.00")).toBeTruthy();
+  });
+
+  it("completes the supplier name from the record while typing", async () => {
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    const supplier = screen.getByLabelText("التاجر") as HTMLInputElement;
+    fireEvent.change(supplier, { target: { value: "شر" } });
+    expect(supplier.value).toBe("شركة النور");
+  });
+
+  it("adds an item from the search window with Enter, without leaving a blank screen", async () => {
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
     await user.click(screen.getByRole("button", { name: /بحث عن صنف/ }));
     const dialog = screen.getByRole("dialog", { name: "بحث عن صنف" });
-    await user.type(within(dialog).getByLabelText("نص البحث"), "سكر");
-    await user.click(within(dialog).getByRole("button", { name: "عرض النتائج" }));
-    await user.click(await within(dialog).findByRole("button", { name: /سكر 1 كغ/ }));
+    await user.type(within(dialog).getByLabelText("نص البحث"), "سكر{Enter}");
+    expect(await within(dialog).findByRole("button", { name: /سكر 1 كغ/ })).toBeTruthy();
+    await user.keyboard("{Enter}");
     expect(screen.queryByRole("dialog", { name: "بحث عن صنف" })).toBeNull();
     expect(screen.getByLabelText("كمية 100")).toBeTruthy();
   });
 
-  it("hides the number pad and the keyboard independently", async () => {
+  it("keeps the number pad always visible", async () => {
     stub([]);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-    await screen.findByDisplayValue("125");
+    await openNew(user);
     expect(screen.getByRole("button", { name: "مفتاح 7" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: /إخفاء لوحة الأرقام/ }));
-    expect(screen.queryByRole("button", { name: "مفتاح 7" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /إظهار لوحة المفاتيح/ }));
-    expect(screen.getByLabelText("لوحة المفاتيح")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "مفتاح 7" })).toBeNull();
-    window.localStorage.clear();
+    expect(screen.queryByRole("button", { name: /إخفاء لوحة الأرقام/ })).toBeNull();
   });
 
   it("deletes a new invoice left empty when leaving it", async () => {
@@ -141,20 +166,35 @@ describe("PurchasesScreen", () => {
     stub(calls);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-    await screen.findByDisplayValue("125");
+    await openNew(user);
     await user.click(screen.getByRole("button", { name: "رجوع" }));
     await waitFor(() => expect(calls.some((call) => call.method === "DELETE" && call.url.includes("inv1"))).toBe(true));
     expect(await screen.findByRole("button", { name: /إضافة فاتورة/ })).toBeTruthy();
+  });
+
+  it("saves a draft whose cost is still empty", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await screen.findByLabelText("كمية 100");
+    await user.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/invoices" && call.method === "POST")).toBe(true));
+    const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
+    expect(save?.body).toMatchObject({ supplierName: "شركة النور", lines: [{ itemId: "i1", quantity: 1, unitCost: 0 }] });
+    expect(await screen.findByText("تم الحفظ بنجاح.")).toBeTruthy();
   });
 
   it("refuses a line without a positive quantity before saving", async () => {
     stub([], []);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
-    await user.click(screen.getByRole("button", { name: /إضافة فاتورة/ }));
-    await screen.findByDisplayValue("125");
-    await user.type(screen.getByLabelText("التاجر"), "تاجر جديد");
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "تاجر جديد" } });
     expect(screen.getByText(/تاجر جديد: يُضاف إلى السجل/)).toBeTruthy();
     await user.type(screen.getByLabelText("رقم الصنف"), "100");
     await user.click(screen.getByRole("button", { name: /^إضافة$/ }));

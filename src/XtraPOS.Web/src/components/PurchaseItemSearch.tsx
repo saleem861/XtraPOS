@@ -16,8 +16,8 @@ const ENGLISH_ROWS = [
   ["z", "x", "c", "v", "b", "n", "m"],
 ];
 
-const money = (value: number | null) =>
-  value === null ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const money = (value: number | null | undefined) =>
+  value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
 /** نافذة «بحث عن صنف» بشكل نافذة شاشة البيع: اسم الصنف أو رقمه، النتائج، ولوحة الحروف والأرقام. */
 export function PurchaseItemSearch({ client, onPick, onClose }: {
@@ -64,7 +64,7 @@ export function PurchaseItemSearch({ client, onPick, onClose }: {
   }
 
   return (
-    <div className="pos-overlay">
+    <div className="pos-overlay purchase-search-overlay" data-own-enter="">
       <div className="pos-modal pos-search-dialog pos-search-desktop purchase-search-dialog" role="dialog" aria-label="بحث عن صنف">
         <form className="pos-search" onSubmit={(event) => { event.preventDefault(); void run(); }}>
           <header className="pos-search-headbar">
@@ -81,6 +81,16 @@ export function PurchaseItemSearch({ client, onPick, onClose }: {
               placeholder="اسم الصنف أو رقم الصنف..."
               onChange={(event) => { setText(event.target.value); setDone(false); }}
               onKeyDown={(event) => {
+                // Enter: بعد عرض النتائج يُدخل الصنف المحدد، وإلا يبحث. لا يصل Enter لأي شاشة خلف النافذة.
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const item = done ? results[selected] : undefined;
+                  if (item) onPick(item);
+                  else void run();
+                  return;
+                }
+                if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
                 if (event.key === "ArrowDown") { event.preventDefault(); setSelected((index) => Math.min(results.length - 1, index + 1)); }
                 if (event.key === "ArrowUp") { event.preventDefault(); setSelected((index) => Math.max(0, index - 1)); }
               }}
