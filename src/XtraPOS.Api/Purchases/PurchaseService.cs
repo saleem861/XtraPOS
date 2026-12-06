@@ -62,7 +62,12 @@ public sealed class PurchaseService(
         string Status,
         decimal TotalCost,
         int ApprovalRound,
-        DateTime? ApprovedAt);
+        DateTime? ApprovedAt,
+        int? DocumentNumber)
+    {
+        /// <summary>رقم الفاتورة الظاهر: رقم الشركة من المركز، أو رقم هذا الجهاز لفاتورة أقدم منه.</summary>
+        public int DisplayNumber => DocumentNumber ?? InvoiceNumber;
+    }
 
     private sealed record InvoiceLine(
         Guid LineId,
@@ -118,7 +123,11 @@ public sealed class PurchaseService(
         var rows = new List<object>();
         await using var command = new SqlCommand(
             """
-            SELECT TOP (300) invoice.InvoiceID, invoice.InvoiceNumber, invoice.SupplierName, invoice.SupplierInvoiceNumber,
+            DELETE FROM dbo.PurchaseInvoices
+            WHERE BusinessID = @business AND Status = N'Draft' AND LineCount = 0 AND SupplierName = N''
+              AND CreatedAt < DATEADD(DAY, -1, SYSUTCDATETIME());
+
+            SELECT TOP (300) invoice.InvoiceID, COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber), invoice.SupplierName, invoice.SupplierInvoiceNumber,
                    invoice.PaymentMethod, invoice.InvoiceDate, invoice.Status, invoice.TotalCost, invoice.LineCount,
                    invoice.CreatedByName, invoice.CreatedAt, invoice.ApprovedByName, invoice.ApprovedAt, invoice.Notes,
                    (SELECT COUNT(*) FROM dbo.PurchaseCentralOutbox AS pending WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL),
@@ -126,16 +135,17 @@ public sealed class PurchaseService(
                     WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL ORDER BY pending.Sequence)
             FROM dbo.PurchaseInvoices AS invoice
             WHERE invoice.BusinessID = @business
+              AND NOT (invoice.Status = N'Draft' AND invoice.LineCount = 0 AND invoice.SupplierName = N'')
               AND (@from IS NULL OR invoice.InvoiceDate >= @from)
               AND (@to IS NULL OR invoice.InvoiceDate <= @to)
               AND (@key = N'' OR invoice.SupplierKey LIKE N'%' + @key + N'%')
               AND (@status = N'' OR invoice.Status = @status)
               AND (@text = N''
-                   OR invoice.InvoiceNumber = @number
+                   OR COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber) = @number
                    OR invoice.SupplierInvoiceNumber = @text
                    OR EXISTS (SELECT 1 FROM dbo.PurchaseInvoiceLines AS line
                               WHERE line.InvoiceID = invoice.InvoiceID AND line.ItemNumber = @text))
-            ORDER BY invoice.InvoiceDate DESC, invoice.InvoiceNumber DESC;
+            ORDER BY invoice.InvoiceDate DESC, COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber) DESC;
             """,
             connection);
         Id(command, "@business", actor.BusinessId);
@@ -183,6 +193,73 @@ public sealed class PurchaseService(
     // ------------------------------------------------------------------
 
     /// <summary>
+    /// فاتورة جديدة: يُحجز رقمها التالي للشركة كلها من المركز (كما في الأنظمة المحاسبية)، ويظهر فوراً.
+    /// الفاتورة التي تُغلق فارغة تُحذف (من الشاشة، أو بعد يوم من الاستعراض)، ورقمها لا يُعاد استعماله.
+    /// </summary>
+    public async Task<object> CreateAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        int documentNumber;
+        await using (var central = await OpenCentralAsync(cancellationToken))
+        {
+            documentNumber = await ReserveNumberAsync(central, actor.BusinessId, cancellationToken);
+        }
+
+        var invoiceId = Guid.NewGuid();
+        await using var connection = await OpenLocalAsync(cancellationToken);
+        await using (var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.PurchaseInvoices
+                (InvoiceID, BusinessID, BranchID, StationID, DeviceID, SupplierName, SupplierKey, PaymentMethod, InvoiceDate,
+                 Status, TotalCost, LineCount, CreatedByUserID, CreatedByName, UpdatedByName, DocumentNumber)
+            VALUES (@id, @business, @branch, @station, @device, N'', N'', N'Credit', CAST(GETDATE() AS date),
+                    N'Draft', 0, 0, @user, @by, @by, @number);
+            """,
+            connection))
+        {
+            Id(insert, "@id", invoiceId);
+            Id(insert, "@business", actor.BusinessId);
+            Id(insert, "@branch", actor.BranchId);
+            Id(insert, "@station", actor.StationId);
+            Id(insert, "@device", actor.DeviceId);
+            Id(insert, "@user", actor.UserId);
+            Text(insert, "@by", actor.DisplayName, 200);
+            insert.Parameters.Add("@number", SqlDbType.Int).Value = documentNumber;
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return await DetailAsync(connection, actor, invoiceId, cancellationToken);
+    }
+
+    private static async Task<int> ReserveNumberAsync(SqlConnection central, Guid businessId, CancellationToken cancellationToken)
+    {
+        await using var check = new SqlCommand("SELECT OBJECT_ID(N'dbo.PurchaseInvoiceCounters', N'U');", central);
+        if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull)
+        {
+            throw new PurchaseException("المركز لم يُحدَّث بعد لأرقام فواتير الشراء (الترحيل 050). شغّل النسخة المحدثة على المركز.", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        await using var command = new SqlCommand(
+            """
+            SET XACT_ABORT ON;
+            DECLARE @next int;
+            BEGIN TRANSACTION;
+            UPDATE dbo.PurchaseInvoiceCounters WITH (UPDLOCK, HOLDLOCK)
+            SET @next = LastNumber = LastNumber + 1, UpdatedAt = SYSUTCDATETIME()
+            WHERE BusinessID = @business;
+            IF @@ROWCOUNT = 0
+            BEGIN
+                INSERT INTO dbo.PurchaseInvoiceCounters (BusinessID, LastNumber) VALUES (@business, 1);
+                SET @next = 1;
+            END;
+            COMMIT TRANSACTION;
+            SELECT @next;
+            """,
+            central);
+        Id(command, "@business", businessId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    /// <summary>
     /// مسودة: يُحفظ الرأس وكل الأسطر (تُستبدل الأسطر كلها). فاتورة مثبّتة: الملاحظات ورقم فاتورة التاجر وطريقة الدفع فقط،
     /// كما في النظام القديم. لا تُنشأ فاتورة فارغة عند فتح الشاشة (ثغرة في النظام القديم): الحفظ الأول ينشئها.
     /// </summary>
@@ -193,6 +270,19 @@ public sealed class PurchaseService(
         var supplierInvoice = Limit(PurchaseRules.CleanName(request.SupplierInvoiceNumber), 100);
         var notes = Limit(request.Notes?.Trim(), 1000);
         var lines = request.Lines ?? [];
+        var itemIds = lines.Select(line => line.ItemId ?? Guid.Empty).ToList();
+
+        // الأصناف ووحداتها من جدول الأصناف في المركز، ومن قاعدة هذا الجهاز إن كان المركز غير متاح.
+        Dictionary<Guid, (string Number, string Name)>? centralItems = null;
+        IReadOnlyList<StockUnitLink>? centralLinks = null;
+        await using (var central = await TryOpenCentralAsync(cancellationToken))
+        {
+            if (central is not null)
+            {
+                centralItems = await ReadItemsAsync(central, null, itemIds, cancellationToken);
+                centralLinks = await ReadLinksAsync(central, null, cancellationToken);
+            }
+        }
 
         await using var connection = await OpenLocalAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
@@ -243,8 +333,8 @@ public sealed class PurchaseService(
             var supplierKey = PurchaseRules.SupplierKey(supplierName);
             supplierName = await ExistingSupplierSpellingAsync(connection, transaction, actor, supplierKey, cancellationToken) ?? supplierName;
 
-            var items = await ReadItemsAsync(connection, transaction, lines.Select(line => line.ItemId ?? Guid.Empty).ToList(), cancellationToken);
-            var links = await ReadLinksAsync(connection, transaction, cancellationToken);
+            var items = centralItems ?? await ReadItemsAsync(connection, transaction, itemIds, cancellationToken);
+            var links = centralLinks ?? await ReadLinksAsync(connection, transaction, cancellationToken);
             var seen = new HashSet<Guid>();
             var prepared = new List<(Guid ItemId, string Number, string Name, decimal Quantity, decimal Cost, decimal Total)>();
             foreach (var line in lines)
@@ -339,9 +429,24 @@ public sealed class PurchaseService(
         }
     }
 
-    /// <summary>المسودة فقط. المثبّتة يُلغى تثبيتها أولاً فتنعكس الكمية والتكلفة وقيد التاجر.</summary>
+    /// <summary>
+    /// كما في النظام القديم: الفاتورة المثبّتة يُلغى تثبيتها أولاً (تنعكس الكمية والتكلفة وقيد التاجر)، ثم تُحذف.
+    /// </summary>
     public async Task<object> DeleteAsync(PosDeviceContext actor, Guid invoiceId, CancellationToken cancellationToken)
     {
+        string status;
+        await using (var check = await OpenLocalAsync(cancellationToken))
+        {
+            var current = await ReadHeaderAsync(check, null, actor, invoiceId, lockRow: false, cancellationToken)
+                ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
+            status = current.Status;
+        }
+
+        if (status == PurchaseStatuses.Approved)
+        {
+            await UnapproveAsync(actor, invoiceId, cancellationToken);
+        }
+
         await using var connection = await OpenLocalAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var header = await ReadHeaderAsync(connection, transaction, actor, invoiceId, lockRow: true, cancellationToken)
@@ -395,6 +500,17 @@ public sealed class PurchaseService(
         }
 
         var owners = resolutions.Values.Select(resolution => resolution.StockOwnerItemId).Distinct().ToList();
+        await using (var local = await OpenLocalAsync(cancellationToken))
+        {
+            // الكمية تُرحَّل على قاعدة هذا الجهاز: الصنف يجب أن يكون قد وصلها من المركز.
+            var present = await ReadItemsAsync(local, null, owners, cancellationToken);
+            var missing = lines.FirstOrDefault(line => !present.ContainsKey(resolutions[line.LineId].StockOwnerItemId));
+            if (missing is not null)
+            {
+                throw new PurchaseException($"الصنف {missing.ItemNumber} لم يصل هذا الجهاز بعد من المركز. انتظر المزامنة ثم ثبّت.", StatusCodes.Status409Conflict);
+            }
+        }
+
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
             companyQuantities = await CompanyQuantitiesAsync(central, actor.BusinessId, owners, cancellationToken);
@@ -641,7 +757,7 @@ public sealed class PurchaseService(
             SELECT SupplierKey, SupplierName, UpdatedAt FROM (
                 SELECT SupplierKey, SupplierName, UpdatedAt,
                        ROW_NUMBER() OVER (PARTITION BY SupplierKey ORDER BY UpdatedAt DESC) AS Position
-                FROM dbo.PurchaseInvoices WHERE BusinessID = @business) AS ranked
+                FROM dbo.PurchaseInvoices WHERE BusinessID = @business AND SupplierKey <> N'') AS ranked
             WHERE Position = 1;
             """,
             connection))
@@ -696,6 +812,8 @@ public sealed class PurchaseService(
         var strict = ArabicSearchNormalizer.NormalizeStrict(text);
         var loose = ArabicSearchNormalizer.NormalizeLoose(text);
         await using var connection = await OpenLocalAsync(cancellationToken);
+        await using var central = await TryOpenCentralAsync(cancellationToken);
+        var source = central ?? connection;
         var ids = new List<Guid>();
         await using (var command = new SqlCommand(
             """
@@ -708,7 +826,7 @@ public sealed class PurchaseService(
                           WHEN ItemNameSearchStrict LIKE @strict + N'%' THEN 1 ELSE 2 END,
                      ItemName;
             """,
-            connection))
+            source))
         {
             Text(command, "@text", text, 100);
             Text(command, "@digits", digits, 100);
@@ -718,7 +836,7 @@ public sealed class PurchaseService(
             while (await reader.ReadAsync(cancellationToken)) ids.Add(reader.GetGuid(0));
         }
 
-        var info = await ItemInfoAsync(connection, actor, ids, cancellationToken);
+        var info = await ItemInfoAsync(connection, central, actor, ids, cancellationToken);
         return new { items = ids.Where(info.ContainsKey).Select(id => info[id]).ToList() };
     }
 
@@ -996,7 +1114,7 @@ public sealed class PurchaseService(
     {
         var payload = new OutboxPayload(
             header.InvoiceId,
-            header.InvoiceNumber,
+            header.DisplayNumber,
             header.BusinessId,
             header.BranchId,
             header.SupplierName,
@@ -1063,7 +1181,12 @@ public sealed class PurchaseService(
         var header = await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken)
             ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
         var lines = await ReadLinesAsync(connection, null, invoiceId, cancellationToken);
-        var info = await ItemInfoAsync(connection, actor, lines.Select(line => line.ItemId).Distinct().ToList(), cancellationToken, invoiceId);
+        Dictionary<Guid, object> info;
+        await using (var central = await TryOpenCentralAsync(cancellationToken))
+        {
+            info = await ItemInfoAsync(connection, central, actor, lines.Select(line => line.ItemId).Distinct().ToList(), cancellationToken, invoiceId);
+        }
+
         string? createdBy = null, approvedBy = null, unapprovedBy = null;
         DateTime? createdAt = null, approvedAt = null, unapprovedAt = null;
         int centralPending = 0;
@@ -1095,7 +1218,8 @@ public sealed class PurchaseService(
         return new
         {
             invoiceId = header.InvoiceId,
-            invoiceNumber = header.InvoiceNumber,
+            invoiceNumber = header.DisplayNumber,
+            localNumber = header.InvoiceNumber,
             supplierName = header.SupplierName,
             supplierInvoiceNumber = header.SupplierInvoiceNumber,
             paymentMethod = header.PaymentMethod,
@@ -1131,9 +1255,13 @@ public sealed class PurchaseService(
         };
     }
 
-    /// <summary>معلومات الصنف الحية: الوحدة الداخلية، التكلفة والكمية في هذا الفرع، سعر البيع الأساسي، آخر شراء.</summary>
+    /// <summary>
+    /// معلومات الصنف الحية من جدول الأصناف في المركز (ومن قاعدة الجهاز إن كان المركز غير متاح):
+    /// الوحدة الداخلية، التكلفة، كمية هذا الفرع وكمية الشركة، سعر البيع الأساسي. وآخر تكلفة شراء من فواتير هذا الجهاز.
+    /// </summary>
     private static async Task<Dictionary<Guid, object>> ItemInfoAsync(
-        SqlConnection connection,
+        SqlConnection local,
+        SqlConnection? central,
         PosDeviceContext actor,
         IReadOnlyList<Guid> itemIds,
         CancellationToken cancellationToken,
@@ -1141,9 +1269,11 @@ public sealed class PurchaseService(
     {
         var result = new Dictionary<Guid, object>();
         if (itemIds.Count == 0) return result;
-        var links = await ReadLinksAsync(connection, null, cancellationToken);
+        var source = central ?? local;
+        var links = await ReadLinksAsync(source, null, cancellationToken);
         var list = string.Join(",", itemIds.Select(id => id.ToString("D")));
-        await using var command = new SqlCommand(
+        var rows = new List<(Guid Id, string Number, string Name, decimal? Cost, decimal? Price)>();
+        await using (var command = new SqlCommand(
             """
             SELECT item.ItemID, item.ItemNumber, item.ItemName,
                    inventory.UnitCost,
@@ -1151,26 +1281,16 @@ public sealed class PurchaseService(
                     INNER JOIN dbo.PriceTypes AS type ON type.PriceTypeID = price.PriceTypeID
                     WHERE price.ItemID = item.ItemID AND price.IsActive = 1 AND type.PriceCode = N'Price0'
                       AND (price.BranchID IS NULL OR price.BranchID = @branch)
-                    ORDER BY CASE WHEN price.BranchID = @branch THEN 0 ELSE 1 END),
-                   last.UnitCost, last.SupplierName, last.InvoiceDate
+                    ORDER BY CASE WHEN price.BranchID = @branch THEN 0 ELSE 1 END)
             FROM dbo.Items AS item
             LEFT JOIN dbo.ItemBranchInventory AS inventory ON inventory.ItemID = item.ItemID AND inventory.BranchID = @branch
-            OUTER APPLY (
-                SELECT TOP (1) line.UnitCost, invoice.SupplierName, invoice.InvoiceDate
-                FROM dbo.PurchaseInvoiceLines AS line
-                INNER JOIN dbo.PurchaseInvoices AS invoice ON invoice.InvoiceID = line.InvoiceID
-                WHERE line.ItemID = item.ItemID AND invoice.Status = N'Approved'
-                  AND (@exclude IS NULL OR invoice.InvoiceID <> @exclude)
-                ORDER BY invoice.ApprovedAt DESC) AS last
             WHERE item.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
             """,
-            connection);
-        Id(command, "@branch", actor.BranchId);
-        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = list;
-        command.Parameters.Add("@exclude", SqlDbType.UniqueIdentifier).Value = (object?)excludeInvoice ?? DBNull.Value;
-        var rows = new List<(Guid Id, string Number, string Name, decimal? Cost, decimal? Price, decimal? LastCost, string? LastSupplier, DateTime? LastDate)>();
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            source))
         {
+            Id(command, "@branch", actor.BranchId);
+            command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = list;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 rows.Add((
@@ -1178,10 +1298,30 @@ public sealed class PurchaseService(
                     reader.GetString(1),
                     reader.GetString(2),
                     reader.IsDBNull(3) ? null : reader.GetDecimal(3),
-                    reader.IsDBNull(4) ? null : reader.GetDecimal(4),
-                    reader.IsDBNull(5) ? null : reader.GetDecimal(5),
-                    NullableString(reader, 6),
-                    reader.IsDBNull(7) ? null : reader.GetDateTime(7)));
+                    reader.IsDBNull(4) ? null : reader.GetDecimal(4)));
+            }
+        }
+
+        var last = new Dictionary<Guid, (decimal Cost, string Supplier, DateTime Date)>();
+        await using (var command = new SqlCommand(
+            """
+            SELECT ItemID, UnitCost, SupplierName, InvoiceDate FROM (
+                SELECT line.ItemID, line.UnitCost, invoice.SupplierName, invoice.InvoiceDate,
+                       ROW_NUMBER() OVER (PARTITION BY line.ItemID ORDER BY invoice.ApprovedAt DESC) AS Position
+                FROM dbo.PurchaseInvoiceLines AS line
+                INNER JOIN dbo.PurchaseInvoices AS invoice ON invoice.InvoiceID = line.InvoiceID
+                WHERE invoice.Status = N'Approved' AND (@exclude IS NULL OR invoice.InvoiceID <> @exclude)
+                  AND line.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))) AS ranked
+            WHERE Position = 1;
+            """,
+            local))
+        {
+            command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = list;
+            command.Parameters.Add("@exclude", SqlDbType.UniqueIdentifier).Value = (object?)excludeInvoice ?? DBNull.Value;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                last[reader.GetGuid(0)] = (reader.GetDecimal(1), reader.GetString(2), reader.GetDateTime(3));
             }
         }
 
@@ -1199,18 +1339,40 @@ public sealed class PurchaseService(
         }
 
         var owners = resolutions.Values.Where(value => value is not null).Select(value => value!.StockOwnerItemId).Distinct().ToList();
-        var balances = new Dictionary<Guid, (decimal? Quantity, decimal? Cost, string Number, string Name)>();
+        var balances = new Dictionary<Guid, (decimal? Quantity, decimal? Cost, decimal? Company, string Number, string Name)>();
         if (owners.Count > 0)
         {
+            // على المركز: كمية الفرع من BranchStockSnapshots (مرجع الكميات) وكمية الشركة مجموع الأرصدة الموجبة.
             await using var balance = new SqlCommand(
-                """
-                SELECT owner.ItemID, CASE WHEN stock.IsQuantityInitialized = 1 THEN stock.OnHandQuantity END, stock.UnitCost, owner.ItemNumber, owner.ItemName
-                FROM dbo.Items AS owner
-                LEFT JOIN dbo.BranchStockBalances AS stock ON stock.ItemID = owner.ItemID AND stock.BranchID = @branch
-                WHERE owner.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
-                """,
-                connection);
+                central is not null
+                    ? """
+                      SELECT owner.ItemID,
+                             (SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END
+                              FROM dbo.BranchStockSnapshots AS snapshot WHERE snapshot.ItemID = owner.ItemID AND snapshot.BranchID = @branch),
+                             COALESCE(stock.UnitCost,
+                                      (SELECT TOP (1) other.UnitCost FROM dbo.BranchStockBalances AS other
+                                       INNER JOIN dbo.Branches AS branch ON branch.BranchID = other.BranchID
+                                       WHERE other.ItemID = owner.ItemID AND branch.BusinessID = @business AND other.UnitCost > 0
+                                       ORDER BY other.UpdatedAt DESC)),
+                             (SELECT SUM(CASE WHEN snapshot.OnHandQuantity > 0 THEN snapshot.OnHandQuantity ELSE 0 END)
+                              FROM dbo.BranchStockSnapshots AS snapshot
+                              INNER JOIN dbo.Branches AS branch ON branch.BranchID = snapshot.BranchID
+                              WHERE snapshot.ItemID = owner.ItemID AND branch.BusinessID = @business AND snapshot.IsQuantityInitialized = 1),
+                             owner.ItemNumber, owner.ItemName
+                      FROM dbo.Items AS owner
+                      LEFT JOIN dbo.BranchStockBalances AS stock ON stock.ItemID = owner.ItemID AND stock.BranchID = @branch
+                      WHERE owner.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
+                      """
+                    : """
+                      SELECT owner.ItemID, CASE WHEN stock.IsQuantityInitialized = 1 THEN stock.OnHandQuantity END, stock.UnitCost,
+                             CAST(NULL AS decimal(18, 4)), owner.ItemNumber, owner.ItemName
+                      FROM dbo.Items AS owner
+                      LEFT JOIN dbo.BranchStockBalances AS stock ON stock.ItemID = owner.ItemID AND stock.BranchID = @branch
+                      WHERE owner.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
+                      """,
+                source);
             Id(balance, "@branch", actor.BranchId);
+            Id(balance, "@business", actor.BusinessId);
             balance.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", owners.Select(id => id.ToString("D")));
             await using var reader = await balance.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -1218,8 +1380,9 @@ public sealed class PurchaseService(
                 balances[reader.GetGuid(0)] = (
                     reader.IsDBNull(1) ? null : reader.GetDecimal(1),
                     reader.IsDBNull(2) ? null : reader.GetDecimal(2),
-                    reader.GetString(3),
-                    reader.GetString(4));
+                    reader.IsDBNull(3) ? null : reader.GetDecimal(3),
+                    reader.GetString(4),
+                    reader.GetString(5));
             }
         }
 
@@ -1227,10 +1390,12 @@ public sealed class PurchaseService(
         {
             var resolution = resolutions[row.Id];
             var factor = resolution?.BaseQuantityFactor ?? 1m;
-            (decimal? Quantity, decimal? Cost, string Number, string Name) owner = resolution is not null && balances.TryGetValue(resolution.StockOwnerItemId, out var found)
-                ? found
-                : (null, null, row.Number, row.Name);
+            (decimal? Quantity, decimal? Cost, decimal? Company, string Number, string Name) owner =
+                resolution is not null && balances.TryGetValue(resolution.StockOwnerItemId, out var found)
+                    ? found
+                    : (null, null, null, row.Number, row.Name);
             var currentCost = row.Cost ?? (owner.Cost is decimal ownerCost ? PurchaseRules.Round4(ownerCost * factor) : null);
+            var hasLast = last.TryGetValue(row.Id, out var previous);
             result[row.Id] = new
             {
                 itemId = row.Id,
@@ -1244,10 +1409,12 @@ public sealed class PurchaseService(
                 currentCost,
                 onHand = owner.Quantity is decimal quantity && factor > 0 ? PurchaseRules.Round4(quantity / factor) : (decimal?)null,
                 ownerOnHand = owner.Quantity,
+                companyOnHand = owner.Company is decimal company && factor > 0 ? PurchaseRules.Round4(company / factor) : (decimal?)null,
                 salePrice = row.Price,
-                lastCost = row.LastCost,
-                lastSupplier = row.LastSupplier,
-                lastDate = row.LastDate is DateTime date ? DateOnly.FromDateTime(date) : (DateOnly?)null,
+                lastCost = hasLast ? previous.Cost : (decimal?)null,
+                lastSupplier = hasLast ? previous.Supplier : null,
+                lastDate = hasLast ? DateOnly.FromDateTime(previous.Date) : (DateOnly?)null,
+                fromCentral = central is not null,
             };
         }
 
@@ -1265,7 +1432,7 @@ public sealed class PurchaseService(
         await using var command = new SqlCommand(
             $"""
             SELECT InvoiceID, InvoiceNumber, BusinessID, BranchID, SupplierName, SupplierKey, SupplierInvoiceNumber, PaymentMethod,
-                   InvoiceDate, Notes, Status, TotalCost, ApprovalRound, ApprovedAt
+                   InvoiceDate, Notes, Status, TotalCost, ApprovalRound, ApprovedAt, DocumentNumber
             FROM dbo.PurchaseInvoices {(lockRow ? "WITH (UPDLOCK, ROWLOCK)" : "")}
             WHERE InvoiceID = @id AND BusinessID = @business;
             """,
@@ -1289,7 +1456,8 @@ public sealed class PurchaseService(
             reader.GetString(10),
             reader.GetDecimal(11),
             reader.GetInt32(12),
-            reader.IsDBNull(13) ? null : reader.GetDateTime(13));
+            reader.IsDBNull(13) ? null : reader.GetDateTime(13),
+            reader.IsDBNull(14) ? null : reader.GetInt32(14));
     }
 
     private static async Task<List<InvoiceLine>> ReadLinesAsync(
@@ -1333,7 +1501,7 @@ public sealed class PurchaseService(
 
     private static async Task<Dictionary<Guid, (string Number, string Name)>> ReadItemsAsync(
         SqlConnection connection,
-        SqlTransaction transaction,
+        SqlTransaction? transaction,
         IReadOnlyList<Guid> itemIds,
         CancellationToken cancellationToken)
     {
@@ -1384,7 +1552,7 @@ public sealed class PurchaseService(
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "SELECT TOP (1) SupplierName FROM dbo.PurchaseInvoices WHERE BusinessID = @business AND SupplierKey = @key ORDER BY CreatedAt;",
+            "SELECT TOP (1) SupplierName FROM dbo.PurchaseInvoices WHERE BusinessID = @business AND SupplierKey = @key AND SupplierKey <> N'' ORDER BY CreatedAt;",
             connection,
             transaction);
         Id(command, "@business", actor.BusinessId);
@@ -1540,6 +1708,19 @@ public sealed class PurchaseService(
         {
             await central.DisposeAsync();
             throw;
+        }
+    }
+
+    /// <summary>للقراءة فقط: المركز إن كان متاحاً، وإلا null فتُقرأ قاعدة هذا الجهاز.</summary>
+    private async Task<SqlConnection?> TryOpenCentralAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await counting.OpenCentralAsync(cancellationToken);
+        }
+        catch (SqlException)
+        {
+            return null;
         }
     }
 
