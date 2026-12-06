@@ -122,6 +122,9 @@ public sealed class CentralMigrationRunner
     // Company-wide purchase invoice numbers. New table only. Back up first.
     public const string PurchaseNumbersMigrationId = "050_CentralPurchaseNumbers";
     public const string PurchaseNumbersMigrationName = "Company-wide purchase invoice numbers";
+    // Purchase invoices phase 2: supplier payments by cheque, banks, allocation to invoices. New tables, one column, one permission. Back up first.
+    public const string SupplierPaymentsMigrationId = "051_CentralSupplierPayments";
+    public const string SupplierPaymentsMigrationName = "Supplier cheque payments, banks and allocation to purchase invoices";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -175,6 +178,7 @@ public sealed class CentralMigrationRunner
         (MobileDevicesMigrationId, MobileDevicesMigrationName, "XtraPOS.Api.Data.Central.Migrations.048_CentralMobileDevices.sql"),
         (PurchasesMigrationId, PurchasesMigrationName, "XtraPOS.Api.Data.Central.Migrations.049_CentralPurchases.sql"),
         (PurchaseNumbersMigrationId, PurchaseNumbersMigrationName, "XtraPOS.Api.Data.Central.Migrations.050_CentralPurchaseNumbers.sql"),
+        (SupplierPaymentsMigrationId, SupplierPaymentsMigrationName, "XtraPOS.Api.Data.Central.Migrations.051_CentralSupplierPayments.sql"),
     ];
 
     private static readonly string ApplicationVersion =
