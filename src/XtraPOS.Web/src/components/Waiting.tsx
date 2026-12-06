@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { VellRing } from "./VellRing";
 import { registerLocalWait } from "./waitingActivity";
 
 // مؤشر انتظار موحّد: حلقة متحركة بألوان التطبيق مع نص يوضح ما يجري.
@@ -11,11 +12,7 @@ export function Waiting({ label = "يرجى الانتظار", variant = "block"
   useEffect(() => registerLocalWait(), []);
   return (
     <div className={`xp-wait xp-wait-${variant}${compact ? " is-compact" : ""}`} role="status" aria-live="polite">
-      <span className="xp-wait-ring" aria-hidden="true">
-        <span />
-        <span />
-        <span />
-      </span>
+      <VellRing />
       <span className="xp-wait-label">{label}</span>
     </div>
   );
