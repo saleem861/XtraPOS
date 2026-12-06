@@ -359,8 +359,14 @@
     <EmbeddedResource Include="Data\Migrations\061_PurchaseDocumentNumber.sql">
       <LogicalName>XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Migrations\062_SupplierPaymentPermission.sql">
+      <LogicalName>XtraPOS.Api.Data.Migrations.062_SupplierPaymentPermission.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\050_CentralPurchaseNumbers.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.050_CentralPurchaseNumbers.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\051_CentralSupplierPayments.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.051_CentralSupplierPayments.sql</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>

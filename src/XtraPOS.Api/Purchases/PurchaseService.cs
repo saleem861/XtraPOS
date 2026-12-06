@@ -661,6 +661,12 @@ public sealed class PurchaseService(
         Dictionary<Guid, decimal> companyQuantities;
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
+            // دفعات التجار (المرحلة 2): الفاتورة الموزَّعة عليها دفعة نشطة لا يُلغى تثبيتها قبل إلغاء الدفعة.
+            if (await HasActivePaymentAllocationsAsync(central, invoiceId, cancellationToken))
+            {
+                throw new PurchaseException("على هذه الفاتورة دفعات نشطة للتاجر. ألغِ الدفعة أولاً ثم ألغِ تثبيت الفاتورة.", StatusCodes.Status409Conflict);
+            }
+
             companyQuantities = await CompanyQuantitiesAsync(central, actor.BusinessId, owners, cancellationToken);
         }
 
@@ -965,7 +971,7 @@ public sealed class PurchaseService(
     // الإرسال إلى المركز
     // ------------------------------------------------------------------
 
-    private async Task TryPublishAsync(CancellationToken cancellationToken)
+    internal async Task TryPublishAsync(CancellationToken cancellationToken)
     {
         try
         {
@@ -1635,6 +1641,25 @@ public sealed class PurchaseService(
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) later.Add(reader.GetGuid(0));
         return later;
+    }
+
+    /// <summary>
+    /// هل خُصِّص لهذه الفاتورة جزء من دفعة نشطة؟ يعمل قبل ترحيل المركز 051 أيضاً: بلا الجدول لا توجد دفعات.
+    /// </summary>
+    private static async Task<bool> HasActivePaymentAllocationsAsync(SqlConnection central, Guid invoiceId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.SupplierPaymentAllocations', N'U') IS NULL
+                SELECT 0;
+            ELSE
+                SELECT COUNT(*) FROM dbo.SupplierPaymentAllocations AS alloc
+                INNER JOIN dbo.SupplierPayments AS pay ON pay.PaymentID = alloc.PaymentID
+                WHERE alloc.InvoiceID = @invoice AND pay.Status = N'Active';
+            """,
+            central);
+        Id(command, "@invoice", invoiceId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
     /// <summary>كمية الشركة لكل مالك: مجموع الأرصدة الموجبة المعروفة في كل فروع المنشأة كما وصلت المركز.</summary>

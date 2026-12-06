@@ -130,6 +130,8 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     public const string PurchaseInvoicesMigrationName = "Purchase invoices, company cost on approval and the central outbox";
     public const string PurchaseDocumentNumberMigrationId = "061_PurchaseDocumentNumber";
     public const string PurchaseDocumentNumberMigrationName = "Company-wide purchase invoice number reserved on the central database";
+    public const string SupplierPaymentPermissionMigrationId = "062_SupplierPaymentPermission";
+    public const string SupplierPaymentPermissionMigrationName = "Permission to reverse a supplier payment";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -384,6 +386,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             PurchaseDocumentNumberMigrationId,
             PurchaseDocumentNumberMigrationName,
             "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
+        new(
+            SupplierPaymentPermissionMigrationId,
+            SupplierPaymentPermissionMigrationName,
+            "XtraPOS.Api.Data.Migrations.062_SupplierPaymentPermission.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
