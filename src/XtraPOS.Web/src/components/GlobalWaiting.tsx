@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { VellRing } from "./VellRing";
 import { installWaitingActivity, subscribeWaiting, waitingSnapshot } from "./waitingActivity";
 
 const SHOW_AFTER_MS = 350;
@@ -27,7 +28,7 @@ export function GlobalWaiting() {
   if (!shown) return null;
   return (
     <div className="xp-wait-floating" role="status" aria-live="polite">
-      <span className="xp-wait-ring" aria-hidden="true"><span /><span /><span /></span>
+      <VellRing />
       <span className="xp-wait-label">يرجى الانتظار…</span>
     </div>
   );
