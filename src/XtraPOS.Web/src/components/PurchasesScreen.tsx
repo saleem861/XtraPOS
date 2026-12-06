@@ -1,5 +1,5 @@
-import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Keyboard, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   costFromTotal,
   createPurchaseClient,
@@ -29,6 +29,7 @@ import { buildPurchaseInvoiceHtml } from "../inventory/purchaseInvoicePrint";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ScreenHeader } from "./ScreenHeader";
@@ -140,37 +141,94 @@ export function PurchasesScreen({ session, userName = "", onBack }: { session: D
 // اختيار التاجر: من سجل التجار الذين لهم فواتير سابقة، أو اسم جديد لأول فاتورة.
 // ---------------------------------------------------------------------------
 
-function SupplierField({ value, suppliers, disabled, onChange, label = "التاجر" }: {
+/**
+ * التاجر: الاقتراحات تظهر أثناء الكتابة، والتعبئة تلقائية: يُكمَل أول اسم يبدأ بما كُتب ويبقى الباقي محدداً.
+ * الأسهم تتنقل بين الاقتراحات، وEnter يعتمد المحدد ثم ينتقل للخانة التالية.
+ */
+function SupplierField({ value, suppliers, disabled, onChange, onEnter, step, label = "التاجر" }: {
   value: string;
   suppliers: string[];
   disabled?: boolean;
   onChange: (value: string) => void;
+  onEnter?: () => void;
+  step?: number;
   label?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
   const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const completion = useRef<{ typed: string; full: string } | null>(null);
   const matches = matchSuppliers(suppliers, value);
   const known = exactSupplier(suppliers, value);
+
+  useEffect(() => {
+    const pending = completion.current;
+    const input = inputRef.current;
+    if (!pending || !input || input.value !== pending.full || document.activeElement !== input) return;
+    input.setSelectionRange(pending.typed.length, pending.full.length);
+  }, [value]);
+
+  function type(next: string, native: Event) {
+    setActive(0);
+    setOpen(true);
+    const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
+    const lower = next.toLocaleLowerCase();
+    const full = adding && next.trim() ? suppliers.find((name) => name.toLocaleLowerCase().startsWith(lower) && name.length > next.length) : undefined;
+    completion.current = full ? { typed: next, full } : null;
+    onChange(full ?? next);
+  }
+
+  function choose(name: string) {
+    completion.current = null;
+    onChange(name);
+    setOpen(false);
+  }
+
   return (
     <div className="purchase-field purchase-supplier">
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
+        ref={inputRef}
+        data-step={step}
         value={value}
         disabled={disabled}
         maxLength={200}
         autoComplete="off"
+        role="combobox"
+        aria-expanded={open && matches.length > 0}
         placeholder="اكتب أو اختر من السجل"
-        onFocus={() => setOpen(true)}
+        onFocus={(event) => { setOpen(true); event.currentTarget.select(); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onChange={(event) => { onChange(event.target.value); setOpen(true); }}
+        onChange={(event) => type(event.target.value, event.nativeEvent)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((index) => Math.min(matches.length - 1, index + 1)); }
+          else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); }
+          else if (event.key === "Escape") setOpen(false);
+          else if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopPropagation();
+            const picked = open && value.trim() && !known && matches[active] ? matches[active] : null;
+            if (picked) choose(picked);
+            else setOpen(false);
+            onEnter?.();
+          }
+        }}
       />
       {value.trim() && !known && !disabled ? <small className="purchase-hint">تاجر جديد: يُضاف إلى السجل مع أول فاتورة.</small> : null}
       {open && !disabled && matches.length > 0 ? (
         <ul className="purchase-suggestions" role="listbox" aria-label="التجار">
-          {matches.map((name) => (
+          {matches.map((name, index) => (
             <li key={name}>
-              <button type="button" role="option" aria-selected={name === known} onMouseDown={(event) => event.preventDefault()} onClick={() => { onChange(name); setOpen(false); }}>
+              <button
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={name === known || index === active}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => { choose(name); onEnter?.(); }}
+              >
                 {name}
               </button>
             </li>
@@ -187,23 +245,20 @@ function SupplierField({ value, suppliers, disabled, onChange, label = "التا
 
 type Confirm = "approve" | "unapprove" | "delete" | "leave" | "transfer" | null;
 
-const PAD_KEY = "vellpos.purchases.numberPad";
-const KEYBOARD_KEY = "vellpos.purchases.keyboard";
+/** الخانات بترتيب Enter: التاجر ← رقم فاتورة التاجر ← طريقة الدفع ← التاريخ ← الملاحظات ← رقم الصنف. */
+const ENTRY_STEP = 6;
 
-/** لوحة الأرقام ولوحة المفاتيح: كل واحدة تُخفى وحدها، وتبقى كما تركها المستخدم على هذا الجهاز. */
-function useStoredToggle(key: string, initial: boolean): [boolean, () => void] {
-  const [value, setValue] = useState(() => {
-    try {
-      const stored = window.localStorage.getItem(key);
-      return stored === null ? initial : stored === "1";
-    } catch {
-      return initial;
-    }
-  });
-  return [value, () => setValue((current) => {
-    try { window.localStorage.setItem(key, current ? "0" : "1"); } catch { /* الحالة تبقى للجلسة فقط */ }
-    return !current;
-  })];
+function focusStep(step: number) {
+  const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  if (!field) return;
+  field.focus();
+  if (field instanceof HTMLInputElement && field.type !== "date") field.select();
+}
+
+function focusLine(key: string, field: "quantity" | "cost") {
+  const input = document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="${field}"]`);
+  input?.focus();
+  input?.select();
 }
 
 function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSaved, onSupplierBalance, onBack }: {
@@ -235,8 +290,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   const [itemsOpen, setItemsOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [padVisible, togglePad] = useStoredToggle(PAD_KEY, true);
-  const [keyboardVisible, toggleKeyboard] = useStoredToggle(KEYBOARD_KEY, false);
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const entryRef = useRef<HTMLInputElement>(null);
   const itemClient = useMemo(() => createItemClient(session), [session]);
   const approved = invoice?.status === "Approved";
@@ -259,7 +314,11 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     (invoiceId ? client.get(invoiceId) : client.create())
       .then((loaded) => { if (alive) fill(loaded); })
       .catch((cause) => { if (alive) setError(message(cause, invoiceId ? "تعذر تحميل الفاتورة." : "تعذر حجز رقم الفاتورة. يُعطى الرقم عند الحفظ.")); })
-      .finally(() => { if (alive) setLoading(false); });
+      .finally(() => {
+        if (!alive) return;
+        setLoading(false);
+        window.setTimeout(() => focusStep(1), 0);
+      });
     return () => { alive = false; };
   }, [client, fill, invoiceId]);
 
@@ -290,6 +349,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     if (existing) {
       setError(`الصنف ${item.itemNumber} موجود في الفاتورة. عدّل كميته.`);
       setHighlight(existing.key);
+      window.setTimeout(() => focusLine(existing.key, "quantity"), 0);
       return;
     }
     setError("");
@@ -297,7 +357,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setLines((current) => [...current, { key, item, quantity: "1", unitCost: "" }]);
     setHighlight(key);
     touch();
-    window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="quantity"]`)?.select(), 0);
+    window.setTimeout(() => focusLine(key, "quantity"), 0);
   }
 
   async function addByEntry() {
@@ -310,21 +370,39 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
       const exact = found.items.filter((item) => item.itemNumber === text);
       if (exact.length === 1) addItem(exact[0]);
       else if (found.items.length === 1) addItem(found.items[0]);
-      else if (found.items.length === 0) setError("لا يوجد صنف بهذا الرقم أو الاسم.");
+      else if (found.items.length === 0) { setError("لا يوجد صنف بهذا الرقم أو الاسم."); entryRef.current?.select(); }
       else setChoices(found.items);
     } catch (cause) {
       setError(message(cause, "تعذر البحث عن الصنف."));
+      entryRef.current?.focus();
     } finally {
       setBusy("");
-      entryRef.current?.focus();
     }
   }
 
+  /** Enter: رقم الصنف ← الكمية ← التكلفة ← رقم الصنف من جديد. ومن خانات الرأس إلى الخانة التالية. */
+  function enterFrom(target: Element | null) {
+    if (!(target instanceof HTMLElement)) { focusStep(ENTRY_STEP); return; }
+    if (target === entryRef.current) { void addByEntry(); return; }
+    const line = target.dataset.line;
+    const field = target.dataset.field;
+    if (line && field === "quantity") { focusLine(line, "cost"); return; }
+    if (line) { focusStep(ENTRY_STEP); return; }
+    const step = Number(target.dataset.step);
+    if (step > 0 && step < ENTRY_STEP) { focusStep(step + 1); return; }
+    focusStep(ENTRY_STEP);
+  }
+
+  function onEnterKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    event.stopPropagation();
+    enterFrom(event.currentTarget);
+  }
+
   function pressPad(key: string) {
-    const active = document.activeElement;
     if (key === "Enter") {
-      if (active === entryRef.current) void addByEntry();
-      else entryRef.current?.focus();
+      enterFrom(document.activeElement);
       return;
     }
     if (key === "Del") writeFocused("", true, true);
@@ -336,7 +414,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setError("");
     setInfo("");
     if (!approved) {
-      if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه."); return null; }
+      if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه."); focusStep(1); return null; }
       if (firstError) { setError(firstError); return null; }
     }
     setBusy("save");
@@ -485,7 +563,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   ];
 
   return (
-    <section className="new-customer purchase-screen" dir="rtl" aria-label={title}>
+    <section className="new-customer purchase-screen" dir="rtl" aria-label={title} data-own-enter="">
       {itemsOpen ? null : <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : void leave())} />}
       <div className="pos-desktop-shell purchase-layout">
         <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
@@ -496,21 +574,25 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
             <label className="purchase-field purchase-number">رقم الفاتورة
               <input value={invoice ? String(invoice.invoiceNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
             </label>
-            <SupplierField value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} />
+            <SupplierField step={1} value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} onEnter={() => focusStep(2)} />
             <label className="purchase-field">رقم فاتورة التاجر (اختياري)
-              <input value={supplierInvoice} maxLength={100} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
+              <input data-step={2} value={supplierInvoice} maxLength={100} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
             </label>
             <label className="purchase-field">طريقة الدفع
-              <select value={payment} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
+              <select data-step={3} value={payment} onKeyDown={onEnterKey} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
                 {(Object.keys(PAYMENT_TEXT) as PaymentMethod[]).map((method) => <option key={method} value={method}>{PAYMENT_TEXT[method]}</option>)}
               </select>
             </label>
             <label className="purchase-field">التاريخ
-              <DateInput value={date} disabled={approved} onChange={(event) => { setDate(event.target.value); touch(); }} />
+              <DateInput data-step={4} value={date} disabled={approved} onKeyDown={onEnterKey} onChange={(event) => { setDate(event.target.value); touch(); }} />
             </label>
             <label className="purchase-field purchase-notes">ملاحظات
-              <input value={notes} maxLength={1000} onChange={(event) => { setNotes(event.target.value); touch(); }} />
+              <input data-step={5} value={notes} maxLength={1000} onKeyDown={onEnterKey} onChange={(event) => { setNotes(event.target.value); touch(); }} />
             </label>
+            <div className="purchase-total-box" aria-label="مجموع الفاتورة">
+              <span>المجموع · {lines.length} صنف</span>
+              <strong>{money(total)}</strong>
+            </div>
           </div>
 
           {invoice ? (
@@ -536,11 +618,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                 <input
                   id="purchase-entry"
                   ref={entryRef}
+                  data-step={ENTRY_STEP}
                   dir="ltr"
                   autoComplete="off"
                   aria-label="رقم الصنف"
                   value={entry}
                   placeholder="أدخل رقم الصنف أو امسح الباركود..."
+                  onKeyDown={onEnterKey}
                   onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
                 />
                 <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
@@ -575,6 +659,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                     <th>الكمية</th>
                     <th>التكلفة</th>
                     <th>الإجمالي</th>
+                    <th>آخر تكلفة</th>
                     <th>{approved ? "التكلفة قبل ← بعد" : "معلومات"}</th>
                     {!approved ? <th aria-label="حذف" /> : null}
                   </tr>
@@ -601,6 +686,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                               aria-label={`كمية ${line.item.itemNumber}`}
                               value={line.quantity}
                               aria-invalid={problem.startsWith("الكمية") || undefined}
+                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                              onKeyDown={onEnterKey}
                               onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
                             />
                           )}
@@ -615,6 +702,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                               value={line.unitCost}
                               placeholder="0"
                               aria-invalid={problem.startsWith("أدخل") || undefined}
+                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                              onKeyDown={onEnterKey}
                               onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
                             />
                           )}
@@ -623,27 +712,27 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                           {approved ? money(lineTotal(line)) : (
                             <input
                               inputMode="decimal"
+                              data-line={line.key}
+                              data-field="total"
                               aria-label={`إجمالي ${line.item.itemNumber}`}
                               value={line.unitCost === "" ? "" : String(lineTotal(line))}
+                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                              onKeyDown={onEnterKey}
                               onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
                             />
                           )}
                         </td>
+                        <td className="purchase-last" aria-label={`آخر تكلفة ${line.item.itemNumber}`}>
+                          {money(line.item.lastCost)}
+                          {line.item.lastSupplier ? <small>{line.item.lastSupplier}</small> : null}
+                        </td>
                         <td className="purchase-info">
                           {approved && source ? (
-                            <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore !== null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
+                            <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore != null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
                           ) : (
                             <>
-                              <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand !== undefined && line.item.companyOnHand !== null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
-                              {line.item.lastCost !== null ? (
-                                <span>
-                                  آخر تكلفة {money(line.item.lastCost)}{line.item.lastSupplier ? ` (${line.item.lastSupplier})` : ""}
-                                  {line.unitCost === "" ? (
-                                    <button type="button" className="purchase-link" onClick={() => updateLine(line.key, { unitCost: String(line.item.lastCost) })}>استعملها</button>
-                                  ) : null}
-                                </span>
-                              ) : null}
-                              {line.item.salePrice !== null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
+                              <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand != null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
+                              {line.item.salePrice != null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
                               {warning ? <span className="purchase-warning">{warning}</span> : null}
                             </>
                           )}
@@ -662,13 +751,6 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
               </table>
             )}
           </div>
-
-          <div className="purchase-footer">
-            <span>{lines.length} صنف</span>
-            <strong>المجموع {money(total)}</strong>
-          </div>
-
-          {keyboardVisible ? <FullKeyboard onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -682,29 +764,26 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
               ))}
             </div>
           </section>
-          <section className="pos-side-card purchase-toggles">
-            <button type="button" aria-pressed={padVisible} onClick={togglePad}><Calculator aria-hidden="true" />{padVisible ? "إخفاء لوحة الأرقام" : "إظهار لوحة الأرقام"}</button>
-            <button type="button" aria-pressed={keyboardVisible} onClick={toggleKeyboard}><Keyboard aria-hidden="true" />{keyboardVisible ? "إخفاء لوحة المفاتيح" : "إظهار لوحة المفاتيح"}</button>
+          <section className="pos-side-card pos-pad-card purchase-pad-card">
+            <h3><Calculator aria-hidden="true" />لوحة الأرقام</h3>
+            <div className="pos-side-pad" dir="ltr">
+              {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
+                  onMouseDown={(event) => event.preventDefault()}
+                  aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
+                  onClick={() => pressPad(key)}
+                >{key === "Enter" ? "إدخال" : key}</button>
+              ))}
+            </div>
           </section>
-          {padVisible ? (
-            <section className="pos-side-card pos-pad-card purchase-pad-card">
-              <h3><Calculator aria-hidden="true" />لوحة الأرقام</h3>
-              <div className="pos-side-pad" dir="ltr">
-                {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
-                    onMouseDown={(event) => event.preventDefault()}
-                    aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
-                    onClick={() => pressPad(key)}
-                  >{key === "Enter" ? "إدخال" : key}</button>
-                ))}
-              </div>
-            </section>
-          ) : null}
         </aside>
       </div>
+
+      {desktopKeyboard && !itemsOpen ? <KeyboardToggle /> : null}
+      {desktopKeyboard && keyboardVisible && !itemsOpen && !searchOpen ? <FullKeyboard onEnter={() => pressPad("Enter")} /> : null}
 
       {searchOpen ? <PurchaseItemSearch client={client} onPick={addItem} onClose={() => setSearchOpen(false)} /> : null}
 

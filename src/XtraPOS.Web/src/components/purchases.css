@@ -273,3 +273,44 @@
   .purchase-sidebar { height: auto; }
   .purchase-pad-card { display: none; }
 }
+
+/* 6 ديسمبر: رأس مضغوط لكسب مساحة لجدول الأصناف، والمجموع في خانة ملونة بارزة. */
+.purchase-screen .purchase-header { align-items: flex-end; gap: 6px 10px; padding: 8px 10px; border-radius: 12px; }
+.purchase-screen .purchase-field { gap: 2px; font-size: 13px; }
+.purchase-screen .purchase-field input,
+.purchase-screen .purchase-field select,
+.purchase-screen .purchase-field .date-input { height: 36px; min-height: 36px; border-radius: 8px; }
+.purchase-screen .purchase-supplier input { min-width: 200px; }
+.purchase-screen .purchase-notes { flex: 1 1 160px; }
+.purchase-screen .purchase-hint { position: absolute; top: 100%; inset-inline-start: 0; white-space: nowrap; font-size: 11px; }
+.purchase-screen .purchase-number input { width: 90px; }
+.purchase-total-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 170px;
+  min-height: 52px;
+  padding: 4px 16px;
+  margin-inline-start: auto;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0b3f6b, #1565a8);
+  color: #fff;
+}
+.purchase-total-box span { font-size: 12px; opacity: 0.85; }
+.purchase-total-box strong { font-size: 26px; line-height: 1.1; letter-spacing: 0.5px; direction: ltr; }
+.purchase-screen .purchase-status { padding: 5px 12px; gap: 4px 12px; font-size: 13px; border-radius: 10px; }
+.purchase-screen .purchase-toolbar { gap: 6px; }
+.purchase-screen .purchase-toolbar .pos-fast input { height: 40px; }
+.purchase-screen .purchase-toolbar button { height: 40px; }
+.purchase-screen .form-error,
+.purchase-screen .update-result { margin: 0; }
+.purchase-screen .purchase-lines td { padding: 5px 8px; vertical-align: middle; }
+.purchase-screen .purchase-lines td input { height: 34px; }
+.purchase-last { color: #344054; white-space: nowrap; }
+.purchase-last small { display: block; color: #667085; font-size: 11px; }
+.purchase-screen > .sales-review-keyboard-toggle { flex: 0 0 32px; }
+
+/* نافذة البحث فوق الشريط العلوي، وبارتفاع الشاشة المتاح. */
+.purchase-search-overlay { z-index: 120; overflow: auto; }
+.purchase-search-dialog { max-height: calc(100dvh - 24px); }

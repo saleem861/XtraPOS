@@ -37,6 +37,7 @@ describe("purchase rules (client)", () => {
     expect(lineError(line("0", "5"))).toMatch("الكمية");
     expect(lineError(line("2", "-1"))).toMatch("تكلفة");
     expect(lineError(line("2", "0"))).toBe("");
+    expect(lineError(line("2", ""))).toBe("");
   });
 
   it("warns when the sale price is below the cost", () => {
