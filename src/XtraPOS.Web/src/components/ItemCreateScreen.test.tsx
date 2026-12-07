@@ -66,7 +66,7 @@ describe("ItemCreateScreen", () => {
     fireEvent.change(field(/^النكهة/), { target: { value: "تفاحتين" } });
     expect(field(/اسم الصنف/).value).toBe("معسل الضحى تفاحتين");
 
-    fireEvent.change(field(/^التصنيف/), { target: { value: "معسلات" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
     fireEvent.change(field("التكلفة"), { target: { value: "5" } });
     fireEvent.change(field("الجملة"), { target: { value: "6" } });
     fireEvent.change(field(/^العادي/), { target: { value: "12" } });
@@ -115,7 +115,7 @@ describe("ItemCreateScreen", () => {
     expect(field(/اسم الصنف/).value).toBe("معسل خاص");
     expect(screen.getByText("يدوي")).toBeTruthy();
 
-    fireEvent.change(field(/^التصنيف/), { target: { value: "أراجيل" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "أراجيل" } });
     fireEvent.change(field(/^العادي/), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
     expect((await screen.findByRole("alert")).textContent).toContain("«أراجيل» غير موجودة في قائمة التصنيف");
