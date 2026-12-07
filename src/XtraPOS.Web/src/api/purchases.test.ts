@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   costFromTotal,
+  EMPTY_LEDGER_FILTERS,
   exactSupplier,
+  filterLedger,
   invoiceTotal,
+  ledgerFiltersActive,
   lineError,
   matchSuppliers,
   parseAmount,
   priceWarning,
   supplierKey,
   type DraftLine,
+  type LedgerEntry,
   type PurchaseItemInfo,
 } from "./purchases";
 
@@ -51,5 +55,53 @@ describe("purchase rules (client)", () => {
     expect(exactSupplier(suppliers, "مؤسسه الامل")).toBe("مؤسسة الأمل");
     expect(exactSupplier(suppliers, "تاجر جديد")).toBeNull();
     expect(matchSuppliers(suppliers, "النو")).toEqual(["شركة النور"]);
+  });
+});
+
+describe("supplier balance filters", () => {
+  const entry = (patch: Partial<LedgerEntry>): LedgerEntry => ({
+    entryId: patch.entryId ?? "e",
+    entryType: "Invoice",
+    amount: 100,
+    balance: 100,
+    invoiceId: null,
+    invoiceNumber: null,
+    supplierInvoiceNumber: null,
+    paymentMethod: null,
+    entryDate: "2026-12-05",
+    createdByName: null,
+    createdAt: "2026-12-05T10:00:00Z",
+    branchName: null,
+    ...patch,
+  });
+  const entries = [
+    entry({ entryId: "a", entryType: "Invoice", invoiceNumber: 15, supplierInvoiceNumber: "4581", entryDate: "2026-12-01" }),
+    entry({ entryId: "b", entryType: "Payment", amount: -50, entryDate: "2026-12-03" }),
+    entry({ entryId: "c", entryType: "InvoiceReversal", amount: -100, invoiceNumber: 15, entryDate: "2026-12-04T00:00:00" }),
+    entry({ entryId: "d", entryType: "OpeningBalance", amount: 30, entryDate: "2026-11-01" }),
+  ];
+  const ids = (list: LedgerEntry[]) => list.map((item) => item.entryId).join("");
+
+  it("keeps everything without filters", () => {
+    expect(ledgerFiltersActive(EMPTY_LEDGER_FILTERS)).toBe(false);
+    expect(ids(filterLedger(entries, EMPTY_LEDGER_FILTERS))).toBe("abcd");
+  });
+
+  it("filters by inclusive date range", () => {
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, from: "2026-12-01", to: "2026-12-03" }))).toBe("ab");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, to: "2026-12-04" }))).toBe("abcd");
+  });
+
+  it("filters by entry kind", () => {
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "invoices" }))).toBe("ac");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "payments" }))).toBe("b");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "opening" }))).toBe("d");
+  });
+
+  it("matches our invoice number or the supplier's, Arabic digits included", () => {
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "15" }))).toBe("ac");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "٤٥٨١" }))).toBe("a");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "1" }))).toBe("");
+    expect(ledgerFiltersActive({ ...EMPTY_LEDGER_FILTERS, invoice: " 15 " })).toBe(true);
   });
 });

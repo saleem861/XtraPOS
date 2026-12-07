@@ -306,3 +306,47 @@ export function createPurchaseClient(session: DeviceSession) {
 }
 
 export type PurchaseClient = ReturnType<typeof createPurchaseClient>;
+
+/** فلاتر عرض «رصيد التاجر». تُطبَّق على القيود المحمّلة؛ الرصيد يبقى رصيد الدفتر كاملاً. */
+export type LedgerKind = "" | "invoices" | "payments" | "opening";
+
+export interface LedgerFilters {
+  from: string;
+  to: string;
+  kind: LedgerKind;
+  invoice: string;
+}
+
+export const EMPTY_LEDGER_FILTERS: LedgerFilters = { from: "", to: "", kind: "", invoice: "" };
+
+const LEDGER_KIND_TYPES: Record<Exclude<LedgerKind, "">, LedgerEntryType[]> = {
+  invoices: ["Invoice", "InvoiceReversal"],
+  payments: ["Payment", "PaymentReversal"],
+  opening: ["OpeningBalance"],
+};
+
+export function ledgerFiltersActive(filters: LedgerFilters): boolean {
+  return Boolean(filters.from || filters.to || filters.kind || filters.invoice.trim());
+}
+
+function latinNumber(text: string): string {
+  return text.trim().replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
+}
+
+/** يُبقي القيود المطابقة: التاريخ بين من وإلى (شاملاً)، نوع القيد، ورقم فاتورتنا أو رقم فاتورة التاجر مطابقاً تماماً. */
+export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): LedgerEntry[] {
+  const invoice = latinNumber(filters.invoice);
+  const types = filters.kind ? LEDGER_KIND_TYPES[filters.kind] : null;
+  return entries.filter((entry) => {
+    const day = entry.entryDate.slice(0, 10);
+    if (filters.from && day < filters.from) return false;
+    if (filters.to && day > filters.to) return false;
+    if (types && !types.includes(entry.entryType)) return false;
+    if (invoice) {
+      const ours = entry.invoiceNumber === null ? "" : String(entry.invoiceNumber);
+      const theirs = latinNumber(entry.supplierInvoiceNumber ?? "");
+      if (ours !== invoice && theirs !== invoice) return false;
+    }
+    return true;
+  });
+}
