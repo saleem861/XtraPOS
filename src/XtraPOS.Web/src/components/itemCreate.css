@@ -1,0 +1,312 @@
+/* «إضافة صنف»: بطاقات بيضاء في شبكة، والحقول بنفس شكل حقول فاتورة الشراء. */
+
+.item-create .purchase-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-weight: 700;
+  color: #14365c;
+}
+
+.item-create .purchase-field input,
+.item-create .purchase-field select {
+  width: 100%;
+  min-width: 0;
+}
+
+.item-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-content: start;
+}
+
+.item-create-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid #d5e1ee;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.item-create-card h3 {
+  margin: 0;
+  font-size: 15px;
+  color: #0b3f6b;
+}
+
+.item-create-identity,
+.item-create-attrs,
+.item-create-units {
+  grid-column: 1 / -1;
+}
+
+.item-create-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.item-create-name input {
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.item-name-chip {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e6f4f1;
+  color: #0e7c73;
+  font-size: 12px;
+}
+
+.item-name-chip.is-manual {
+  background: #fff4e0;
+  color: #9a5b00;
+}
+
+.item-create-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.item-create .supplier-bank-row {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+}
+
+.item-create .supplier-bank-row input {
+  flex: 1 1 auto;
+}
+
+.item-create .supplier-bank-add {
+  display: inline-flex;
+  flex: 0 0 40px;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid #8fb3dc;
+  border-radius: 10px;
+  background: #e6f0fb;
+  color: #0b3f6b;
+  cursor: pointer;
+}
+
+.item-create .supplier-bank-add svg {
+  width: 20px;
+  height: 20px;
+}
+
+.item-required {
+  color: #b42318;
+}
+
+.item-attr.is-unknown input {
+  border-color: #e0a100;
+  background: #fffaf0;
+}
+
+.item-create-inventory {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+  padding-top: 8px;
+  border-top: 1px dashed #d5e1ee;
+}
+
+.item-create-sub {
+  align-self: center;
+  font-weight: 700;
+  color: #14365c;
+}
+
+.item-create-page {
+  flex: 0 1 180px;
+}
+
+.item-create-retail input {
+  border-color: #0e7c73;
+  font-weight: 700;
+}
+
+.item-create-ladder {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #d5e1ee;
+}
+
+.item-ladder-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.item-ladder-label svg {
+  width: 14px;
+  height: 14px;
+  color: #98a2b3;
+}
+
+.item-create-ladder .is-locked .item-ladder-label svg {
+  color: #9a5b00;
+}
+
+.item-create-ladder .is-locked input {
+  border-color: #e0a100;
+  background: #fffaf0;
+}
+
+.item-create-recalc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: end;
+  height: 40px;
+  border: 1px solid #8fb3dc;
+  border-radius: 10px;
+  background: #e6f0fb;
+  color: #0b3f6b;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.item-create-recalc:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.item-create-recalc svg {
+  width: 18px;
+  height: 18px;
+}
+
+.item-create-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+/* مربعات الاختيار مفاتيح تبديل، مع بقاء العنصر مربع اختيار حقيقياً. */
+.item-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: #14365c;
+  cursor: pointer;
+}
+
+.item-toggle input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border-radius: 999px;
+  background: #c6d3dd;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.item-toggle input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: right 0.15s;
+}
+
+.item-toggle input[type="checkbox"]:checked { background: #0e7c73; }
+.item-toggle input[type="checkbox"]:checked::after { right: 21px; }
+.item-toggle input[type="checkbox"]:focus-visible { outline: 3px solid rgba(23, 141, 150, 0.35); outline-offset: 2px; }
+
+@media (max-width: 900px) {
+  .item-create-grid,
+  .item-create-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item-create-fields,
+  .item-create-ladder {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* عناوين الحقول بحجم واحد، والنجمة والشارة على السطر نفسه. */
+.new-customer.item-create .purchase-field,
+.new-customer.item-create .purchase-field > label {
+  font-size: 14px;
+}
+
+.new-customer.item-create .purchase-field > label,
+.new-customer.item-create .item-ladder-label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+}
+
+.new-customer.item-create .purchase-field > label > span,
+.new-customer.item-create label > .item-required,
+.new-customer.item-create .item-ladder-label {
+  margin: 0;
+}
+
+.new-customer.item-create .purchase-field input,
+.new-customer.item-create .purchase-field select {
+  height: 40px;
+}
+
+.new-customer.item-create label.item-toggle {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.new-customer.item-create label.item-toggle input[type="checkbox"] {
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+}
+
+.new-customer.item-create .item-field-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  margin: 0;
+}
+
+.new-customer.item-create .item-create-sub,
+.new-customer.item-create .item-create-recalc {
+  font-size: 14px;
+}
+
+/* البطاقات النصفية: الحقول تلتف بعرض لا يقل عن 160px بدل ضغطها في ثلاثة أعمدة. */
+.item-create-card:not(.item-create-attrs):not(.item-create-identity) .item-create-fields {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
