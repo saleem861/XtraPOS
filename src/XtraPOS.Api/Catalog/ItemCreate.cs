@@ -93,6 +93,17 @@ public static class ItemCreateRules
         return $"تعذر حفظ الصنف في قاعدة البيانات ({sqlNumber}).";
     }
 
+    /// <summary>زر «اقترح»: أول رقم يُبحث عنه 400 (كالقديم).</summary>
+    public const long FirstSuggestedNumber = 400;
+
+    /// <summary>بداية البحث عن رقم متاح: 400 في أول نقرة، وبعدها ما بعد الرقم الظاهر.</summary>
+    public static long NumberSearchStart(long? after) =>
+        after is long current && current >= FirstSuggestedNumber ? current + 1 : FirstSuggestedNumber;
+
+    /// <summary>تكلفة الوحدة الداخلية = تكلفة العبوة ÷ عدد الوحدات (قرار المالك: تُستبدل دائماً).</summary>
+    public static decimal InternalUnitCost(decimal packageCost, decimal unitsPerPackage) =>
+        unitsPerPackage <= 0 ? packageCost : decimal.Round(packageCost / unitsPerPackage, 4, MidpointRounding.AwayFromZero);
+
     /// <summary>الرقم المقترح: أعلى رقم صنف رقمي صافٍ + 1، أو 1 إن لم يوجد.</summary>
     public static string NextNumber(long? maxNumeric) => maxNumeric is long max && max >= 0 ? (max + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "1";
 
@@ -252,6 +263,31 @@ public static class ItemCatalogStore
             transaction);
         var value = await command.ExecuteScalarAsync(cancellationToken);
         return ItemCreateRules.NextNumber(value is long max ? max : null);
+    }
+
+    /// <summary>أول رقم صنف رقمي غير مستعمل ابتداءً من <see cref="ItemCreateRules.NumberSearchStart"/>، باستعلام واحد.</summary>
+    public static async Task<string> NextAvailableNumberAsync(SqlConnection connection, long? after, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            DECLARE @start bigint = @from;
+            IF NOT EXISTS (SELECT 1 FROM dbo.Items WHERE ItemNumber = CAST(@start AS nvarchar(100)))
+                SELECT @start;
+            ELSE
+                SELECT TOP (1) used.Value + 1
+                FROM (
+                    SELECT TRY_CAST(ItemNumber AS bigint) AS Value
+                    FROM dbo.Items
+                    WHERE LEN(ItemNumber) BETWEEN 1 AND 18 AND ItemNumber NOT LIKE N'%[^0-9]%'
+                ) AS used
+                WHERE used.Value >= @start
+                  AND NOT EXISTS (SELECT 1 FROM dbo.Items AS taken WHERE taken.ItemNumber = CAST(used.Value + 1 AS nvarchar(100)))
+                ORDER BY used.Value;
+            """,
+            connection);
+        command.Parameters.Add("@from", SqlDbType.BigInt).Value = ItemCreateRules.NumberSearchStart(after);
+        var value = await command.ExecuteScalarAsync(cancellationToken);
+        return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     public static async Task<ItemCreateResult> CreateAsync(
@@ -482,6 +518,19 @@ public static class ItemCatalogStore
                 seedMissing = true,
                 businessId,
             }), caller.UserId, cancellationToken));
+
+            // قرار المالك (8 ديسمبر): تكلفة الوحدة الداخلية تُستبدل دائماً بتكلفة العبوة ÷ عدد الوحدات.
+            if (internalUnit is { } inner)
+            {
+                var innerCost = ItemCreateRules.InternalUnitCost(cost, request.UnitsPerPackage);
+                await SetCostAsync(connection, transaction, inner.Id, businessId, innerCost, cancellationToken);
+                changes.Add(await LogAsync(connection, transaction, "ItemCosts", inner.Id, "Upsert", CentralChangeApply.Serialize(new
+                {
+                    unitCost = innerCost,
+                    seedMissing = true,
+                    businessId,
+                }), caller.UserId, cancellationToken));
+            }
         }
 
         if (important || page is not null)
@@ -619,6 +668,51 @@ public static class ItemCatalogStore
         command.Parameters.AddWithValue("@branch", callerBranchId);
         command.Parameters.AddWithValue("@cost", cost);
         return await command.ExecuteScalarAsync(cancellationToken) as Guid?;
+    }
+
+    /// <summary>يضبط تكلفة صنف قائم في كل فروع المنشأة النشطة (يستبدل الموجودة وينشئ الناقصة).</summary>
+    public static async Task SetCostAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid itemId,
+        Guid? businessId,
+        decimal cost,
+        CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
+            BEGIN
+                UPDATE balance SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
+                FROM dbo.BranchStockBalances AS balance
+                INNER JOIN dbo.Branches AS branch ON branch.BranchID = balance.BranchID
+                WHERE balance.ItemID = @item AND (@business IS NULL OR branch.BusinessID = @business);
+
+                INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
+                SELECT branch.BranchID, @item, NULL, 0, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                FROM dbo.Branches AS branch
+                WHERE branch.IsActive = 1
+                  AND (@business IS NULL OR branch.BusinessID = @business)
+                  AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockBalances AS existing WHERE existing.BranchID = branch.BranchID AND existing.ItemID = @item);
+            END;
+            IF OBJECT_ID(N'dbo.ItemBranchInventory', N'U') IS NOT NULL
+                EXEC sp_executesql
+                    N'UPDATE inventory SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
+                      FROM dbo.ItemBranchInventory AS inventory
+                      INNER JOIN dbo.Branches AS branch ON branch.BranchID = inventory.BranchID
+                      WHERE inventory.ItemID = @item AND (@business IS NULL OR branch.BusinessID = @business);',
+                    N'@item uniqueidentifier, @business uniqueidentifier, @cost decimal(19, 4)',
+                    @item, @business, @cost;
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = itemId;
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = (object?)businessId ?? DBNull.Value;
+        var costParameter = command.Parameters.Add("@cost", SqlDbType.Decimal);
+        costParameter.Precision = 19;
+        costParameter.Scale = 4;
+        costParameter.Value = cost;
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<CreateItemResponse?> FindByRequestAsync(SqlConnection connection, SqlTransaction transaction, Guid requestId, CancellationToken cancellationToken)

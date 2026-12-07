@@ -19,6 +19,8 @@ export function AttributeField({ label, value, values, required, step, disabled,
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // اختار المستخدم مقترحاً بالأسهم أو بتمرير الماوس: Enter يعتمده حتى لو كانت الخانة فارغة.
+  const [navigated, setNavigated] = useState(false);
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const completion = useRef<{ typed: string; full: string } | null>(null);
@@ -35,6 +37,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
 
   function type(next: string, native: Event) {
     setActive(0);
+    setNavigated(false);
     setOpen(true);
     const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
     const full = adding && next.trim() ? matchValues(values, next, 50).find((item) => item.value.length > next.length && item.value.startsWith(next))?.value : undefined;
@@ -44,6 +47,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
 
   function choose(text: string) {
     completion.current = null;
+    setNavigated(false);
     onChange(text);
     setOpen(false);
   }
@@ -63,20 +67,30 @@ export function AttributeField({ label, value, values, required, step, disabled,
           role="combobox"
           aria-expanded={open && matches.length > 0}
           aria-invalid={unknown ? true : undefined}
-          onFocus={(event) => { setOpen(true); event.currentTarget.select(); }}
+          onFocus={(event) => { setOpen(true); setNavigated(false); setActive(0); event.currentTarget.select(); }}
           onBlur={() => {
             window.setTimeout(() => setOpen(false), 150);
             if (known && known.value !== value) onChange(known.value);
           }}
           onChange={(event) => type(event.target.value, event.nativeEvent)}
           onKeyDown={(event) => {
-            if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((index) => Math.min(matches.length - 1, index + 1)); }
-            else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); }
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setOpen(true);
+              setActive((index) => (navigated || value.trim() ? Math.min(matches.length - 1, index + 1) : 0));
+              setNavigated(true);
+            }
+            else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); setNavigated(true); }
             else if (event.key === "Escape") setOpen(false);
             else if (event.key === "Enter") {
               event.preventDefault();
               event.stopPropagation();
-              const picked = open && value.trim() && matches[active] ? matches[active].value : known?.value ?? null;
+              const highlighted = open && matches.length > 0 ? matches[Math.min(active, matches.length - 1)] : undefined;
+              const picked = navigated && highlighted
+                ? highlighted.value
+                : known
+                  ? known.value
+                  : value.trim() && highlighted ? highlighted.value : null;
               if (picked) choose(picked);
               else setOpen(false);
               onEnter();
@@ -106,7 +120,8 @@ export function AttributeField({ label, value, values, required, step, disabled,
                 type="button"
                 role="option"
                 tabIndex={-1}
-                aria-selected={item === known || index === active}
+                aria-selected={navigated ? index === active : item === known || (value.trim() !== "" && index === active)}
+                onMouseEnter={() => { setActive(index); setNavigated(true); }}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => { choose(item.value); onEnter(); }}
               >

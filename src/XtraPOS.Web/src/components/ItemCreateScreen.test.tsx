@@ -49,6 +49,7 @@ function fakeClient() {
       return { itemId: "i1", itemNumber: input.itemNumber, itemName: input.itemName, existing: false };
     }),
     addValue: vi.fn(async (_kind: string, value: string) => ({ attributeValueId: "new", value, excludeFromName: false, sortOrder: 99 })),
+    nextNumber: vi.fn(async (after?: string) => (after ? String(Number(after) + 1) : "400")),
   };
   return { client, created };
 }
@@ -60,7 +61,11 @@ describe("ItemCreateScreen", () => {
     const { client, created } = fakeClient();
     render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
 
-    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    expect(field(/رقم الوحدة/).value).toBe("4521");
+    expect(field(/عدد الوحدات/).value).toBe("1");
     fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
     fireEvent.change(field(/^المصنع/), { target: { value: "الضحي" } });
     fireEvent.change(field(/^النكهة/), { target: { value: "تفاحتين" } });
@@ -107,7 +112,8 @@ describe("ItemCreateScreen", () => {
   it("keeps a manually typed name and refuses values that are not in the list", async () => {
     const { client, created } = fakeClient();
     render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
-    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
 
     fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
     fireEvent.change(field(/اسم الصنف/), { target: { value: "معسل خاص" } });
@@ -125,7 +131,8 @@ describe("ItemCreateScreen", () => {
   it("adds a new list value with the plus button and selects it", async () => {
     const { client } = fakeClient();
     render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
-    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
 
     fireEvent.change(field(/^اللون/), { target: { value: "أحمر" } });
     fireEvent.click(screen.getByRole("button", { name: "إضافة إلى قائمة اللون" }));
@@ -163,5 +170,39 @@ describe("ItemCreateScreen", () => {
     } finally {
       window.matchMedia = original;
     }
+  });
+  it("suggests 400 first, then the next free number, and fills the unit defaults", async () => {
+    const { client } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+
+    fireEvent.click(screen.getByRole("button", { name: "اقترح" }));
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("400"));
+    expect(client.nextNumber).toHaveBeenLastCalledWith(undefined);
+    expect(field(/رقم الوحدة/).value).toBe("400");
+
+    fireEvent.click(screen.getByRole("button", { name: "اقترح" }));
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("401"));
+    expect(client.nextNumber).toHaveBeenLastCalledWith("400");
+    expect(field(/رقم الوحدة/).value).toBe("401");
+
+    // رقم الوحدة المعدَّل يدوياً لا يُستبدل عند تغيير رقم الصنف.
+    fireEvent.change(field(/رقم الوحدة/), { target: { value: "77" } });
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "500" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    expect(field(/رقم الوحدة/).value).toBe("77");
+  });
+
+  it("enters the hovered list value with Enter even when the field is empty", async () => {
+    const { client } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+
+    const type = field(/^النوع/);
+    fireEvent.focus(type);
+    const option = await screen.findByRole("option", { name: "فحم" });
+    fireEvent.mouseEnter(option);
+    fireEvent.keyDown(type, { key: "Enter" });
+    expect(field(/^النوع/).value).toBe("فحم");
   });
 });

@@ -18,6 +18,7 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/image", ImageAsync);
         group.MapPut("/{id:guid}/image", SaveImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
+        group.MapGet("/next-number", NextNumberAsync);
         group.MapPost("", CreateAsync);
         group.MapPost("/attributes/{kind}", AddAttributeValueAsync);
         group.MapPut("/{id:guid}", UpdateMasterAsync);
@@ -65,6 +66,17 @@ public static class ItemEndpoints
         {
             return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
         }
+    }
+
+    private static async Task<IResult> NextNumberAsync(HttpContext http, AuthService auth, ItemEditService edits, long? after, CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        return await ExecuteAsync(async () => Results.Ok(new { itemNumber = await edits.NextNumberAsync(after, cancellationToken) }));
     }
 
     private static async Task<IResult> CreateSetupAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)

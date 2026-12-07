@@ -214,6 +214,8 @@ export interface ItemCreateClient {
   setup(): Promise<ItemCreateSetup>;
   create(input: CreateItemInput): Promise<CreatedItem>;
   addValue(kind: AttributeKind, value: string): Promise<AttributeValue>;
+  /** زر «اقترح»: أول رقم متاح من 400، أو أول رقم متاح بعد after. */
+  nextNumber?(after?: string): Promise<string>;
   saveImage?(itemId: string, body: ItemImageRequest): Promise<void>;
 }
 
@@ -235,6 +237,14 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
         await fetch(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
         "تعذر إضافة القيمة.",
       );
+    },
+    async nextNumber(after) {
+      const query = after && /^\d{1,18}$/.test(after) ? `?after=${after}` : "";
+      const result = await readJson<{ itemNumber: string }>(
+        await fetch(`/api/items/next-number${query}`, { credentials: "include", headers }),
+        "تعذر اقتراح رقم.",
+      );
+      return result.itemNumber;
     },
     async saveImage(itemId, body) {
       const response = await fetch(`/api/items/${itemId}/image`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(body) });
