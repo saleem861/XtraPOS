@@ -15,6 +15,8 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/inventory", InventoryAsync);
         group.MapGet("/{id:guid}/stock-movements", MovementsAsync);
         group.MapGet("/{id:guid}/edit-form", EditFormAsync);
+        group.MapGet("/{id:guid}/image", ImageAsync);
+        group.MapPut("/{id:guid}/image", SaveImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
         group.MapPost("", CreateAsync);
         group.MapPost("/attributes/{kind}", AddAttributeValueAsync);
@@ -218,6 +220,58 @@ public static class ItemEndpoints
 
         var item = await catalog.GetItemDetailAsync(id, cancellationToken);
         return item is null ? Results.NotFound() : Results.Ok(item);
+    }
+
+    private static async Task<IResult> ImageAsync(
+        HttpContext http,
+        Guid id,
+        string? size,
+        AuthService auth,
+        ItemEditService edits,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        var image = await edits.ReadImageAsync(id, !string.Equals(size, "full", StringComparison.OrdinalIgnoreCase), cancellationToken);
+        if (image is null)
+        {
+            return Results.NotFound();
+        }
+
+        var tag = $"\"{image.ContentHash}\"";
+        if (string.Equals(http.Request.Headers.IfNoneMatch.ToString(), tag, StringComparison.Ordinal))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        http.Response.Headers.ETag = tag;
+        http.Response.Headers.CacheControl = "private, max-age=86400";
+        return Results.File(image.Bytes, image.ContentType);
+    }
+
+    private static async Task<IResult> SaveImageAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        ItemEditService edits,
+        ItemImagePayload? payload,
+        CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate, PermissionCodes.ItemsEditMaster], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            await edits.SaveImageAsync(access.Caller!, id, payload ?? new ItemImagePayload("", "", "", 0, 0), cancellationToken);
+            return Results.NoContent();
+        });
     }
 
     private static async Task<IResult> PricesAsync(

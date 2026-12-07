@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { blank } from "../catalog/format";
 import type { ItemActivity, ItemCatalogClient, ItemListItem, ItemQuery, ItemSort } from "../catalog/types";
+import { ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
 import { ItemDetailScreen } from "./ItemDetailScreen";
 import { Waiting } from "./Waiting";
@@ -168,7 +169,10 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
                   }
                 }}
               >
-                <td>{item.itemNumber}</td>
+                <td>
+                  <ItemPhoto load={client.loadImage} itemId={item.itemId} size="thumb" alt="" className="item-thumb" />
+                  {item.itemNumber}
+                </td>
                 <td>{item.itemName}</td>
                 <td>{blank(item.itemType)}</td>
                 <td>{blank(item.manufacturer)}</td>
@@ -188,7 +192,10 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
             type="button"
             onClick={() => setSelectedId(item.itemId)}
           >
-            <strong>{item.itemNumber}</strong>
+            <strong className="item-card-title">
+              <ItemPhoto load={client.loadImage} itemId={item.itemId} size="thumb" alt="" className="item-thumb" />
+              {item.itemNumber}
+            </strong>
             <span>{item.itemName}</span>
             <span>{blank(item.itemType)}</span>
             <span>{item.isActive ? "نشط" : "غير نشط"}</span>

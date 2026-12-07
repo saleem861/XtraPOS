@@ -19,6 +19,55 @@
   background: #fff;
 }
 
+.item-hero-photo {
+  display: block;
+  width: 160px;
+  height: 120px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #f4f7fa;
+  border: 1px solid #d9e4ea;
+}
+
+.item-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #f4f7fa;
+  vertical-align: middle;
+  margin-inline-end: 8px;
+}
+
+.item-image-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.item-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.item-image-actions .ghost-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.item-image-preview {
+  width: 120px;
+  height: 90px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #f4f7fa;
+  border: 1px solid #d9e4ea;
+}
+
 .item-hero-number {
   font-size: 13px;
   color: #5b6f80;

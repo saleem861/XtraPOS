@@ -103,5 +103,30 @@ export function createItemClient(session: DeviceSession): ItemCatalogClient {
     saveBranchState: async (itemId, body) => {
       await send(`/api/items/${itemId}/branch-state`, "PUT", body, "تعذر حفظ بيانات الفرع.");
     },
+    async loadImage(itemId, size) {
+      const response = await fetch(`/api/items/${itemId}/image?size=${size}`, { credentials: "include", headers });
+      if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+      if (!response.ok) throw new SetupClientError("تعذر تحميل الصورة.");
+      return response.blob();
+    },
+    async saveImage(itemId, body) {
+      const response = await fetch(`/api/items/${itemId}/image`, {
+        method: "PUT",
+        credentials: "include",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+      if (!response.ok) {
+        let message = "تعذر رفع الصورة.";
+        try {
+          const payload = (await response.json()) as { message?: string };
+          if (payload.message?.trim()) message = payload.message;
+        } catch {
+          message = "تعذر رفع الصورة.";
+        }
+        throw new SetupClientError(message);
+      }
+    },
   };
 }

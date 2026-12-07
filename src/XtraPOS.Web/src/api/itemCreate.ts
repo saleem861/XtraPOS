@@ -60,6 +60,14 @@ export interface CreateItemInput {
   inventoryPage?: number | null;
 }
 
+export interface ItemImageRequest {
+  contentType: string;
+  fullImage: string;
+  thumbImage: string;
+  fullWidth: number;
+  fullHeight: number;
+}
+
 export interface CreatedItem {
   itemId: string;
   itemNumber: string;
@@ -188,6 +196,7 @@ export interface ItemCreateClient {
   setup(): Promise<ItemCreateSetup>;
   create(input: CreateItemInput): Promise<CreatedItem>;
   addValue(kind: AttributeKind, value: string): Promise<AttributeValue>;
+  saveImage?(itemId: string, body: ItemImageRequest): Promise<void>;
 }
 
 export function createItemCreateClient(session: DeviceSession): ItemCreateClient {
@@ -208,6 +217,20 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
         await fetch(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
         "تعذر إضافة القيمة.",
       );
+    },
+    async saveImage(itemId, body) {
+      const response = await fetch(`/api/items/${itemId}/image`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(body) });
+      if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+      if (!response.ok) {
+        let message = "تعذر رفع الصورة.";
+        try {
+          const payload = (await response.json()) as { message?: string };
+          if (payload.message?.trim()) message = payload.message;
+        } catch {
+          message = "تعذر رفع الصورة.";
+        }
+        throw new SetupClientError(message);
+      }
     },
   };
 }

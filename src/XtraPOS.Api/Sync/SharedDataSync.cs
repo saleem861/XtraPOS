@@ -630,7 +630,13 @@ public sealed class SharedDataSync(
                     continue;
                 }
 
-                if (CentralChangeApply.CanApply(change.Entity))
+                if (change.Entity == "ItemImages")
+                {
+                    var reader = centralConnection ?? connection;
+                    var catalog = centralConnection is null && SharesInstance(central) ? centralName : null;
+                    await ItemImageStore.CopyAsync(reader, catalog, connection, change.Id, change.Payload, cancellationToken);
+                }
+                else if (CentralChangeApply.CanApply(change.Entity))
                 {
                     await CentralChangeApply.ApplyAsync(connection, change.Entity, change.Id, change.Payload, cancellationToken);
                 }

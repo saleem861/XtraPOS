@@ -1471,6 +1471,22 @@ html.pos-pro-shell .topbar {
   display: none;
 }
 
+.item-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: #f4f7fa;
+  vertical-align: middle;
+  margin-inline-end: 8px;
+}
+
+.item-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .item-card {
   width: 100%;
   display: grid;
