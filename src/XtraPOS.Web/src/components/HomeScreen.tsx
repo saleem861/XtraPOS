@@ -9,6 +9,7 @@ import { CustomersMenuScreen } from "./CustomersMenuScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
+import { ItemsMenuScreen } from "./ItemsMenuScreen";
 import { PosScreen } from "./PosScreen";
 import { OperationLogScreen } from "./OperationLogScreen";
 import { UserManagementScreen } from "./UserManagementScreen";
@@ -32,6 +33,7 @@ interface HomeScreenProps {
 
 export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeScreenProps) {
   const [showItems, setShowItems] = useState(false);
+  const [showCatalog, setShowCatalog] = useState(false);
   const [showPos, setShowPos] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
@@ -70,6 +72,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   useEffect(() => {
     const home = () => {
       setShowItems(false);
+      setShowCatalog(false);
       setShowPos(false);
       setShowSettings(false);
       setShowUsers(false);
@@ -127,8 +130,18 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     return <QuickItemsSettingsScreen session={session} onBack={() => setShowQuickItems(false)} />;
   }
 
+  if (showItems && showCatalog && canViewItems) {
+    return <ItemCatalogScreen client={client} onHome={() => setShowCatalog(false)} />;
+  }
+
   if (showItems && canViewItems) {
-    return <ItemCatalogScreen client={client} onHome={() => setShowItems(false)} onQuickItems={canManageQuickItems ? () => setShowQuickItems(true) : undefined} />;
+    return (
+      <ItemsMenuScreen
+        onBack={() => setShowItems(false)}
+        onBrowse={() => setShowCatalog(true)}
+        onQuickItems={canManageQuickItems ? () => setShowQuickItems(true) : undefined}
+      />
+    );
   }
 
   if (showUsers && canViewUsers) {

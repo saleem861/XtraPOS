@@ -739,7 +739,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
 
       {itemsOpen ? (
         <div className="purchase-overlay-screen" role="dialog" aria-modal="true" aria-label="الأصناف">
-          <ItemCatalogScreen client={itemClient} onHome={() => setItemsOpen(false)} />
+          <main className="workspace">
+            <ItemCatalogScreen client={itemClient} onHome={() => setItemsOpen(false)} />
+          </main>
         </div>
       ) : null}
 

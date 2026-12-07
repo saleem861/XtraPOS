@@ -1,0 +1,41 @@
+import { ListChecks, PackagePlus, PackageSearch, Zap } from "lucide-react";
+import { ScreenHeader } from "./ScreenHeader";
+
+/** قائمة «الأصناف» في الرئيسية: استعراض الأصناف، إضافة صنف، الأصناف السريعة. كل بطاقة لمن يملك صلاحيتها. */
+export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onLists }: {
+  onBack: () => void;
+  onBrowse: () => void;
+  onAddItem?: () => void;
+  onQuickItems?: () => void;
+  onLists?: () => void;
+}) {
+  return (
+    <section className="card home-menu" dir="rtl" aria-label="الأصناف">
+      <ScreenHeader title="الأصناف" onBack={onBack} />
+      <div className="home-nav">
+        <button className="home-nav-card" type="button" onClick={onBrowse}>
+          <span className="home-nav-icon" aria-hidden="true"><PackageSearch /></span>
+          <span><strong>استعراض الأصناف</strong><small>بحث وتفاصيل الصنف وأسعاره ومخزونه</small></span>
+        </button>
+        {onAddItem ? (
+          <button className="home-nav-card" type="button" onClick={onAddItem}>
+            <span className="home-nav-icon" aria-hidden="true"><PackagePlus /></span>
+            <span><strong>إضافة صنف</strong><small>تعريف صنف جديد بأسعاره وتصنيفه</small></span>
+          </button>
+        ) : null}
+        {onQuickItems ? (
+          <button className="home-nav-card" type="button" onClick={onQuickItems}>
+            <span className="home-nav-icon" aria-hidden="true"><Zap /></span>
+            <span><strong>الأصناف السريعة</strong><small>أزرار الأصناف في شاشة البيع</small></span>
+          </button>
+        ) : null}
+        {onLists ? (
+          <button className="home-nav-card" type="button" onClick={onLists}>
+            <span className="home-nav-icon" aria-hidden="true"><ListChecks /></span>
+            <span><strong>قوائم الأصناف</strong><small>الأنواع والمصانع والألوان والأحجام والتصنيفات</small></span>
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
+}
