@@ -9,6 +9,7 @@ import { CustomersMenuScreen } from "./CustomersMenuScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
+import { ItemCreateScreen } from "./ItemCreateScreen";
 import { ItemsMenuScreen } from "./ItemsMenuScreen";
 import { PosScreen } from "./PosScreen";
 import { OperationLogScreen } from "./OperationLogScreen";
@@ -34,6 +35,7 @@ interface HomeScreenProps {
 export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeScreenProps) {
   const [showItems, setShowItems] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
+  const [showAddItem, setShowAddItem] = useState(false);
   const [showPos, setShowPos] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
@@ -60,6 +62,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const canViewUsers = isAdmin || user.permissions.includes("Users.View");
   const canReviewDrawer = isAdmin || user.permissions.includes("CashDrawer.Review") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
   const canConfigureDrawer = isAdmin || user.permissions.includes("CashDrawer.Configure") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
+  const canCreateItems = isAdmin || user.permissions.includes("Items.Create");
+  const canManageItemLists = isAdmin || user.permissions.includes("Items.Create") || user.permissions.includes("Items.ManageLists");
   const canManageQuickItems = isAdmin
     || user.permissions.includes("Items.EditMaster")
     || user.permissions.includes("Items.EditBranchState")
@@ -73,6 +77,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     const home = () => {
       setShowItems(false);
       setShowCatalog(false);
+      setShowAddItem(false);
       setShowPos(false);
       setShowSettings(false);
       setShowUsers(false);
@@ -130,6 +135,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     return <QuickItemsSettingsScreen session={session} onBack={() => setShowQuickItems(false)} />;
   }
 
+  if (showItems && showAddItem && canCreateItems) {
+    return <ItemCreateScreen session={session} canManageLists={canManageItemLists} onBack={() => setShowAddItem(false)} />;
+  }
+
   if (showItems && showCatalog && canViewItems) {
     return <ItemCatalogScreen client={client} onHome={() => setShowCatalog(false)} />;
   }
@@ -139,6 +148,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
       <ItemsMenuScreen
         onBack={() => setShowItems(false)}
         onBrowse={() => setShowCatalog(true)}
+        onAddItem={canCreateItems ? () => setShowAddItem(true) : undefined}
         onQuickItems={canManageQuickItems ? () => setShowQuickItems(true) : undefined}
       />
     );

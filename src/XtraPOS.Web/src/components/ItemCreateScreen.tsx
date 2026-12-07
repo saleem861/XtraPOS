@@ -1,0 +1,538 @@
+import { CircleCheck, Lock, PackagePlus, RefreshCw, RotateCcw, Sparkles, Unlock } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  applyLadder,
+  cleanItemNumber,
+  composeName,
+  createItemCreateClient,
+  DEALER_CODE,
+  findValue,
+  LADDER,
+  RETAIL_CODE,
+  type AttributeKind,
+  type AttributeValues,
+  type CreateItemInput,
+  type ItemCreateClient,
+  type ItemCreateSetup,
+} from "../api/itemCreate";
+import { parseAmount } from "../api/purchases";
+import type { DeviceSession } from "../types/setup";
+import { AttributeField } from "./AttributeField";
+import { FullKeyboard, writeFocused } from "./FullKeyboard";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { PosPadCard } from "./PosNumberPad";
+import { ScreenHeader } from "./ScreenHeader";
+import { Waiting } from "./Waiting";
+import "./purchases.css";
+import "./itemCreate.css";
+
+function message(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function newRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+  return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+/** ترتيب Enter: رقم ← النوع ← المصنع ← النكهة ← اللون ← الحجم ← التبكيت ← التصنيف ← بلد المنشأ ← المزود ← التكلفة ← الجملة ← العادي ← عدد الوحدات ← رقم الوحدة ← حفظ. */
+const ATTRIBUTE_STEPS: { kind: AttributeKind; step: number }[] = [
+  { kind: "Type", step: 2 },
+  { kind: "Manufacturer", step: 3 },
+  { kind: "Taste", step: 4 },
+  { kind: "Color", step: 5 },
+  { kind: "Size", step: 6 },
+  { kind: "Packing", step: 7 },
+];
+const CATEGORY_STEP = 8;
+const ORIGIN_STEP = 9;
+const SUPPLIER_STEP = 10;
+const COST_STEP = 11;
+const DEALER_STEP = 12;
+const RETAIL_STEP = 13;
+const UNITS_STEP = 14;
+const UNIT_NUMBER_STEP = 15;
+const LAST_STEP = UNIT_NUMBER_STEP;
+
+function focusStep(step: number) {
+  const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  if (!field) return;
+  field.focus();
+  if (field instanceof HTMLInputElement) field.select();
+}
+
+export interface FormState {
+  number: string;
+  attrs: AttributeValues;
+  nameManual: boolean;
+  nameText: string;
+  cost: string;
+  dealer: string;
+  retail: string;
+  ladder: Record<string, string>;
+  locked: string[];
+  units: string;
+  unitNumber: string;
+  isActive: boolean;
+  isProhibited: boolean;
+  isPublished: boolean;
+  important: boolean;
+  page: string;
+}
+
+const EMPTY_FORM: FormState = {
+  number: "",
+  attrs: {},
+  nameManual: false,
+  nameText: "",
+  cost: "",
+  dealer: "",
+  retail: "",
+  ladder: {},
+  locked: [],
+  units: "1",
+  unitNumber: "",
+  isActive: true,
+  isProhibited: false,
+  isPublished: false,
+  important: false,
+  page: "",
+};
+
+/** القيم الإلزامية والمقيَّدة بالقوائم قبل الإرسال؛ يعيد رسالة الخطأ الأولى أو null. */
+export function validateItemForm(form: FormState, setup: ItemCreateSetup, name: string): string | null {
+  if (!cleanItemNumber(form.number)) return "اكتب رقم الصنف.";
+  for (const kind of setup.kinds) {
+    const text = (form.attrs[kind.kindCode] ?? "").trim();
+    if (!text) {
+      if (kind.isRequired) return `اختر ${kind.displayName}.`;
+      continue;
+    }
+    if (!findValue(kind.values, text)) return `«${text}» غير موجودة في قائمة ${kind.displayName}. أضفها بزر +.`;
+  }
+  if (!name.trim()) return "اسم الصنف فارغ. اختر الخصائص أو اكتب الاسم.";
+  const retail = parseAmount(form.retail);
+  if (retail === null || retail <= 0) return "اكتب السعر العادي.";
+  for (const [label, text] of [["التكلفة", form.cost], ["الجملة", form.dealer]] as const) {
+    if (text.trim() && (parseAmount(text) === null || (parseAmount(text) ?? 0) < 0)) return `${label} غير صحيحة.`;
+  }
+  for (const step of LADDER) {
+    const text = form.ladder[step.code] ?? "";
+    if (text.trim() && (parseAmount(text) === null || (parseAmount(text) ?? 0) < 0)) return `سعر ${step.label} غير صحيح.`;
+  }
+  const units = parseAmount(form.units);
+  if (units === null || units <= 0) return "عدد الوحدات يجب أن يكون أكبر من صفر.";
+  if (units !== 1 && !cleanItemNumber(form.unitNumber)) return "اكتب رقم الوحدة الأساسية لهذه العبوة.";
+  return null;
+}
+
+export function buildCreateInput(form: FormState, setup: ItemCreateSetup, name: string, requestId: string): CreateItemInput {
+  const pick = (kind: AttributeKind) => {
+    const list = setup.kinds.find((item) => item.kindCode === kind)?.values ?? [];
+    const text = (form.attrs[kind] ?? "").trim();
+    return text ? findValue(list, text)?.value ?? text : undefined;
+  };
+  const codes = new Set(setup.priceTypes.map((type) => type.priceCode));
+  const prices: { priceCode: string; price: number }[] = [];
+  const retail = parseAmount(form.retail);
+  if (retail !== null) prices.push({ priceCode: RETAIL_CODE, price: retail });
+  const dealer = parseAmount(form.dealer);
+  if (dealer !== null && codes.has(DEALER_CODE)) prices.push({ priceCode: DEALER_CODE, price: dealer });
+  for (const step of LADDER) {
+    const value = parseAmount(form.ladder[step.code] ?? "");
+    if (value !== null && codes.has(step.code)) prices.push({ priceCode: step.code, price: value });
+  }
+  const unitNumber = cleanItemNumber(form.unitNumber);
+  const page = form.important ? null : Number(form.page) || null;
+  return {
+    requestId,
+    itemNumber: cleanItemNumber(form.number),
+    itemName: name.trim(),
+    nameIsManual: form.nameManual,
+    itemType: pick("Type"),
+    manufacturer: pick("Manufacturer"),
+    taste: pick("Taste"),
+    color: pick("Color"),
+    size: pick("Size"),
+    packing: pick("Packing"),
+    classification: pick("Category"),
+    countryOfOrigin: pick("CountryOfOrigin"),
+    defaultSupplier: pick("Supplier"),
+    unitsPerPackage: parseAmount(form.units) ?? 1,
+    internalUnitItemNumber: unitNumber || undefined,
+    isActive: form.isActive,
+    isProhibited: form.isProhibited,
+    isPublishedOnline: form.isPublished,
+    unitCost: parseAmount(form.cost),
+    prices,
+    inventoryImportant: form.important,
+    inventoryPage: page,
+  };
+}
+
+/**
+ * «إضافة صنف»: الاسم يتركّب من الخصائص ويمكن تعديله، والخصائص من قوائم مع زر «+»،
+ * وسلّم الأسعار يُحسب من الجملة والعادي ويثبت كل سعر عُدِّل يدوياً.
+ */
+export function ItemCreateScreen({ session, client: injected, canManageLists = true, onBack }: {
+  session: DeviceSession;
+  client?: ItemCreateClient;
+  canManageLists?: boolean;
+  onBack: () => void;
+}) {
+  const client = useMemo(() => injected ?? createItemCreateClient(session), [injected, session]);
+  const [setup, setSetup] = useState<ItemCreateSetup | null>(null);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [adding, setAdding] = useState<{ kind: AttributeKind; label: string; text: string; step: number } | null>(null);
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+  // يبقى المعرّف نفسه عند إعادة المحاولة بعد انقطاع، فلا يتكرر الصنف. أي تعديل يجدّده.
+  const requestId = useRef<string | null>(null);
+
+  const kinds = useMemo(() => setup?.kinds ?? [], [setup]);
+  const kindOf = useCallback((kind: AttributeKind) => kinds.find((item) => item.kindCode === kind), [kinds]);
+  const autoName = useMemo(() => composeName(form.attrs, kinds), [form.attrs, kinds]);
+  const name = form.nameManual ? form.nameText : autoName;
+  const locked = useMemo(() => new Set(form.locked), [form.locked]);
+  const priceCodes = useMemo(() => new Set(setup?.priceTypes.map((type) => type.priceCode) ?? []), [setup]);
+  const ladder = LADDER.filter((step) => priceCodes.has(step.code));
+
+  const load = useCallback(async (keepForm: boolean) => {
+    setLoading(true);
+    try {
+      const data = await client.setup();
+      setSetup(data);
+      setForm((current) => keepForm ? current : { ...EMPTY_FORM, number: data.suggestedNumber });
+      setError("");
+      if (!keepForm) window.setTimeout(() => focusStep(1), 0);
+    } catch (problem) {
+      setError(message(problem, "تعذر تحميل قوائم الأصناف."));
+    } finally {
+      setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => { void load(false); }, [load]);
+
+  function update(patch: Partial<FormState>) {
+    requestId.current = null;
+    setInfo("");
+    setForm((current) => ({ ...current, ...patch }));
+  }
+
+  function setAttr(kind: AttributeKind, value: string) {
+    requestId.current = null;
+    setInfo("");
+    setForm((current) => ({ ...current, attrs: { ...current.attrs, [kind]: value } }));
+  }
+
+  function setBasePrice(field: "dealer" | "retail", value: string) {
+    requestId.current = null;
+    setInfo("");
+    setForm((current) => {
+      const next = { ...current, [field]: value };
+      return { ...next, ladder: applyLadder(next.ladder, new Set(next.locked), next.dealer, next.retail) };
+    });
+  }
+
+  function setLadderPrice(code: string, value: string) {
+    update({ ladder: { ...form.ladder, [code]: value }, locked: form.locked.includes(code) ? form.locked : [...form.locked, code] });
+  }
+
+  function recalculate() {
+    update({ locked: [], ladder: applyLadder(form.ladder, new Set(), form.dealer, form.retail) });
+  }
+
+  function clearForm() {
+    requestId.current = null;
+    setError("");
+    setInfo("");
+    setForm({ ...EMPTY_FORM, number: setup?.suggestedNumber ?? "" });
+    window.setTimeout(() => focusStep(1), 0);
+  }
+
+  async function save() {
+    if (!setup || busy) return;
+    const problem = validateItemForm(form, setup, name);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    requestId.current ??= newRequestId();
+    setBusy(true);
+    setError("");
+    try {
+      const created = await client.create(buildCreateInput(form, setup, name, requestId.current));
+      requestId.current = null;
+      await load(false);
+      setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
+    } catch (failure) {
+      setError(message(failure, "تعذر حفظ الصنف."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addValue() {
+    if (!adding || !setup) return;
+    const text = adding.text.trim();
+    if (!text) {
+      setError(`اكتب قيمة ${adding.label}.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      const value = await client.addValue(adding.kind, text);
+      setSetup((current) => current ? {
+        ...current,
+        kinds: current.kinds.map((kind) => kind.kindCode !== adding.kind || kind.values.some((item) => item.attributeValueId === value.attributeValueId)
+          ? kind
+          : { ...kind, values: [...kind.values, value].sort((a, b) => a.sortOrder - b.sortOrder) }),
+      } : current);
+      setAttr(adding.kind, value.value);
+      const next = adding.step + 1;
+      setAdding(null);
+      setError("");
+      window.setTimeout(() => focusStep(next), 0);
+    } catch (failure) {
+      setError(message(failure, "تعذر إضافة القيمة."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function enterFrom(target: Element | null) {
+    if (!(target instanceof HTMLElement)) { focusStep(1); return; }
+    const step = Number(target.dataset.step);
+    if (step > 0 && step < LAST_STEP) { focusStep(step + 1); return; }
+    if (step === LAST_STEP) { void save(); return; }
+    focusStep(1);
+  }
+
+  function onEnterKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    event.stopPropagation();
+    enterFrom(event.currentTarget);
+  }
+
+  function pressPad(key: string) {
+    if (key === "Enter") enterFrom(document.activeElement);
+    else if (key === "Del") writeFocused("", true, true);
+    else if (key === "BS") writeFocused("", true);
+    else writeFocused(key);
+  }
+
+  function attribute(kind: AttributeKind, step: number) {
+    const list = kindOf(kind);
+    if (!list) return null;
+    return (
+      <AttributeField
+        key={kind}
+        label={list.displayName}
+        value={form.attrs[kind] ?? ""}
+        values={list.values}
+        required={list.isRequired}
+        step={step}
+        disabled={busy}
+        onChange={(value) => setAttr(kind, value)}
+        onEnter={() => focusStep(step + 1)}
+        onAdd={canManageLists ? (typed) => { setError(""); setAdding({ kind, label: list.displayName, text: typed, step }); } : undefined}
+      />
+    );
+  }
+
+  const actions = [
+    { key: "save", label: "حفظ الصنف", icon: PackagePlus, tone: "is-success", run: () => void save() },
+    { key: "new", label: "صنف جديد", icon: RotateCcw, tone: undefined, run: clearForm },
+    { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, run: recalculate },
+    { key: "refresh", label: "تحديث القوائم", icon: RefreshCw, tone: undefined, run: () => void load(true) },
+  ];
+
+  return (
+    <section className="new-customer purchase-screen item-create" dir="rtl" aria-label="إضافة صنف" data-own-enter="">
+      <ScreenHeader title="إضافة صنف" onBack={onBack} />
+      <div className="pos-desktop-shell purchase-layout">
+        <div className="pos-main-workspace purchase-main item-create-main" style={{ position: "relative" }}>
+          {loading ? <Waiting label="جاري تحميل قوائم الأصناف…" /> : null}
+          {busy ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
+
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          {info ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{info}</p> : null}
+
+          {setup ? (
+            <div className="item-create-grid">
+              <section className="item-create-card item-create-identity" aria-label="الصنف">
+                <h3>الصنف</h3>
+                <div className="item-create-row">
+                  <label className="purchase-field item-create-number"><span className="item-field-title">رقم الصنف</span>
+                    <input
+                      data-step={1}
+                      value={form.number}
+                      inputMode="numeric"
+                      maxLength={100}
+                      onKeyDown={onEnterKey}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => update({ number: event.target.value })}
+                    />
+                    {cleanItemNumber(form.number) === setup.suggestedNumber ? <small className="purchase-hint">مقترح: التالي بعد آخر رقم.</small> : null}
+                  </label>
+                  <div className="purchase-field item-create-name">
+                    <label htmlFor="item-create-name">
+                      اسم الصنف
+                      <span className={form.nameManual ? "item-name-chip is-manual" : "item-name-chip"}>{form.nameManual ? "يدوي" : "تلقائي"}</span>
+                    </label>
+                    <div className="supplier-bank-row">
+                      <input
+                        id="item-create-name"
+                        value={name}
+                        maxLength={500}
+                        placeholder="يتركّب من الخصائص"
+                        onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); focusStep(2); } }}
+                        onChange={(event) => update({ nameManual: true, nameText: event.target.value })}
+                      />
+                      {form.nameManual ? (
+                        <button type="button" className="supplier-bank-add" title="العودة إلى الاسم التلقائي" aria-label="العودة إلى الاسم التلقائي" onClick={() => update({ nameManual: false, nameText: "" })}>
+                          <Sparkles aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="item-create-card item-create-attrs" aria-label="الخصائص">
+                <h3>الخصائص</h3>
+                <div className="item-create-fields">
+                  {ATTRIBUTE_STEPS.map(({ kind, step }) => attribute(kind, step))}
+                </div>
+              </section>
+
+              <section className="item-create-card" aria-label="التصنيف والمصدر">
+                <h3>التصنيف والمصدر</h3>
+                <div className="item-create-fields">
+                  {attribute("Category", CATEGORY_STEP)}
+                  {attribute("CountryOfOrigin", ORIGIN_STEP)}
+                  {attribute("Supplier", SUPPLIER_STEP)}
+                </div>
+                <div className="item-create-inventory" role="group" aria-label="تصنيف الجرد">
+                  <span className="item-create-sub">تصنيف الجرد</span>
+                  <label className="item-toggle">
+                    <input type="checkbox" checked={form.important} onChange={(event) => update({ important: event.target.checked })} />
+                    مهم
+                  </label>
+                  <label className="purchase-field item-create-page"><span className="item-field-title">صفحة الجرد</span>
+                    <select value={form.important ? "" : form.page} disabled={form.important} onChange={(event) => update({ page: event.target.value })}>
+                      <option value="">بلا صفحة</option>
+                      {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((page) => <option key={page} value={page}>صفحة {page}</option>)}
+                    </select>
+                  </label>
+                </div>
+              </section>
+
+              <section className="item-create-card item-create-prices" aria-label="التكلفة والأسعار">
+                <h3>التكلفة والأسعار</h3>
+                <div className="item-create-fields is-prices">
+                  <label className="purchase-field"><span className="item-field-title">التكلفة</span>
+                    <input data-step={COST_STEP} value={form.cost} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ cost: event.target.value })} />
+                  </label>
+                  <label className="purchase-field"><span className="item-field-title">الجملة</span>
+                    <input data-step={DEALER_STEP} value={form.dealer} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setBasePrice("dealer", event.target.value)} />
+                  </label>
+                  <label className="purchase-field item-create-retail"><span className="item-field-title">العادي<span className="item-required" aria-label="إلزامي"> *</span></span>
+                    <input data-step={RETAIL_STEP} value={form.retail} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setBasePrice("retail", event.target.value)} />
+                  </label>
+                </div>
+                {ladder.length > 0 ? (
+                  <div className="item-create-ladder" role="group" aria-label="سلّم الأسعار">
+                    {ladder.map((step) => {
+                      const isLocked = locked.has(step.code);
+                      return (
+                        <label key={step.code} className={isLocked ? "purchase-field is-locked" : "purchase-field"}>
+                          <span className="item-ladder-label">
+                            {isLocked ? <Lock aria-hidden="true" /> : <Unlock aria-hidden="true" />}{step.label}
+                          </span>
+                          <input
+                            value={form.ladder[step.code] ?? ""}
+                            inputMode="decimal"
+                            aria-label={`سعر ${step.label}${isLocked ? " (معدّل يدوياً)" : ""}`}
+                            onFocus={(event) => event.currentTarget.select()}
+                            onChange={(event) => setLadderPrice(step.code, event.target.value)}
+                          />
+                        </label>
+                      );
+                    })}
+                    <button type="button" className="item-create-recalc" disabled={form.locked.length === 0 && !form.retail} onClick={recalculate}>
+                      <Sparkles aria-hidden="true" />إعادة الحساب
+                    </button>
+                  </div>
+                ) : null}
+              </section>
+
+              <section className="item-create-card item-create-units" aria-label="الوحدة والحالة">
+                <h3>الوحدة والحالة</h3>
+                <div className="item-create-fields">
+                  <label className="purchase-field"><span className="item-field-title">عدد الوحدات</span>
+                    <input data-step={UNITS_STEP} value={form.units} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ units: event.target.value })} />
+                  </label>
+                  <label className="purchase-field"><span className="item-field-title">رقم الوحدة</span>
+                    <input data-step={UNIT_NUMBER_STEP} value={form.unitNumber} inputMode="numeric" placeholder="الصنف نفسه" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ unitNumber: event.target.value })} />
+                  </label>
+                </div>
+                <div className="item-create-switches">
+                  <label className="item-toggle"><input type="checkbox" checked={form.isActive} onChange={(event) => update({ isActive: event.target.checked })} />نشط</label>
+                  <label className="item-toggle"><input type="checkbox" checked={form.isProhibited} onChange={(event) => update({ isProhibited: event.target.checked })} />ممنوع البيع</label>
+                  <label className="item-toggle"><input type="checkbox" checked={form.isPublished} onChange={(event) => update({ isPublished: event.target.checked })} />منشور على الموقع</label>
+                </div>
+              </section>
+            </div>
+          ) : null}
+
+          {desktopKeyboard ? <KeyboardToggle lettersOnly /> : null}
+          {desktopKeyboard && keyboardVisible && adding === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+        </div>
+
+        <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
+          <section className="pos-side-card">
+            <h3>الإجراءات</h3>
+            <div className="pos-quick-grid purchase-actions-grid">
+              {actions.map(({ key, label, icon: Icon, tone, run }) => (
+                <button key={key} type="button" className={tone} disabled={busy || loading || !setup} onClick={run}>
+                  <Icon aria-hidden="true" /><span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <PosPadCard onKey={pressPad} className="purchase-pad-card" />
+        </aside>
+      </div>
+
+      {adding ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label={`إضافة إلى قائمة ${adding.label}`} data-own-enter="">
+            <h3>إضافة إلى قائمة {adding.label}</h3>
+            <label className="purchase-field"><span className="item-field-title">القيمة الجديدة</span>
+              <input
+                autoFocus
+                value={adding.text}
+                maxLength={200}
+                onChange={(event) => setAdding({ ...adding, text: event.target.value })}
+                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); event.stopPropagation(); void addValue(); } }}
+              />
+            </label>
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            <div className="purchase-dialog-actions">
+              <button type="button" className="primary-button" disabled={busy} onClick={() => void addValue()}>حفظ</button>
+              <button type="button" onClick={() => { setAdding(null); setError(""); }}>رجوع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

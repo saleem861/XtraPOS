@@ -1,0 +1,121 @@
+import { CirclePlus } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { findValue, matchValues, type AttributeValue } from "../api/itemCreate";
+
+/**
+ * خاصية من قائمة مقيّدة: الاقتراحات أثناء الكتابة، والتعبئة تلقائية بأول قيمة تبدأ بما كُتب.
+ * Enter يعتمد المقترح المحدد ثم ينتقل للخانة التالية. زر «+» يضيف قيمة جديدة إلى القائمة.
+ */
+export function AttributeField({ label, value, values, required, step, disabled, onChange, onEnter, onAdd }: {
+  label: string;
+  value: string;
+  values: AttributeValue[];
+  required?: boolean;
+  step: number;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+  onEnter: () => void;
+  onAdd?: (typed: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const id = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const completion = useRef<{ typed: string; full: string } | null>(null);
+  const matches = matchValues(values, value);
+  const known = findValue(values, value);
+  const unknown = value.trim() !== "" && !known;
+
+  useEffect(() => {
+    const pending = completion.current;
+    const input = inputRef.current;
+    if (!pending || !input || input.value !== pending.full || document.activeElement !== input) return;
+    input.setSelectionRange(pending.typed.length, pending.full.length);
+  }, [value]);
+
+  function type(next: string, native: Event) {
+    setActive(0);
+    setOpen(true);
+    const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
+    const full = adding && next.trim() ? matchValues(values, next, 50).find((item) => item.value.length > next.length && item.value.startsWith(next))?.value : undefined;
+    completion.current = full ? { typed: next, full } : null;
+    onChange(full ?? next);
+  }
+
+  function choose(text: string) {
+    completion.current = null;
+    onChange(text);
+    setOpen(false);
+  }
+
+  return (
+    <div className={unknown ? "purchase-field item-attr is-unknown" : "purchase-field item-attr"}>
+      <label htmlFor={id}>{label}{required ? <span className="item-required" aria-label="إلزامي"> *</span> : null}</label>
+      <div className="supplier-bank-row">
+        <input
+          id={id}
+          ref={inputRef}
+          data-step={step}
+          value={value}
+          disabled={disabled}
+          maxLength={200}
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={open && matches.length > 0}
+          aria-invalid={unknown ? true : undefined}
+          onFocus={(event) => { setOpen(true); event.currentTarget.select(); }}
+          onBlur={() => {
+            window.setTimeout(() => setOpen(false), 150);
+            if (known && known.value !== value) onChange(known.value);
+          }}
+          onChange={(event) => type(event.target.value, event.nativeEvent)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown") { event.preventDefault(); setOpen(true); setActive((index) => Math.min(matches.length - 1, index + 1)); }
+            else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); }
+            else if (event.key === "Escape") setOpen(false);
+            else if (event.key === "Enter") {
+              event.preventDefault();
+              event.stopPropagation();
+              const picked = open && value.trim() && matches[active] ? matches[active].value : known?.value ?? null;
+              if (picked) choose(picked);
+              else setOpen(false);
+              onEnter();
+            }
+          }}
+        />
+        {onAdd ? (
+          <button
+            type="button"
+            className="supplier-bank-add"
+            aria-label={`إضافة إلى قائمة ${label}`}
+            title={`إضافة إلى قائمة ${label}`}
+            disabled={disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onAdd(known ? "" : value.trim())}
+          >
+            <CirclePlus aria-hidden="true" />
+          </button>
+        ) : null}
+      </div>
+      {unknown ? <small className="purchase-hint">غير موجودة في القائمة. اخترها من الاقتراحات أو أضفها بزر +.</small> : null}
+      {open && !disabled && matches.length > 0 ? (
+        <ul className="purchase-suggestions" role="listbox" aria-label={`قائمة ${label}`}>
+          {matches.map((item, index) => (
+            <li key={item.attributeValueId}>
+              <button
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={item === known || index === active}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => { choose(item.value); onEnter(); }}
+              >
+                {item.value}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}

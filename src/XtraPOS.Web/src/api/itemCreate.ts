@@ -1,0 +1,213 @@
+import type { DeviceSession } from "../types/setup";
+import { deviceHeaders, SetupClientError } from "./client";
+import { parseAmount, supplierKey } from "./purchases";
+
+// «إضافة صنف»: القوائم، تركيب الاسم، سلّم الأسعار، والطلب إلى الخادم.
+
+export type AttributeKind = "Type" | "Manufacturer" | "Taste" | "Color" | "Size" | "Packing" | "Category" | "CountryOfOrigin" | "Supplier";
+
+export interface AttributeValue {
+  attributeValueId: string;
+  value: string;
+  valueEnglish?: string | null;
+  excludeFromName: boolean;
+  sortOrder: number;
+}
+
+export interface AttributeKindList {
+  kindCode: AttributeKind;
+  displayName: string;
+  nameOrder: number | null;
+  isRequired: boolean;
+  sortOrder: number;
+  values: AttributeValue[];
+}
+
+export interface PriceTypeView {
+  priceCode: string;
+  priceName: string;
+  sortOrder: number;
+}
+
+export interface ItemCreateSetup {
+  suggestedNumber: string;
+  kinds: AttributeKindList[];
+  priceTypes: PriceTypeView[];
+}
+
+export interface CreateItemInput {
+  requestId: string;
+  itemNumber: string;
+  itemName: string;
+  nameIsManual: boolean;
+  itemType?: string;
+  manufacturer?: string;
+  taste?: string;
+  color?: string;
+  size?: string;
+  packing?: string;
+  classification?: string;
+  countryOfOrigin?: string;
+  defaultSupplier?: string;
+  unitsPerPackage: number;
+  internalUnitItemNumber?: string;
+  isActive: boolean;
+  isProhibited: boolean;
+  isPublishedOnline: boolean;
+  unitCost?: number | null;
+  prices: { priceCode: string; price: number }[];
+  inventoryImportant: boolean;
+  inventoryPage?: number | null;
+}
+
+export interface CreatedItem {
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+  existing: boolean;
+}
+
+/** الخصائص التي يتركّب منها الاسم، بترتيبها. */
+export const NAME_KINDS: AttributeKind[] = ["Type", "Manufacturer", "Taste", "Color", "Size", "Packing"];
+
+export type AttributeValues = Partial<Record<AttributeKind, string>>;
+
+/** القيمة كما في القائمة (بلا فرق الهمزات والتاء المربوطة والمسافات)، أو null. */
+export function findValue(values: AttributeValue[], text: string): AttributeValue | null {
+  const key = supplierKey(text);
+  return key ? values.find((item) => supplierKey(item.value) === key) ?? null : null;
+}
+
+export function matchValues(values: AttributeValue[], text: string, limit = 8): AttributeValue[] {
+  const key = supplierKey(text);
+  if (!key) return values.slice(0, limit);
+  const starts = values.filter((item) => supplierKey(item.value).startsWith(key));
+  const contains = values.filter((item) => !starts.includes(item) && supplierKey(item.value).includes(key));
+  return [...starts, ...contains].slice(0, limit);
+}
+
+/**
+ * الاسم = النوع + المصنع + النكهة + اللون + الحجم + التبكيت.
+ * القيم المعلَّمة «لا تدخل في الاسم» (عام، عادي) تُترك كاملة، لا تُحذف من داخل الكلمات كما في القديم.
+ */
+export function composeName(selected: AttributeValues, kinds: AttributeKindList[]): string {
+  const parts: string[] = [];
+  for (const kind of NAME_KINDS) {
+    const text = (selected[kind] ?? "").trim();
+    if (!text) continue;
+    const list = kinds.find((item) => item.kindCode === kind)?.values ?? [];
+    const known = findValue(list, text);
+    if (known?.excludeFromName) continue;
+    parts.push(known?.value ?? text);
+  }
+  return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+/** أسعار السلّم المحسوبة من الجملة والعادي، بترتيب الشاشة. */
+export const LADDER: { code: string; label: string }[] = [
+  { code: "SpecialCustomer", label: "المميز" },
+  { code: "Price3", label: "برونزي" },
+  { code: "Price2", label: "فضي" },
+  { code: "Price1", label: "ذهبي" },
+  { code: "MajorCustomer", label: "مستهلك" },
+];
+
+export const DEALER_CODE = "Dealer";
+export const RETAIL_CODE = "Price0";
+
+/** تقريب لأقرب 0.5 بتقريب المصرفي على الضعف (كما في النظام القديم: Math.Round(x×2)/2). */
+export function roundHalf(value: number): number {
+  const doubled = Math.round(value * 2 * 1e6) / 1e6;
+  const floor = Math.floor(doubled);
+  const fraction = doubled - floor;
+  const rounded = fraction > 0.5 ? floor + 1 : fraction < 0.5 ? floor : floor % 2 === 0 ? floor : floor + 1;
+  return rounded / 2;
+}
+
+/**
+ * ف = العادي − الجملة؛ المميز = العادي − ف/4؛ ثم برونزي، فضي، ذهبي، مستهلك: كلٌّ = السابق − ف/6.
+ * السلسلة تُحسب قبل التقريب، ثم يُقرَّب كل سعر لأقرب 0.5. بلا جملة أو عادي لا يُحسب شيء.
+ */
+export function priceLadder(dealer: number | null, retail: number | null): Record<string, number> | null {
+  if (dealer === null || retail === null || retail <= 0 || dealer < 0) return null;
+  const spread = retail - dealer;
+  const result: Record<string, number> = {};
+  let current = retail - spread / 4;
+  result[LADDER[0].code] = roundHalf(current);
+  for (const step of LADDER.slice(1)) {
+    current -= spread / 6;
+    result[step.code] = roundHalf(current);
+  }
+  return result;
+}
+
+/** يحدّث الأسعار المحسوبة ويترك ما عُدِّل يدوياً كما هو. */
+export function applyLadder(
+  prices: Record<string, string>,
+  locked: ReadonlySet<string>,
+  dealerText: string,
+  retailText: string,
+): Record<string, string> {
+  const ladder = priceLadder(parseAmount(dealerText), parseAmount(retailText));
+  if (!ladder) return prices;
+  const next = { ...prices };
+  for (const [code, value] of Object.entries(ladder)) {
+    if (!locked.has(code)) next[code] = formatPrice(value);
+  }
+  return next;
+}
+
+export function formatPrice(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/0$/, "");
+}
+
+/** رقم الصنف بأرقام لاتينية وبلا مسافات. */
+export function cleanItemNumber(text: string): string {
+  return text
+    .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))
+    .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
+    .replace(/\s+/g, "");
+}
+
+async function readJson<T>(response: Response, fallback: string): Promise<T> {
+  if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+  if (!response.ok) {
+    let message = fallback;
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message?.trim()) message = body.message;
+    } catch {
+      message = fallback;
+    }
+    throw new SetupClientError(message);
+  }
+  return (await response.json()) as T;
+}
+
+export interface ItemCreateClient {
+  setup(): Promise<ItemCreateSetup>;
+  create(input: CreateItemInput): Promise<CreatedItem>;
+  addValue(kind: AttributeKind, value: string): Promise<AttributeValue>;
+}
+
+export function createItemCreateClient(session: DeviceSession): ItemCreateClient {
+  const headers = deviceHeaders(session);
+  const json = { ...headers, "Content-Type": "application/json" };
+  return {
+    async setup() {
+      return readJson<ItemCreateSetup>(await fetch("/api/items/create-setup", { credentials: "include", headers }), "تعذر تحميل قوائم الأصناف.");
+    },
+    async create(input) {
+      return readJson<CreatedItem>(
+        await fetch("/api/items", { method: "POST", credentials: "include", headers: json, body: JSON.stringify(input) }),
+        "تعذر حفظ الصنف.",
+      );
+    },
+    async addValue(kind, value) {
+      return readJson<AttributeValue>(
+        await fetch(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
+        "تعذر إضافة القيمة.",
+      );
+    },
+  };
+}
