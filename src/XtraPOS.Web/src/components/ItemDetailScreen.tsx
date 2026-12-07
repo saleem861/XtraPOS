@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { blank, formatFactor, formatPrice, formatQuantity, inventoryStatus } from "../catalog/format";
 import { formatDate, formatDateTime } from "../dateFormat";
 import type { ItemCatalogClient, ItemDetail, ItemEditForm, ItemInventory, ItemMovement, ItemPrice, ItemUnits } from "../catalog/types";
+import { itemImageBody } from "../inventory/itemImage";
+import { ItemImageField, ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./itemDetail.css";
@@ -25,6 +27,8 @@ interface ItemDetailScreenProps {
 
 export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenProps) {
   const [tab, setTab] = useState<DetailTab>("profile");
+  const [photoVersion, setPhotoVersion] = useState(0);
+  const [imageNote, setImageNote] = useState("");
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [prices, setPrices] = useState<ItemPrice[] | null>(null);
   const [units, setUnits] = useState<ItemUnits | null>(null);
@@ -80,6 +84,23 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
       {detail ? (
         <section className="item-hero" aria-label="ملخص الصنف">
           <div className="item-hero-id">
+            <ItemPhoto key={photoVersion} load={client.loadImage} itemId={itemId} size="full" alt="صورة الصنف" className="item-hero-photo" />
+            {form?.canEditMaster && !form.masterReadOnly && client.saveImage ? (
+              <ItemImageField
+                onChange={(prepared) => {
+                  if (!prepared || !client.saveImage) return;
+                  setImageNote("");
+                  void itemImageBody(prepared)
+                    .then((body) => client.saveImage!(itemId, body))
+                    .then(() => {
+                      setPhotoVersion((current) => current + 1);
+                      setImageNote("حُفظت الصورة.");
+                    })
+                    .catch((failure: unknown) => setImageNote(failure instanceof Error ? failure.message : "تعذر رفع الصورة."));
+                }}
+              />
+            ) : null}
+            {imageNote ? <p className="purchase-hint" role="status">{imageNote}</p> : null}
             <span className="item-hero-number">رقم الصنف <b dir="ltr">{detail.itemNumber}</b></span>
             <p className="item-hero-name">{detail.itemName}</p>
             <div className="item-hero-chips">

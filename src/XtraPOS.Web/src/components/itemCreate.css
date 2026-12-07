@@ -16,6 +16,35 @@
   min-width: 0;
 }
 
+.item-image-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.item-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.item-image-actions .ghost-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.item-image-preview {
+  width: 120px;
+  height: 90px;
+  object-fit: contain;
+  border-radius: 12px;
+  background: #f4f7fa;
+  border: 1px solid #d9e4ea;
+}
+
 .item-create-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

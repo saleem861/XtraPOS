@@ -913,6 +913,88 @@ public sealed class ItemEditService(
         return id;
     }
 
+    public async Task<StoredItemImage?> ReadImageAsync(Guid itemId, bool thumb, CancellationToken cancellationToken)
+    {
+        await using (var local = await OpenBranchAsync(cancellationToken))
+        {
+            var image = await ItemImageStore.ReadAsync(local, itemId, thumb, cancellationToken);
+            if (image is not null)
+            {
+                return image;
+            }
+        }
+
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode != ItemEditing.CentralLinked || topology.Settings is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            await using var central = new SqlConnection(topology.Settings.BuildConnectionString(topology.Settings.DatabaseName));
+            await central.OpenAsync(cancellationToken);
+            return await ItemImageStore.ReadAsync(central, itemId, thumb, cancellationToken);
+        }
+        catch (SqlException)
+        {
+            return null;
+        }
+    }
+
+    public async Task SaveImageAsync(CatalogCaller caller, Guid itemId, ItemImagePayload payload, CancellationToken cancellationToken)
+    {
+        var (full, thumb, hash) = ItemImageRules.Validate(payload);
+        var type = payload.ContentType.Trim().ToLowerInvariant();
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode == ItemEditing.Standalone)
+        {
+            await using var local = await OpenBranchAsync(cancellationToken);
+            await ItemImageStore.SaveAsync(local, null, itemId, caller.UserId, type, full, thumb, payload.FullWidth, payload.FullHeight, hash, writeLog: false, cancellationToken);
+            return;
+        }
+
+        var centralString = await RequireCentralConnectionAsync(topology, cancellationToken);
+        long sequence;
+        await using (var central = new SqlConnection(centralString))
+        {
+            await central.OpenAsync(cancellationToken);
+            await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                sequence = await ItemImageStore.SaveAsync(central, transaction, itemId, caller.UserId, type, full, thumb, payload.FullWidth, payload.FullHeight, hash, writeLog: true, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        if (topology.Mode != ItemEditing.CentralLinked)
+        {
+            return;
+        }
+
+        await using var branch = await OpenBranchAsync(cancellationToken);
+        await ItemImageStore.SaveAsync(branch, null, itemId, caller.UserId, type, full, thumb, payload.FullWidth, payload.FullHeight, hash, writeLog: false, cancellationToken);
+        if (sequence > 0 && topology.EndpointId is Guid endpoint)
+        {
+            await using var inbox = new SqlCommand(
+                """
+                IF NOT EXISTS (SELECT 1 FROM dbo.SyncInbox WHERE EndpointID = @endpoint AND ChangeSequence = @sequence)
+                    INSERT INTO dbo.SyncInbox (EndpointID, ChangeSequence, EntityType, EntityId)
+                    VALUES (@endpoint, @sequence, N'ItemImages', @id);
+                """,
+                branch);
+            inbox.Parameters.AddWithValue("@endpoint", endpoint);
+            inbox.Parameters.AddWithValue("@sequence", sequence);
+            inbox.Parameters.AddWithValue("@id", itemId);
+            await inbox.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private async Task<SqlConnection> OpenBranchAsync(CancellationToken cancellationToken)
     {
         var connection = new SqlConnection(connections.CreateBranchConnectionString());

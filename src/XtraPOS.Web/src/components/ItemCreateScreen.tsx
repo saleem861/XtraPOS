@@ -17,7 +17,9 @@ import {
 } from "../api/itemCreate";
 import { parseAmount } from "../api/purchases";
 import type { DeviceSession } from "../types/setup";
+import { itemImageBody, type PreparedItemImage } from "../inventory/itemImage";
 import { AttributeField } from "./AttributeField";
+import { ItemImageField } from "./ItemImageField";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
@@ -184,6 +186,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const client = useMemo(() => injected ?? createItemCreateClient(session), [injected, session]);
   const [setup, setSetup] = useState<ItemCreateSetup | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [image, setImage] = useState<PreparedItemImage | null>(null);
+  const [imageKey, setImageKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -252,6 +256,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     requestId.current = null;
     setError("");
     setInfo("");
+    setImage(null);
+    setImageKey((current) => current + 1);
     setForm({ ...EMPTY_FORM, number: setup?.suggestedNumber ?? "" });
     window.setTimeout(() => focusStep(1), 0);
   }
@@ -269,6 +275,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     try {
       const created = await client.create(buildCreateInput(form, setup, name, requestId.current));
       requestId.current = null;
+      if (image && client.saveImage) {
+        await client.saveImage(created.itemId, await itemImageBody(image));
+        setImage(null);
+        setImageKey((current) => current + 1);
+      }
       await load(false);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
@@ -404,6 +415,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                     </div>
                   </div>
                 </div>
+                <ItemImageField key={imageKey} onChange={setImage} />
               </section>
 
               <section className="item-create-card item-create-attrs" aria-label="الخصائص">
