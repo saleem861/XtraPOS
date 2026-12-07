@@ -248,9 +248,9 @@ public sealed class CentralItemApi
             {
                 await using var insert = new SqlCommand(
                     """
-                    INSERT INTO dbo.ItemPrices (ItemID, PriceTypeID, Price, IsActive, CreatedAt, UpdatedAt)
+                    INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, Price, IsActive, CreatedAt, UpdatedAt)
                     OUTPUT inserted.RowVersion
-                    VALUES (@item, @type, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+                    VALUES (NEWID(), @item, @type, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
                     """,
                     connection,
                     transaction);
