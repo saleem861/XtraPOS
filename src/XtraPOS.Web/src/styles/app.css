@@ -7207,3 +7207,25 @@ html.pos-fit .app:has(.pos-workspace) {
   outline: 2px solid #1b4f8a;
   outline-offset: 1px;
 }
+
+/* لوحة الأرقام الموحّدة في كل الشاشات (البيع، البيع الآجل، التسديد، فاتورة الشراء، دفع التجار):
+   حجم ثابت لا يتمدد، ملتصقة بأقصى أسفل الشريط الأيمن، والفراغ بينها وبين أزرار الإجراءات.
+   الشريط يأخذ ارتفاع صفّ الشبكة كاملاً (stretch)، فلا يعتمد على height:100% داخل عمود flex. */
+@media (pointer: fine) and (hover: hover),
+       (orientation: landscape) and (min-width: 1000px) and (min-height: 640px) {
+  .pos-desktop-shell { grid-template-rows: minmax(0, 1fr); }
+  .pos-desktop-shell > .pos-sidebar.pos-pro {
+    height: auto;
+    min-height: 0;
+    align-self: stretch;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+  .pos-sidebar.pos-pro > .pos-side-card:not(.pos-pad-card) { flex: 0 1 auto; min-height: 0; overflow: auto; }
+  .pos-sidebar.pos-pro > .pos-side-card.pos-pad-card { flex: 0 0 auto; min-height: 0; margin-top: auto; display: flex; flex-direction: column; }
+  .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { flex: 0 0 auto; height: auto; grid-template-rows: repeat(5, 56px); }
+  .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad button { height: 100%; min-height: 0; font-size: 16px; }
+}
+@media (max-height: 820px) and (min-width: 1000px) {
+  .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 48px); }
+}

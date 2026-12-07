@@ -4,7 +4,7 @@ import { deviceHeaders } from "../api/client";
 import { createCustomerClient, type CreditPolicy, type CustomerListItem } from "../api/customers";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
-import { PosNumberPad } from "./PosNumberPad";
+import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
 import { formatDateTime } from "../dateFormat";
@@ -285,10 +285,7 @@ export function PosCollectionScreen({ session, initialCustomerId, initialNumber,
               <h3>إجراءات سريعة</h3>
               <div className="pos-quick-grid" />
             </section>
-            <section className="pos-side-card debt-keypad-card">
-              <h3>لوحة الأرقام</h3>
-              <PosNumberPad onKey={press} />
-            </section>
+            <PosPadCard onKey={press} />
           </aside>
         ) : null}
       </div>

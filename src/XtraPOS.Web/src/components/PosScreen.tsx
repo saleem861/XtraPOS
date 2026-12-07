@@ -10,7 +10,6 @@ import {
   CirclePlus,
   Clock3,
   Coins,
-  Keyboard,
   LockKeyhole,
   Monitor,
   PackageSearch,
@@ -56,6 +55,7 @@ import { membershipPricingCustomer } from "../membership/membershipPricing";
 import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import { FullKeyboard } from "./FullKeyboard";
+import { PosPadCard } from "./PosNumberPad";
 import { buildDisplayState, customerDisplayChannel, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { Waiting } from "./Waiting";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
@@ -1528,11 +1528,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
             <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
         </section>
-        <section className="pos-side-card pos-pad-card">
-          <h3>
-            <Keyboard aria-hidden="true" />لوحة الأرقام
-            {finePointerShell ? (
-              <button
+        <PosPadCard
+          onKey={pressPad}
+          extra={finePointerShell ? (
+            <button
                 type="button"
                 className="pos-fit-toggle"
                 title={`حجم العرض على هذا الجهاز. المساحة: ${typeof window === "undefined" ? "" : `${window.innerWidth}×${window.innerHeight}`}`}
@@ -1540,21 +1539,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => setDisplayScale(nextScale(displayScale))}
               >{scaleLabel(displayScale, appliedScale)}</button>
-            ) : null}
-          </h3>
-          <div className="pos-side-pad" dir="ltr">
-            {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
-              <button
-                key={key}
-                type="button"
-                className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
-                onMouseDown={(event) => event.preventDefault()}
-                aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
-                onClick={() => pressPad(key)}
-              >{key === "Enter" ? "إدخال" : key}</button>
-            ))}
-          </div>
-        </section>
+          ) : null}
+        />
       </aside>
       </div>
       {printSheet ? (

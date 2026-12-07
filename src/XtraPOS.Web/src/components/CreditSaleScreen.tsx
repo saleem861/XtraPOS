@@ -9,7 +9,7 @@ import { appendDeferred, creditEligible, creditLimitMessage, splitDeferred } fro
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
 import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
-import { PosNumberPad } from "./PosNumberPad";
+import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
 import { formatDateTime } from "../dateFormat";
@@ -227,10 +227,7 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
               <h3>إجراءات سريعة</h3>
               <div className="pos-quick-grid" />
             </section>
-            <section className="pos-side-card debt-keypad-card">
-              <h3>لوحة الأرقام</h3>
-              <PosNumberPad onKey={pressDebtPad} />
-            </section>
+            <PosPadCard onKey={pressDebtPad} />
           </aside>
         ) : null}
       </div>
