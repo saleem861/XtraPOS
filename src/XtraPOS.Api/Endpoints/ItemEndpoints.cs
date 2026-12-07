@@ -15,6 +15,9 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/inventory", InventoryAsync);
         group.MapGet("/{id:guid}/stock-movements", MovementsAsync);
         group.MapGet("/{id:guid}/edit-form", EditFormAsync);
+        group.MapGet("/create-setup", CreateSetupAsync);
+        group.MapPost("", CreateAsync);
+        group.MapPost("/attributes/{kind}", AddAttributeValueAsync);
         group.MapPut("/{id:guid}", UpdateMasterAsync);
         group.MapPut("/{id:guid}/units", UpdateUnitsAsync);
         group.MapPut("/{id:guid}/prices/default", UpdateDefaultPriceAsync);
@@ -60,6 +63,79 @@ public static class ItemEndpoints
         {
             return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
         }
+    }
+
+    private static async Task<IResult> CreateSetupAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        return await ExecuteAsync(async () => Results.Ok(await edits.CreateSetupAsync(cancellationToken)));
+    }
+
+    private static async Task<IResult> CreateAsync(HttpContext http, AuthService auth, ItemEditService edits, CreateItemRequest? request, CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        if (request is null)
+        {
+            return Results.BadRequest(new { message = "بيانات الصنف غير مكتملة." });
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            var created = await edits.CreateAsync(access.Caller!, access.Name, request, cancellationToken);
+            return created.Existing ? Results.Ok(created) : Results.Created($"/api/items/{created.ItemId}", created);
+        });
+    }
+
+    private static async Task<IResult> AddAttributeValueAsync(
+        HttpContext http,
+        string kind,
+        AuthService auth,
+        ItemEditService edits,
+        AddAttributeValueRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate, PermissionCodes.ItemsManageLists], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        return await ExecuteAsync(async () => Results.Ok(await edits.AddAttributeValueAsync(access.Caller!, kind, request ?? new AddAttributeValueRequest(), cancellationToken)));
+    }
+
+    /// <summary>«إضافة صنف» للمدير أو لمن يملك Items.Create (وقوائم الخصائص لمن يملك Items.ManageLists أيضاً).</summary>
+    private static async Task<(IResult? Result, CatalogCaller? Caller, string? Name)> RequireCreateAsync(
+        HttpContext http,
+        AuthService auth,
+        IReadOnlyList<string> permissions,
+        CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        var caller = await auth.GetCatalogCallerAsync(http, cancellationToken);
+        if (current is null || caller is null)
+        {
+            return (Results.Unauthorized(), null, null);
+        }
+
+        var allowed = current.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)
+            || permissions.Any(code => current.Permissions.Contains(code, StringComparer.Ordinal));
+        if (!allowed)
+        {
+            return (Results.Json(new { message = "ليست لديك صلاحية إضافة الأصناف." }, statusCode: StatusCodes.Status403Forbidden), null, null);
+        }
+
+        var name = string.IsNullOrWhiteSpace(current.FullName) ? current.DisplayName : current.FullName;
+        return (null, caller, name);
     }
 
     private static async Task<CurrentUserResponse?> RequireAdminAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)

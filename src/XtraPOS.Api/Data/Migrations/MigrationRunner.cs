@@ -132,6 +132,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     public const string PurchaseDocumentNumberMigrationName = "Company-wide purchase invoice number reserved on the central database";
     public const string SupplierPaymentPermissionMigrationId = "062_SupplierPaymentPermission";
     public const string SupplierPaymentPermissionMigrationName = "Permission to reverse a supplier payment";
+    // Same SQL file as central migration 052: attribute lists, item images, item audit columns, item permissions.
+    public const string ItemCatalogDefinitionsMigrationId = "063_ItemCatalogDefinitions";
+    public const string ItemCatalogDefinitionsMigrationName = "Item attribute lists, item images and item create permissions";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -390,6 +393,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             SupplierPaymentPermissionMigrationId,
             SupplierPaymentPermissionMigrationName,
             "XtraPOS.Api.Data.Migrations.062_SupplierPaymentPermission.sql"),
+        new(
+            ItemCatalogDefinitionsMigrationId,
+            ItemCatalogDefinitionsMigrationName,
+            "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
