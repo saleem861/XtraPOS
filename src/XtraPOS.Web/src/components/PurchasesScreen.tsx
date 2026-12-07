@@ -28,6 +28,7 @@ import {
   type LedgerKind,
 } from "../api/purchases";
 import { createItemClient } from "../api/items";
+import { createItemCreateClient } from "../api/itemCreate";
 import { formatDate, formatDateTime } from "../dateFormat";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { buildPurchaseInvoiceHtml } from "../inventory/purchaseInvoicePrint";
@@ -233,6 +234,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   // التركيز المطلوب بعد رسم السطر: الإضافة من خانة رقم الصنف تتم بعد ردّ الخادم، فقد لا يكون السطر مرسوماً بعد.
   const pendingFocus = useRef<{ key: string; field: "quantity" | "cost" } | null>(null);
   const itemClient = useMemo(() => createItemClient(session), [session]);
+  const itemFormClient = useMemo(() => createItemCreateClient(session), [session]);
   const approved = invoice?.status === "Approved";
 
   const fill = useCallback((loaded: PurchaseInvoice) => {
@@ -732,7 +734,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
       {itemsOpen ? (
         <div className="purchase-overlay-screen" role="dialog" aria-modal="true" aria-label="الأصناف">
           <main className="workspace">
-            <ItemCatalogScreen client={itemClient} onHome={() => setItemsOpen(false)} />
+            <ItemCatalogScreen client={itemClient} formClient={itemFormClient} onHome={() => setItemsOpen(false)} />
           </main>
         </div>
       ) : null}

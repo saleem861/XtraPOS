@@ -379,6 +379,79 @@ public sealed class ItemEditService(
         }
     }
 
+    /// <summary>
+    /// «تفاصيل الصنف» بنموذج الإضافة: يُقرأ من القاعدة التي يُكتب فيها (المركز عند الربط).
+    /// إن تعذّر المركز يُعرض نسخة الفرع للقراءة فقط.
+    /// </summary>
+    public async Task<ItemFullView?> ReadFullAsync(CatalogCaller caller, Guid itemId, bool costVisible, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode != ItemEditing.CentralLinked)
+        {
+            await using var target = await OpenTargetAsync(topology, cancellationToken);
+            return await ItemCatalogStore.ReadFullAsync(target, itemId, caller.BranchId, costVisible, caller.CanEditMaster, cancellationToken);
+        }
+
+        string? offline;
+        try
+        {
+            await using var central = await OpenTargetAsync(topology, cancellationToken);
+            var view = await ItemCatalogStore.ReadFullAsync(central, itemId, caller.BranchId, costVisible, caller.CanEditMaster, cancellationToken);
+            if (view is not null)
+            {
+                return view;
+            }
+
+            offline = "الصنف لم يصل الإدارة المركزية بعد؛ يُعرض للقراءة فقط.";
+        }
+        catch (ItemEditException exception) when (exception.StatusCode == StatusCodes.Status503ServiceUnavailable)
+        {
+            offline = ItemEditing.CentralOfflineMessage;
+        }
+
+        await using var local = await OpenBranchAsync(cancellationToken);
+        var copy = await ItemCatalogStore.ReadFullAsync(local, itemId, caller.BranchId, costVisible, false, cancellationToken);
+        return copy is null ? null : copy with { CanEdit = false, ReadOnly = true, ReadOnlyMessage = offline };
+    }
+
+    public async Task<ItemFullSaveResponse> UpdateFullAsync(
+        CatalogCaller caller,
+        string? callerName,
+        Guid itemId,
+        UpdateItemFullRequest request,
+        bool costAllowed,
+        CancellationToken cancellationToken)
+    {
+        if (!caller.CanEditMaster)
+        {
+            throw new ItemEditException(StatusCodes.Status403Forbidden, ItemEditing.CentralDeniedMessage);
+        }
+
+        var topology = await ResolveAsync(cancellationToken);
+        try
+        {
+            ItemUpdateResult result;
+            await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+            {
+                result = await ItemCatalogStore.UpdateFullAsync(
+                    connection,
+                    new CentralCaller(caller.UserId, caller.BranchId),
+                    callerName,
+                    itemId,
+                    request,
+                    costAllowed,
+                    cancellationToken);
+            }
+
+            await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
+            return new ItemFullSaveResponse(result.RowVersion);
+        }
+        catch (SqlException exception)
+        {
+            throw ItemDatabaseFailure(exception, topology.Mode != ItemEditing.Standalone);
+        }
+    }
+
     /// <summary>المستقل يكتب في قاعدته؛ المركز في نفسه؛ الفرع المرتبط في المركز (وإن تعذّر الوصول: 503 ولا كتابة محلية).</summary>
     private async Task<SqlConnection> OpenTargetAsync(ItemTopology topology, CancellationToken cancellationToken)
     {

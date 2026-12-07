@@ -1,4 +1,4 @@
-import { CircleCheck, Hash, Lock, PackagePlus, RefreshCw, RotateCcw, Sparkles, Unlock } from "lucide-react";
+import { Boxes, CircleCheck, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Sparkles, Unlock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   applyLadder,
@@ -8,18 +8,23 @@ import {
   DEALER_CODE,
   findValue,
   LADDER,
+  priceLadder,
   RETAIL_CODE,
   type AttributeKind,
   type AttributeValues,
   type CreateItemInput,
   type ItemCreateClient,
   type ItemCreateSetup,
+  type ItemFullView,
+  type UpdateItemFullInput,
 } from "../api/itemCreate";
+import type { ItemCatalogClient } from "../catalog/types";
 import { parseAmount } from "../api/purchases";
 import type { DeviceSession } from "../types/setup";
 import { itemImageBody, type PreparedItemImage } from "../inventory/itemImage";
 import { AttributeField } from "./AttributeField";
-import { ItemImageField } from "./ItemImageField";
+import { ItemImageField, ItemPhoto } from "./ItemImageField";
+import { ItemMovementsDialog, ItemStockDialog } from "./ItemFormDialogs";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
@@ -183,17 +188,104 @@ export function buildCreateInput(form: FormState, setup: ItemCreateSetup, name: 
   };
 }
 
+function amountText(value: number | null | undefined): string {
+  return value === null || value === undefined ? "" : String(Number(value));
+}
+
+/**
+ * «تفاصيل الصنف»: قيم الصنف في نموذج الإضافة. الاسم لا يُعاد تركيبه عند الفتح (القرار 2): يبقى «يدوياً»
+ * إلا إن طابق التركيب التلقائي. سعر السلّم المخالف للحساب يُعدّ معدَّلاً يدوياً فلا يُستبدل.
+ */
+export function formFromFull(view: ItemFullView, kinds: ItemCreateSetup["kinds"]): FormState {
+  const attrs: AttributeValues = {
+    Type: view.itemType ?? "",
+    Manufacturer: view.manufacturer ?? "",
+    Taste: view.taste ?? "",
+    Color: view.color ?? "",
+    Size: view.size ?? "",
+    Packing: view.packing ?? "",
+    Category: view.classification ?? "",
+    CountryOfOrigin: view.countryOfOrigin ?? "",
+    Supplier: view.defaultSupplier ?? "",
+  };
+  const priceOf = (code: string) => amountText(view.prices.find((price) => price.priceCode === code)?.price);
+  const retail = priceOf(RETAIL_CODE);
+  const dealer = priceOf(DEALER_CODE);
+  const ladder: Record<string, string> = {};
+  for (const step of LADDER) ladder[step.code] = priceOf(step.code);
+  const computed = priceLadder(parseAmount(dealer), parseAmount(retail));
+  const locked = LADDER
+    .filter((step) => ladder[step.code] !== "" && (!computed || Math.abs((computed[step.code] ?? 0) - Number(ladder[step.code])) > 1e-9))
+    .map((step) => step.code);
+  const automatic = composeName(attrs, kinds);
+  return {
+    ...EMPTY_FORM,
+    number: view.itemNumber,
+    attrs,
+    nameManual: view.nameIsManual || automatic !== view.itemName,
+    nameText: view.itemName,
+    cost: amountText(view.unitCost),
+    dealer,
+    retail,
+    ladder,
+    locked,
+    units: amountText(view.unitsPerPackage) || "1",
+    unitNumber: view.internalUnitItemNumber ?? view.itemNumber,
+    unitManual: true,
+    isActive: view.isActive,
+    isProhibited: view.isProhibited,
+    isPublished: view.isPublishedOnline,
+    important: view.inventoryImportant,
+    page: view.inventoryPage ? String(view.inventoryPage) : "",
+  };
+}
+
+export function buildUpdateInput(form: FormState, setup: ItemCreateSetup, name: string, view: ItemFullView): UpdateItemFullInput {
+  const base = buildCreateInput(form, setup, name, "");
+  return {
+    rowVersion: view.rowVersion,
+    itemName: base.itemName,
+    nameIsManual: base.nameIsManual,
+    itemType: base.itemType,
+    manufacturer: base.manufacturer,
+    taste: base.taste,
+    color: base.color,
+    size: base.size,
+    packing: base.packing,
+    classification: base.classification,
+    countryOfOrigin: base.countryOfOrigin,
+    defaultSupplier: base.defaultSupplier,
+    unitsPerPackage: base.unitsPerPackage,
+    internalUnitItemNumber: base.internalUnitItemNumber ?? view.itemNumber,
+    isActive: base.isActive,
+    isProhibited: base.isProhibited,
+    isPublishedOnline: base.isPublishedOnline,
+    unitCost: view.costVisible ? base.unitCost : null,
+    prices: base.prices,
+    inventoryImportant: base.inventoryImportant,
+    inventoryPage: base.inventoryPage,
+  };
+}
+
 /**
  * «إضافة صنف»: الاسم يتركّب من الخصائص ويمكن تعديله، والخصائص من قوائم مع زر «+»،
  * وسلّم الأسعار يُحسب من الجملة والعادي ويثبت كل سعر عُدِّل يدوياً.
  */
-export function ItemCreateScreen({ session, client: injected, canManageLists = true, onBack }: {
-  session: DeviceSession;
+export function ItemCreateScreen({ session, client: injected, canManageLists = true, onBack, mode = "create", itemId, catalog }: {
+  session?: DeviceSession;
   client?: ItemCreateClient;
   canManageLists?: boolean;
   onBack: () => void;
+  /** edit: «تفاصيل الصنف» بنفس الشاشة، مع زرَّي «المخزون» و«الحركة». */
+  mode?: "create" | "edit";
+  itemId?: string;
+  catalog?: ItemCatalogClient;
 }) {
-  const client = useMemo(() => injected ?? createItemCreateClient(session), [injected, session]);
+  const client = useMemo(() => injected ?? createItemCreateClient(session!), [injected, session]);
+  const editing = mode === "edit" && !!itemId;
+  const [full, setFull] = useState<ItemFullView | null>(null);
+  const [dialog, setDialog] = useState<null | "stock" | "moves">(null);
+  const [photoVersion, setPhotoVersion] = useState(0);
   const [setup, setSetup] = useState<ItemCreateSetup | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [image, setImage] = useState<PreparedItemImage | null>(null);
@@ -221,15 +313,21 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     try {
       const data = await client.setup();
       setSetup(data);
-      setForm((current) => keepForm ? current : EMPTY_FORM);
+      if (editing && itemId && client.loadFull) {
+        const view = await client.loadFull(itemId);
+        setFull(view);
+        if (!keepForm) setForm(formFromFull(view, data.kinds));
+      } else {
+        setForm((current) => keepForm ? current : EMPTY_FORM);
+      }
       setError("");
-      if (!keepForm) window.setTimeout(() => focusStep(1), 0);
+      if (!keepForm) window.setTimeout(() => focusStep(editing ? 2 : 1), 0);
     } catch (problem) {
       setError(message(problem, "تعذر تحميل قوائم الأصناف."));
     } finally {
       setLoading(false);
     }
-  }, [client]);
+  }, [client, editing, itemId]);
 
   useEffect(() => { void load(false); }, [load]);
 
@@ -295,6 +393,31 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setError(problem);
       return;
     }
+    if (editing && itemId && full && client.saveFull) {
+      setBusy(true);
+      setError("");
+      try {
+        await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        if (image && client.saveImage) {
+          try {
+            await client.saveImage(itemId, await itemImageBody(image));
+          } catch (failure) {
+            setError(`حُفظ الصنف، وتعذّر رفع الصورة. ${message(failure, "")}`.trim());
+            return;
+          }
+          setImage(null);
+          setImageKey((current) => current + 1);
+          setPhotoVersion((current) => current + 1);
+        }
+        await load(false);
+        setInfo(`تم حفظ الصنف: ${full.itemNumber} — ${name.trim()}`);
+      } catch (failure) {
+        setError(message(failure, "تعذر حفظ الصنف."));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     requestId.current ??= newRequestId();
     setBusy(true);
     setError("");
@@ -349,11 +472,17 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   }
 
   function enterFrom(target: Element | null) {
-    if (!(target instanceof HTMLElement)) { focusStep(1); return; }
+    const first = editing ? 2 : 1;
+    if (!(target instanceof HTMLElement)) { focusStep(first); return; }
     const step = Number(target.dataset.step);
-    if (step > 0 && step < LAST_STEP) { focusStep(step + 1); return; }
+    if (step > 0 && step < LAST_STEP) {
+      // في التعديل لا تُتخطّى خانة التكلفة المخفية: التالي الموجود فعلاً.
+      for (let next = step + 1; next <= LAST_STEP; next += 1) {
+        if (document.querySelector(`[data-step="${next}"]`)) { focusStep(next); return; }
+      }
+    }
     if (step === LAST_STEP) { void save(); return; }
-    focusStep(1);
+    focusStep(first);
   }
 
   function onEnterKey(event: ReactKeyboardEvent<HTMLElement>) {
@@ -389,16 +518,27 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     );
   }
 
-  const actions = [
-    { key: "save", label: "حفظ الصنف", icon: PackagePlus, tone: "is-success", run: () => void save() },
-    { key: "new", label: "صنف جديد", icon: RotateCcw, tone: undefined, run: clearForm },
-    { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, run: recalculate },
-    { key: "refresh", label: "تحديث القوائم", icon: RefreshCw, tone: undefined, run: () => void load(true) },
-  ];
+  const readOnly = editing && (!full || !full.canEdit || full.readOnly);
+  const showCost = !editing || !!full?.costVisible;
+  const actions = editing
+    ? [
+        { key: "save", label: "حفظ", icon: Save, tone: "is-success", disabled: readOnly, run: () => void save() },
+        { key: "stock", label: "المخزون", icon: Boxes, tone: undefined, disabled: !catalog, run: () => setDialog("stock") },
+        { key: "moves", label: "الحركة", icon: History, tone: undefined, disabled: !catalog, run: () => setDialog("moves") },
+        { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, disabled: readOnly, run: recalculate },
+        { key: "refresh", label: "تحديث", icon: RefreshCw, tone: undefined, disabled: false, run: () => void load(false) },
+      ]
+    : [
+        { key: "save", label: "حفظ الصنف", icon: PackagePlus, tone: "is-success", disabled: false, run: () => void save() },
+        { key: "new", label: "صنف جديد", icon: RotateCcw, tone: undefined, disabled: false, run: clearForm },
+        { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, disabled: false, run: recalculate },
+        { key: "refresh", label: "تحديث القوائم", icon: RefreshCw, tone: undefined, disabled: false, run: () => void load(true) },
+      ];
+  const title = editing ? "تفاصيل الصنف" : "إضافة صنف";
 
   return (
-    <section className="new-customer purchase-screen item-create" dir="rtl" aria-label="إضافة صنف" data-own-enter="">
-      <ScreenHeader title="إضافة صنف" onBack={onBack} />
+    <section className={editing ? "new-customer purchase-screen item-create is-edit" : "new-customer purchase-screen item-create"} dir="rtl" aria-label={title} data-own-enter="">
+      <ScreenHeader title={title} onBack={onBack} />
       <div className="pos-desktop-shell purchase-layout">
         <div className="pos-main-workspace purchase-main item-create-main" style={{ position: "relative" }}>
           <div className="item-create-body">
@@ -407,8 +547,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
 
           {error ? <p className="form-error" role="alert">{error}</p> : null}
           {info ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{info}</p> : null}
+          {editing && full?.readOnly ? <p className="purchase-status" role="note">{full.readOnlyMessage ?? "للقراءة فقط."}</p> : null}
+          {editing && full && !full.canEdit && !full.readOnly ? <p className="purchase-status" role="note">ليست لديك صلاحية تعديل الصنف؛ يُعرض للقراءة فقط.</p> : null}
 
-          {setup ? (
+          {setup && (!editing || full) ? (
+            <fieldset className="item-create-fieldset" disabled={readOnly}>
             <div className="item-create-grid">
               <section className="item-create-card item-create-identity" aria-label="الصنف">
                 <h3>الصنف</h3>
@@ -424,10 +567,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                         maxLength={100}
                         onKeyDown={onEnterKey}
                         onFocus={(event) => event.currentTarget.select()}
-                        onBlur={() => setForm((current) => withUnitDefaults(current))}
+                        readOnly={editing}
+                        onBlur={() => { if (!editing) setForm((current) => withUnitDefaults(current)); }}
                         onChange={(event) => update({ number: event.target.value })}
                       />
-                      {client.nextNumber ? (
+                      {client.nextNumber && !editing ? (
                         <button type="button" className="item-create-suggest" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => void suggestNumber()}>
                           <Hash aria-hidden="true" />اقترح
                         </button>
@@ -456,6 +600,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                     </div>
                   </div>
                 </div>
+                {editing && itemId ? (
+                  <ItemPhoto key={photoVersion} load={catalog?.loadImage} itemId={itemId} size="thumb" alt="صورة الصنف" className="item-create-photo" />
+                ) : null}
                 <ItemImageField key={imageKey} onChange={setImage} />
               </section>
 
@@ -491,9 +638,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
               <section className="item-create-card item-create-prices" aria-label="التكلفة والأسعار">
                 <h3>التكلفة والأسعار</h3>
                 <div className="item-create-fields is-prices">
-                  <label className="purchase-field"><span className="item-field-title">التكلفة</span>
+                  {showCost ? <label className="purchase-field"><span className="item-field-title">التكلفة</span>
                     <input data-step={COST_STEP} value={form.cost} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ cost: event.target.value })} />
-                  </label>
+                  </label> : null}
                   <label className="purchase-field"><span className="item-field-title">الجملة</span>
                     <input data-step={DEALER_STEP} value={form.dealer} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => setBasePrice("dealer", event.target.value)} />
                   </label>
@@ -544,19 +691,20 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                 </div>
               </section>
             </div>
+            </fieldset>
           ) : null}
           </div>
 
           {desktopKeyboard && !loading ? <KeyboardToggle lettersOnly /> : null}
-          {desktopKeyboard && !loading && keyboardVisible && adding === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+          {desktopKeyboard && !loading && keyboardVisible && adding === null && dialog === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
           <section className="pos-side-card">
             <h3>الإجراءات</h3>
             <div className="pos-quick-grid purchase-actions-grid">
-              {actions.map(({ key, label, icon: Icon, tone, run }) => (
-                <button key={key} type="button" className={tone} disabled={busy || loading || !setup} onClick={run}>
+              {actions.map(({ key, label, icon: Icon, tone, disabled, run }) => (
+                <button key={key} type="button" className={tone} disabled={busy || loading || !setup || disabled} onClick={run}>
                   <Icon aria-hidden="true" /><span>{label}</span>
                 </button>
               ))}
@@ -587,6 +735,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         </div>
       ) : null}
+      {dialog === "stock" && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} onClose={() => setDialog(null)} /> : null}
+      {dialog === "moves" && catalog && itemId ? <ItemMovementsDialog catalog={catalog} itemId={itemId} onClose={() => setDialog(null)} /> : null}
     </section>
   );
 }

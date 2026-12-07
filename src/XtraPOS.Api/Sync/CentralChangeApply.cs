@@ -288,6 +288,15 @@ public static class CentralChangeApply
         var sets = new List<string>();
         await using var command = new SqlCommand { Connection = connection };
         AddString(payload, command, sets, "itemName", "ItemName");
+        if (payload.TryGetProperty("itemName", out var renamed) && renamed.ValueKind == JsonValueKind.String)
+        {
+            // مفاتيح البحث تتبع الاسم، وإلا لا يُوجد الصنف بالاسم الجديد في بحث الفرع.
+            var text = renamed.GetString() ?? "";
+            sets.Add("ItemNameSearchStrict = @nameStrict");
+            sets.Add("ItemNameSearchLoose = @nameLoose");
+            command.Parameters.AddWithValue("@nameStrict", ArabicSearchNormalizer.NormalizeStrict(text));
+            command.Parameters.AddWithValue("@nameLoose", ArabicSearchNormalizer.NormalizeLoose(text));
+        }
         AddString(payload, command, sets, "itemType", "ItemType");
         AddString(payload, command, sets, "manufacturer", "Manufacturer");
         AddString(payload, command, sets, "color", "Color");

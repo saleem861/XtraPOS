@@ -15,6 +15,8 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/inventory", InventoryAsync);
         group.MapGet("/{id:guid}/stock-movements", MovementsAsync);
         group.MapGet("/{id:guid}/edit-form", EditFormAsync);
+        group.MapGet("/{id:guid}/full", FullAsync);
+        group.MapPut("/{id:guid}/full", UpdateFullAsync);
         group.MapGet("/{id:guid}/image", ImageAsync);
         group.MapPut("/{id:guid}/image", SaveImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
@@ -77,6 +79,56 @@ public static class ItemEndpoints
         }
 
         return await ExecuteAsync(async () => Results.Ok(new { itemNumber = await edits.NextNumberAsync(after, cancellationToken) }));
+    }
+
+    /// <summary>التكلفة للمدير والمشرف فقط: لا تُرسل لغيرهما أصلاً.</summary>
+    private static bool CanSeeCost(CurrentUserResponse user) =>
+        user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)
+        || user.Roles.Any(role => role.RoleCode is RoleCodes.Admin or RoleCodes.Supervisor);
+
+    private static async Task<IResult> FullAsync(HttpContext http, Guid id, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        var user = await auth.GetCurrentAsync(http, cancellationToken);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            var view = await edits.ReadFullAsync(caller.Caller!, id, CanSeeCost(user), cancellationToken);
+            return view is null ? Results.NotFound() : Results.Ok(view);
+        });
+    }
+
+    private static async Task<IResult> UpdateFullAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        ItemEditService edits,
+        UpdateItemFullRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        var user = await auth.GetCurrentAsync(http, cancellationToken);
+        if (user is null || request is null)
+        {
+            return request is null ? Results.BadRequest(new { message = "بيانات الصنف غير مكتملة." }) : Results.Unauthorized();
+        }
+
+        var name = string.IsNullOrWhiteSpace(user.FullName) ? user.DisplayName : user.FullName;
+        return await ExecuteAsync(async () => Results.Ok(await edits.UpdateFullAsync(caller.Caller!, name, id, request, CanSeeCost(user), cancellationToken)));
     }
 
     private static async Task<IResult> CreateSetupAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)

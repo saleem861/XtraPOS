@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AttributeKindList, CreateItemInput, ItemCreateClient, ItemCreateSetup } from "../api/itemCreate";
+import type { AttributeKindList, CreateItemInput, ItemCreateClient, ItemCreateSetup, ItemFullView, UpdateItemFullInput } from "../api/itemCreate";
+import type { ItemCatalogClient } from "../catalog/types";
 import type { DeviceSession } from "../types/setup";
-import { ItemCreateScreen } from "./ItemCreateScreen";
+import { formFromFull, ItemCreateScreen } from "./ItemCreateScreen";
 
 afterEach(() => cleanup());
 
@@ -204,5 +205,58 @@ describe("ItemCreateScreen", () => {
     fireEvent.mouseEnter(option);
     fireEvent.keyDown(type, { key: "Enter" });
     expect(field(/^النوع/).value).toBe("فحم");
+  });
+  it("opens an existing item in the same form for editing, without tabs", async () => {
+    const { client } = fakeClient();
+    const saved: UpdateItemFullInput[] = [];
+    const view: ItemFullView = {
+      itemId: "i9", itemNumber: "4521", itemName: "معسل الضحى", nameIsManual: false,
+      itemType: "معسل", manufacturer: "الضحى", classification: "معسلات",
+      isActive: true, isProhibited: false, isPublishedOnline: false, rowVersion: "rv1",
+      prices: [{ priceCode: "Price0", priceName: "السعر العادي", price: 12 }, { priceCode: "Dealer", priceName: "الجملة", price: 6 }, { priceCode: "SpecialCustomer", priceName: "المميز", price: 11 }],
+      unitsPerPackage: 1, internalUnitItemNumber: "4521", costVisible: false, unitCost: null,
+      inventoryImportant: false, inventoryPage: 3, canEdit: true, readOnly: false,
+    };
+    client.loadFull = vi.fn(async () => view);
+    client.saveFull = vi.fn(async (_id: string, input: UpdateItemFullInput) => { saved.push(input); return { rowVersion: "rv2" }; });
+    const catalog = { loadInventory: vi.fn(), loadEditForm: vi.fn(), loadMovements: vi.fn(async () => []) } as unknown as ItemCatalogClient;
+    render(<ItemCreateScreen mode="edit" itemId="i9" client={client} catalog={catalog} onBack={() => undefined} />);
+
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
+    expect(field(/رقم الصنف/).readOnly).toBe(true);
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByLabelText("التكلفة")).toBeNull();
+    expect(screen.getByRole("button", { name: "المخزون" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "الحركة" })).toBeTruthy();
+    expect(field(/اسم الصنف/).value).toBe("معسل الضحى");
+    // المميز 11 يخالف السلّم (10.5): يبقى مقفلاً.
+    expect(field(/سعر المميز/).value).toBe("11");
+    expect(field("سعر برونزي").value).toBe("");
+
+    fireEvent.change(field(/^العادي/), { target: { value: "13" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ rowVersion: "rv1", itemName: "معسل الضحى", unitCost: null, inventoryPage: 3, internalUnitItemNumber: "4521" });
+    expect(saved[0].prices).toContainEqual({ priceCode: "Price0", price: 13 });
+    expect(saved[0].prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
+  });
+});
+
+describe("formFromFull", () => {
+  it("keeps a stored name that differs from the composed one as manual", () => {
+    const base: ItemFullView = {
+      itemId: "i1", itemNumber: "10", itemName: "اسم قديم", nameIsManual: false, itemType: "معسل",
+      isActive: true, isProhibited: false, isPublishedOnline: false, rowVersion: "r",
+      prices: [], unitsPerPackage: 12, internalUnitItemNumber: "11", costVisible: true, unitCost: 5.5,
+      inventoryImportant: true, inventoryPage: null, canEdit: true, readOnly: false,
+    };
+    const form = formFromFull(base, setup().kinds);
+    expect(form.nameManual).toBe(true);
+    expect(form.nameText).toBe("اسم قديم");
+    expect(form.units).toBe("12");
+    expect(form.unitNumber).toBe("11");
+    expect(form.cost).toBe("5.5");
+    expect(form.important).toBe(true);
+    expect(formFromFull({ ...base, itemName: "معسل" }, setup().kinds).nameManual).toBe(false);
   });
 });
