@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -103,8 +103,11 @@ describe("item ownership screen", () => {
     await user.click(screen.getByRole("tab", { name: "الأسعار" }));
     expect(screen.getByText("السعر الأساسي")).toBeTruthy();
     expect(screen.getAllByText("سعر هذا الفرع").length).toBeGreaterThan(0);
-    expect(screen.getByText("25.00")).toBeTruthy();
-    expect(screen.getByText("23.00")).toBeTruthy();
+    const pricesPanel = within(screen.getByRole("tabpanel"));
+    expect(pricesPanel.getByText("25.00")).toBeTruthy();
+    expect(pricesPanel.getByText("23.00")).toBeTruthy();
+    // بطاقة الصنف العلوية تعرض سعر البيع الفعلي للفرع.
+    expect(within(screen.getByRole("region", { name: "ملخص الصنف" })).getByText("23.00")).toBeTruthy();
     await user.click(screen.getByRole("tab", { name: "الوحدات" }));
     expect(screen.getAllByText("بيانات مركزية").length).toBeGreaterThan(0);
   });

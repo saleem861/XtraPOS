@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { blank, formatFactor, formatPrice, formatQuantity, inventoryStatus } from "../catalog/format";
+import { formatDate, formatDateTime } from "../dateFormat";
 import type { ItemCatalogClient, ItemDetail, ItemEditForm, ItemInventory, ItemMovement, ItemPrice, ItemUnits } from "../catalog/types";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import "./itemDetail.css";
 
 type DetailTab = "profile" | "prices" | "units" | "inventory" | "movements";
 
@@ -63,13 +65,39 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
     };
   }, [client, itemId]);
 
+  const linked = form?.topology === "CentralLinked" || form?.topology === "Central";
+  const sellPrice = prices?.find((price) => price.priceCode === "Price0");
+  const sellValue = sellPrice ? (sellPrice.branchPrice ?? sellPrice.price ?? sellPrice.defaultPrice ?? null) : null;
+  const quantityKnown = inventory && !inventoryStatus(inventory) ? formatQuantity(inventory.onHandQuantity ?? 0) : "—";
+  const lastMovement = movements && movements.length > 0
+    ? movements.reduce((latest, movement) => (movement.occurredAt > latest ? movement.occurredAt : latest), movements[0].occurredAt)
+    : null;
+  const activeTab = tabs.find((item) => item.id === tab) ?? tabs[0];
+
   return (
-    <section className="catalog">
+    <section className="catalog item-detail">
       <ScreenHeader title="تفاصيل الصنف" onBack={onBack} />
-      <header className="catalog-header">
-        {detail ? <p>{detail.itemNumber} — {detail.itemName}</p> : null}
-      </header>
-      <div className="tab-row" role="tablist" aria-label="أقسام الصنف">
+      {detail ? (
+        <section className="item-hero" aria-label="ملخص الصنف">
+          <div className="item-hero-id">
+            <span className="item-hero-number">رقم الصنف <b dir="ltr">{detail.itemNumber}</b></span>
+            <p className="item-hero-name">{detail.itemName}</p>
+            <div className="item-hero-chips">
+              <span className={detail.isActive ? "item-chip is-ok" : "item-chip is-off"}>{detail.isActive ? "نشط" : "موقوف"}</span>
+              {detail.isProhibited ? <span className="item-chip is-warn">ممنوع البيع</span> : null}
+              {detail.isPublishedOnline ? <span className="item-chip">منشور على الموقع</span> : null}
+              {linked ? <span className="item-chip is-info">من المركز</span> : null}
+            </div>
+          </div>
+          <dl className="item-hero-metrics">
+            <div className="is-quantity"><dt>الكمية في الفرع</dt><dd>{quantityKnown}</dd></div>
+            <div><dt>سعر البيع</dt><dd>{sellValue ? formatPrice(sellValue) : "—"}</dd></div>
+            <div><dt>التكلفة</dt><dd>{form?.unitCost ? formatPrice(form.unitCost) : "—"}</dd></div>
+            <div><dt>آخر حركة</dt><dd>{lastMovement ? formatDate(lastMovement) : "—"}</dd></div>
+          </dl>
+        </section>
+      ) : null}
+      <div className="tab-row item-tabs" role="tablist" aria-label="أقسام الصنف">
         {tabs.map((item) => (
           <button
             key={item.id}
@@ -86,11 +114,13 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
       {error ? <p className="form-error">{error}</p> : null}
       {notice ? <p className="catalog-status">{notice}</p> : null}
       {!detail && !error ? <Waiting label="جاري تحميل تفاصيل الصنف…" /> : null}
-      {detail && tab === "profile" ? <ProfileTab detail={detail} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
-      {prices && tab === "prices" ? <PricesTab prices={prices} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
-      {units && tab === "units" ? <UnitsTab units={units} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
-      {inventory && tab === "inventory" ? <InventoryTab inventory={inventory} /> : null}
-      {movements && tab === "movements" ? <MovementsTab movements={movements} /> : null}
+      <div className="item-panel" role="tabpanel" aria-label={activeTab.label}>
+        {detail && tab === "profile" ? <ProfileTab detail={detail} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
+        {prices && tab === "prices" ? <PricesTab prices={prices} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
+        {units && tab === "units" ? <UnitsTab units={units} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
+        {inventory && tab === "inventory" ? <InventoryTab inventory={inventory} /> : null}
+        {movements && tab === "movements" ? <MovementsTab movements={movements} /> : null}
+      </div>
     </section>
   );
 }
@@ -187,9 +217,9 @@ function ProfileTab({
   }
 
   return (
-    <div className="stack">
+    <div className="item-profile">
       {form?.masterReadOnlyMessage ? <p className="form-error ownership-message">{form.masterReadOnlyMessage}</p> : null}
-      <section>
+      <section className="item-card">
         <h2>
           البيانات الأساسية للصنف
           {linked ? <span className="ownership-label">بيانات مركزية</span> : null}
@@ -209,19 +239,19 @@ function ProfileTab({
               الشركة
               <input aria-label="الشركة" value={manufacturer} disabled={!masterEditable} onChange={(event) => setManufacturer(event.target.value)} />
             </label>
-            <label className="check-line">
+            <label className="check-line item-switch">
               <input type="checkbox" aria-label="الصنف نشط" checked={active} disabled={!masterEditable} onChange={(event) => setActive(event.target.checked)} />
               نشط
             </label>
-            <label className="check-line">
+            <label className="check-line item-switch">
               <input type="checkbox" aria-label="ممنوع البيع" checked={prohibited} disabled={!masterEditable} onChange={(event) => setProhibited(event.target.checked)} />
               ممنوع البيع
             </label>
-            <label className="check-line">
+            <label className="check-line item-switch">
               <input type="checkbox" aria-label="منشور إلكترونيًا" checked={published} disabled={!masterEditable} onChange={(event) => setPublished(event.target.checked)} />
               منشور إلكترونيًا
             </label>
-            {masterEditable ? <button type="button" onClick={() => void saveMaster()}>حفظ البيانات الأساسية</button> : null}
+            {masterEditable ? <div className="item-card-actions"><button type="button" className="primary-button" onClick={() => void saveMaster()}>حفظ البيانات الأساسية</button></div> : null}
           </div>
         ) : (
           <dl className="details">
@@ -243,7 +273,7 @@ function ProfileTab({
           </dl>
         )}
       </section>
-      <section>
+      <section className="item-card">
         <h2>
           بيانات هذا الفرع
           <span className="ownership-label">خاص بهذا الفرع</span>
@@ -254,15 +284,15 @@ function ProfileTab({
               تكلفة الوحدة
               <input aria-label="تكلفة الوحدة" value={unitCost} disabled readOnly />
             </label>
-            <label className="check-line">
+            <label className="check-line item-switch">
               <input type="checkbox" aria-label="متاح في الفرع" checked={available} onChange={(event) => setAvailable(event.target.checked)} />
               متاح في الفرع
             </label>
-            <label className="check-line">
+            <label className="check-line item-switch">
               <input type="checkbox" aria-label="نشط في الفرع" checked={branchActive} onChange={(event) => setBranchActive(event.target.checked)} />
               نشط في الفرع
             </label>
-            <button type="button" onClick={() => void saveBranch()}>حفظ بيانات الفرع</button>
+            <div className="item-card-actions"><button type="button" className="primary-button" onClick={() => void saveBranch()}>حفظ بيانات الفرع</button></div>
           </div>
         ) : (
           <dl className="details">
@@ -292,7 +322,8 @@ function PricesTab({
   onError: (message: string) => void;
 }) {
   return (
-    <table className="data-table">
+    <div className="item-card">
+    <table className="data-table item-table">
       <thead>
         <tr>
           <th>السعر</th>
@@ -306,6 +337,7 @@ function PricesTab({
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -407,7 +439,7 @@ function UnitsTab({
 
   if (units.units.length === 0 && !masterEditable) {
     return (
-      <div className="stack">
+      <div className="item-card stack">
         {linked ? <span className="ownership-label">بيانات مركزية</span> : null}
         <p className="catalog-status">لا توجد وحدة داخلية مرتبطة بهذا الصنف</p>
       </div>
@@ -433,7 +465,7 @@ function UnitsTab({
   }
 
   return (
-    <div className="stack">
+    <div className="item-card stack">
       {linked ? <span className="ownership-label">بيانات مركزية</span> : null}
       {!units.ownsPhysicalStock ? (
         <div className="owner-note">
@@ -459,7 +491,7 @@ function UnitsTab({
             رقم الوحدة الداخلية
             <input aria-label="رقم الوحدة الداخلية" value={internalNumber} onChange={(event) => setInternalNumber(event.target.value)} />
           </label>
-          <button type="button" onClick={() => void saveUnits()}>حفظ الوحدات</button>
+          <div className="item-card-actions"><button type="button" className="primary-button" onClick={() => void saveUnits()}>حفظ الوحدات</button></div>
         </div>
       ) : null}
     </div>
@@ -469,7 +501,7 @@ function UnitsTab({
 function InventoryTab({ inventory }: { inventory: ItemInventory }) {
   const status = inventoryStatus(inventory);
   return (
-    <div className="stack">
+    <div className="item-card stack">
       {inventory.isDerived ? <p className="owner-note">الكمية تُحتسب من مخزون الوحدة الأساسية</p> : null}
       {status ? <p className="catalog-status">{status}</p> : <p className="quantity-figure">{formatQuantity(inventory.onHandQuantity ?? 0)}</p>}
     </div>
@@ -482,7 +514,8 @@ function MovementsTab({ movements }: { movements: ItemMovement[] }) {
   }
 
   return (
-    <table className="data-table">
+    <div className="item-card">
+    <table className="data-table item-table">
       <thead>
         <tr>
           <th>التاريخ</th>
@@ -494,7 +527,7 @@ function MovementsTab({ movements }: { movements: ItemMovement[] }) {
       <tbody>
         {movements.map((movement) => (
           <tr key={`${movement.occurredAt}-${movement.movementName}-${movement.quantityDelta}`}>
-            <td>{formatWhen(movement.occurredAt)}</td>
+            <td>{formatDateTime(movement.occurredAt)}</td>
             <td>{movement.movementName}</td>
             <td>{formatQuantity(movement.quantityDelta)}</td>
             <td>{blank(movement.notes || movement.referenceType)}</td>
@@ -502,6 +535,7 @@ function MovementsTab({ movements }: { movements: ItemMovement[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -512,14 +546,4 @@ function Field({ label, value }: { label: string; value: string }) {
       <dd>{value}</dd>
     </div>
   );
-}
-
-function formatWhen(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
