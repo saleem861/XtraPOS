@@ -274,12 +274,17 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setError("");
     try {
       const created = await client.create(buildCreateInput(form, setup, name, requestId.current));
-      requestId.current = null;
       if (image && client.saveImage) {
-        await client.saveImage(created.itemId, await itemImageBody(image));
+        try {
+          await client.saveImage(created.itemId, await itemImageBody(image));
+        } catch (failure) {
+          setError(`حُفظ الصنف ${created.itemNumber}، وتعذّر رفع الصورة. ${message(failure, "")}`.trim());
+          return;
+        }
         setImage(null);
         setImageKey((current) => current + 1);
       }
+      requestId.current = null;
       await load(false);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
@@ -505,8 +510,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
             </div>
           ) : null}
 
-          {desktopKeyboard ? <KeyboardToggle lettersOnly /> : null}
-          {desktopKeyboard && keyboardVisible && adding === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+          {desktopKeyboard && !loading ? <KeyboardToggle lettersOnly /> : null}
+          {desktopKeyboard && !loading && keyboardVisible && adding === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>

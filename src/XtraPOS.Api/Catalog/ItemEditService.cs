@@ -330,21 +330,21 @@ public sealed class ItemEditService(
         CancellationToken cancellationToken)
     {
         var topology = await ResolveAsync(cancellationToken);
-        ItemCreateResult result;
-        await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+        try
         {
-            try
+            ItemCreateResult result;
+            await using (var connection = await OpenTargetAsync(topology, cancellationToken))
             {
                 result = await ItemCatalogStore.CreateAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), callerName, request, cancellationToken);
             }
-            catch (SqlException exception) when (exception.Number is 2601 or 2627)
-            {
-                throw new ItemEditException(StatusCodes.Status409Conflict, "رقم الصنف محجوز لصنف آخر. اختر رقماً آخر.");
-            }
-        }
 
-        await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
-        return result.Response;
+            await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
+            return result.Response;
+        }
+        catch (SqlException exception)
+        {
+            throw ItemDatabaseFailure(exception, topology.Mode != ItemEditing.Standalone);
+        }
     }
 
     public async Task<ItemAttributeValueView> AddAttributeValueAsync(
@@ -354,14 +354,21 @@ public sealed class ItemEditService(
         CancellationToken cancellationToken)
     {
         var topology = await ResolveAsync(cancellationToken);
-        AttributeValueResult result;
-        await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+        try
         {
-            result = await ItemCatalogStore.AddValueAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), kindCode, request.Value, cancellationToken);
-        }
+            AttributeValueResult result;
+            await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+            {
+                result = await ItemCatalogStore.AddValueAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), kindCode, request.Value, cancellationToken);
+            }
 
-        await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
-        return result.Value;
+            await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
+            return result.Value;
+        }
+        catch (SqlException exception)
+        {
+            throw ItemDatabaseFailure(exception, topology.Mode != ItemEditing.Standalone);
+        }
     }
 
     /// <summary>المستقل يكتب في قاعدته؛ المركز في نفسه؛ الفرع المرتبط في المركز (وإن تعذّر الوصول: 503 ولا كتابة محلية).</summary>
@@ -944,6 +951,22 @@ public sealed class ItemEditService(
 
     public async Task SaveImageAsync(CatalogCaller caller, Guid itemId, ItemImagePayload payload, CancellationToken cancellationToken)
     {
+        try
+        {
+            await SaveImageCoreAsync(caller, itemId, payload, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            var topology = await ResolveAsync(cancellationToken);
+            var status = exception.Number is 207 or 208
+                ? StatusCodes.Status503ServiceUnavailable
+                : StatusCodes.Status500InternalServerError;
+            throw new ItemEditException(status, ItemCreateRules.DatabaseFailureMessage(exception.Number, topology.Mode != ItemEditing.Standalone));
+        }
+    }
+
+    private async Task SaveImageCoreAsync(CatalogCaller caller, Guid itemId, ItemImagePayload payload, CancellationToken cancellationToken)
+    {
         var (full, thumb, hash) = ItemImageRules.Validate(payload);
         var type = payload.ContentType.Trim().ToLowerInvariant();
         var topology = await ResolveAsync(cancellationToken);
@@ -993,6 +1016,19 @@ public sealed class ItemEditService(
             inbox.Parameters.AddWithValue("@id", itemId);
             await inbox.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    private static ItemEditException ItemDatabaseFailure(SqlException exception, bool writesToCentral)
+    {
+        if (exception.Number is 2601 or 2627)
+        {
+            return new ItemEditException(StatusCodes.Status409Conflict, "رقم الصنف محجوز لصنف آخر. اختر رقماً آخر.");
+        }
+
+        var status = exception.Number is 207 or 208
+            ? StatusCodes.Status503ServiceUnavailable
+            : StatusCodes.Status500InternalServerError;
+        return new ItemEditException(status, ItemCreateRules.DatabaseFailureMessage(exception.Number, writesToCentral));
     }
 
     private async Task<SqlConnection> OpenBranchAsync(CancellationToken cancellationToken)

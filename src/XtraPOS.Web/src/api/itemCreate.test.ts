@@ -7,6 +7,7 @@ import {
   matchValues,
   priceLadder,
   roundHalf,
+  serverErrorText,
   type AttributeKindList,
   type AttributeValue,
 } from "./itemCreate";
@@ -54,5 +55,11 @@ describe("item create helpers", () => {
 
   it("cleans item numbers to latin digits without spaces", () => {
     expect(cleanItemNumber(" ٤٥ ٢١ ")).toBe("4521");
+  });
+
+  it("shows the server message and skips generic English problem titles", () => {
+    expect(serverErrorText({ message: "قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف." }, "تعذر حفظ الصنف.")).toBe("قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف.");
+    expect(serverErrorText({ title: "Internal Server Error" }, "تعذر حفظ الصنف.")).toBe("تعذر حفظ الصنف.");
+    expect(serverErrorText({ detail: "عمود مفقود" }, "تعذر حفظ الصنف.")).toBe("عمود مفقود");
   });
 });

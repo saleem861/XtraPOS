@@ -138,4 +138,30 @@ describe("ItemCreateScreen", () => {
     expect(field(/^اللون/).value).toBe("أحمر");
     expect(field(/^اللون/).getAttribute("aria-invalid")).toBeNull();
   });
+
+  it("hides the keyboard until the lists finish loading", async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query.includes("pointer"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false; },
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+    })) as unknown as typeof window.matchMedia;
+    let release: (value: ItemCreateSetup) => void = () => undefined;
+    const pending = new Promise<ItemCreateSetup>((resolve) => { release = resolve; });
+    const { client } = fakeClient();
+    client.setup = () => pending;
+    try {
+      render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+      expect(screen.queryByRole("button", { name: /لوحة المفاتيح/ })).toBeNull();
+      release(setup());
+      expect(await screen.findByRole("button", { name: /لوحة المفاتيح/ })).toBeTruthy();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
 });

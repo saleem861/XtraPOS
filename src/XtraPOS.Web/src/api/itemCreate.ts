@@ -177,13 +177,31 @@ export function cleanItemNumber(text: string): string {
     .replace(/\s+/g, "");
 }
 
+const genericServerText = new Set([
+  "Internal Server Error",
+  "Bad Request",
+  "Not Found",
+  "An error occurred while processing your request.",
+]);
+
+/** نص الخادم كما هو: message ثم detail ثم title. العناوين الإنجليزية العامة لا تُعرض. */
+export function serverErrorText(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const record = body as { message?: unknown; detail?: unknown; title?: unknown };
+  for (const value of [record.message, record.detail, record.title]) {
+    if (typeof value !== "string") continue;
+    const text = value.trim();
+    if (text && !genericServerText.has(text)) return text;
+  }
+  return fallback;
+}
+
 async function readJson<T>(response: Response, fallback: string): Promise<T> {
   if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
   if (!response.ok) {
     let message = fallback;
     try {
-      const body = (await response.json()) as { message?: string };
-      if (body.message?.trim()) message = body.message;
+      message = serverErrorText(await response.json(), fallback);
     } catch {
       message = fallback;
     }
@@ -224,8 +242,7 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
       if (!response.ok) {
         let message = "تعذر رفع الصورة.";
         try {
-          const payload = (await response.json()) as { message?: string };
-          if (payload.message?.trim()) message = payload.message;
+          message = serverErrorText(await response.json(), message);
         } catch {
           message = "تعذر رفع الصورة.";
         }

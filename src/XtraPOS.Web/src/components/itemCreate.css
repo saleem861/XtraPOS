@@ -45,6 +45,10 @@
   border: 1px solid #d9e4ea;
 }
 
+.item-create-main > .sales-review-keyboard-toggle {
+  margin-top: auto;
+}
+
 .item-create-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
