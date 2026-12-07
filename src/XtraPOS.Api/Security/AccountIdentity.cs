@@ -45,6 +45,9 @@ public static class PermissionCodes
     public const string ItemsEditMaster = "Items.EditMaster";
     public const string ItemsEditBranchState = "Items.EditBranchState";
     public const string ItemsEditBranchPrice = "Items.EditBranchPrice";
+    public const string ItemsCreate = "Items.Create";
+    public const string ItemsDeactivate = "Items.Deactivate";
+    public const string ItemsManageLists = "Items.ManageLists";
     public const string CustomersView = "Customers.View";
     public const string CustomersCreate = "Customers.Create";
     public const string CustomersManage = "Customers.Manage";

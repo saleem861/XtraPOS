@@ -125,6 +125,9 @@ public sealed class CentralMigrationRunner
     // Purchase invoices phase 2: supplier payments by cheque, banks, allocation to invoices. New tables, one column, one permission. Back up first.
     public const string SupplierPaymentsMigrationId = "051_CentralSupplierPayments";
     public const string SupplierPaymentsMigrationName = "Supplier cheque payments, banks and allocation to purchase invoices";
+    // Item definition: attribute lists, item images, item audit columns, three permissions. Same SQL file as branch 063. Back up first.
+    public const string ItemCatalogDefinitionsMigrationId = "052_CentralItemCatalogDefinitions";
+    public const string ItemCatalogDefinitionsMigrationName = "Item attribute lists, item images and item create permissions";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -179,6 +182,7 @@ public sealed class CentralMigrationRunner
         (PurchasesMigrationId, PurchasesMigrationName, "XtraPOS.Api.Data.Central.Migrations.049_CentralPurchases.sql"),
         (PurchaseNumbersMigrationId, PurchaseNumbersMigrationName, "XtraPOS.Api.Data.Central.Migrations.050_CentralPurchaseNumbers.sql"),
         (SupplierPaymentsMigrationId, SupplierPaymentsMigrationName, "XtraPOS.Api.Data.Central.Migrations.051_CentralSupplierPayments.sql"),
+        (ItemCatalogDefinitionsMigrationId, ItemCatalogDefinitionsMigrationName, "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
     ];
 
     private static readonly string ApplicationVersion =

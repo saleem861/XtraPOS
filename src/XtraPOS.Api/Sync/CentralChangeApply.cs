@@ -30,7 +30,7 @@ public static class CentralChangeApply
     };
 
     public static bool CanApply(string entityType) =>
-        entityType is "Items" or "ItemUnits" or "ItemPrices" or "ItemCosts" or "Customers" or "CustomerClassifications" or "CustomerItemSpecialPrices" or "CustomerCreditPolicies" or "CustomerMembershipIdentities";
+        entityType is "Items" or "ItemUnits" or "ItemPrices" or "ItemCosts" or "ItemAttributeValues" or "Customers" or "CustomerClassifications" or "CustomerItemSpecialPrices" or "CustomerCreditPolicies" or "CustomerMembershipIdentities";
 
     public static async Task ApplyAsync(
         SqlConnection connection,
@@ -60,6 +60,10 @@ public static class CentralChangeApply
         else if (entityType == "ItemCosts")
         {
             await ApplyItemCostAsync(connection, entityId, document.RootElement, cancellationToken);
+        }
+        else if (entityType == "ItemAttributeValues")
+        {
+            await ApplyAttributeValueAsync(connection, entityId, document.RootElement, cancellationToken);
         }
         else if (entityType is "Customers" or "CustomerClassifications")
         {
@@ -130,13 +134,28 @@ public static class CentralChangeApply
             SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
             WHERE ItemID = @item;
             IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
+            BEGIN
                 UPDATE dbo.BranchStockBalances
                 SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
                 WHERE ItemID = @item;
+                -- seedMissing: تكلفة أولية لصنف جديد؛ صف لكل فرع نشط بلا كمية مُهيّأة.
+                IF @seed = 1 AND EXISTS (SELECT 1 FROM dbo.Items WHERE ItemID = @item)
+                    INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
+                    SELECT branch.BranchID, @item, NULL, 0, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                    FROM dbo.Branches AS branch
+                    WHERE branch.IsActive = 1
+                      AND (@business IS NULL OR branch.BusinessID = @business)
+                      AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockBalances AS balance WHERE balance.BranchID = branch.BranchID AND balance.ItemID = @item);
+            END
             """,
             connection);
         command.Parameters.AddWithValue("@item", itemId);
         command.Parameters.AddWithValue("@cost", unitCost);
+        command.Parameters.Add("@seed", SqlDbType.Bit).Value = Flag(payload, "seedMissing", false);
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value =
+            payload.TryGetProperty("businessId", out var business) && business.ValueKind == JsonValueKind.String && Guid.TryParse(business.GetString(), out var businessId)
+                ? businessId
+                : DBNull.Value;
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
@@ -260,6 +279,12 @@ public static class CentralChangeApply
         JsonElement payload,
         CancellationToken cancellationToken)
     {
+        // صنف جديد من المركز («إضافة صنف»): يُدرج في الفرع إن لم يكن موجوداً ولا يحمل صنف آخر رقمه.
+        if (await InsertMissingItemAsync(connection, itemId, payload, cancellationToken))
+        {
+            return;
+        }
+
         var sets = new List<string>();
         await using var command = new SqlCommand { Connection = connection };
         AddString(payload, command, sets, "itemName", "ItemName");
@@ -276,6 +301,8 @@ public static class CentralChangeApply
         AddBool(payload, command, sets, "isActive", "IsActive");
         AddBool(payload, command, sets, "isProhibited", "IsProhibited");
         AddBool(payload, command, sets, "isPublishedOnline", "IsPublishedOnline");
+        AddBool(payload, command, sets, "nameIsManual", "NameIsManual");
+        AddString(payload, command, sets, "defaultSupplier", "DefaultSupplier");
         if (sets.Count == 0)
         {
             return;
@@ -284,6 +311,118 @@ public static class CentralChangeApply
         sets.Add("UpdatedAt = SYSUTCDATETIME()");
         command.CommandText = $"UPDATE dbo.Items SET {string.Join(", ", sets)} WHERE ItemID = @id;";
         command.Parameters.AddWithValue("@id", itemId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<bool> InsertMissingItemAsync(
+        SqlConnection connection,
+        Guid itemId,
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var number = Text(payload, "itemNumber");
+        var name = Text(payload, "itemName");
+        if (number is null || name is null)
+        {
+            return false;
+        }
+
+        await using var command = new SqlCommand(
+            """
+            IF NOT EXISTS (SELECT 1 FROM dbo.Items WHERE ItemID = @id)
+               AND NOT EXISTS (SELECT 1 FROM dbo.Items WHERE ItemNumber = @number)
+            BEGIN
+                INSERT INTO dbo.Items (
+                    ItemID, ItemNumber, ItemName, ItemNameSearchStrict, ItemNameSearchLoose,
+                    ItemType, Manufacturer, Color, Taste, Size, Packing, Classification, CountryOfOrigin, ProductType,
+                    ParentItemID, IsProhibited, IsPublishedOnline, IsActive, CreatedAt, UpdatedAt)
+                VALUES (
+                    @id, @number, @name, @strict, @loose,
+                    @type, @manufacturer, @color, @taste, @size, @packing, @classification, @origin, @productType,
+                    NULL, @prohibited, @published, @active, SYSUTCDATETIME(), SYSUTCDATETIME());
+                IF COL_LENGTH(N'dbo.Items', N'NameIsManual') IS NOT NULL
+                    EXEC sp_executesql
+                        N'UPDATE dbo.Items SET NameIsManual = @manual, DefaultSupplier = @supplier WHERE ItemID = @id;',
+                        N'@manual bit, @supplier nvarchar(200), @id uniqueidentifier',
+                        @manual, @supplier, @id;
+                SELECT CAST(1 AS bit);
+            END
+            ELSE
+                SELECT CAST(0 AS bit);
+            """,
+            connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = itemId;
+        command.Parameters.Add("@number", SqlDbType.NVarChar, 100).Value = number;
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 500).Value = name;
+        command.Parameters.Add("@strict", SqlDbType.NVarChar, 500).Value = ArabicSearchNormalizer.NormalizeStrict(name);
+        command.Parameters.Add("@loose", SqlDbType.NVarChar, 500).Value = ArabicSearchNormalizer.NormalizeLoose(name);
+        command.Parameters.Add("@type", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "itemType") ?? DBNull.Value;
+        command.Parameters.Add("@manufacturer", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "manufacturer") ?? DBNull.Value;
+        command.Parameters.Add("@color", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "color") ?? DBNull.Value;
+        command.Parameters.Add("@taste", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "taste") ?? DBNull.Value;
+        command.Parameters.Add("@size", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "size") ?? DBNull.Value;
+        command.Parameters.Add("@packing", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "packing") ?? DBNull.Value;
+        command.Parameters.Add("@classification", SqlDbType.NVarChar, 200).Value = (object?)Text(payload, "classification") ?? DBNull.Value;
+        command.Parameters.Add("@origin", SqlDbType.NVarChar, 100).Value = (object?)Text(payload, "countryOfOrigin") ?? DBNull.Value;
+        command.Parameters.Add("@productType", SqlDbType.NVarChar, 50).Value = (object?)Text(payload, "productType") ?? DBNull.Value;
+        command.Parameters.Add("@prohibited", SqlDbType.Bit).Value = Flag(payload, "isProhibited", false);
+        command.Parameters.Add("@published", SqlDbType.Bit).Value = Flag(payload, "isPublishedOnline", false);
+        command.Parameters.Add("@active", SqlDbType.Bit).Value = Flag(payload, "isActive", true);
+        command.Parameters.Add("@manual", SqlDbType.Bit).Value = Flag(payload, "nameIsManual", false);
+        command.Parameters.Add("@supplier", SqlDbType.NVarChar, 200).Value = (object?)Text(payload, "defaultSupplier") ?? DBNull.Value;
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
+    }
+
+    private static bool Flag(JsonElement payload, string name, bool fallback) =>
+        payload.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? value.GetBoolean()
+            : fallback;
+
+    private static async Task ApplyAttributeValueAsync(
+        SqlConnection connection,
+        Guid valueId,
+        JsonElement payload,
+        CancellationToken cancellationToken)
+    {
+        var kind = Text(payload, "kindCode");
+        var value = Text(payload, "value");
+        if (kind is null || value is null)
+        {
+            return;
+        }
+
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.ItemAttributeValues', N'U') IS NOT NULL
+                EXEC sp_executesql
+                    N'IF NOT EXISTS (SELECT 1 FROM dbo.ItemAttributeKinds WHERE KindCode = @kind)
+                          RETURN;
+                      IF EXISTS (SELECT 1 FROM dbo.ItemAttributeValues WHERE AttributeValueID = @id)
+                          UPDATE dbo.ItemAttributeValues
+                          SET Value = @value, ValueEnglish = @english, ExcludeFromName = @exclude, SortOrder = @sort,
+                              IsActive = @active, UpdatedAt = SYSUTCDATETIME()
+                          WHERE AttributeValueID = @id;
+                      ELSE IF EXISTS (SELECT 1 FROM dbo.ItemAttributeValues WHERE KindCode = @kind AND Value = @value)
+                          UPDATE dbo.ItemAttributeValues
+                          SET ValueEnglish = @english, ExcludeFromName = @exclude, SortOrder = @sort,
+                              IsActive = @active, UpdatedAt = SYSUTCDATETIME()
+                          WHERE KindCode = @kind AND Value = @value;
+                      ELSE
+                          INSERT INTO dbo.ItemAttributeValues
+                              (AttributeValueID, KindCode, Value, ValueEnglish, ExcludeFromName, SortOrder, IsActive, CreatedAt, UpdatedAt)
+                          VALUES (@id, @kind, @value, @english, @exclude, @sort, @active, SYSUTCDATETIME(), SYSUTCDATETIME());',
+                    N'@id uniqueidentifier, @kind nvarchar(30), @value nvarchar(200), @english nvarchar(200), @exclude bit, @sort int, @active bit',
+                    @id, @kind, @value, @english, @exclude, @sort, @active;
+            """,
+            connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = valueId;
+        command.Parameters.Add("@kind", SqlDbType.NVarChar, 30).Value = kind;
+        command.Parameters.Add("@value", SqlDbType.NVarChar, 200).Value = value;
+        command.Parameters.Add("@english", SqlDbType.NVarChar, 200).Value = (object?)Text(payload, "valueEnglish") ?? DBNull.Value;
+        command.Parameters.Add("@exclude", SqlDbType.Bit).Value = Flag(payload, "excludeFromName", false);
+        command.Parameters.Add("@sort", SqlDbType.Int).Value =
+            payload.TryGetProperty("sortOrder", out var sort) && sort.TryGetInt32(out var order) ? order : 0;
+        command.Parameters.Add("@active", SqlDbType.Bit).Value = Flag(payload, "isActive", true);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
