@@ -1,8 +1,12 @@
+import type { ReactNode } from "react";
+import { Keyboard } from "lucide-react";
+
+const PAD_KEYS = ["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."];
+
 export function PosNumberPad({ onKey }: { onKey: (key: string) => void }) {
-  const keys = ["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."];
   return (
     <div className="pos-side-pad" dir="ltr">
-      {keys.map((key) => (
+      {PAD_KEYS.map((key) => (
         <button
           key={key}
           type="button"
@@ -13,5 +17,23 @@ export function PosNumberPad({ onKey }: { onKey: (key: string) => void }) {
         >{key === "Enter" ? "إدخال" : key}</button>
       ))}
     </div>
+  );
+}
+
+// بطاقة «لوحة الأرقام» الموحّدة: حجم ثابت، ملتصقة بأسفل الشريط الأيمن في كل الشاشات.
+// الشكل والموضع في app.css (.pos-sidebar.pos-pro > .pos-pad-card)، فلا تُضاف أنماط خاصة بشاشة.
+export function PosPadCard({ onKey, extra, className }: {
+  onKey: (key: string) => void;
+  extra?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section className={className ? `pos-side-card pos-pad-card ${className}` : "pos-side-card pos-pad-card"}>
+      <h3>
+        <Keyboard aria-hidden="true" />لوحة الأرقام
+        {extra}
+      </h3>
+      <PosNumberPad onKey={onKey} />
+    </section>
   );
 }

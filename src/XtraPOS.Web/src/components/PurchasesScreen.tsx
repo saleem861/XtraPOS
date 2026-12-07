@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Calculator, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   costFromTotal,
@@ -31,6 +31,7 @@ import { DateInput } from "./DateInput";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
+import { PosPadCard } from "./PosNumberPad";
 import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
@@ -717,21 +718,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
               ))}
             </div>
           </section>
-          <section className="pos-side-card pos-pad-card purchase-pad-card">
-            <h3><Calculator aria-hidden="true" />لوحة الأرقام</h3>
-            <div className="pos-side-pad" dir="ltr">
-              {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
-                  onMouseDown={(event) => event.preventDefault()}
-                  aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
-                  onClick={() => pressPad(key)}
-                >{key === "Enter" ? "إدخال" : key}</button>
-              ))}
-            </div>
-          </section>
+          <PosPadCard onKey={pressPad} className="purchase-pad-card" />
         </aside>
       </div>
 
@@ -863,9 +850,13 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
 
   const change = (patch: Partial<InvoiceFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const total = (rows ?? []).filter((row) => row.status === "Approved").reduce((sum, row) => sum + row.totalCost, 0);
+  // «لوحة المفاتيح الكاملة القابلة للإخفاء»: الحروف يساراً والأرقام يميناً، وحالتها مشتركة مع كل الشاشات.
+  const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const withKeyboard = desktopKeyboard && keyboardVisible;
 
   return (
-    <section className="new-customer sales-review purchases" dir="rtl" aria-label="استعراض الفواتير">
+    <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="استعراض الفواتير">
       <ScreenHeader title="استعراض الفواتير" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
         <form className="purchase-filters" onSubmit={(event) => { event.preventDefault(); void load(filters); }}>
@@ -932,6 +923,8 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
           </div>
         ) : null}
       </div>
+      {desktopKeyboard ? <KeyboardToggle /> : null}
+      {withKeyboard ? <FullKeyboard onEnter={() => void load(filters)} /> : null}
     </section>
   );
 }

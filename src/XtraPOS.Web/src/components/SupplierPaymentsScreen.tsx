@@ -1,4 +1,4 @@
-import { Calculator, CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet } from "lucide-react";
+import { CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { exactSupplier, parseAmount, round4 } from "../api/purchases";
 import {
@@ -17,6 +17,7 @@ import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
 import { Waiting } from "./Waiting";
@@ -515,21 +516,7 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, onBack,
               ))}
             </div>
           </section>
-          <section className="pos-side-card pos-pad-card purchase-pad-card">
-            <h3><Calculator aria-hidden="true" />لوحة الأرقام</h3>
-            <div className="pos-side-pad" dir="ltr">
-              {["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={key === "Enter" ? "is-enter" : key === "0" ? "is-wide" : undefined}
-                  onMouseDown={(event) => event.preventDefault()}
-                  aria-label={key === "Enter" ? "إدخال" : `مفتاح ${key}`}
-                  onClick={() => pressPad(key)}
-                >{key === "Enter" ? "إدخال" : key}</button>
-              ))}
-            </div>
-          </section>
+          <PosPadCard onKey={pressPad} className="purchase-pad-card" />
         </aside>
       </div>
 
