@@ -20,7 +20,12 @@ import {
   type PurchaseInvoiceSummary,
   type PurchaseItemInfo,
   type SupplierBalance,
+  EMPTY_LEDGER_FILTERS,
+  filterLedger,
   LEDGER_TEXT,
+  ledgerFiltersActive,
+  type LedgerFilters,
+  type LedgerKind,
 } from "../api/purchases";
 import { createItemClient } from "../api/items";
 import { formatDate, formatDateTime } from "../dateFormat";
@@ -951,6 +956,10 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
   const [data, setData] = useState<SupplierBalance | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [filters, setFilters] = useState<LedgerFilters>(EMPTY_LEDGER_FILTERS);
+  const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const withKeyboard = desktopKeyboard && keyboardVisible;
 
   useEffect(() => {
     if (initial.trim()) void load(initial);
@@ -973,14 +982,33 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
     }
   }
 
+  const change = (patch: Partial<LedgerFilters>) => setFilters((current) => ({ ...current, ...patch }));
+  const filtering = ledgerFiltersActive(filters);
+  const shown = data ? filterLedger(data.entries, filters) : [];
+  const shownTotal = shown.reduce((sum, entry) => sum + entry.amount, 0);
+
   return (
-    <section className="new-customer sales-review purchases" dir="rtl" aria-label="رصيد التاجر">
+    <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="رصيد التاجر">
       <ScreenHeader title="رصيد التاجر" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
         <form className="purchase-filters" onSubmit={(event) => { event.preventDefault(); void load(supplier); }}>
           <SupplierField value={supplier} suppliers={suppliers} onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }} />
+          <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label className="purchase-field">نوع القيد
+            <select value={filters.kind} onChange={(event) => change({ kind: event.target.value as LedgerKind })}>
+              <option value="">الكل</option>
+              <option value="invoices">فواتير</option>
+              <option value="payments">دفعات</option>
+              <option value="opening">رصيد افتتاحي</option>
+            </select>
+          </label>
+          <label className="purchase-field">رقم الفاتورة
+            <input value={filters.invoice} inputMode="numeric" placeholder="رقمنا أو رقم التاجر" onChange={(event) => change({ invoice: event.target.value })} />
+          </label>
           <div className="purchase-filter-tools">
             <button type="submit"><Search aria-hidden="true" />عرض</button>
+            <button type="button" disabled={!filtering} onClick={() => setFilters(EMPTY_LEDGER_FILTERS)}><X aria-hidden="true" />مسح الفلاتر</button>
           </div>
         </form>
         {suppliers.length === 0 ? <p className="purchase-empty">لا يوجد تجار بعد. يظهر التاجر هنا بعد أول فاتورة له.</p> : null}
@@ -991,10 +1019,11 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
             <div className="purchase-balance">
               <span>{data.supplierName}</span>
               <strong>الرصيد {money(data.balance)}</strong>
+              {filtering ? <small className="purchase-balance-shown">المعروض: {shown.length} من {data.entries.length} قيد · مجموعه {money(shownTotal)}</small> : null}
               {data.pending.length > 0 ? <small>بانتظار الإرسال من هذا الجهاز: {money(data.pendingTotal)}</small> : null}
             </div>
             <div className="purchase-lines purchase-list">
-              {data.entries.length === 0 ? <p className="purchase-empty">لا توجد قيود لهذا التاجر.</p> : (
+              {data.entries.length === 0 ? <p className="purchase-empty">لا توجد قيود لهذا التاجر.</p> : shown.length === 0 ? <p className="purchase-empty">لا توجد قيود بهذه الشروط.</p> : (
                 <table>
                   <thead>
                     <tr>
@@ -1007,7 +1036,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                     </tr>
                   </thead>
                   <tbody>
-                    {data.entries.map((entry) => (
+                    {shown.map((entry) => (
                       <tr key={entry.entryId} className={entry.invoiceId ? "is-clickable" : undefined} onClick={() => { if (entry.invoiceId) onOpen(entry.invoiceId, data.supplierName); }}>
                         <td>{formatDate(entry.entryDate)} {timeOf(entry.createdAt)}</td>
                         <td>{LEDGER_TEXT[entry.entryType]} {entry.invoiceNumber ?? ""}</td>
@@ -1021,10 +1050,12 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                 </table>
               )}
             </div>
-            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات.</p>
+            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر.</p>
           </>
         ) : null}
       </div>
+      {desktopKeyboard ? <KeyboardToggle /> : null}
+      {withKeyboard ? <FullKeyboard onEnter={() => void load(supplier)} /> : null}
     </section>
   );
 }
