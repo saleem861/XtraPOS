@@ -42,6 +42,15 @@ public sealed class ItemCreateRulesTests
         Assert.Throws<ItemEditException>(() => ItemCreateRules.CleanPrices([new("Price0", 5m), new("Price0", 6m)]));
     }
 
+    [Theory]
+    [InlineData(207, true, "قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف. انشر نسخة المركز أولاً ثم أعد المحاولة.")]
+    [InlineData(208, false, "قاعدة هذا الجهاز لم تُحدَّث بعد لإضافة الأصناف. حدّث البرنامج ثم أعد المحاولة.")]
+    [InlineData(515, true, "تعذر حفظ الصنف في قاعدة البيانات (515).")]
+    public void Database_failure_explains_a_missing_migration_and_keeps_the_sql_number(int number, bool central, string expected)
+    {
+        Assert.Equal(expected, ItemCreateRules.DatabaseFailureMessage(number, central));
+    }
+
     [Fact]
     public void Inventory_class_is_important_or_a_page_from_one_to_twelve()
     {

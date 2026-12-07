@@ -80,6 +80,19 @@ public static class ItemCreateRules
 
     public static bool ExcludeFromNameByDefault(string value) => ExcludedWords.Contains(value.Trim());
 
+    /// <summary>رسالة مفهومة بدل خطأ SQL الخام. 207 و208 يعنيان أن الترحيل لم يُطبَّق بعد.</summary>
+    public static string DatabaseFailureMessage(int sqlNumber, bool writesToCentral)
+    {
+        if (sqlNumber is 207 or 208)
+        {
+            return writesToCentral
+                ? "قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف. انشر نسخة المركز أولاً ثم أعد المحاولة."
+                : "قاعدة هذا الجهاز لم تُحدَّث بعد لإضافة الأصناف. حدّث البرنامج ثم أعد المحاولة.";
+        }
+
+        return $"تعذر حفظ الصنف في قاعدة البيانات ({sqlNumber}).";
+    }
+
     /// <summary>الرقم المقترح: أعلى رقم صنف رقمي صافٍ + 1، أو 1 إن لم يوجد.</summary>
     public static string NextNumber(long? maxNumeric) => maxNumeric is long max && max >= 0 ? (max + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "1";
 
