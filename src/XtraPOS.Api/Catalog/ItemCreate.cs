@@ -451,8 +451,8 @@ public static class ItemCatalogStore
 
             await using (var insertPrice = new SqlCommand(
                 """
-                INSERT INTO dbo.ItemPrices (ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
-                VALUES (@item, @type, NULL, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+                INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
+                VALUES (NEWID(), @item, @type, NULL, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
                 """,
                 connection,
                 transaction))
