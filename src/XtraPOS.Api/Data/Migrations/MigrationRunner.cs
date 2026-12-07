@@ -135,6 +135,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Same SQL file as central migration 052: attribute lists, item images, item audit columns, item permissions.
     public const string ItemCatalogDefinitionsMigrationId = "063_ItemCatalogDefinitions";
     public const string ItemCatalogDefinitionsMigrationName = "Item attribute lists, item images and item create permissions";
+    // Arabic price type names (Price0 = السعر العادي) and the duplicate Retail type hidden. Same SQL file as central 053.
+    public const string PriceTypeNamesMigrationId = "064_PriceTypeNames";
+    public const string PriceTypeNamesMigrationName = "Arabic price type names and hidden duplicate Retail type";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -397,6 +400,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             ItemCatalogDefinitionsMigrationId,
             ItemCatalogDefinitionsMigrationName,
             "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
+        new(
+            PriceTypeNamesMigrationId,
+            PriceTypeNamesMigrationName,
+            "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

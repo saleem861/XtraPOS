@@ -33,3 +33,9 @@ export function blank(value: string | null | undefined): string {
   const text = value?.trim() ?? "";
   return text.length === 0 ? "—" : text;
 }
+
+/** اسم نوع السعر كما يُعرض: «الاسم العربي (الرمز)»، مثل «ذهبي (Price1)». */
+export function priceLabel(name: string | null | undefined, code: string): string {
+  const text = (name ?? "").trim();
+  return !text || text === code ? code : `${text} (${code})`;
+}
