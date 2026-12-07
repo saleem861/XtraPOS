@@ -128,6 +128,9 @@ public sealed class CentralMigrationRunner
     // Item definition: attribute lists, item images, item audit columns, three permissions. Same SQL file as branch 063. Back up first.
     public const string ItemCatalogDefinitionsMigrationId = "052_CentralItemCatalogDefinitions";
     public const string ItemCatalogDefinitionsMigrationName = "Item attribute lists, item images and item create permissions";
+    // Arabic price type names and the duplicate Retail type hidden. Same SQL file as branch 064. Back up first.
+    public const string PriceTypeNamesMigrationId = "053_CentralPriceTypeNames";
+    public const string PriceTypeNamesMigrationName = "Arabic price type names and hidden duplicate Retail type";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -183,6 +186,7 @@ public sealed class CentralMigrationRunner
         (PurchaseNumbersMigrationId, PurchaseNumbersMigrationName, "XtraPOS.Api.Data.Central.Migrations.050_CentralPurchaseNumbers.sql"),
         (SupplierPaymentsMigrationId, SupplierPaymentsMigrationName, "XtraPOS.Api.Data.Central.Migrations.051_CentralSupplierPayments.sql"),
         (ItemCatalogDefinitionsMigrationId, ItemCatalogDefinitionsMigrationName, "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
+        (PriceTypeNamesMigrationId, PriceTypeNamesMigrationName, "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
     ];
 
     private static readonly string ApplicationVersion =

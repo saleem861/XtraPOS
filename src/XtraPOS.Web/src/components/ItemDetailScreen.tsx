@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { blank, formatFactor, formatPrice, formatQuantity, inventoryStatus } from "../catalog/format";
+import { blank, formatFactor, formatPrice, formatQuantity, inventoryStatus, priceLabel } from "../catalog/format";
 import { formatDate, formatDateTime } from "../dateFormat";
 import type { ItemCatalogClient, ItemDetail, ItemEditForm, ItemInventory, ItemMovement, ItemPrice, ItemUnits } from "../catalog/types";
 import { itemImageBody } from "../inventory/itemImage";
@@ -414,7 +414,7 @@ function PriceRow({
 
   return (
     <tr>
-      <td>{price.priceName}</td>
+      <td>{priceLabel(price.priceName, price.priceCode)}</td>
       <td>
         <div>{formatPrice(defaultPrice)}</div>
         {masterEditable ? (
