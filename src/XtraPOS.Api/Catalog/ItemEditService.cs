@@ -315,6 +315,109 @@ public sealed class ItemEditService(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    /// <summary>القوائم والرقم المقترح لشاشة «إضافة صنف»، من القاعدة التي يُكتب فيها الصنف.</summary>
+    public async Task<ItemCreateSetup> CreateSetupAsync(CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        await using var connection = await OpenTargetAsync(topology, cancellationToken);
+        return await ItemCatalogStore.ReadSetupAsync(connection, cancellationToken);
+    }
+
+    public async Task<CreateItemResponse> CreateAsync(
+        CatalogCaller caller,
+        string? callerName,
+        CreateItemRequest request,
+        CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        ItemCreateResult result;
+        await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+        {
+            try
+            {
+                result = await ItemCatalogStore.CreateAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), callerName, request, cancellationToken);
+            }
+            catch (SqlException exception) when (exception.Number is 2601 or 2627)
+            {
+                throw new ItemEditException(StatusCodes.Status409Conflict, "رقم الصنف محجوز لصنف آخر. اختر رقماً آخر.");
+            }
+        }
+
+        await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
+        return result.Response;
+    }
+
+    public async Task<ItemAttributeValueView> AddAttributeValueAsync(
+        CatalogCaller caller,
+        string kindCode,
+        AddAttributeValueRequest request,
+        CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        AttributeValueResult result;
+        await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+        {
+            result = await ItemCatalogStore.AddValueAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), kindCode, request.Value, cancellationToken);
+        }
+
+        await ApplyLinkedChangesAsync(topology, result.Changes, cancellationToken);
+        return result.Value;
+    }
+
+    /// <summary>المستقل يكتب في قاعدته؛ المركز في نفسه؛ الفرع المرتبط في المركز (وإن تعذّر الوصول: 503 ولا كتابة محلية).</summary>
+    private async Task<SqlConnection> OpenTargetAsync(ItemTopology topology, CancellationToken cancellationToken)
+    {
+        if (topology.Mode == ItemEditing.Standalone)
+        {
+            return await OpenBranchAsync(cancellationToken);
+        }
+
+        var connectionString = await RequireCentralConnectionAsync(topology, cancellationToken);
+        var connection = new SqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch (SqlException)
+        {
+            await connection.DisposeAsync();
+            throw new ItemEditException(StatusCodes.Status503ServiceUnavailable, ItemEditing.CentralOfflineMessage);
+        }
+    }
+
+    /// <summary>الفرع المرتبط يطبّق نتيجة المركز فوراً بالترتيب (الصنف، الوحدات، الأسعار، التكلفة) ويعلّمها في SyncInbox.</summary>
+    private async Task ApplyLinkedChangesAsync(ItemTopology topology, IReadOnlyList<ItemCatalogChange> changes, CancellationToken cancellationToken)
+    {
+        if (topology.Mode != ItemEditing.CentralLinked)
+        {
+            return;
+        }
+
+        foreach (var change in changes)
+        {
+            await using var connection = await OpenBranchAsync(cancellationToken);
+            await CentralChangeApply.ApplyAsync(connection, change.EntityType, change.EntityId, change.Payload, cancellationToken);
+            if (change.Sequence <= 0)
+            {
+                continue;
+            }
+
+            await using var command = new SqlCommand(
+                """
+                IF NOT EXISTS (SELECT 1 FROM dbo.SyncInbox WHERE EndpointID = @endpoint AND ChangeSequence = @sequence)
+                    INSERT INTO dbo.SyncInbox (EndpointID, ChangeSequence, EntityType, EntityId)
+                    VALUES (@endpoint, @sequence, @entity, @id);
+                """,
+                connection);
+            command.Parameters.AddWithValue("@endpoint", topology.EndpointId!.Value);
+            command.Parameters.AddWithValue("@sequence", change.Sequence);
+            command.Parameters.AddWithValue("@entity", change.EntityType);
+            command.Parameters.AddWithValue("@id", change.EntityId);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private async Task<string> RequireCentralConnectionAsync(ItemTopology topology, CancellationToken cancellationToken)
     {
         if (topology.Mode == ItemEditing.Central)
