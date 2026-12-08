@@ -102,4 +102,22 @@ public sealed class ItemCreateRulesTests
         Assert.DoesNotContain("DELETE FROM", sql);
         Assert.DoesNotContain("TRUNCATE", sql);
     }
+
+    [Theory]
+    [InlineData(null, 400L)]
+    [InlineData(12L, 400L)]
+    [InlineData(400L, 401L)]
+    [InlineData(4520L, 4521L)]
+    public void Suggest_starts_at_400_then_after_the_shown_number(long? after, long expected)
+    {
+        Assert.Equal(expected, ItemCreateRules.NumberSearchStart(after));
+    }
+
+    [Fact]
+    public void Internal_unit_cost_is_package_cost_divided_by_units()
+    {
+        Assert.Equal(10m, ItemCreateRules.InternalUnitCost(100m, 10m));
+        Assert.Equal(3.3333m, ItemCreateRules.InternalUnitCost(10m, 3m));
+        Assert.Equal(7m, ItemCreateRules.InternalUnitCost(7m, 1m));
+    }
 }

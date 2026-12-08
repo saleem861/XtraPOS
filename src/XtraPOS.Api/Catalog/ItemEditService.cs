@@ -323,6 +323,14 @@ public sealed class ItemEditService(
         return await ItemCatalogStore.ReadSetupAsync(connection, cancellationToken);
     }
 
+    /// <summary>زر «اقترح»: أول رقم متاح من 400، أو بعد الرقم الظاهر، من القاعدة التي يُكتب فيها الصنف.</summary>
+    public async Task<string> NextNumberAsync(long? after, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        await using var connection = await OpenTargetAsync(topology, cancellationToken);
+        return await ItemCatalogStore.NextAvailableNumberAsync(connection, after, cancellationToken);
+    }
+
     public async Task<CreateItemResponse> CreateAsync(
         CatalogCaller caller,
         string? callerName,

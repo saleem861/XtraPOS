@@ -4,6 +4,7 @@ import type { ItemActivity, ItemCatalogClient, ItemListItem, ItemQuery, ItemSort
 import { ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
 import { ItemDetailScreen } from "./ItemDetailScreen";
+import { KeyboardDock } from "./KeyboardDock";
 import { Waiting } from "./Waiting";
 
 interface ItemCatalogScreenProps {
@@ -72,6 +73,17 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
   }
 
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  /** «إدخال» في لوحة المفاتيح: يفتح الصنف المحدد، وإلا ينقل التركيز إلى أول نتيجة. */
+  function enterFromKeyboard() {
+    const focused = document.activeElement;
+    const focusedId = focused instanceof HTMLElement ? focused.dataset.itemId : undefined;
+    if (focusedId) {
+      setSelectedId(focusedId);
+      return;
+    }
+    document.querySelector<HTMLElement>(".item-table tbody tr[data-item-id]")?.focus();
+  }
 
   return (
     <section className="catalog">
@@ -162,6 +174,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
                 key={item.itemId}
                 className={item.isActive ? "item-row" : "item-row is-inactive"}
                 tabIndex={0}
+                data-item-id={item.itemId}
                 onClick={() => setSelectedId(item.itemId)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
@@ -212,6 +225,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
           التالي
         </button>
       </div>
+      <KeyboardDock onEnter={enterFromKeyboard} />
     </section>
   );
 }

@@ -1,4 +1,4 @@
-import { CircleCheck, Lock, PackagePlus, RefreshCw, RotateCcw, Sparkles, Unlock } from "lucide-react";
+import { CircleCheck, Hash, Lock, PackagePlus, RefreshCw, RotateCcw, Sparkles, Unlock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   applyLadder,
@@ -76,6 +76,8 @@ export interface FormState {
   locked: string[];
   units: string;
   unitNumber: string;
+  /** عُدِّل عدد الوحدات أو رقم الوحدة يدوياً: لا يُستبدلان عند الخروج من رقم الصنف. */
+  unitManual: boolean;
   isActive: boolean;
   isProhibited: boolean;
   isPublished: boolean;
@@ -95,12 +97,19 @@ const EMPTY_FORM: FormState = {
   locked: [],
   units: "1",
   unitNumber: "",
+  unitManual: false,
   isActive: true,
   isProhibited: false,
   isPublished: false,
   important: false,
   page: "",
 };
+
+/** عند الخروج من رقم الصنف: عدد الوحدات 1 ورقم الوحدة = رقم الصنف، ما لم يُعدَّلا يدوياً. */
+export function withUnitDefaults(form: FormState): FormState {
+  if (form.unitManual) return form;
+  return { ...form, units: "1", unitNumber: cleanItemNumber(form.number) };
+}
 
 /** القيم الإلزامية والمقيَّدة بالقوائم قبل الإرسال؛ يعيد رسالة الخطأ الأولى أو null. */
 export function validateItemForm(form: FormState, setup: ItemCreateSetup, name: string): string | null {
@@ -126,6 +135,7 @@ export function validateItemForm(form: FormState, setup: ItemCreateSetup, name: 
   const units = parseAmount(form.units);
   if (units === null || units <= 0) return "عدد الوحدات يجب أن يكون أكبر من صفر.";
   if (units !== 1 && !cleanItemNumber(form.unitNumber)) return "اكتب رقم الوحدة الأساسية لهذه العبوة.";
+  if (units !== 1 && cleanItemNumber(form.unitNumber) === cleanItemNumber(form.number)) return "العبوة تحتاج رقم صنف الوحدة الداخلية (غير رقم الصنف نفسه).";
   return null;
 }
 
@@ -211,7 +221,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     try {
       const data = await client.setup();
       setSetup(data);
-      setForm((current) => keepForm ? current : { ...EMPTY_FORM, number: data.suggestedNumber });
+      setForm((current) => keepForm ? current : EMPTY_FORM);
       setError("");
       if (!keepForm) window.setTimeout(() => focusStep(1), 0);
     } catch (problem) {
@@ -258,8 +268,24 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setInfo("");
     setImage(null);
     setImageKey((current) => current + 1);
-    setForm({ ...EMPTY_FORM, number: setup?.suggestedNumber ?? "" });
+    setForm(EMPTY_FORM);
     window.setTimeout(() => focusStep(1), 0);
+  }
+
+  /** «اقترح»: الخانة فارغة ← أول رقم متاح من 400؛ وإلا أول رقم متاح بعد الرقم الظاهر. */
+  async function suggestNumber() {
+    if (!client.nextNumber || busy) return;
+    setError("");
+    try {
+      const shown = cleanItemNumber(form.number);
+      const next = await client.nextNumber(/^\d+$/.test(shown) ? shown : undefined);
+      requestId.current = null;
+      setInfo("");
+      setForm((current) => withUnitDefaults({ ...current, number: next }));
+      window.setTimeout(() => focusStep(1), 0);
+    } catch (failure) {
+      setError(message(failure, "تعذر اقتراح رقم."));
+    }
   }
 
   async function save() {
@@ -375,6 +401,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       <ScreenHeader title="إضافة صنف" onBack={onBack} />
       <div className="pos-desktop-shell purchase-layout">
         <div className="pos-main-workspace purchase-main item-create-main" style={{ position: "relative" }}>
+          <div className="item-create-body">
           {loading ? <Waiting label="جاري تحميل قوائم الأصناف…" /> : null}
           {busy ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
 
@@ -386,18 +413,27 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
               <section className="item-create-card item-create-identity" aria-label="الصنف">
                 <h3>الصنف</h3>
                 <div className="item-create-row">
-                  <label className="purchase-field item-create-number"><span className="item-field-title">رقم الصنف</span>
-                    <input
-                      data-step={1}
-                      value={form.number}
-                      inputMode="numeric"
-                      maxLength={100}
-                      onKeyDown={onEnterKey}
-                      onFocus={(event) => event.currentTarget.select()}
-                      onChange={(event) => update({ number: event.target.value })}
-                    />
-                    {cleanItemNumber(form.number) === setup.suggestedNumber ? <small className="purchase-hint">مقترح: التالي بعد آخر رقم.</small> : null}
-                  </label>
+                  <div className="purchase-field item-create-number">
+                    <label htmlFor="item-create-number"><span className="item-field-title">رقم الصنف</span></label>
+                    <div className="supplier-bank-row">
+                      <input
+                        id="item-create-number"
+                        data-step={1}
+                        value={form.number}
+                        inputMode="numeric"
+                        maxLength={100}
+                        onKeyDown={onEnterKey}
+                        onFocus={(event) => event.currentTarget.select()}
+                        onBlur={() => setForm((current) => withUnitDefaults(current))}
+                        onChange={(event) => update({ number: event.target.value })}
+                      />
+                      {client.nextNumber ? (
+                        <button type="button" className="item-create-suggest" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={() => void suggestNumber()}>
+                          <Hash aria-hidden="true" />اقترح
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                   <div className="purchase-field item-create-name">
                     <label htmlFor="item-create-name">
                       اسم الصنف
@@ -495,10 +531,10 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                 <h3>الوحدة والحالة</h3>
                 <div className="item-create-fields">
                   <label className="purchase-field"><span className="item-field-title">عدد الوحدات</span>
-                    <input data-step={UNITS_STEP} value={form.units} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ units: event.target.value })} />
+                    <input data-step={UNITS_STEP} value={form.units} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ units: event.target.value, unitManual: true })} />
                   </label>
                   <label className="purchase-field"><span className="item-field-title">رقم الوحدة</span>
-                    <input data-step={UNIT_NUMBER_STEP} value={form.unitNumber} inputMode="numeric" placeholder="الصنف نفسه" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ unitNumber: event.target.value })} />
+                    <input data-step={UNIT_NUMBER_STEP} value={form.unitNumber} inputMode="numeric" placeholder="الصنف نفسه" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ unitNumber: event.target.value, unitManual: true })} />
                   </label>
                 </div>
                 <div className="item-create-switches">
@@ -509,6 +545,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
               </section>
             </div>
           ) : null}
+          </div>
 
           {desktopKeyboard && !loading ? <KeyboardToggle lettersOnly /> : null}
           {desktopKeyboard && !loading && keyboardVisible && adding === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}

@@ -7245,3 +7245,34 @@ html.pos-fit .app:has(.pos-workspace) {
 @media (max-height: 820px) and (min-width: 1000px) {
   .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 48px); }
 }
+
+/* 8 ديسمبر: لوحة المفاتيح الكاملة المثبّتة أسفل النافذة (KeyboardDock). */
+.keyboard-dock {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 35;
+  display: flex;
+  flex-direction: column;
+  background: #dce6f2;
+  box-shadow: 0 -6px 18px rgba(11, 30, 50, 0.12);
+}
+
+.keyboard-dock > .sales-review-keyboard-toggle {
+  flex: 0 0 32px;
+}
+
+.keyboard-dock > .new-customer-keys {
+  flex: 0 0 auto;
+  height: clamp(190px, 30vh, 280px);
+  max-height: none;
+}
+
+.keyboard-dock-spacer {
+  flex: 0 0 auto;
+  height: 32px;
+}
+
+.keyboard-dock-spacer.is-open {
+  height: calc(32px + clamp(190px, 30vh, 280px));
+}

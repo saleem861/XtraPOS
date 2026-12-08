@@ -11,6 +11,8 @@ import {
 } from "../api/quickItems";
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
+import { FullKeyboard } from "./FullKeyboard";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { NumericKeypad } from "./NumericKeypad";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
@@ -129,9 +131,19 @@ export function QuickItemsSettingsScreen({ session, onBack }: { session: DeviceS
     }
   }
 
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+  const withKeyboard = desktopKeyboard && keyboardVisible;
+
+  /** «إدخال» في لوحة المفاتيح: يضيف الصنف إن كان التركيز على خانة الرقم. */
+  function enterFromKeyboard() {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLInputElement && focused.dataset.quickNumber !== undefined) void addByNumber();
+  }
+
   const scopeName = branchId ? branches.find((branch) => branch.id === branchId)?.name ?? "الفرع" : "كل الفروع";
   return (
-    <section className="new-customer sales-review quick-settings" dir="rtl" aria-label="الأصناف السريعة">
+    <section className={withKeyboard ? "new-customer sales-review quick-settings has-keyboard" : "new-customer sales-review quick-settings"} dir="rtl" aria-label="الأصناف السريعة">
       <ScreenHeader title="الأصناف السريعة" onBack={onBack} />
       <div className="quick-settings-body" style={{ position: "relative" }}>
         <div className="quick-settings-bar">
@@ -144,6 +156,7 @@ export function QuickItemsSettingsScreen({ session, onBack }: { session: DeviceS
           <label>رقم الصنف
             <input
               value={number}
+              data-quick-number=""
               inputMode="numeric"
               placeholder="أدخل الرقم"
               onChange={(event) => setNumber(event.target.value)}
@@ -217,11 +230,15 @@ export function QuickItemsSettingsScreen({ session, onBack }: { session: DeviceS
           )
         ) : null}
 
-        <div className="quick-settings-pad">
-          <NumericKeypad onDigit={(digit) => setNumber((current) => current + digit)} onClear={() => setNumber("")} />
-        </div>
+        {desktopKeyboard ? null : (
+          <div className="quick-settings-pad">
+            <NumericKeypad onDigit={(digit) => setNumber((current) => current + digit)} onClear={() => setNumber("")} />
+          </div>
+        )}
         {(loading && data) || saving ? <Waiting variant="overlay" label={saving ? "جاري الحفظ…" : "جاري التحميل…"} /> : null}
       </div>
+      {desktopKeyboard ? <KeyboardToggle /> : null}
+      {withKeyboard ? <FullKeyboard onEnter={enterFromKeyboard} /> : null}
     </section>
   );
 }

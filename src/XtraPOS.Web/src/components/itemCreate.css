@@ -81,7 +81,7 @@
 
 .item-create-row {
   display: grid;
-  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -342,4 +342,51 @@
 /* البطاقات النصفية: الحقول تلتف بعرض لا يقل عن 160px بدل ضغطها في ثلاثة أعمدة. */
 .item-create-card:not(.item-create-attrs):not(.item-create-identity) .item-create-fields {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+/* 8 ديسمبر: البطاقات وحدها تتمرّر، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */
+.purchase-main.item-create-main {
+  overflow: hidden;
+}
+
+.item-create-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.item-create-main > .sales-review-keyboard-toggle,
+.item-create-main > .new-customer-keys {
+  flex: 0 0 auto;
+}
+
+/* زر «اقترح» بجانب رقم الصنف، بنفس ارتفاع الخانة. */
+.item-create .item-create-suggest {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #8fb3dc;
+  border-radius: 10px;
+  background: #e6f0fb;
+  color: #0b3f6b;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.item-create .item-create-suggest:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.item-create .item-create-suggest svg {
+  width: 16px;
+  height: 16px;
 }
