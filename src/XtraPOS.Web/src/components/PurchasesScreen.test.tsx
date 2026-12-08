@@ -277,6 +277,52 @@ describe("PurchasesScreen", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("الكمية يجب أن تكون أكبر من صفر.");
   });
 
+  it("shows cheque details and covered invoices on payment lines, and the invoice filter keeps its payments", async () => {
+    const base = { supplierInvoiceNumber: null, paymentMethod: "Cheque", branchName: "المخزن", createdAt: "2026-12-06T09:00:00Z" };
+    const balance = {
+      supplierName: "مؤسسة الأمل",
+      balance: 700,
+      pendingTotal: 0,
+      pending: [],
+      entries: [
+        {
+          ...base, entryId: "p1", entryType: "Payment", amount: -300, balance: 700, invoiceId: null, invoiceNumber: null,
+          entryDate: "2026-12-06", createdByName: "مشرف",
+          payment: {
+            paymentId: "x", method: "Cheque", bankName: "بنك فلسطين", chequeNumber: "1045", dueDate: "2027-01-15",
+            receiverName: "أحمد", status: "Active", reverseReason: null,
+            invoices: [{ invoiceId: "inv7", invoiceNumber: 7, supplierInvoiceNumber: "A-9", amount: 300 }],
+          },
+        },
+        { ...base, entryId: "i8", entryType: "Invoice", amount: 500, balance: 1000, invoiceId: "inv8", invoiceNumber: 8, entryDate: "2026-12-05", createdByName: "مشرف", payment: null },
+        { ...base, entryId: "i7", entryType: "Invoice", amount: 500, balance: 500, invoiceId: "inv7", invoiceNumber: 7, entryDate: "2026-12-04", createdByName: "مشرف", payment: null },
+      ],
+    };
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+      if (url.startsWith("/api/purchases/suppliers/balance")) return reply(balance);
+      if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers: ["مؤسسة الأمل"] });
+      return reply({});
+    }));
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /رصيد التاجر/ }));
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسة الأمل" } });
+    await user.click(screen.getByRole("button", { name: "عرض" }));
+
+    const detail = await screen.findByText(/بنك فلسطين/);
+    expect(detail.textContent).toContain("يستحق 15/01/2027");
+    expect(detail.textContent).toContain("الفواتير: 7 (300.00)");
+    expect(detail.textContent).toContain("المستلم: أحمد");
+    expect(screen.getByText(/دفعة شيك 1045/)).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText("رقمنا أو رقم التاجر"), { target: { value: "7" } });
+    const rows = screen.getAllByRole("row").slice(1);
+    expect(rows.length).toBe(2);
+    expect(rows[0].textContent).toContain("دفعة شيك 1045");
+    expect(rows[1].textContent).toContain("فاتورة 7");
+  });
+
   it("shows the home card only with the purchases permission", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}), headers: new Headers() })));
     const { unmount } = render(<HomeScreen session={session} user={makeUser([])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
