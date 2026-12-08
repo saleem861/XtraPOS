@@ -3,6 +3,8 @@ import { blank } from "../catalog/format";
 import type { ItemActivity, ItemCatalogClient, ItemListItem, ItemQuery, ItemSort } from "../catalog/types";
 import { ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
+import type { ItemCreateClient } from "../api/itemCreate";
+import { ItemCreateScreen } from "./ItemCreateScreen";
 import { ItemDetailScreen } from "./ItemDetailScreen";
 import { KeyboardDock } from "./KeyboardDock";
 import { Waiting } from "./Waiting";
@@ -13,9 +15,12 @@ interface ItemCatalogScreenProps {
   debounceMs?: number;
   /** للمشرف والمدير: يفتح ضبط «الأصناف السريعة» لشاشة البيع. */
   onQuickItems?: () => void;
+  /** مع هذا العميل تُفتح «تفاصيل الصنف» بنفس شاشة «إضافة صنف» (بلا تبويبات). */
+  formClient?: ItemCreateClient;
+  canManageLists?: boolean;
 }
 
-export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems }: ItemCatalogScreenProps) {
+export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems, formClient, canManageLists = false }: ItemCatalogScreenProps) {
   const [searchInput, setSearchInput] = useState("");
   const [activity, setActivity] = useState<ItemActivity>("active");
   const [sort, setSort] = useState<ItemSort>("number");
@@ -60,6 +65,19 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
       window.clearTimeout(timer);
     };
   }, [client, searchInput, activity, page, pageSize, sort, debounceMs]);
+
+  if (selectedId && formClient) {
+    return (
+      <ItemCreateScreen
+        mode="edit"
+        itemId={selectedId}
+        client={formClient}
+        catalog={client}
+        canManageLists={canManageLists}
+        onBack={() => setSelectedId(null)}
+      />
+    );
+  }
 
   if (selectedId) {
     return (

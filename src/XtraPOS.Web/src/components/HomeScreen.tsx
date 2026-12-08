@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, Truck, TriangleAlert, Users, UsersRound } from "lucide-react";
 import { deviceHeaders } from "../api/client";
+import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
@@ -56,6 +57,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [deleteDatabase, setDeleteDatabase] = useState(false);
   const [resetError, setResetError] = useState("");
   const client = useMemo(() => createItemClient(session), [session]);
+  const formClient = useMemo(() => createItemCreateClient(session), [session]);
   const roleNames = user.roles.map((role) => role.roleName).join("، ");
   const isAdmin = user.permissions.includes("System.Administer");
   const canViewItems = isAdmin || user.permissions.includes("Items.View");
@@ -140,7 +142,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   }
 
   if (showItems && showCatalog && canViewItems) {
-    return <ItemCatalogScreen client={client} onHome={() => setShowCatalog(false)} />;
+    return <ItemCatalogScreen client={client} formClient={formClient} canManageLists={canManageItemLists} onHome={() => setShowCatalog(false)} />;
   }
 
   if (showItems && canViewItems) {

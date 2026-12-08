@@ -229,7 +229,7 @@ public static class ItemCreateRules
     }
 }
 
-public static class ItemCatalogStore
+public static partial class ItemCatalogStore
 {
     private sealed record KindRow(string KindCode, string DisplayName, string ItemColumn, int? NameOrder, bool IsRequired, int SortOrder);
 

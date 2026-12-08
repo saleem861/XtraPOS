@@ -68,6 +68,61 @@ export interface ItemImageRequest {
   fullHeight: number;
 }
 
+/** «تفاصيل الصنف»: الصنف كاملاً كما يُعبّأ في نموذج الإضافة. التكلفة تصل للمدير والمشرف فقط. */
+export interface ItemFullView {
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+  nameIsManual: boolean;
+  itemType?: string | null;
+  manufacturer?: string | null;
+  taste?: string | null;
+  color?: string | null;
+  size?: string | null;
+  packing?: string | null;
+  classification?: string | null;
+  countryOfOrigin?: string | null;
+  defaultSupplier?: string | null;
+  isActive: boolean;
+  isProhibited: boolean;
+  isPublishedOnline: boolean;
+  rowVersion: string;
+  prices: { priceCode: string; priceName: string; price?: number | null }[];
+  unitsPerPackage: number;
+  internalUnitItemNumber?: string | null;
+  costVisible: boolean;
+  unitCost?: number | null;
+  inventoryImportant: boolean;
+  inventoryPage?: number | null;
+  canEdit: boolean;
+  readOnly: boolean;
+  readOnlyMessage?: string | null;
+}
+
+export interface UpdateItemFullInput {
+  rowVersion: string;
+  itemName: string;
+  nameIsManual: boolean;
+  itemType?: string;
+  manufacturer?: string;
+  taste?: string;
+  color?: string;
+  size?: string;
+  packing?: string;
+  classification?: string;
+  countryOfOrigin?: string;
+  defaultSupplier?: string;
+  unitsPerPackage: number;
+  internalUnitItemNumber?: string;
+  isActive: boolean;
+  isProhibited: boolean;
+  isPublishedOnline: boolean;
+  unitCost?: number | null;
+  prices: { priceCode: string; price: number }[];
+  inventoryImportant: boolean;
+  inventoryPage?: number | null;
+}
+
 export interface CreatedItem {
   itemId: string;
   itemNumber: string;
@@ -214,6 +269,8 @@ export interface ItemCreateClient {
   setup(): Promise<ItemCreateSetup>;
   create(input: CreateItemInput): Promise<CreatedItem>;
   addValue(kind: AttributeKind, value: string): Promise<AttributeValue>;
+  loadFull?(itemId: string): Promise<ItemFullView>;
+  saveFull?(itemId: string, input: UpdateItemFullInput): Promise<{ rowVersion: string }>;
   /** زر «اقترح»: أول رقم متاح من 400، أو أول رقم متاح بعد after. */
   nextNumber?(after?: string): Promise<string>;
   saveImage?(itemId: string, body: ItemImageRequest): Promise<void>;
@@ -236,6 +293,15 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
       return readJson<AttributeValue>(
         await fetch(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
         "تعذر إضافة القيمة.",
+      );
+    },
+    async loadFull(itemId) {
+      return readJson<ItemFullView>(await fetch(`/api/items/${itemId}/full`, { credentials: "include", headers }), "تعذر تحميل الصنف.");
+    },
+    async saveFull(itemId, input) {
+      return readJson<{ rowVersion: string }>(
+        await fetch(`/api/items/${itemId}/full`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(input) }),
+        "تعذر حفظ الصنف.",
       );
     },
     async nextNumber(after) {
