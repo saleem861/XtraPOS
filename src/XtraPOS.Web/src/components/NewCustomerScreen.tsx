@@ -227,6 +227,13 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     if (match) setClassificationId(match.customerClassificationId);
   }, [customerId, classificationId, classifications]);
 
+  // م2: الشاشة تبدأ والمؤشر على «رقم الزبون»، في الإضافة والتعديل.
+  useEffect(() => {
+    if (readOnly) return;
+    const field = document.getElementById("customer-number");
+    if (field instanceof HTMLInputElement && !field.disabled) field.focus({ preventScroll: true });
+  }, [readOnly, customerId]);
+
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -260,8 +267,16 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     if (field && !desktopKeyboard && typeof field.scrollIntoView === "function") field.scrollIntoView({ block: "center" });
   }
 
+  function fieldAvailable(id: string): boolean {
+    const field = document.getElementById(id);
+    if (!field) return false;
+    if ((field as HTMLInputElement | HTMLButtonElement).disabled) return false;
+    return !field.closest("fieldset:disabled");
+  }
+
   function advance(current: string) {
-    focusField(nextCustomerField(current));
+    // التحقق يلزم فقط إن لم يكتمل بعد (الحفظ ممكن = لا حاجة لإرسال الرمز).
+    focusField(nextCustomerField(current, fieldAvailable, !saveEnabled));
   }
 
   function onEnter(event: KeyboardEvent<HTMLElement>, current: string) {
@@ -703,9 +718,9 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
             <FieldCombo id="customer-type" label="نوع الزبون" value={classificationId} placeholder="اختر" options={shownTypes.map((row) => ({ value: row.customerClassificationId, label: row.name }))} onChange={changeType} onKeyDown={(event) => onEnter(event, "customer-type")} />
           </label>
           <label className="is-price"><span>نوع التسعيرة (كود النظام)</span>
-            <FieldCombo id="customer-price" label="نوع التسعيرة (كود النظام)" value={priceTypeId} placeholder="اختر" options={priceTypes.map((row) => ({ value: row.priceTypeId, label: row.priceCode }))} onChange={setPriceTypeId} />
+            <FieldCombo id="customer-price" label="نوع التسعيرة (كود النظام)" value={priceTypeId} placeholder="اختر" options={priceTypes.map((row) => ({ value: row.priceTypeId, label: row.priceCode }))} onChange={setPriceTypeId} onKeyDown={(event) => onEnter(event, "customer-price")} />
           </label>
-          <label className="is-discount"><span>نسبة الخصم</span><span className="discount-field"><input id="customer-discount" aria-label="نسبة الخصم" inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value.replace(/[^\d.]/g, ""))} /><Pencil aria-hidden="true" />{discount ? <b>%</b> : null}</span></label>
+          <label className="is-discount"><span>نسبة الخصم</span><span className="discount-field"><input id="customer-discount" aria-label="نسبة الخصم" inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value.replace(/[^\d.]/g, ""))} onKeyDown={(event) => onEnter(event, "customer-discount")} /><Pencil aria-hidden="true" />{discount ? <b>%</b> : null}</span></label>
           <label className="new-customer-notes"><span>ملاحظات</span><input id="customer-notes" aria-label="ملاحظات" placeholder="ملاحظات إضافية عن الزبون ..." value={notes} onChange={(event) => setNotes(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-notes")} /></label>
         </div>
         </fieldset>
@@ -727,8 +742,8 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
               </span>
             </span>
           </label>
-          <label><span>الحد الأقصى للاستدانة</span><input aria-label="الحد الأقصى للاستدانة" inputMode="decimal" value={creditLimit} disabled={!canManageCredit || !creditEnabled} onChange={(event) => setCreditLimit(event.target.value.replace(/[^\d.]/g, ""))} onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })} /></label>
-          <label><span>مدة السداد الافتراضية</span><input aria-label="مدة السداد الافتراضية" inputMode="numeric" value={paymentTermDays} disabled={!canManageCredit || !creditEnabled} onChange={(event) => setPaymentTermDays(event.target.value.replace(/\D/g, ""))} onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })} /></label>
+          <label><span>الحد الأقصى للاستدانة</span><input id="credit-limit" aria-label="الحد الأقصى للاستدانة" onKeyDown={(event) => onEnter(event, "credit-limit")} inputMode="decimal" value={creditLimit} disabled={!canManageCredit || !creditEnabled} onChange={(event) => setCreditLimit(event.target.value.replace(/[^\d.]/g, ""))} onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })} /></label>
+          <label><span>مدة السداد الافتراضية</span><input id="credit-days" aria-label="مدة السداد الافتراضية" onKeyDown={(event) => onEnter(event, "credit-days")} inputMode="numeric" value={paymentTermDays} disabled={!canManageCredit || !creditEnabled} onChange={(event) => setPaymentTermDays(event.target.value.replace(/\D/g, ""))} onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest" })} /></label>
           <label><span>حالة الحساب الائتماني</span>
             <FieldCombo id="credit-status" label="حالة الحساب الائتماني" value={creditEnabled ? "Active" : creditStatus === "Suspended" ? "Suspended" : "Inactive"} placeholder="غير مفعّل" options={[{ value: "Inactive", label: "غير مفعّل" }, { value: "Active", label: "مفعّل" }, { value: "Suspended", label: "موقوف" }]} onChange={(value) => {
               if (!canSuspendCredit) return;

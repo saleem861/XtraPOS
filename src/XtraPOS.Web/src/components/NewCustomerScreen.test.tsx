@@ -122,12 +122,19 @@ describe("إضافة زبون جديد", () => {
     expect(screen.queryByLabelText("لوحة المفاتيح")).toBeNull();
     expect(screen.getByText("لا توجد أسعار استثنائية لهذا الزبون")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
+    // يبدأ المؤشر على رقم الزبون، ثم Enter بترتيب الشاشة.
+    expect(document.activeElement).toBe(screen.getByLabelText("رقم الزبون"));
     fireEvent.keyDown(screen.getByLabelText("رقم الزبون"), { key: "Enter" });
     expect(document.activeElement).toBe(screen.getByLabelText("اسم الزبون"));
     fireEvent.keyDown(screen.getByLabelText("نوع الزبون"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByLabelText("نوع التسعيرة (كود النظام)"));
+    fireEvent.keyDown(screen.getByLabelText("نوع التسعيرة (كود النظام)"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByLabelText("نسبة الخصم"));
+    fireEvent.keyDown(screen.getByLabelText("نسبة الخصم"), { key: "Enter" });
     expect(document.activeElement).toBe(notes);
-    expect(document.activeElement).not.toBe(screen.getByLabelText("نوع التسعيرة (كود النظام)"));
-    expect(document.activeElement).not.toBe(screen.getByLabelText("نسبة الخصم"));
+    // حدود الدين معطّلة (الدين غير مفعّل): يتخطّاها إلى خطوة التحقق.
+    fireEvent.keyDown(notes, { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /إرسال رمز التحقق/ }));
     fireEvent.click(screen.getByRole("button", { name: "إضافة / تعديل الأصناف الاستثنائية" }));
     expect(screen.getByRole("region", { name: "الأسعار الاستثنائية للزبون" })).toBeTruthy();
     expect(screen.getByText("الأصناف الاستثنائية الحالية")).toBeTruthy();
