@@ -544,3 +544,46 @@
   background: #fff;
   color: #b42318;
 }
+
+/* الوحدة الداخلية: اسمها للقراءة فقط، وكميتها المحسوبة. */
+.item-create-readonly {
+  background: var(--surface-muted, #f4f4f5);
+  color: inherit;
+}
+
+.item-create-unit-stock {
+  margin: 0.25rem 0 0;
+}
+
+/* نافذتا اختيار الوحدة وتعريفها. */
+.item-pick-list {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+  max-height: 18rem;
+  overflow-y: auto;
+  display: grid;
+  gap: 0.25rem;
+}
+
+.item-pick-list button {
+  width: 100%;
+  text-align: start;
+}
+
+.item-define-unit-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.75rem 0;
+}
+
+.item-define-unit-summary dt {
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+
+.item-define-unit-summary dd {
+  margin: 0;
+  font-weight: 600;
+}

@@ -53,7 +53,8 @@ public sealed record ItemPriceTypeView(string PriceCode, string PriceName, int S
 public sealed record ItemCreateSetup(
     string SuggestedNumber,
     IReadOnlyList<ItemAttributeKindView> Kinds,
-    IReadOnlyList<ItemPriceTypeView> PriceTypes);
+    IReadOnlyList<ItemPriceTypeView> PriceTypes,
+    int SuggestedInventoryPage = 1);
 
 public sealed class AddAttributeValueRequest
 {
@@ -99,6 +100,10 @@ public static class ItemCreateRules
     /// <summary>بداية البحث عن رقم متاح: 400 في أول نقرة، وبعدها ما بعد الرقم الظاهر.</summary>
     public static long NumberSearchStart(long? after) =>
         after is long current && current >= FirstSuggestedNumber ? current + 1 : FirstSuggestedNumber;
+
+    /// <summary>صفحة الجرد الافتراضية: التالية لصفحة آخر صنف عُرِّف، مع التدوير بعد 12؛ «مهم» لا يدخل فيها.</summary>
+    public static int NextInventoryPage(int? lastPage) =>
+        lastPage is int page && page is >= 1 and <= 12 ? page % 12 + 1 : 1;
 
     /// <summary>تكلفة الوحدة الداخلية = تكلفة العبوة ÷ عدد الوحدات (قرار المالك: تُستبدل دائماً).</summary>
     public static decimal InternalUnitCost(decimal packageCost, decimal unitsPerPackage) =>
@@ -195,9 +200,10 @@ public static class ItemCreateRules
             return (true, null);
         }
 
+        // 8 ديسمبر (المالك): تصنيف الجرد إجباري: «مهم» أو صفحة من 1 إلى 12.
         if (page is null or 0)
         {
-            return (false, null);
+            throw new ItemEditException(StatusCodes.Status400BadRequest, "اختر تصنيف الجرد: «مهم» أو صفحة من 1 إلى 12.");
         }
 
         if (page is < 1 or > 12)
@@ -248,7 +254,30 @@ public static partial class ItemCatalogStore
             }
         }
 
-        return new ItemCreateSetup(await NextNumberAsync(connection, null, cancellationToken), kinds, types);
+        return new ItemCreateSetup(
+            await NextNumberAsync(connection, null, cancellationToken),
+            kinds,
+            types,
+            ItemCreateRules.NextInventoryPage(await LastInventoryPageAsync(connection, cancellationToken)));
+    }
+
+    /// <summary>صفحة آخر صنف عُرِّف وله صفحة جرد (يُتخطّى «مهم»).</summary>
+    private static async Task<int?> LastInventoryPageAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.ItemInventorySettings', N'U') IS NULL
+                SELECT CAST(NULL AS int);
+            ELSE
+                EXEC sp_executesql
+                    N'SELECT TOP (1) CAST(setting.InventoryPage AS int)
+                      FROM dbo.ItemInventorySettings AS setting
+                      INNER JOIN dbo.Items AS item ON item.ItemNumber = setting.ItemNumber
+                      WHERE setting.IsImportant = 0 AND setting.InventoryPage BETWEEN 1 AND 12
+                      ORDER BY item.CreatedAt DESC, setting.UpdatedAt DESC;';
+            """,
+            connection);
+        return await command.ExecuteScalarAsync(cancellationToken) is int page ? page : null;
     }
 
     public static async Task<string> NextNumberAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)

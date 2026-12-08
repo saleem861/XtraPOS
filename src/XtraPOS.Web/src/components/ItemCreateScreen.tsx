@@ -1,4 +1,4 @@
-import { Boxes, CircleCheck, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Sparkles, Unlock } from "lucide-react";
+import { Boxes, CircleCheck, ClipboardCopy, ClipboardPaste, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Search, Sparkles, Unlock } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   applyLadder,
@@ -8,6 +8,7 @@ import {
   DEALER_CODE,
   findValue,
   LADDER,
+  nextInventoryPage,
   priceLadder,
   RETAIL_CODE,
   type AttributeKind,
@@ -17,8 +18,11 @@ import {
   type ItemCreateSetup,
   type ItemFullView,
   type UpdateItemFullInput,
+  unitPricing,
 } from "../api/itemCreate";
-import type { ItemCatalogClient } from "../catalog/types";
+import { createItemClient } from "../api/items";
+import { formatQuantity, priceLabel } from "../catalog/format";
+import type { ItemCatalogClient, ItemListItem } from "../catalog/types";
 import { parseAmount } from "../api/purchases";
 import type { DeviceSession } from "../types/setup";
 import { itemImageBody, type PreparedItemImage } from "../inventory/itemImage";
@@ -81,6 +85,8 @@ export interface FormState {
   locked: string[];
   units: string;
   unitNumber: string;
+  /** اسم الوحدة الداخلية حين تكون صنفاً آخر؛ فارغ = الصنف نفسه (يتبع اسم الصنف). */
+  unitName: string;
   /** عُدِّل عدد الوحدات أو رقم الوحدة يدوياً: لا يُستبدلان عند الخروج من رقم الصنف. */
   unitManual: boolean;
   isActive: boolean;
@@ -102,6 +108,7 @@ const EMPTY_FORM: FormState = {
   locked: [],
   units: "1",
   unitNumber: "",
+  unitName: "",
   unitManual: false,
   isActive: true,
   isProhibited: false,
@@ -113,7 +120,7 @@ const EMPTY_FORM: FormState = {
 /** عند الخروج من رقم الصنف: عدد الوحدات 1 ورقم الوحدة = رقم الصنف، ما لم يُعدَّلا يدوياً. */
 export function withUnitDefaults(form: FormState): FormState {
   if (form.unitManual) return form;
-  return { ...form, units: "1", unitNumber: cleanItemNumber(form.number) };
+  return { ...form, units: "1", unitNumber: cleanItemNumber(form.number), unitName: "" };
 }
 
 /** القيم الإلزامية والمقيَّدة بالقوائم قبل الإرسال؛ يعيد رسالة الخطأ الأولى أو null. */
@@ -141,6 +148,7 @@ export function validateItemForm(form: FormState, setup: ItemCreateSetup, name: 
   if (units === null || units <= 0) return "عدد الوحدات يجب أن يكون أكبر من صفر.";
   if (units !== 1 && !cleanItemNumber(form.unitNumber)) return "اكتب رقم الوحدة الأساسية لهذه العبوة.";
   if (units !== 1 && cleanItemNumber(form.unitNumber) === cleanItemNumber(form.number)) return "العبوة تحتاج رقم صنف الوحدة الداخلية (غير رقم الصنف نفسه).";
+  if (!form.important && !form.page) return "اختر تصنيف الجرد: «مهم» أو صفحة.";
   return null;
 }
 
@@ -231,6 +239,7 @@ export function formFromFull(view: ItemFullView, kinds: ItemCreateSetup["kinds"]
     locked,
     units: amountText(view.unitsPerPackage) || "1",
     unitNumber: view.internalUnitItemNumber ?? view.itemNumber,
+    unitName: view.internalUnitItemNumber && view.internalUnitItemNumber !== view.itemNumber ? view.internalUnitItemName ?? "" : "",
     unitManual: true,
     isActive: view.isActive,
     isProhibited: view.isProhibited,
@@ -267,6 +276,61 @@ export function buildUpdateInput(form: FormState, setup: ItemCreateSetup, name: 
   };
 }
 
+/** «نسخ الخصائص»: كل ما يُنسخ من صنف للصق في صنف جديد (لا الرقم ولا الصورة ولا «مهم» ولا الصفحة ولا الوحدة). */
+const CLIPBOARD_KEY = "xtrapos.itemClipboard";
+
+type ItemClipboard = Pick<FormState, "attrs" | "cost" | "dealer" | "retail" | "ladder" | "locked" | "isActive" | "isProhibited" | "isPublished">;
+
+export function copyItemProperties(form: FormState): void {
+  const data: ItemClipboard = {
+    attrs: form.attrs,
+    cost: form.cost,
+    dealer: form.dealer,
+    retail: form.retail,
+    ladder: form.ladder,
+    locked: form.locked,
+    isActive: form.isActive,
+    isProhibited: form.isProhibited,
+    isPublished: form.isPublished,
+  };
+  try {
+    window.localStorage.setItem(CLIPBOARD_KEY, JSON.stringify(data));
+  } catch {
+    // بلا تخزين: لا نسخ.
+  }
+}
+
+export function readItemClipboard(): ItemClipboard | null {
+  try {
+    const text = window.localStorage.getItem(CLIPBOARD_KEY);
+    return text ? JSON.parse(text) as ItemClipboard : null;
+  } catch {
+    return null;
+  }
+}
+
+/** «لصق الخصائص» في صنف جديد: الاسم يتركّب من جديد، والصفحة كما هي (التالية)، والوحدة 1 برقم الصنف نفسه. */
+export function pasteItemProperties(form: FormState, data: ItemClipboard): FormState {
+  return {
+    ...form,
+    attrs: { ...data.attrs },
+    nameManual: false,
+    nameText: "",
+    cost: data.cost,
+    dealer: data.dealer,
+    retail: data.retail,
+    ladder: { ...data.ladder },
+    locked: [...data.locked],
+    isActive: data.isActive,
+    isProhibited: data.isProhibited,
+    isPublished: data.isPublished,
+    units: "1",
+    unitNumber: cleanItemNumber(form.number),
+    unitName: "",
+    unitManual: false,
+  };
+}
+
 /**
  * «إضافة صنف»: الاسم يتركّب من الخصائص ويمكن تعديله، والخصائص من قوائم مع زر «+»،
  * وسلّم الأسعار يُحسب من الجملة والعادي ويثبت كل سعر عُدِّل يدوياً.
@@ -286,6 +350,13 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const [full, setFull] = useState<ItemFullView | null>(null);
   const [dialog, setDialog] = useState<null | "stock" | "moves">(null);
   const [photoVersion, setPhotoVersion] = useState(0);
+  const items = useMemo(() => catalog ?? (session ? createItemClient(session) : undefined), [catalog, session]);
+  const [suggestedPage, setSuggestedPage] = useState(1);
+  const [hasClipboard, setHasClipboard] = useState(() => readItemClipboard() !== null);
+  // الوحدة الداخلية حين تكون صنفاً آخر: كميتها في هذا الفرع (الملاحظة 3).
+  const [unitStock, setUnitStock] = useState<{ number: string; quantity: number | null } | null>(null);
+  const [pickUnit, setPickUnit] = useState(false);
+  const [defineUnit, setDefineUnit] = useState<{ number: string; packing: string } | null>(null);
   const [setup, setSetup] = useState<ItemCreateSetup | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [image, setImage] = useState<PreparedItemImage | null>(null);
@@ -320,7 +391,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         setFull(view);
         if (!keepForm) setForm(formFromFull(view, data.kinds));
       } else {
-        setForm((current) => keepForm ? current : EMPTY_FORM);
+        const page = data.suggestedInventoryPage ?? 1;
+        setSuggestedPage(page);
+        setForm((current) => keepForm ? current : { ...EMPTY_FORM, page: String(page) });
       }
       setError("");
       if (!keepForm) setFocusRequest(editing ? 2 : 1);
@@ -375,7 +448,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setInfo("");
     setImage(null);
     setImageKey((current) => current + 1);
-    setForm(EMPTY_FORM);
+    setUnitStock(null);
+    setForm({ ...EMPTY_FORM, page: String(suggestedPage) });
     setFocusRequest(1);
   }
 
@@ -393,6 +467,116 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     } catch (failure) {
       setError(message(failure, "تعذر اقتراح رقم."));
     }
+  }
+
+  /**
+   * الوحدة الداخلية (الملاحظات 2–4): الصنف نفسه، أو صنف موجود (اسمه وكميته)، أو رقم غير معرّف ← نافذة تعريفه.
+   * يعيد false إن فُتحت نافذة التعريف (فلا يُحفظ الصنف بعد).
+   */
+  async function resolveUnit(): Promise<boolean> {
+    const number = cleanItemNumber(form.unitNumber);
+    const own = cleanItemNumber(form.number);
+    if (!number || number === own) {
+      setForm((current) => ({ ...current, unitName: "" }));
+      setUnitStock(null);
+      return true;
+    }
+    if (!items) return true;
+    try {
+      const page = await items.loadItems({ search: number, activity: "all", page: 1, pageSize: 5, sort: "number", exact: true });
+      const found = page.items.find((item) => item.itemNumber === number);
+      if (found) {
+        await chooseUnit(found);
+        return true;
+      }
+      setDefineUnit({ number, packing: form.attrs.Packing ?? "" });
+      return false;
+    } catch (failure) {
+      setError(message(failure, "تعذر البحث عن الوحدة."));
+      return true;
+    }
+  }
+
+  async function chooseUnit(item: ItemListItem) {
+    requestId.current = null;
+    setForm((current) => ({ ...current, unitNumber: item.itemNumber, unitName: item.itemName, unitManual: true }));
+    setPickUnit(false);
+    setUnitStock({ number: item.itemNumber, quantity: null });
+    if (!items) return;
+    try {
+      const stock = await items.loadInventory(item.itemId);
+      setUnitStock({ number: item.itemNumber, quantity: stock.quantityState === "Known" ? stock.onHandQuantity ?? 0 : null });
+    } catch {
+      // الكمية للعرض فقط.
+    }
+  }
+
+  function useOwnUnit() {
+    update({ unitNumber: cleanItemNumber(form.number), unitName: "", unitManual: false });
+    setUnitStock(null);
+  }
+
+  /** نافذة «تعريف صنف الوحدة»: بخصائص الصنف الجديد، والتكلفة ÷ العدد، والعادي والجملة ÷ العدد لأعلى رقم صحيح. */
+  function unitDraft(number: string, packing: string): { form: FormState; name: string } {
+    const units = parseAmount(form.units) ?? 1;
+    const pricing = unitPricing(parseAmount(form.cost), parseAmount(form.dealer), parseAmount(form.retail), units);
+    const attrs: AttributeValues = { ...form.attrs, Packing: packing };
+    const draft: FormState = {
+      ...form,
+      number,
+      attrs,
+      nameManual: false,
+      nameText: "",
+      cost: pricing.cost === null ? "" : String(pricing.cost),
+      dealer: pricing.dealer === null ? "" : String(pricing.dealer),
+      retail: pricing.retail === null ? "" : String(pricing.retail),
+      ladder: Object.fromEntries(Object.entries(pricing.ladder ?? {}).map(([code, value]) => [code, String(value)])),
+      locked: [],
+      units: "1",
+      unitNumber: number,
+      unitName: "",
+      unitManual: false,
+    };
+    return { form: draft, name: composeName(attrs, kinds) };
+  }
+
+  async function addUnit() {
+    if (!defineUnit || !setup) return;
+    const draft = unitDraft(defineUnit.number, defineUnit.packing);
+    const problem = validateItemForm(draft.form, setup, draft.name);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const created = await client.create(buildCreateInput(draft.form, setup, draft.name, newRequestId()));
+      requestId.current = null;
+      setForm((current) => ({ ...current, unitNumber: created.itemNumber, unitName: created.itemName, unitManual: true }));
+      setUnitStock({ number: created.itemNumber, quantity: 0 });
+      setDefineUnit(null);
+      setInfo(`عُرِّف صنف الوحدة ${created.itemNumber} — ${created.itemName}.`);
+    } catch (failure) {
+      setError(message(failure, "تعذر تعريف صنف الوحدة."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function copyProperties() {
+    copyItemProperties(form);
+    setHasClipboard(true);
+    setInfo("نُسخت خصائص الصنف.");
+  }
+
+  function pasteProperties() {
+    const data = readItemClipboard();
+    if (!data) return;
+    requestId.current = null;
+    setForm((current) => pasteItemProperties(current, data));
+    setUnitStock(null);
+    setInfo("لُصقت الخصائص. راجع رقم الصنف والصفحة ثم احفظ.");
   }
 
   async function save() {
@@ -445,7 +629,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       }
       requestId.current = null;
       // بلا إعادة تحميل القوائم كلها بعد كل حفظ: نموذج فارغ والقوائم كما هي (ما أُضيف بزر + موجود فيها).
-      setForm(EMPTY_FORM);
+      // الصفحة التالية للصنف التالي (تدور بعد 12)؛ «مهم» لا يغيّر الدور.
+      const next = !form.important && form.page ? nextInventoryPage(Number(form.page)) : suggestedPage;
+      setSuggestedPage(next);
+      setUnitStock(null);
+      setForm({ ...EMPTY_FORM, page: String(next) });
       setFocusRequest(1);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
@@ -493,7 +681,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         if (document.querySelector(`[data-step="${next}"]`)) { focusStep(next); return; }
       }
     }
-    if (step === LAST_STEP) { void save(); return; }
+    if (step === LAST_STEP) { void resolveUnit().then((ready) => { if (ready) void save(); }); return; }
     focusStep(first);
   }
 
@@ -537,12 +725,15 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         { key: "save", label: "حفظ", icon: Save, tone: "is-success", disabled: readOnly, run: () => void save() },
         { key: "stock", label: "المخزون", icon: Boxes, tone: undefined, disabled: !catalog, run: () => setDialog("stock") },
         { key: "moves", label: "الحركة", icon: History, tone: undefined, disabled: !catalog, run: () => setDialog("moves") },
+        { key: "copy", label: "نسخ الخصائص", icon: ClipboardCopy, tone: undefined, disabled: !full, run: copyProperties },
         { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, disabled: readOnly, run: recalculate },
         { key: "refresh", label: "تحديث", icon: RefreshCw, tone: undefined, disabled: false, run: () => void load(false) },
       ]
     : [
         { key: "save", label: "حفظ الصنف", icon: PackagePlus, tone: "is-success", disabled: false, run: () => void save() },
         { key: "new", label: "صنف جديد", icon: RotateCcw, tone: undefined, disabled: false, run: clearForm },
+        { key: "copy", label: "نسخ الخصائص", icon: ClipboardCopy, tone: undefined, disabled: false, run: copyProperties },
+        { key: "paste", label: "لصق الخصائص", icon: ClipboardPaste, tone: undefined, disabled: !hasClipboard, run: pasteProperties },
         { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, disabled: false, run: recalculate },
         { key: "refresh", label: "تحديث القوائم", icon: RefreshCw, tone: undefined, disabled: false, run: () => void load(true) },
       ];
@@ -640,7 +831,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                   </label>
                   <label className="purchase-field item-create-page"><span className="item-field-title">صفحة الجرد</span>
                     <select value={form.important ? "" : form.page} disabled={form.important} onChange={(event) => update({ page: event.target.value })}>
-                      <option value="">بلا صفحة</option>
+                      {form.important || !form.page ? <option value="" disabled>{form.important ? "—" : "اختر الصفحة"}</option> : null}
                       {Array.from({ length: 12 }, (_, index) => String(index + 1)).map((page) => <option key={page} value={page}>صفحة {page}</option>)}
                     </select>
                   </label>
@@ -692,10 +883,39 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                   <label className="purchase-field"><span className="item-field-title">عدد الوحدات</span>
                     <input data-step={UNITS_STEP} value={form.units} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ units: event.target.value, unitManual: true })} />
                   </label>
-                  <label className="purchase-field"><span className="item-field-title">رقم الوحدة</span>
-                    <input data-step={UNIT_NUMBER_STEP} value={form.unitNumber} inputMode="numeric" placeholder="الصنف نفسه" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => update({ unitNumber: event.target.value, unitManual: true })} />
+                  <div className="purchase-field item-create-unit-number">
+                    <label htmlFor="item-create-unit-number"><span className="item-field-title">رقم الوحدة</span></label>
+                    <div className="supplier-bank-row">
+                      <input
+                        id="item-create-unit-number"
+                        data-step={UNIT_NUMBER_STEP}
+                        value={form.unitNumber}
+                        inputMode="numeric"
+                        placeholder="الصنف نفسه"
+                        onKeyDown={onEnterKey}
+                        onFocus={(event) => event.currentTarget.select()}
+                        onBlur={() => void resolveUnit()}
+                        onChange={(event) => { update({ unitNumber: event.target.value, unitManual: true, unitName: "" }); setUnitStock(null); }}
+                      />
+                      {items ? (
+                        <button type="button" className="item-create-suggest" onMouseDown={(event) => event.preventDefault()} onClick={() => setPickUnit(true)}>
+                          <Search aria-hidden="true" />اختيار
+                        </button>
+                      ) : null}
+                      <button type="button" className="item-create-suggest" onMouseDown={(event) => event.preventDefault()} onClick={useOwnUnit}>الصنف نفسه</button>
+                    </div>
+                  </div>
+                  <label className="purchase-field"><span className="item-field-title">اسم الوحدة</span>
+                    <input value={form.unitName || name} readOnly tabIndex={-1} className="item-create-readonly" />
                   </label>
                 </div>
+                {unitStock ? (
+                  <p className="purchase-hint item-create-unit-stock" role="status">
+                    {unitStock.quantity === null
+                      ? `الكمية محسوبة من الصنف ${unitStock.number}، وكميته غير معروفة بعد.`
+                      : `الكمية: ${formatQuantity(unitStock.quantity / (parseAmount(form.units) || 1))} (محسوبة من الصنف ${unitStock.number}: ${formatQuantity(unitStock.quantity)} ÷ ${form.units || 1})`}
+                  </p>
+                ) : null}
                 <div className="item-create-switches">
                   <label className="item-toggle"><input type="checkbox" checked={form.isActive} onChange={(event) => update({ isActive: event.target.checked })} />نشط</label>
                   <label className="item-toggle"><input type="checkbox" checked={form.isProhibited} onChange={(event) => update({ isProhibited: event.target.checked })} />ممنوع البيع</label>
@@ -708,7 +928,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
 
           {desktopKeyboard && !loading ? <KeyboardToggle lettersOnly /> : null}
-          {desktopKeyboard && !loading && keyboardVisible && adding === null && dialog === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+          {desktopKeyboard && !loading && keyboardVisible && adding === null && dialog === null && !pickUnit && defineUnit === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -747,7 +967,73 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         </div>
       ) : null}
+      {pickUnit && items ? <UnitPickDialog items={items} exclude={cleanItemNumber(form.number)} onPick={(item) => void chooseUnit(item)} onClose={() => setPickUnit(false)} /> : null}
+      {defineUnit && setup ? (() => {
+        const draft = unitDraft(defineUnit.number, defineUnit.packing);
+        const packings = kindOf("Packing")?.values ?? [];
+        return (
+          <div className="purchase-dialog-backdrop" role="presentation">
+            <div className="purchase-dialog item-define-unit" role="dialog" aria-modal="true" aria-labelledby="item-define-unit-title">
+              <h3 id="item-define-unit-title">تعريف صنف الوحدة {defineUnit.number}</h3>
+              <p className="purchase-hint">سيتم تعريف هذا الصنف وتسعيره بناءً على خصائص الصنف الجديد.</p>
+              <label className="purchase-field"><span>التعبئة</span>
+                <select value={defineUnit.packing} onChange={(event) => setDefineUnit({ ...defineUnit, packing: event.target.value })}>
+                  <option value="">—</option>
+                  {packings.map((item) => <option key={item.attributeValueId} value={item.value}>{item.value}</option>)}
+                </select>
+              </label>
+              <dl className="item-define-unit-summary">
+                <div><dt>الاسم</dt><dd>{draft.name || "—"}</dd></div>
+                {showCost ? <div><dt>التكلفة</dt><dd>{draft.form.cost || "—"}</dd></div> : null}
+                <div><dt>{priceLabel("السعر العادي", "Price0")}</dt><dd>{draft.form.retail || "—"}</dd></div>
+                <div><dt>{priceLabel("الجملة", "Dealer")}</dt><dd>{draft.form.dealer || "—"}</dd></div>
+              </dl>
+              {error ? <p className="form-error" role="alert">{error}</p> : null}
+              <div className="purchase-dialog-actions">
+                <button type="button" className="primary-button" disabled={busy} onClick={() => void addUnit()}>إضافة</button>
+                <button type="button" onClick={() => { setDefineUnit(null); setError(""); }}>إلغاء</button>
+              </div>
+            </div>
+          </div>
+        );
+      })() : null}
       {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} onClose={() => setDialog(null)} /> : null}
     </section>
+  );
+}
+
+/** نافذة اختيار صنف الوحدة الداخلية: بحث برقم الصنف أو اسمه. */
+function UnitPickDialog({ items, exclude, onPick, onClose }: { items: ItemCatalogClient; exclude: string; onPick: (item: ItemListItem) => void; onClose: () => void }) {
+  const [search, setSearch] = useState("");
+  const [rows, setRows] = useState<ItemListItem[]>([]);
+  const [failure, setFailure] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      items.loadItems({ search: search.trim(), activity: "active", page: 1, pageSize: 25, sort: "number" })
+        .then((page) => { if (!cancelled) { setRows(page.items.filter((item) => item.itemNumber !== exclude)); setFailure(""); } })
+        .catch(() => { if (!cancelled) setFailure("تعذر تحميل الأصناف."); });
+    }, 250);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [items, search, exclude]);
+  return (
+    <div className="purchase-dialog-backdrop" role="presentation">
+      <div className="purchase-dialog" role="dialog" aria-modal="true" aria-labelledby="item-pick-unit-title">
+        <h3 id="item-pick-unit-title">اختيار الوحدة الداخلية</h3>
+        <label className="purchase-field"><span>بحث</span>
+          <input autoFocus value={search} placeholder="رقم الصنف أو اسمه" onChange={(event) => setSearch(event.target.value)} />
+        </label>
+        {failure ? <p className="form-error" role="alert">{failure}</p> : null}
+        <ul className="item-pick-list">
+          {rows.map((item) => (
+            <li key={item.itemId}><button type="button" onClick={() => onPick(item)}>{item.itemNumber} — {item.itemName}</button></li>
+          ))}
+          {rows.length === 0 && !failure ? <li className="purchase-hint">لا نتائج.</li> : null}
+        </ul>
+        <div className="purchase-dialog-actions">
+          <button type="button" onClick={onClose}>إلغاء</button>
+        </div>
+      </div>
+    </div>
   );
 }

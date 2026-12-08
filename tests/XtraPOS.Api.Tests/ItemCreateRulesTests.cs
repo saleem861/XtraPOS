@@ -56,7 +56,8 @@ public sealed class ItemCreateRulesTests
     {
         Assert.Equal((true, (byte?)null), ItemCreateRules.CleanInventoryClass(true, 5));
         Assert.Equal((false, (byte?)7), ItemCreateRules.CleanInventoryClass(false, 7));
-        Assert.Equal((false, (byte?)null), ItemCreateRules.CleanInventoryClass(false, null));
+        Assert.Throws<ItemEditException>(() => ItemCreateRules.CleanInventoryClass(false, null));
+        Assert.Throws<ItemEditException>(() => ItemCreateRules.CleanInventoryClass(false, 0));
         Assert.Throws<ItemEditException>(() => ItemCreateRules.CleanInventoryClass(false, 13));
     }
 
@@ -119,5 +120,15 @@ public sealed class ItemCreateRulesTests
         Assert.Equal(10m, ItemCreateRules.InternalUnitCost(100m, 10m));
         Assert.Equal(3.3333m, ItemCreateRules.InternalUnitCost(10m, 3m));
         Assert.Equal(7m, ItemCreateRules.InternalUnitCost(7m, 1m));
+    }
+
+    [Theory]
+    [InlineData(null, 1)]
+    [InlineData(5, 6)]
+    [InlineData(12, 1)]
+    [InlineData(0, 1)]
+    public void Default_inventory_page_is_the_next_one_with_wrap(int? last, int expected)
+    {
+        Assert.Equal(expected, ItemCreateRules.NextInventoryPage(last));
     }
 }
