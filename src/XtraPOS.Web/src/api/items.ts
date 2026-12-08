@@ -10,6 +10,7 @@ import type {
   ItemPage,
   ItemPrice,
   ItemQuery,
+  ItemStockBranch,
   ItemUnits,
   ItemWriteResult,
 } from "../catalog/types";
@@ -91,8 +92,12 @@ export function createItemClient(session: DeviceSession): ItemCatalogClient {
     loadDetail: (itemId) => get<ItemDetail>(`/api/items/${itemId}`, "تعذر تحميل الصنف."),
     loadPrices: (itemId) => get<ItemPrice[]>(`/api/items/${itemId}/prices`, "تعذر تحميل الأسعار."),
     loadUnits: (itemId) => get<ItemUnits>(`/api/items/${itemId}/units`, "تعذر تحميل الوحدات."),
-    loadInventory: (itemId) => get<ItemInventory>(`/api/items/${itemId}/inventory`, "تعذر تحميل المخزون."),
-    loadMovements: (itemId) => get<ItemMovement[]>(`/api/items/${itemId}/stock-movements`, "تعذر تحميل الحركات."),
+    loadInventory: (itemId, branchId) => get<ItemInventory>(`/api/items/${itemId}/inventory${branchId ? `?branchId=${branchId}` : ""}`, "تعذر تحميل المخزون."),
+    loadMovements: (itemId, branchId) => get<ItemMovement[]>(`/api/items/${itemId}/stock-movements${branchId ? `?branchId=${branchId}` : ""}`, "تعذر تحميل الحركات."),
+    loadStockBranches: () => get<ItemStockBranch[]>("/api/items/stock-branches", "تعذر تحميل الفروع."),
+    setActive: async (itemId, isActive) => {
+      await send(`/api/items/${itemId}/active`, "PUT", { isActive }, isActive ? "تعذر إعادة الصنف." : "تعذر إيقاف الصنف.");
+    },
     loadEditForm: (itemId) => get<ItemEditForm>(`/api/items/${itemId}/edit-form`, "تعذر تحميل نموذج الصنف."),
     saveMaster: (itemId, body: ItemMasterInput) => send<ItemWriteResult>(`/api/items/${itemId}`, "PUT", body, "تعذر حفظ البيانات الأساسية."),
     saveUnits: (itemId, body) => send<ItemWriteResult>(`/api/items/${itemId}/units`, "PUT", body, "تعذر حفظ الوحدات."),

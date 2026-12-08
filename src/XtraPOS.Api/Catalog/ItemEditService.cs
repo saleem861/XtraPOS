@@ -452,6 +452,62 @@ public sealed class ItemEditService(
         }
     }
 
+    /// <summary>فروع فلتر «المخزون» و«الحركة»: من المركز عند الربط، وإن تعذّر فمن قاعدة الجهاز.</summary>
+    public async Task<IReadOnlyList<ItemStockBranch>> StockBranchesAsync(CatalogCaller caller, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode != ItemEditing.Standalone)
+        {
+            try
+            {
+                await using var target = await OpenTargetAsync(topology, cancellationToken);
+                return await ItemCatalogStore.ReadStockBranchesAsync(target, caller.BranchId, cancellationToken);
+            }
+            catch (ItemEditException exception) when (exception.StatusCode == StatusCodes.Status503ServiceUnavailable)
+            {
+                // بلا مركز: فروع قاعدة الجهاز فقط (فرع الجهاز يبقى يعمل من قاعدته).
+            }
+        }
+
+        await using var local = await OpenBranchAsync(cancellationToken);
+        return await ItemCatalogStore.ReadStockBranchesAsync(local, caller.BranchId, cancellationToken);
+    }
+
+    /// <summary>كمية الصنف في فرع آخر: من المركز (مرجع الكمية لكل الفروع).</summary>
+    public async Task<ItemInventoryView?> BranchStockAsync(Guid itemId, Guid branchId, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        await using var target = await OpenTargetAsync(topology, cancellationToken);
+        return await ItemCatalogStore.ReadBranchStockAsync(target, itemId, branchId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ItemMovementView>?> BranchMovementsAsync(Guid itemId, Guid branchId, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        await using var target = await OpenTargetAsync(topology, cancellationToken);
+        return await ItemCatalogStore.ReadBranchMovementsAsync(target, itemId, branchId, cancellationToken);
+    }
+
+    /// <summary>«حذف» = إيقاف الصنف أو إعادته، على القاعدة الهدف ثم الفرع المرتبط فوراً.</summary>
+    public async Task SetActiveAsync(CatalogCaller caller, Guid itemId, bool isActive, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        try
+        {
+            IReadOnlyList<ItemCatalogChange> changes;
+            await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+            {
+                changes = await ItemCatalogStore.SetActiveAsync(connection, new CentralCaller(caller.UserId, caller.BranchId), itemId, isActive, cancellationToken);
+            }
+
+            await ApplyLinkedChangesAsync(topology, changes, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            throw ItemDatabaseFailure(exception, topology.Mode != ItemEditing.Standalone);
+        }
+    }
+
     /// <summary>المستقل يكتب في قاعدته؛ المركز في نفسه؛ الفرع المرتبط في المركز (وإن تعذّر الوصول: 503 ولا كتابة محلية).</summary>
     private async Task<SqlConnection> OpenTargetAsync(ItemTopology topology, CancellationToken cancellationToken)
     {

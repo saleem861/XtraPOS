@@ -5,6 +5,9 @@ import { ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
 import type { ItemCreateClient } from "../api/itemCreate";
 import { ItemCreateScreen } from "./ItemCreateScreen";
+import { ItemStockDialog } from "./ItemFormDialogs";
+import "./purchases.css";
+import "./itemCreate.css";
 import { ItemDetailScreen } from "./ItemDetailScreen";
 import { KeyboardDock } from "./KeyboardDock";
 import { Waiting } from "./Waiting";
@@ -18,9 +21,11 @@ interface ItemCatalogScreenProps {
   /** مع هذا العميل تُفتح «تفاصيل الصنف» بنفس شاشة «إضافة صنف» (بلا تبويبات). */
   formClient?: ItemCreateClient;
   canManageLists?: boolean;
+  /** «حذف» في كل صف = إيقاف الصنف (والموقوف: «إعادة»)، للمدير أو صاحب Items.Deactivate. */
+  canDeactivate?: boolean;
 }
 
-export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems, formClient, canManageLists = false }: ItemCatalogScreenProps) {
+export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems, formClient, canManageLists = false, canDeactivate = false }: ItemCatalogScreenProps) {
   const [searchInput, setSearchInput] = useState("");
   const [activity, setActivity] = useState<ItemActivity>("active");
   const [sort, setSort] = useState<ItemSort>("number");
@@ -31,6 +36,11 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [stockFor, setStockFor] = useState<{ item: ItemListItem; view: "stock" | "moves" } | null>(null);
+  const [toggling, setToggling] = useState<ItemListItem | null>(null);
+  const [toggleBusy, setToggleBusy] = useState(false);
+  const [toggleError, setToggleError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -64,7 +74,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [client, searchInput, activity, page, pageSize, sort, debounceMs]);
+  }, [client, searchInput, activity, page, pageSize, sort, debounceMs, reload]);
 
   if (selectedId && formClient) {
     return (
@@ -91,6 +101,21 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
   }
 
   const pageCount = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  async function confirmToggle() {
+    if (!toggling || !client.setActive) return;
+    setToggleBusy(true);
+    setToggleError("");
+    try {
+      await client.setActive(toggling.itemId, !toggling.isActive);
+      setToggling(null);
+      setReload((current) => current + 1);
+    } catch (failure) {
+      setToggleError(failure instanceof Error && failure.message ? failure.message : "تعذر تنفيذ الطلب.");
+    } finally {
+      setToggleBusy(false);
+    }
+  }
 
   /** «إدخال» في لوحة المفاتيح: يفتح الصنف المحدد، وإلا ينقل التركيز إلى أول نتيجة. */
   function enterFromKeyboard() {
@@ -184,6 +209,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
               <th>التصنيف</th>
               <th>الحالة</th>
               <th>ممنوع البيع</th>
+              <th aria-label="إجراءات" />
             </tr>
           </thead>
           <tbody>
@@ -210,6 +236,15 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
                 <td>{blank(item.classification)}</td>
                 <td>{item.isActive ? "نشط" : "غير نشط"}</td>
                 <td>{item.isProhibited ? "ممنوع البيع" : "—"}</td>
+                <td className="item-row-actions" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
+                  <button type="button" onClick={() => setStockFor({ item, view: "stock" })}>المخزون</button>
+                  <button type="button" onClick={() => setStockFor({ item, view: "moves" })}>الحركة</button>
+                  {canDeactivate && client.setActive ? (
+                    <button type="button" className={item.isActive ? "is-danger" : undefined} onClick={() => { setToggleError(""); setToggling(item); }}>
+                      {item.isActive ? "حذف" : "إعادة"}
+                    </button>
+                  ) : null}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -243,6 +278,34 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
           التالي
         </button>
       </div>
+      {stockFor ? (
+        <ItemStockDialog
+          catalog={client}
+          itemId={stockFor.item.itemId}
+          initialView={stockFor.view}
+          title={`${stockFor.item.itemNumber} — ${stockFor.item.itemName}`}
+          onClose={() => setStockFor(null)}
+        />
+      ) : null}
+      {toggling ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label={toggling.isActive ? "إيقاف الصنف" : "إعادة الصنف"}>
+            <h3>{toggling.isActive ? "إيقاف الصنف" : "إعادة الصنف"}</h3>
+            <p>
+              {toggling.isActive
+                ? `سيُوقف الصنف ${toggling.itemNumber} — ${toggling.itemName}: يختفي من البيع والبحث، ويبقى تاريخه وحركاته، ويمكن إعادته لاحقاً. لا يُحذف نهائياً.`
+                : `سيُعاد الصنف ${toggling.itemNumber} — ${toggling.itemName} نشطاً في البيع والبحث.`}
+            </p>
+            {toggleError ? <p className="form-error" role="alert">{toggleError}</p> : null}
+            <div className="purchase-dialog-actions">
+              <button type="button" className={toggling.isActive ? "purchase-delete" : "primary-button"} disabled={toggleBusy} onClick={() => void confirmToggle()}>
+                {toggling.isActive ? "إيقاف" : "إعادة"}
+              </button>
+              <button type="button" onClick={() => setToggling(null)}>رجوع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       <KeyboardDock onEnter={enterFromKeyboard} />
     </section>
   );

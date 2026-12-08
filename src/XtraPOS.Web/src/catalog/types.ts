@@ -95,6 +95,12 @@ export interface ItemMovement {
   referenceType?: string | null;
 }
 
+export interface ItemStockBranch {
+  branchId: string;
+  branchName: string;
+  isCurrent: boolean;
+}
+
 export interface ItemWriteResult {
   rowVersion: string;
   changeVersion?: number | null;
@@ -161,8 +167,12 @@ export interface ItemCatalogClient {
   loadDetail(itemId: string): Promise<ItemDetail>;
   loadPrices(itemId: string): Promise<ItemPrice[]>;
   loadUnits(itemId: string): Promise<ItemUnits>;
-  loadInventory(itemId: string): Promise<ItemInventory>;
-  loadMovements(itemId: string): Promise<ItemMovement[]>;
+  /** branchId: فرع آخر (من المركز)؛ بلا قيمة = فرع هذا الجهاز. */
+  loadInventory(itemId: string, branchId?: string): Promise<ItemInventory>;
+  loadMovements(itemId: string, branchId?: string): Promise<ItemMovement[]>;
+  loadStockBranches?(): Promise<ItemStockBranch[]>;
+  /** «حذف» = إيقاف الصنف (لا حذف نهائي)، والموقوف يُعاد. */
+  setActive?(itemId: string, isActive: boolean): Promise<void>;
   loadEditForm(itemId: string): Promise<ItemEditForm>;
   saveMaster(itemId: string, body: ItemMasterInput): Promise<ItemWriteResult>;
   saveUnits(itemId: string, body: { rowVersion?: string | null; units: Array<{ itemUnitId?: string | null; unitsPerPackage: number; internalUnitItemId?: string | null; internalUnitItemNumber?: string | null; internalUnitItemName?: string | null; isActive: boolean }> }): Promise<ItemWriteResult>;

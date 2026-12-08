@@ -24,7 +24,7 @@ import type { DeviceSession } from "../types/setup";
 import { itemImageBody, type PreparedItemImage } from "../inventory/itemImage";
 import { AttributeField } from "./AttributeField";
 import { ItemImageField, ItemPhoto } from "./ItemImageField";
-import { ItemMovementsDialog, ItemStockDialog } from "./ItemFormDialogs";
+import { ItemStockDialog } from "./ItemFormDialogs";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
@@ -747,8 +747,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         </div>
       ) : null}
-      {dialog === "stock" && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} onClose={() => setDialog(null)} /> : null}
-      {dialog === "moves" && catalog && itemId ? <ItemMovementsDialog catalog={catalog} itemId={itemId} onClose={() => setDialog(null)} /> : null}
+      {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} onClose={() => setDialog(null)} /> : null}
     </section>
   );
 }

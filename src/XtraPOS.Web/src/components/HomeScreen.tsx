@@ -65,6 +65,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const canReviewDrawer = isAdmin || user.permissions.includes("CashDrawer.Review") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
   const canConfigureDrawer = isAdmin || user.permissions.includes("CashDrawer.Configure") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
   const canCreateItems = isAdmin || user.permissions.includes("Items.Create");
+  const canDeactivateItems = isAdmin || user.permissions.includes("Items.Deactivate");
   const canManageItemLists = isAdmin || user.permissions.includes("Items.Create") || user.permissions.includes("Items.ManageLists");
   const canManageQuickItems = isAdmin
     || user.permissions.includes("Items.EditMaster")
@@ -142,7 +143,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   }
 
   if (showItems && showCatalog && canViewItems) {
-    return <ItemCatalogScreen client={client} formClient={formClient} canManageLists={canManageItemLists} onHome={() => setShowCatalog(false)} />;
+    return <ItemCatalogScreen client={client} formClient={formClient} canManageLists={canManageItemLists} canDeactivate={canDeactivateItems} onHome={() => setShowCatalog(false)} />;
   }
 
   if (showItems && canViewItems) {
