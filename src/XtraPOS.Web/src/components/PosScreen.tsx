@@ -16,6 +16,7 @@ import {
   Percent,
   Printer,
   QrCode,
+  Wifi,
   ReceiptText,
   RefreshCw,
   Save,
@@ -43,6 +44,7 @@ import { createHeldSaleClient, HeldSaleClientError } from "../api/heldSales";
 import { createItemClient } from "../api/items";
 import { createCustomerClient, type CustomerListItem } from "../api/customers";
 import { NewCustomerScreen } from "./NewCustomerScreen";
+import { CustomerWifiDialog, customerWifiQr, loadCustomerWifi, type CustomerWifi } from "./CustomerWifiDialog";
 import { ScreenHeader } from "./ScreenHeader";
 import { CreditSaleScreen } from "./CreditSaleScreen";
 import { PosCollectionScreen } from "./PosCollectionScreen";
@@ -208,6 +210,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
+  // م4: الإنترنت للزبائن (للفرع كله): رمز على شاشة الزبون حتى يُخفى.
+  const [wifi, setWifi] = useState<CustomerWifi | null>(null);
+  const [wifiOpen, setWifiOpen] = useState(false);
+  const wifiQrRef = useRef({ qr: "", ssid: "" });
   const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -1275,7 +1281,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     const channel = new BroadcastChannel(customerDisplayChannel);
     displayChannelRef.current = channel;
     channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
-      if (event.data?.type === "hello") channel.postMessage({ type: "state", state: displayStateRef.current });
+      if (event.data?.type === "hello") {
+        channel.postMessage({ type: "state", state: displayStateRef.current });
+        channel.postMessage({ type: "wifi", ...wifiQrRef.current });
+      }
     };
     return () => {
       channel.postMessage({ type: "state", state: { phase: "idle", business: session.businessName, branch: session.branchName, memberQr: "" } });
@@ -1283,6 +1292,20 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       displayChannelRef.current = null;
     };
   }, [session.businessName, session.branchName]);
+  useEffect(() => {
+    let stop = false;
+    void loadCustomerWifi(session).then((loaded) => { if (!stop) setWifi(loaded); }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [session]);
+  useEffect(() => {
+    let stop = false;
+    void customerWifiQr(wifi).then((qr) => {
+      if (stop) return;
+      wifiQrRef.current = { qr, ssid: qr ? wifi?.ssid ?? "" : "" };
+      displayChannelRef.current?.postMessage({ type: "wifi", ...wifiQrRef.current });
+    }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [wifi]);
   useEffect(() => {
     displayStateRef.current = displayState;
     displayChannelRef.current?.postMessage({ type: "state", state: displayState });
@@ -1555,6 +1578,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">
             <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
+            <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
             <button type="button" title="المحفوظات" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>
@@ -1748,6 +1772,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
             </div>
           </div>
         </div>
+      ) : null}
+      {wifiOpen ? (
+        <CustomerWifiDialog
+          session={session}
+          current={wifi}
+          onSaved={(next) => { setWifi(next); setWifiOpen(false); }}
+          onClose={() => setWifiOpen(false)}
+        />
       ) : null}
       {registerOpen ? (
         <NewCustomerScreen
