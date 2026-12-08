@@ -66,13 +66,24 @@
 .cd-member img { width: 46vh; height: 46vh; padding: 1.5vh; border-radius: 2vh; background: #fff; }
 .cd-member p { margin: 0; font-size: 3.6vh; color: #5c6d7c; }
 
-.cd-fullscreen { position: absolute; left: 1.2vw; bottom: 1.6vh; min-height: 44px; padding: 0 18px; border: 1px solid #c9d7e8; border-radius: 10px; background: rgb(255 255 255 / 85%); color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }
+.cd-fullscreen { position: absolute; left: 50%; top: 2.2vh; transform: translateX(-50%); z-index: 5; min-height: 44px; padding: 0 18px; border: 1px solid #c9d7e8; border-radius: 10px; background: rgb(255 255 255 / 85%); color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }
 
-/* م4: رمز الإنترنت للزبائن في الزاوية، ظاهر دائماً حتى يُخفى. */
-.cd-wifi { position: fixed; left: 1.5vw; bottom: 2vh; z-index: 30; display: flex; align-items: center; gap: 1vw; padding: 1.2vh 1.2vw; border: 1px solid #c9d7e8; border-radius: 2vh; background: #fff; color: #142433; box-shadow: 0 0.6vh 2vh rgb(20 36 51 / 12%); }
-.cd-wifi img { width: 14vh; height: 14vh; }
-.cd-wifi > div { display: flex; flex-direction: column; gap: 0.4vh; }
-.cd-wifi strong { font-size: 2.6vh; color: #0e7c73; }
-.cd-wifi span { font-size: 2.3vh; font-weight: 700; }
-.cd-wifi small { font-size: 1.8vh; color: #5b6f84; }
-.cd-wifi.is-raised { bottom: calc(1.6vh + 56px); }
+/* 8 ديسمبر: بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط (أسفل عمود المطلوب، أو تحت الترحيب). */
+.cd-codes { flex: 0 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1vw; }
+.cd-code { min-width: 0; display: flex; align-items: center; gap: 0.9vw; padding: 1.3vh 1vw; border: 1px solid #c9d7e8; border-radius: 2vh; background: #fff; color: #142433; }
+.cd-code img { flex: none; width: 14vh; height: 14vh; }
+.cd-code > div { min-width: 0; display: flex; flex-direction: column; gap: 0.5vh; }
+.cd-code strong { font-size: 2.6vh; font-weight: 800; color: #0b3f6b; }
+.cd-code span { font-size: 1.9vh; line-height: 1.35; color: #5c6d7c; }
+.cd-code .cd-code-ssid { font-size: 2.2vh; font-weight: 700; color: #142433; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-code.is-wifi strong { color: #0e7c73; }
+.cd-code.is-verified { border-color: #12a26b; background: #ecfaf3; }
+.cd-code.is-verified strong { color: #0f7a4f; }
+.cd-summary:has(.cd-codes) .cd-due strong { font-size: 10.5vh; }
+.cd-codes-bar { flex: 0 0 auto; padding: 0 1.9vw 3vh; }
+.cd-codes-bar .cd-codes { max-width: 70vw; margin-inline: auto; }
+.cd-codes.is-large { margin-top: 2.5vh; gap: 2vw; grid-auto-columns: max-content; justify-content: center; }
+.cd-codes.is-large .cd-code { padding: 2vh 1.6vw; gap: 1.4vw; }
+.cd-codes.is-large .cd-code img { width: 22vh; height: 22vh; }
+.cd-codes.is-large .cd-code strong { font-size: 3.4vh; }
+.cd-codes.is-large .cd-code span { font-size: 2.4vh; }

@@ -14,11 +14,14 @@ export function CustomerDisplayPage() {
   const [fullscreen, setFullscreen] = useState(false);
   // م4: رمز الإنترنت للزبائن، ظاهر دائماً حتى يُخفيه المدير أو المشرف.
   const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
+  // رمز التحقق بالعضوية الثابت لنقطة البيع: يبقى ظاهراً في كل المراحل إلا شاشة الشكر.
+  const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean }>) => {
+      if (event.data?.type === "member") setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
       if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
       if (event.data?.type === "ping") channel.postMessage({ type: "hello" });
@@ -93,12 +96,15 @@ export function CustomerDisplayPage() {
     ? { phase: "idle", business: state.business, branch: state.branch, memberQr: "" }
     : state;
 
+  const memberCode = member ?? (shown.phase === "idle" && shown.memberQr ? { qr: shown.memberQr, verified: false } : null);
+  const codes: DisplayCodes = { member: memberCode, wifi };
+
   return (
     <div className="cd-root" dir="rtl" lang="ar">
-      {shown.phase === "idle" ? <Idle state={shown} /> : null}
-      {shown.phase === "sale" ? <Sale state={shown} /> : null}
-      {shown.phase === "payment" ? <Payment state={shown} /> : null}
-      {shown.phase === "deferred" ? <Deferred state={shown} /> : null}
+      {shown.phase === "idle" ? <Idle state={shown} codes={codes} /> : null}
+      {shown.phase === "sale" ? <Sale state={shown} codes={codes} /> : null}
+      {shown.phase === "payment" ? <Payment state={shown} codes={codes} /> : null}
+      {shown.phase === "deferred" ? <Deferred state={shown} codes={codes} /> : null}
       {shown.phase === "thanks" ? <Thanks state={shown} /> : null}
       {membership ? (
         <div className="cd-member" role="dialog" aria-label="رمز العضوية">
@@ -106,16 +112,6 @@ export function CustomerDisplayPage() {
             ? <h2>تم التحقق من العضوية</h2>
             : <><h2>امسح رمز العضوية</h2>{membership.image ? <img src={membership.image} alt="رمز العضوية" width={360} height={360} /> : null}<p>افتح كاميرا هاتفك ووجّهها إلى الرمز</p></>}
         </div>
-      ) : null}
-      {wifi && shown.phase !== "thanks" ? (
-        <aside className={fullscreen ? "cd-wifi" : "cd-wifi is-raised"} aria-label="الإنترنت للزبائن">
-          <img src={wifi.qr} alt="رمز الاتصال بالإنترنت" width={140} height={140} />
-          <div>
-            <strong>إنترنت مجاني</strong>
-            <span dir="ltr">{wifi.ssid}</span>
-            <small>امسح الرمز للاتصال</small>
-          </div>
-        </aside>
       ) : null}
       {!fullscreen ? (
         <button type="button" className="cd-fullscreen" onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>ملء الشاشة</button>
@@ -138,24 +134,52 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
   );
 }
 
-function Idle({ state }: { state: Extract<CustomerDisplayState, { phase: "idle" }> }) {
+interface DisplayCodes {
+  member: { qr: string; verified: boolean } | null;
+  wifi: { qr: string; ssid: string } | null;
+}
+
+/** بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط، فلا تغطّيان شيئاً. */
+function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean }) {
+  if (!codes.member && !codes.wifi) return null;
+  return (
+    <div className={large ? "cd-codes is-large" : "cd-codes"}>
+      {codes.member ? (
+        <div className={codes.member.verified ? "cd-code is-verified" : "cd-code"}>
+          <img src={codes.member.qr} alt="رمز التحقق بالعضوية" />
+          <div>
+            <strong>{codes.member.verified ? "تم التحقق ✓" : "العضوية"}</strong>
+            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز للتحقق من عضويتك"}</span>
+          </div>
+        </div>
+      ) : null}
+      {codes.wifi ? (
+        <div className="cd-code is-wifi">
+          <img src={codes.wifi.qr} alt="رمز الاتصال بالإنترنت" />
+          <div>
+            <strong>إنترنت مجاني</strong>
+            <span dir="ltr" className="cd-code-ssid">{codes.wifi.ssid}</span>
+            <span>امسح الرمز للاتصال</span>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Idle({ state, codes }: { state: Extract<CustomerDisplayState, { phase: "idle" }>; codes: DisplayCodes }) {
   return (
     <section className="cd-idle" aria-label="ترحيب">
       <strong className="cd-logo">VellPOS</strong>
       <div className="cd-rule" />
       <h1>أهلًا وسهلًا</h1>
       {state.business || state.branch ? <p>{state.business}{state.branch ? ` — فرع ${state.branch}` : ""}</p> : null}
-      {state.memberQr ? (
-        <div className="cd-idle-qr">
-          <img src={state.memberQr} alt="رمز الانضمام إلى العضوية" width={180} height={180} />
-          <span>امسح الرمز للانضمام إلى عضوية المحل</span>
-        </div>
-      ) : null}
+      <Codes codes={codes} large />
     </section>
   );
 }
 
-function Sale({ state }: { state: Extract<CustomerDisplayState, { phase: "sale" }> }) {
+function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: "sale" }>; codes: DisplayCodes }) {
   const last = state.lines.find((line) => line.id === state.lastLineId) ?? state.lines[state.lines.length - 1];
   const visible = state.lines.slice(-8);
   return (
@@ -188,13 +212,14 @@ function Sale({ state }: { state: Extract<CustomerDisplayState, { phase: "sale" 
             {state.discount !== "0.00" ? <div><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
           </dl>
           <div className="cd-due"><span>المطلوب</span><strong>{state.total}</strong><span>شيكل</span></div>
+          <Codes codes={codes} />
         </aside>
       </main>
     </>
   );
 }
 
-function Payment({ state }: { state: Extract<CustomerDisplayState, { phase: "payment" }> }) {
+function Payment({ state, codes }: { state: Extract<CustomerDisplayState, { phase: "payment" }>; codes: DisplayCodes }) {
   return (
     <>
       <Bar business={state.business} branch={state.branch} customerName={state.customerName} />
@@ -203,11 +228,12 @@ function Payment({ state }: { state: Extract<CustomerDisplayState, { phase: "pay
         <div className="cd-card"><span>المدفوع</span><strong>{state.paid}</strong><small>{state.method === "Card" ? "بطاقة" : state.method === "Split" ? "نقدًا وبطاقة" : "نقدًا"}</small></div>
         <div className="cd-card is-accent"><span>الباقي لك</span><strong className="cd-huge">{state.change}</strong><small>شيكل</small></div>
       </main>
+      <div className="cd-codes-bar"><Codes codes={codes} /></div>
     </>
   );
 }
 
-function Deferred({ state }: { state: Extract<CustomerDisplayState, { phase: "deferred" }> }) {
+function Deferred({ state, codes }: { state: Extract<CustomerDisplayState, { phase: "deferred" }>; codes: DisplayCodes }) {
   return (
     <>
       <Bar business={state.business} branch={state.branch} customerName={state.customerName} />
@@ -216,6 +242,7 @@ function Deferred({ state }: { state: Extract<CustomerDisplayState, { phase: "de
         <div className="cd-card"><span>المدفوع الآن</span><strong>{state.paidNow}</strong><small>شيكل</small></div>
         <div className="cd-card is-accent"><span>المبلغ المؤجَّل</span><strong className="cd-huge">{state.deferred}</strong><small>شيكل</small></div>
       </main>
+      <div className="cd-codes-bar"><Codes codes={codes} /></div>
     </>
   );
 }

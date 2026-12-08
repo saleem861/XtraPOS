@@ -214,6 +214,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [wifi, setWifi] = useState<CustomerWifi | null>(null);
   const [wifiOpen, setWifiOpen] = useState(false);
   const wifiQrRef = useRef({ qr: "", ssid: "" });
+  // رمز التحقق الثابت على شاشة الزبون في كل المراحل، وحالته بعد التحقق.
+  const memberCodeRef = useRef({ qr: "", verified: false });
   const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -1284,14 +1286,20 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       if (event.data?.type === "hello") {
         channel.postMessage({ type: "state", state: displayStateRef.current });
         channel.postMessage({ type: "wifi", ...wifiQrRef.current });
+        channel.postMessage({ type: "member", ...memberCodeRef.current });
       }
     };
     return () => {
       channel.postMessage({ type: "state", state: { phase: "idle", business: session.businessName, branch: session.branchName, memberQr: "" } });
+      channel.postMessage({ type: "member", qr: "", verified: false });
       channel.close();
       displayChannelRef.current = null;
     };
   }, [session.businessName, session.branchName]);
+  useEffect(() => {
+    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok" };
+    displayChannelRef.current?.postMessage({ type: "member", ...memberCodeRef.current });
+  }, [counterQr, membershipMark]);
   useEffect(() => {
     let stop = false;
     void loadCustomerWifi(session).then((loaded) => { if (!stop) setWifi(loaded); }).catch(() => undefined);

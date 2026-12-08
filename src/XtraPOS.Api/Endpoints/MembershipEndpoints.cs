@@ -139,7 +139,8 @@ public static class MembershipEndpoints
                     var counterToken = back[counterPrefix.Length..];
                     if (membership.CounterRelayRecognized(counterToken))
                     {
-                        return Results.Redirect(back);
+                        // نجح التحقق: الموبايل يعرض النجاح مباشرة، فلا يتأثر بالتقاط شاشة البيع للنتيجة ومسحها قبل رجوعه.
+                        return Results.Redirect(back + "?verified=1");
                     }
 
                     try
