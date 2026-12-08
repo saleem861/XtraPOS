@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AttributeKindList, CreateItemInput, ItemCreateClient, ItemCreateSetup, ItemFullView, UpdateItemFullInput } from "../api/itemCreate";
 import type { ItemCatalogClient } from "../catalog/types";
 import type { DeviceSession } from "../types/setup";
 import { formFromFull, ItemCreateScreen } from "./ItemCreateScreen";
 
-afterEach(() => cleanup());
+afterEach(() => { cleanup(); window.localStorage.clear(); });
 
 const session = {
   deviceId: "d1", businessId: "b", branchId: "br", stationId: "s", deviceName: "المخزن", deviceType: "POS", deviceToken: "token",
@@ -26,6 +26,7 @@ function list(kindCode: AttributeKindList["kindCode"], displayName: string, valu
 function setup(): ItemCreateSetup {
   return {
     suggestedNumber: "4521",
+    suggestedInventoryPage: 12,
     kinds: [
       list("Type", "النوع", ["معسل", "فحم"], true),
       list("Manufacturer", "المصنع", ["الضحى", "عام"]),
@@ -209,12 +210,106 @@ describe("ItemCreateScreen", () => {
     await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
 
     const type = field(/^النوع/);
-    fireEvent.focus(type);
+    fireEvent.mouseDown(type);
     const option = await screen.findByRole("option", { name: "فحم" });
     fireEvent.mouseEnter(option);
     fireEvent.keyDown(type, { key: "Enter" });
     expect(field(/^النوع/).value).toBe("فحم");
   });
+  it("does not open a list when the field only receives focus", async () => {
+    const { client } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    const type = field(/^النوع/);
+    fireEvent.focus(type);
+    expect(screen.queryByRole("option", { name: "فحم" })).toBeNull();
+    fireEvent.keyDown(type, { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: "فحم" })).toBeTruthy();
+  });
+
+  it("starts at the suggested inventory page and moves to the next page after each save", async () => {
+    const { client, created } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    const page = () => screen.getByLabelText("صفحة الجرد") as HTMLSelectElement;
+    await waitFor(() => expect(page().value).toBe("12"));
+    expect(screen.queryByRole("option", { name: "بلا صفحة" })).toBeNull();
+
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+    fireEvent.change(field(/^العادي/), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ inventoryImportant: false, inventoryPage: 12 });
+    // بعد 12 يعود إلى 1.
+    await waitFor(() => expect(page().value).toBe("1"));
+  });
+
+  it("copies the properties and pastes them into a new item with its own unit", async () => {
+    const { client } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    const paste = () => screen.getByRole("button", { name: "لصق الخصائص" }) as HTMLButtonElement;
+    expect(paste().disabled).toBe(true);
+
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+    fireEvent.change(field(/^المصنع/), { target: { value: "الضحى" } });
+    fireEvent.change(field(/^العادي/), { target: { value: "12" } });
+    fireEvent.change(field(/عدد الوحدات/), { target: { value: "6" } });
+    fireEvent.click(screen.getByRole("button", { name: "نسخ الخصائص" }));
+    expect(paste().disabled).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "صنف جديد" }));
+    expect(field(/^النوع/).value).toBe("");
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4600" } });
+    fireEvent.click(paste());
+    expect(field(/^النوع/).value).toBe("معسل");
+    expect(field(/^المصنع/).value).toBe("الضحى");
+    expect(field(/^العادي/).value).toBe("12");
+    expect(field(/رقم الصنف/).value).toBe("4600");
+    expect(field(/عدد الوحدات/).value).toBe("1");
+    expect(field(/رقم الوحدة/).value).toBe("4600");
+    expect(field(/اسم الوحدة/).value).toBe("معسل الضحى");
+  });
+
+  it("offers to define an unknown internal unit priced from the package", async () => {
+    const { client, created } = fakeClient();
+    const catalog = {
+      loadItems: vi.fn(async () => ({ items: [], totalCount: 0, page: 1, pageSize: 5 })),
+      loadInventory: vi.fn(),
+      loadEditForm: vi.fn(),
+      loadMovements: vi.fn(async () => []),
+    } as unknown as ItemCatalogClient;
+    render(<ItemCreateScreen session={session} client={client} catalog={catalog} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+    fireEvent.change(field("التكلفة"), { target: { value: "10" } });
+    fireEvent.change(field("الجملة"), { target: { value: "11" } });
+    fireEvent.change(field(/^العادي/), { target: { value: "13" } });
+    fireEvent.change(field(/عدد الوحدات/), { target: { value: "4" } });
+    fireEvent.change(field(/رقم الوحدة/), { target: { value: "4522" } });
+    fireEvent.blur(field(/رقم الوحدة/));
+
+    expect(await screen.findByText("سيتم تعريف هذا الصنف وتسعيره بناءً على خصائص الصنف الجديد.")).toBeTruthy();
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("2.5")).toBeTruthy();
+    expect(dialog.getByText("4")).toBeTruthy();
+    expect(dialog.getByText("3")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "إضافة" }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(created[0]).toMatchObject({ itemNumber: "4522", unitsPerPackage: 1, unitCost: 2.5, inventoryPage: 12 });
+    expect(created[0].prices).toContainEqual({ priceCode: "Price0", price: 4 });
+    expect(created[0].prices).toContainEqual({ priceCode: "Dealer", price: 3 });
+    await waitFor(() => expect(screen.queryByText("سيتم تعريف هذا الصنف وتسعيره بناءً على خصائص الصنف الجديد.")).toBeNull());
+    expect(field(/رقم الوحدة/).value).toBe("4522");
+  });
+
   it("opens an existing item in the same form for editing, without tabs", async () => {
     const { client } = fakeClient();
     const saved: UpdateItemFullInput[] = [];

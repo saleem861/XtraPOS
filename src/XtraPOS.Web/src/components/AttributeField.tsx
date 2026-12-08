@@ -67,7 +67,8 @@ export function AttributeField({ label, value, values, required, step, disabled,
           role="combobox"
           aria-expanded={open && matches.length > 0}
           aria-invalid={unknown ? true : undefined}
-          onFocus={(event) => { setOpen(true); setNavigated(false); setActive(0); event.currentTarget.select(); }}
+          onFocus={(event) => { setNavigated(false); setActive(0); event.currentTarget.select(); }}
+          onMouseDown={() => setOpen(true)}
           onBlur={() => {
             window.setTimeout(() => setOpen(false), 150);
             if (known && known.value !== value) onChange(known.value);
@@ -76,8 +77,9 @@ export function AttributeField({ label, value, values, required, step, disabled,
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
               event.preventDefault();
+              const wasOpen = open;
               setOpen(true);
-              setActive((index) => (navigated || value.trim() ? Math.min(matches.length - 1, index + 1) : 0));
+              setActive((index) => (wasOpen && (navigated || value.trim()) ? Math.min(matches.length - 1, index + 1) : 0));
               setNavigated(true);
             }
             else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); setNavigated(true); }

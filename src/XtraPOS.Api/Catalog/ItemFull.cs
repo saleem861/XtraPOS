@@ -31,6 +31,7 @@ public sealed record ItemFullView(
     IReadOnlyList<ItemFullPrice> Prices,
     decimal UnitsPerPackage,
     string? InternalUnitItemNumber,
+    string? InternalUnitItemName,
     bool CostVisible,
     decimal? UnitCost,
     bool InventoryImportant,
@@ -126,7 +127,7 @@ public static partial class ItemCatalogStore
         string? CountryOfOrigin,
         string? DefaultSupplier);
 
-    private sealed record StoredUnit(Guid ItemUnitId, decimal UnitsPerPackage, Guid? InternalUnitItemId, string? InternalUnitItemNumber);
+    private sealed record StoredUnit(Guid ItemUnitId, decimal UnitsPerPackage, Guid? InternalUnitItemId, string? InternalUnitItemNumber, string? InternalUnitItemName = null);
 
     public static async Task<ItemFullView?> ReadFullAsync(
         SqlConnection connection,
@@ -166,6 +167,7 @@ public static partial class ItemCatalogStore
                 RowVersions.Format((byte[])reader.GetValue(16)),
                 [],
                 1m,
+                null,
                 null,
                 costVisible,
                 null,
@@ -218,6 +220,7 @@ public static partial class ItemCatalogStore
             Prices = prices,
             UnitsPerPackage = unit?.UnitsPerPackage ?? 1m,
             InternalUnitItemNumber = unit?.InternalUnitItemNumber ?? view.ItemNumber,
+            InternalUnitItemName = unit?.InternalUnitItemName ?? view.ItemName,
             UnitCost = cost,
             InventoryImportant = important,
             InventoryPage = page,
@@ -433,10 +436,12 @@ public static partial class ItemCatalogStore
     {
         await using var command = new SqlCommand(
             """
-            SELECT TOP (1) ItemUnitID, UnitsPerPackage, InternalUnitItemID, InternalUnitItemNumber
-            FROM dbo.ItemUnits
-            WHERE ItemID = @item AND IsActive = 1 AND InternalUnitItemID IS NOT NULL AND InternalUnitItemID <> ItemID
-            ORDER BY UpdatedAt DESC;
+            SELECT TOP (1) unit.ItemUnitID, unit.UnitsPerPackage, unit.InternalUnitItemID, unit.InternalUnitItemNumber,
+                   COALESCE(innerItem.ItemName, unit.InternalUnitItemName)
+            FROM dbo.ItemUnits AS unit
+            LEFT JOIN dbo.Items AS innerItem ON innerItem.ItemID = unit.InternalUnitItemID
+            WHERE unit.ItemID = @item AND unit.IsActive = 1 AND unit.InternalUnitItemID IS NOT NULL AND unit.InternalUnitItemID <> unit.ItemID
+            ORDER BY unit.UpdatedAt DESC;
             """,
             connection,
             transaction);
@@ -447,7 +452,8 @@ public static partial class ItemCatalogStore
                 reader.GetGuid(0),
                 reader.GetDecimal(1),
                 reader.IsDBNull(2) ? null : reader.GetGuid(2),
-                reader.IsDBNull(3) ? null : reader.GetString(3))
+                reader.IsDBNull(3) ? null : reader.GetString(3),
+                reader.IsDBNull(4) ? null : reader.GetString(4))
             : null;
     }
 

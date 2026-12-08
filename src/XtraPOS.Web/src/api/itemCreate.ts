@@ -33,6 +33,8 @@ export interface ItemCreateSetup {
   suggestedNumber: string;
   kinds: AttributeKindList[];
   priceTypes: PriceTypeView[];
+  /** صفحة الجرد الافتراضية: التالية لصفحة آخر صنف عُرِّف (تدور بعد 12). */
+  suggestedInventoryPage?: number;
 }
 
 export interface CreateItemInput {
@@ -90,6 +92,7 @@ export interface ItemFullView {
   prices: { priceCode: string; priceName: string; price?: number | null }[];
   unitsPerPackage: number;
   internalUnitItemNumber?: string | null;
+  internalUnitItemName?: string | null;
   costVisible: boolean;
   unitCost?: number | null;
   inventoryImportant: boolean;
@@ -218,6 +221,25 @@ export function applyLadder(
     if (!locked.has(code)) next[code] = formatPrice(value);
   }
   return next;
+}
+
+/** الصفحة التالية بعد صفحة جرد، تدور بعد 12. */
+export function nextInventoryPage(page: number | null | undefined): number {
+  return page && page >= 1 && page <= 12 ? (page % 12) + 1 : 1;
+}
+
+/** صنف الوحدة الجديد من العبوة: التكلفة ÷ العدد، والعادي والجملة ÷ العدد مقرّبين لأعلى رقم صحيح، والسلّم منهما. */
+export function unitPricing(
+  cost: number | null,
+  dealer: number | null,
+  retail: number | null,
+  units: number,
+): { cost: number | null; dealer: number | null; retail: number | null; ladder: Record<string, number> | null } {
+  const per = (value: number | null, ceil: boolean) =>
+    value === null || units <= 0 ? null : ceil ? Math.ceil(value / units - 1e-9) : Math.round((value / units) * 10000) / 10000;
+  const unitDealer = per(dealer, true);
+  const unitRetail = per(retail, true);
+  return { cost: per(cost, false), dealer: unitDealer, retail: unitRetail, ladder: priceLadder(unitDealer, unitRetail) };
 }
 
 export function formatPrice(value: number): string {
