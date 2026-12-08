@@ -529,187 +529,189 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
         <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
           {loading ? <Waiting label="جاري تجهيز الفاتورة…" /> : null}
           {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
-
-          <div className="purchase-header">
-            <label className="purchase-field purchase-number">رقم الفاتورة
-              <input value={invoice ? String(invoice.invoiceNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
-            </label>
-            <SupplierField step={1} value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} onEnter={() => focusStep(2)} />
-            <label className="purchase-field">رقم فاتورة التاجر (اختياري)
-              <input data-step={2} value={supplierInvoice} maxLength={100} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
-            </label>
-            <label className="purchase-field">طريقة الدفع
-              <select data-step={3} value={payment} onKeyDown={onEnterKey} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
-                {(Object.keys(PAYMENT_TEXT) as PaymentMethod[]).map((method) => <option key={method} value={method}>{PAYMENT_TEXT[method]}</option>)}
-              </select>
-            </label>
-            <label className="purchase-field">التاريخ
-              <DateInput data-step={4} value={date} disabled={approved} onKeyDown={onEnterKey} onChange={(event) => { setDate(event.target.value); touch(); }} />
-            </label>
-            <label className="purchase-field purchase-notes">ملاحظات
-              <input data-step={5} value={notes} maxLength={1000} onKeyDown={onEnterKey} onChange={(event) => { setNotes(event.target.value); touch(); }} />
-            </label>
-            <div className="purchase-total-box" aria-label="مجموع الفاتورة">
-              <span>المجموع · {lines.length} صنف</span>
-              <strong>{money(total)}</strong>
+          {/* المحتوى وحده يتمرّر، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */}
+          <div className="purchase-body">
+            <div className="purchase-header">
+              <label className="purchase-field purchase-number">رقم الفاتورة
+                <input value={invoice ? String(invoice.invoiceNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
+              </label>
+              <SupplierField step={1} value={supplier} suppliers={suppliers} disabled={approved} onChange={(value) => { setSupplier(value); touch(); }} onEnter={() => focusStep(2)} />
+              <label className="purchase-field">رقم فاتورة التاجر (اختياري)
+                <input data-step={2} value={supplierInvoice} maxLength={100} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setSupplierInvoice(event.target.value); touch(); }} />
+              </label>
+              <label className="purchase-field">طريقة الدفع
+                <select data-step={3} value={payment} onKeyDown={onEnterKey} onChange={(event) => { setPayment(event.target.value as PaymentMethod); touch(); }}>
+                  {(Object.keys(PAYMENT_TEXT) as PaymentMethod[]).map((method) => <option key={method} value={method}>{PAYMENT_TEXT[method]}</option>)}
+                </select>
+              </label>
+              <label className="purchase-field">التاريخ
+                <DateInput data-step={4} value={date} disabled={approved} onKeyDown={onEnterKey} onChange={(event) => { setDate(event.target.value); touch(); }} />
+              </label>
+              <label className="purchase-field purchase-notes">ملاحظات
+                <input data-step={5} value={notes} maxLength={1000} onKeyDown={onEnterKey} onChange={(event) => { setNotes(event.target.value); touch(); }} />
+              </label>
+              <div className="purchase-total-box" aria-label="مجموع الفاتورة">
+                <span>المجموع · {lines.length} صنف</span>
+                <strong>{money(total)}</strong>
+              </div>
             </div>
-          </div>
 
-          {invoice ? (
-            <div className={approved ? "purchase-status is-approved" : "purchase-status"}>
-              {approved ? <CheckCheck aria-hidden="true" /> : <Pencil aria-hidden="true" />}
-              <strong>{STATUS_TEXT[invoice.status]}</strong>
-              {approved && invoice.approvedAt ? <span>ثبّتها {invoice.approvedByName ?? "—"} في {formatDateTime(invoice.approvedAt)}</span> : null}
-              {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
-              {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
-              {invoice.centralPending > 0 ? (
-                <span className="purchase-central-inline">
-                  قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}
-                  <button type="button" onClick={() => void retry()}><RefreshCw aria-hidden="true" />إعادة الإرسال</button>
-                </span>
-              ) : null}
-            </div>
-          ) : null}
+            {invoice ? (
+              <div className={approved ? "purchase-status is-approved" : "purchase-status"}>
+                {approved ? <CheckCheck aria-hidden="true" /> : <Pencil aria-hidden="true" />}
+                <strong>{STATUS_TEXT[invoice.status]}</strong>
+                {approved && invoice.approvedAt ? <span>ثبّتها {invoice.approvedByName ?? "—"} في {formatDateTime(invoice.approvedAt)}</span> : null}
+                {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
+                {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
+                {invoice.centralPending > 0 ? (
+                  <span className="purchase-central-inline">
+                    قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}
+                    <button type="button" onClick={() => void retry()}><RefreshCw aria-hidden="true" />إعادة الإرسال</button>
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
 
-          {!approved ? (
-            <div className="pos-toolbar purchase-toolbar">
-              <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
-                <label htmlFor="purchase-entry">رقم الصنف</label>
-                <input
-                  id="purchase-entry"
-                  ref={entryRef}
-                  data-step={ENTRY_STEP}
-                  dir="ltr"
-                  autoComplete="off"
-                  aria-label="رقم الصنف"
-                  value={entry}
-                  placeholder="أدخل رقم الصنف..."
-                  onKeyDown={onEnterKey}
-                  onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
-                />
-                <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
-              </form>
-              <button className="nav-button" type="button" onClick={() => { if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; } setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>
-            </div>
-          ) : null}
+            {!approved ? (
+              <div className="pos-toolbar purchase-toolbar">
+                <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
+                  <label htmlFor="purchase-entry">رقم الصنف</label>
+                  <input
+                    id="purchase-entry"
+                    ref={entryRef}
+                    data-step={ENTRY_STEP}
+                    dir="ltr"
+                    autoComplete="off"
+                    aria-label="رقم الصنف"
+                    value={entry}
+                    placeholder="أدخل رقم الصنف..."
+                    onKeyDown={onEnterKey}
+                    onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
+                  />
+                  <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
+                </form>
+                <button className="nav-button" type="button" onClick={() => { if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; } setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>
+              </div>
+            ) : null}
 
-          {choices ? (
-            <div className="purchase-results" role="listbox" aria-label="نتائج البحث">
-              {choices.map((item) => (
-                <button key={item.itemId} type="button" role="option" aria-selected={false} onClick={() => addItem(item)}>
-                  <strong>{item.itemNumber}</strong>
-                  <span>{item.itemName}</span>
-                  <small>التكلفة {money(item.currentCost)} · الكمية {qty(item.onHand)}</small>
-                </button>
-              ))}
-              <button type="button" className="purchase-results-close" onClick={() => setChoices(null)}><X aria-hidden="true" />إغلاق</button>
-            </div>
-          ) : null}
+            {choices ? (
+              <div className="purchase-results" role="listbox" aria-label="نتائج البحث">
+                {choices.map((item) => (
+                  <button key={item.itemId} type="button" role="option" aria-selected={false} onClick={() => addItem(item)}>
+                    <strong>{item.itemNumber}</strong>
+                    <span>{item.itemName}</span>
+                    <small>التكلفة {money(item.currentCost)} · الكمية {qty(item.onHand)}</small>
+                  </button>
+                ))}
+                <button type="button" className="purchase-results-close" onClick={() => setChoices(null)}><X aria-hidden="true" />إغلاق</button>
+              </div>
+            ) : null}
 
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
-          {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
 
-          <div className="purchase-lines">
-            {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>#</th>
-                    <th>الصنف</th>
-                    <th>الكمية</th>
-                    <th>التكلفة</th>
-                    <th>الإجمالي</th>
-                    <th>آخر تكلفة</th>
-                    <th>{approved ? "التكلفة قبل ← بعد" : "معلومات"}</th>
-                    {!approved ? <th aria-label="حذف" /> : null}
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((line, index) => {
-                    const source = invoice?.lines.find((candidate) => candidate.lineId === line.key);
-                    const problem = approved ? "" : lineError(line);
-                    const warning = priceWarning(line);
-                    return (
-                      <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
-                        <td>{index + 1}</td>
-                        <td className="purchase-item">
-                          <strong>{line.item.itemNumber}</strong>
-                          <span>{line.item.itemName}</span>
-                          {line.item.unitsPerItem !== 1 ? <small>= {qty(line.item.unitsPerItem)} × {line.item.ownerItemName}</small> : null}
-                        </td>
-                        <td>
-                          {approved ? qty(parseAmount(line.quantity)) : (
-                            <input
-                              inputMode="decimal"
-                              data-line={line.key}
-                              data-field="quantity"
-                              aria-label={`كمية ${line.item.itemNumber}`}
-                              value={line.quantity}
-                              aria-invalid={problem.startsWith("الكمية") || undefined}
-                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
-                              onKeyDown={onEnterKey}
-                              onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
-                            />
-                          )}
-                        </td>
-                        <td>
-                          {approved ? money(parseAmount(line.unitCost)) : (
-                            <input
-                              inputMode="decimal"
-                              data-line={line.key}
-                              data-field="cost"
-                              aria-label={`تكلفة ${line.item.itemNumber}`}
-                              value={line.unitCost}
-                              placeholder="0"
-                              aria-invalid={problem.startsWith("أدخل") || undefined}
-                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
-                              onKeyDown={onEnterKey}
-                              onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
-                            />
-                          )}
-                        </td>
-                        <td>
-                          {approved ? money(lineTotal(line)) : (
-                            <input
-                              inputMode="decimal"
-                              data-line={line.key}
-                              data-field="total"
-                              aria-label={`إجمالي ${line.item.itemNumber}`}
-                              value={line.unitCost === "" ? "" : String(lineTotal(line))}
-                              onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
-                              onKeyDown={onEnterKey}
-                              onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
-                            />
-                          )}
-                        </td>
-                        <td className="purchase-last" aria-label={`آخر تكلفة ${line.item.itemNumber}`}>
-                          {money(line.item.lastCost)}
-                          {line.item.lastSupplier ? <small>{line.item.lastSupplier}</small> : null}
-                        </td>
-                        <td className="purchase-info">
-                          {approved && source ? (
-                            <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore != null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
-                          ) : (
-                            <>
-                              <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand != null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
-                              {line.item.salePrice != null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
-                              {warning ? <span className="purchase-warning">{warning}</span> : null}
-                            </>
-                          )}
-                        </td>
-                        {!approved ? (
-                          <td>
-                            <button type="button" className="purchase-remove" aria-label={`حذف ${line.item.itemNumber}`} onClick={() => { setLines((current) => current.filter((candidate) => candidate.key !== line.key)); touch(); }}>
-                              <Trash2 aria-hidden="true" />
-                            </button>
+            <div className="purchase-lines">
+              {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>الصنف</th>
+                      <th>الكمية</th>
+                      <th>التكلفة</th>
+                      <th>الإجمالي</th>
+                      <th>آخر تكلفة</th>
+                      <th>{approved ? "التكلفة قبل ← بعد" : "معلومات"}</th>
+                      {!approved ? <th aria-label="حذف" /> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((line, index) => {
+                      const source = invoice?.lines.find((candidate) => candidate.lineId === line.key);
+                      const problem = approved ? "" : lineError(line);
+                      const warning = priceWarning(line);
+                      return (
+                        <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
+                          <td>{index + 1}</td>
+                          <td className="purchase-item">
+                            <strong>{line.item.itemNumber}</strong>
+                            <span>{line.item.itemName}</span>
+                            {line.item.unitsPerItem !== 1 ? <small>= {qty(line.item.unitsPerItem)} × {line.item.ownerItemName}</small> : null}
                           </td>
-                        ) : null}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
+                          <td>
+                            {approved ? qty(parseAmount(line.quantity)) : (
+                              <input
+                                inputMode="decimal"
+                                data-line={line.key}
+                                data-field="quantity"
+                                aria-label={`كمية ${line.item.itemNumber}`}
+                                value={line.quantity}
+                                aria-invalid={problem.startsWith("الكمية") || undefined}
+                                onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                              />
+                            )}
+                          </td>
+                          <td>
+                            {approved ? money(parseAmount(line.unitCost)) : (
+                              <input
+                                inputMode="decimal"
+                                data-line={line.key}
+                                data-field="cost"
+                                aria-label={`تكلفة ${line.item.itemNumber}`}
+                                value={line.unitCost}
+                                placeholder="0"
+                                aria-invalid={problem.startsWith("أدخل") || undefined}
+                                onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
+                              />
+                            )}
+                          </td>
+                          <td>
+                            {approved ? money(lineTotal(line)) : (
+                              <input
+                                inputMode="decimal"
+                                data-line={line.key}
+                                data-field="total"
+                                aria-label={`إجمالي ${line.item.itemNumber}`}
+                                value={line.unitCost === "" ? "" : String(lineTotal(line))}
+                                onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
+                              />
+                            )}
+                          </td>
+                          <td className="purchase-last" aria-label={`آخر تكلفة ${line.item.itemNumber}`}>
+                            {money(line.item.lastCost)}
+                            {line.item.lastSupplier ? <small>{line.item.lastSupplier}</small> : null}
+                          </td>
+                          <td className="purchase-info">
+                            {approved && source ? (
+                              <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore != null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
+                            ) : (
+                              <>
+                                <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand != null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
+                                {line.item.salePrice != null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
+                                {warning ? <span className="purchase-warning">{warning}</span> : null}
+                              </>
+                            )}
+                          </td>
+                          {!approved ? (
+                            <td>
+                              <button type="button" className="purchase-remove" aria-label={`حذف ${line.item.itemNumber}`} onClick={() => { setLines((current) => current.filter((candidate) => candidate.key !== line.key)); touch(); }}>
+                                <Trash2 aria-hidden="true" />
+                              </button>
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
           </div>
 
           {desktopKeyboard && !itemsOpen ? <KeyboardToggle lettersOnly /> : null}

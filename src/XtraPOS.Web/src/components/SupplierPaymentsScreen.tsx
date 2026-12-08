@@ -333,173 +333,175 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, onBack,
         <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
           {loading ? <Waiting label="جاري تحميل كشف التاجر…" /> : null}
           {busy ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
-
-          <div className="purchase-header">
-            <SupplierField
-              step={1}
-              value={supplier}
-              suppliers={suppliers}
-              onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }}
-              onEnter={() => focusStep(2)}
-            />
-            <div className="purchase-field supplier-bank">
-              <label htmlFor="payment-bank">البنك</label>
-              <div className="supplier-bank-row">
-                <select id="payment-bank" data-step={2} value={bankId} onKeyDown={onEnterKey} onChange={(event) => chooseBank(event.target.value)}>
-                  {banks.length === 0 ? <option value="">لا توجد بنوك. أضف بنكاً بزر +</option> : null}
-                  {banks.map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
-                </select>
-                <button type="button" className="supplier-bank-add" aria-label="إضافة بنك" title="إضافة بنك" onClick={() => { setError(""); setDialog("bank"); }}>
-                  <CirclePlus aria-hidden="true" />
-                </button>
+          {/* المحتوى وحده يتمرّر، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */}
+          <div className="purchase-body">
+            <div className="purchase-header">
+              <SupplierField
+                step={1}
+                value={supplier}
+                suppliers={suppliers}
+                onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }}
+                onEnter={() => focusStep(2)}
+              />
+              <div className="purchase-field supplier-bank">
+                <label htmlFor="payment-bank">البنك</label>
+                <div className="supplier-bank-row">
+                  <select id="payment-bank" data-step={2} value={bankId} onKeyDown={onEnterKey} onChange={(event) => chooseBank(event.target.value)}>
+                    {banks.length === 0 ? <option value="">لا توجد بنوك. أضف بنكاً بزر +</option> : null}
+                    {banks.map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
+                  </select>
+                  <button type="button" className="supplier-bank-add" aria-label="إضافة بنك" title="إضافة بنك" onClick={() => { setError(""); setDialog("bank"); }}>
+                    <CirclePlus aria-hidden="true" />
+                  </button>
+                </div>
               </div>
+              <label className="purchase-field">رقم الشيك
+                <input data-step={3} value={cheque} maxLength={30} inputMode="text" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setCheque(event.target.value); touch(); }} />
+              </label>
+              <label className="purchase-field">تاريخ الشيك
+                <DateInput data-step={4} value={dueDate} onKeyDown={onEnterKey} onChange={(event) => { setDueDate(event.target.value); touch(); }} />
+              </label>
+              <label className="purchase-field">اسم المستلم (اختياري)
+                <input data-step={5} value={receiver} maxLength={200} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setReceiver(event.target.value); touch(); }} />
+              </label>
+              <label className="purchase-field supplier-amount">مبلغ الدفعة
+                <input data-step={AMOUNT_STEP} value={amount} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => editAmount(event.target.value)} />
+              </label>
             </div>
-            <label className="purchase-field">رقم الشيك
-              <input data-step={3} value={cheque} maxLength={30} inputMode="text" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setCheque(event.target.value); touch(); }} />
-            </label>
-            <label className="purchase-field">تاريخ الشيك
-              <DateInput data-step={4} value={dueDate} onKeyDown={onEnterKey} onChange={(event) => { setDueDate(event.target.value); touch(); }} />
-            </label>
-            <label className="purchase-field">اسم المستلم (اختياري)
-              <input data-step={5} value={receiver} maxLength={200} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setReceiver(event.target.value); touch(); }} />
-            </label>
-            <label className="purchase-field supplier-amount">مبلغ الدفعة
-              <input data-step={AMOUNT_STEP} value={amount} inputMode="decimal" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => editAmount(event.target.value)} />
-            </label>
-          </div>
 
-          {error ? <p className="form-error" role="alert">{error}</p> : null}
-          {info ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{info}</p> : null}
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            {info ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{info}</p> : null}
 
-          {statement ? (
-            <>
-              <div className="purchase-balance supplier-summary">
-                <span>{statement.supplierName}</span>
-                <strong>الرصيد {money(statement.balance)}</strong>
-                {statement.onAccount > 0 ? <small>دُفع على الحساب بلا فاتورة: {money(statement.onAccount)}</small> : null}
-              </div>
+            {statement ? (
+              <>
+                <div className="purchase-balance supplier-summary">
+                  <span>{statement.supplierName}</span>
+                  <strong>الرصيد {money(statement.balance)}</strong>
+                  {statement.onAccount > 0 ? <small>دُفع على الحساب بلا فاتورة: {money(statement.onAccount)}</small> : null}
+                </div>
 
-              <div className="purchase-lines purchase-list supplier-invoices">
-                {statement.invoices.length === 0 ? (
-                  <p className="purchase-empty">{noMovements ? "لا توجد حركات لهذا التاجر." : "لا توجد فواتير مثبّتة بمتبقٍ على هذا التاجر."}</p>
-                ) : (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th aria-label="تحديد" />
-                        <th>رقم الفاتورة</th>
-                        <th>فاتورة التاجر</th>
-                        <th>التاريخ</th>
-                        <th>الإجمالي</th>
-                        <th>المسدَّد</th>
-                        <th>المتبقي</th>
-                        <th>الحالة</th>
-                        <th>المخصَّص</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {statement.invoices.map((invoice) => {
-                        const text = alloc[invoice.invoiceId];
-                        const checked = text !== undefined;
-                        const problem = checked && text.trim() ? allocationError(text, invoice.remaining) : "";
-                        return (
-                          <tr key={invoice.invoiceId} className={`pay-status-${invoice.status}`}>
-                            <td>
-                              <input
-                                type="checkbox"
-                                className="supplier-check"
-                                aria-label={`تحديد الفاتورة ${invoice.invoiceNumber ?? ""}`}
-                                checked={checked}
-                                disabled={invoice.remaining <= 0}
-                                onChange={(event) => toggleInvoice(invoice.invoiceId, invoice.remaining, event.target.checked)}
-                              />
-                            </td>
-                            <td>{invoice.invoiceNumber ?? "—"}</td>
-                            <td>{invoice.supplierInvoiceNumber ?? "—"}</td>
-                            <td>{invoice.invoiceDate ? formatDate(invoice.invoiceDate) : "—"}</td>
-                            <td>{money(invoice.total)}</td>
-                            <td>{money(invoice.allocated)}</td>
-                            <td><strong>{money(invoice.remaining)}</strong></td>
-                            <td><span className={`pay-badge pay-badge-${invoice.status}`}>{SETTLEMENT_TEXT[invoice.status]}</span></td>
-                            <td>
-                              {checked ? (
+                <div className="purchase-lines purchase-list supplier-invoices">
+                  {statement.invoices.length === 0 ? (
+                    <p className="purchase-empty">{noMovements ? "لا توجد حركات لهذا التاجر." : "لا توجد فواتير مثبّتة بمتبقٍ على هذا التاجر."}</p>
+                  ) : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th aria-label="تحديد" />
+                          <th>رقم الفاتورة</th>
+                          <th>فاتورة التاجر</th>
+                          <th>التاريخ</th>
+                          <th>الإجمالي</th>
+                          <th>المسدَّد</th>
+                          <th>المتبقي</th>
+                          <th>الحالة</th>
+                          <th>المخصَّص</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statement.invoices.map((invoice) => {
+                          const text = alloc[invoice.invoiceId];
+                          const checked = text !== undefined;
+                          const problem = checked && text.trim() ? allocationError(text, invoice.remaining) : "";
+                          return (
+                            <tr key={invoice.invoiceId} className={`pay-status-${invoice.status}`}>
+                              <td>
                                 <input
-                                  className="supplier-alloc"
-                                  data-alloc={invoice.invoiceId}
-                                  value={text}
-                                  inputMode="decimal"
-                                  aria-label={`المبلغ المخصَّص للفاتورة ${invoice.invoiceNumber ?? ""}`}
-                                  aria-invalid={problem ? true : undefined}
-                                  title={problem || undefined}
-                                  onKeyDown={onEnterKey}
-                                  onFocus={(event) => event.currentTarget.select()}
-                                  onChange={(event) => editAllocation(invoice.invoiceId, event.target.value)}
+                                  type="checkbox"
+                                  className="supplier-check"
+                                  aria-label={`تحديد الفاتورة ${invoice.invoiceNumber ?? ""}`}
+                                  checked={checked}
+                                  disabled={invoice.remaining <= 0}
+                                  onChange={(event) => toggleInvoice(invoice.invoiceId, invoice.remaining, event.target.checked)}
                                 />
-                              ) : "—"}
+                              </td>
+                              <td>{invoice.invoiceNumber ?? "—"}</td>
+                              <td>{invoice.supplierInvoiceNumber ?? "—"}</td>
+                              <td>{invoice.invoiceDate ? formatDate(invoice.invoiceDate) : "—"}</td>
+                              <td>{money(invoice.total)}</td>
+                              <td>{money(invoice.allocated)}</td>
+                              <td><strong>{money(invoice.remaining)}</strong></td>
+                              <td><span className={`pay-badge pay-badge-${invoice.status}`}>{SETTLEMENT_TEXT[invoice.status]}</span></td>
+                              <td>
+                                {checked ? (
+                                  <input
+                                    className="supplier-alloc"
+                                    data-alloc={invoice.invoiceId}
+                                    value={text}
+                                    inputMode="decimal"
+                                    aria-label={`المبلغ المخصَّص للفاتورة ${invoice.invoiceNumber ?? ""}`}
+                                    aria-invalid={problem ? true : undefined}
+                                    title={problem || undefined}
+                                    onKeyDown={onEnterKey}
+                                    onFocus={(event) => event.currentTarget.select()}
+                                    onChange={(event) => editAllocation(invoice.invoiceId, event.target.value)}
+                                  />
+                                ) : "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+
+                <div className="purchase-footer supplier-footer">
+                  <span>المحدَّد: {selectedCount} فاتورة، متبقيها {money(selectedRemaining)}</span>
+                  <span>المخصَّص للفواتير: <strong>{money(allocTotal)}</strong></span>
+                  <span className={onAccount > 0 ? "is-warning-text" : undefined}>على الحساب: <strong>{money(onAccount)}</strong></span>
+                </div>
+
+                <h3 className="supplier-section">الدفعات (الأحدث أولاً)</h3>
+                <div className="purchase-lines purchase-list supplier-history">
+                  {statement.payments.length === 0 ? <p className="purchase-empty">لا توجد دفعات لهذا التاجر.</p> : (
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>التاريخ والوقت</th>
+                          <th>البنك</th>
+                          <th>رقم الشيك</th>
+                          <th>تاريخ الشيك</th>
+                          <th>المبلغ</th>
+                          <th>الفواتير</th>
+                          <th>الحالة</th>
+                          <th>بواسطة</th>
+                          <th aria-label="إجراءات" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {statement.payments.map((payment) => (
+                          <tr key={payment.paymentId} className={payment.status === "Reversed" ? "is-reversed" : undefined}>
+                            <td>{formatDateTime(payment.createdAt)}</td>
+                            <td>{payment.bankName ?? "—"}</td>
+                            <td>{payment.chequeNumber ?? "—"}</td>
+                            <td>{payment.dueDate ? formatDate(payment.dueDate) : "—"}</td>
+                            <td className={payment.status === "Reversed" ? undefined : "is-negative"}>{money(payment.amount)}</td>
+                            <td>{payment.allocations.length === 0 ? "على الحساب" : payment.allocations.map((line) => `${line.invoiceNumber ?? "؟"}: ${money(line.amount)}`).join("، ")}</td>
+                            <td>
+                              {payment.status === "Reversed" ? (
+                                <span className="pay-badge pay-badge-Reversed" title={payment.reverseReason}>ملغاة{payment.reversedByName ? ` — ${payment.reversedByName}` : ""}</span>
+                              ) : <span className="pay-badge pay-badge-Paid">نشطة</span>}
+                            </td>
+                            <td>{payment.createdByName ?? "—"}</td>
+                            <td>
+                              {payment.status === "Active" && canReverse ? (
+                                <button type="button" className="supplier-reverse" onClick={() => { setReason(""); setError(""); setDialog({ reverse: payment }); }}>
+                                  <Undo2 aria-hidden="true" />إلغاء
+                                </button>
+                              ) : null}
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-
-              <div className="purchase-footer supplier-footer">
-                <span>المحدَّد: {selectedCount} فاتورة، متبقيها {money(selectedRemaining)}</span>
-                <span>المخصَّص للفواتير: <strong>{money(allocTotal)}</strong></span>
-                <span className={onAccount > 0 ? "is-warning-text" : undefined}>على الحساب: <strong>{money(onAccount)}</strong></span>
-              </div>
-
-              <h3 className="supplier-section">الدفعات (الأحدث أولاً)</h3>
-              <div className="purchase-lines purchase-list supplier-history">
-                {statement.payments.length === 0 ? <p className="purchase-empty">لا توجد دفعات لهذا التاجر.</p> : (
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>التاريخ والوقت</th>
-                        <th>البنك</th>
-                        <th>رقم الشيك</th>
-                        <th>تاريخ الشيك</th>
-                        <th>المبلغ</th>
-                        <th>الفواتير</th>
-                        <th>الحالة</th>
-                        <th>بواسطة</th>
-                        <th aria-label="إجراءات" />
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {statement.payments.map((payment) => (
-                        <tr key={payment.paymentId} className={payment.status === "Reversed" ? "is-reversed" : undefined}>
-                          <td>{formatDateTime(payment.createdAt)}</td>
-                          <td>{payment.bankName ?? "—"}</td>
-                          <td>{payment.chequeNumber ?? "—"}</td>
-                          <td>{payment.dueDate ? formatDate(payment.dueDate) : "—"}</td>
-                          <td className={payment.status === "Reversed" ? undefined : "is-negative"}>{money(payment.amount)}</td>
-                          <td>{payment.allocations.length === 0 ? "على الحساب" : payment.allocations.map((line) => `${line.invoiceNumber ?? "؟"}: ${money(line.amount)}`).join("، ")}</td>
-                          <td>
-                            {payment.status === "Reversed" ? (
-                              <span className="pay-badge pay-badge-Reversed" title={payment.reverseReason}>ملغاة{payment.reversedByName ? ` — ${payment.reversedByName}` : ""}</span>
-                            ) : <span className="pay-badge pay-badge-Paid">نشطة</span>}
-                          </td>
-                          <td>{payment.createdByName ?? "—"}</td>
-                          <td>
-                            {payment.status === "Active" && canReverse ? (
-                              <button type="button" className="supplier-reverse" onClick={() => { setReason(""); setError(""); setDialog({ reverse: payment }); }}>
-                                <Undo2 aria-hidden="true" />إلغاء
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </>
-          ) : (
-            <p className="purchase-empty">{suppliers.length === 0 ? "لا يوجد تجار بعد. يظهر التاجر هنا بعد أول فاتورة له." : "اختر التاجر لعرض فواتيره وتسجيل دفعة."}</p>
-          )}
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="purchase-empty">{suppliers.length === 0 ? "لا يوجد تجار بعد. يظهر التاجر هنا بعد أول فاتورة له." : "اختر التاجر لعرض فواتيره وتسجيل دفعة."}</p>
+            )}
+          </div>
 
           {desktopKeyboard ? <KeyboardToggle lettersOnly /> : null}
           {desktopKeyboard && keyboardVisible && dialog === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}

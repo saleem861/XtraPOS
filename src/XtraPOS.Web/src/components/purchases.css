@@ -353,3 +353,7 @@
 .pay-badge-Paid { background: #d1fadf; color: #067647; }
 .pay-badge-Reversed { background: #eaecf0; color: #475467; }
 
+
+/* 8 ديسمبر: في فاتورة الشراء ودفع التجار يتمرّر المحتوى وحده، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */
+.purchase-main:has(> .purchase-body) { overflow: hidden; }
+.purchase-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
