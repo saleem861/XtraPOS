@@ -7,6 +7,16 @@ import { phoneMembershipUrl, publicMembershipOrigin } from "../membership/phoneM
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import type { DeviceSession } from "../types/setup";
 import { formatDateTime } from "../dateFormat";
+import { isCustomerDisplayOpen } from "../customerDisplay/customerDisplay";
+import { membershipDisplayChannel } from "./MembershipQr";
+
+/** رمز التسجيل على شاشة الزبون (م3، 8 ديسمبر): Pending يعرضه، وVerified/Closed يخفيه. */
+function postToDisplay(status: "Pending" | "Verified" | "Closed", url = "") {
+  if (typeof BroadcastChannel !== "function") return;
+  const channel = new BroadcastChannel(membershipDisplayChannel);
+  channel.postMessage({ type: "qr", url, status });
+  channel.close();
+}
 
 interface Summary {
   configured?: boolean;
@@ -37,6 +47,10 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   const [qrImage, setQrImage] = useState("");
   const [qrToken, setQrToken] = useState("");
   const [qrError, setQrError] = useState("");
+  // الرمز ظاهر على شاشة الزبون بدل شاشة البائع.
+  const [qrOnDisplay, setQrOnDisplay] = useState(false);
+  const qrOnDisplayRef = useRef(false);
+  qrOnDisplayRef.current = qrOnDisplay;
   const onPendingRef = useRef(onPending);
   onPendingRef.current = onPending;
 
@@ -64,9 +78,20 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       setQrError("رابط العضوية غير معد على الموقع العام.");
       return;
     }
+    const onDisplay = await isCustomerDisplayOpen();
+    if (onDisplay) postToDisplay("Pending", url);
+    setQrOnDisplay(onDisplay);
     setQrToken(body.token);
     setQrImage(await QRCode.toDataURL(url, { margin: 1, width: 220 }));
   }
+
+  // عند إغلاق الرمز أو انتهاء التسجيل يختفي من شاشة الزبون.
+  useEffect(() => {
+    if (qrToken || !qrOnDisplay) return;
+    postToDisplay("Closed");
+    setQrOnDisplay(false);
+  }, [qrToken, qrOnDisplay]);
+  useEffect(() => () => { if (qrOnDisplayRef.current) postToDisplay("Closed"); }, []);
 
   useEffect(() => {
     if (!qrToken) return undefined;
@@ -97,6 +122,9 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
           return;
         }
         alive = false;
+        if (qrOnDisplayRef.current) postToDisplay("Verified");
+        qrOnDisplayRef.current = false;
+        setQrOnDisplay(false);
         sessionStorage.setItem(pendingEnrollmentKey, body.attemptId);
         onPendingRef.current?.(body.attemptId, body.display ?? "");
         setNotice("تم التحقق بنجاح");
@@ -154,7 +182,9 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
     <div className="membership-dialog-backdrop" role="presentation">
       <div className="membership-dialog" role="dialog" aria-label="رمز العضوية">
         <h2>امسح رمز العضوية</h2>
-        <img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} />
+        {qrOnDisplay
+          ? <p>الرمز ظاهر على شاشة الزبون. اطلب منه مسحه بهاتفه وتسجيل الدخول بحسابه.</p>
+          : <img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} />}
         <div>
           <button type="button" onClick={() => void startQr()}>إعادة التوليد</button>
           <button type="button" onClick={() => { setQrImage(""); setQrToken(""); }}>إغلاق</button>

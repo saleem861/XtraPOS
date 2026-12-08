@@ -1385,10 +1385,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       </div>
       {membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
-          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز العضوية">
-            <h2>امسح رمز العضوية</h2>
-            {counterQr ? <img src={counterQr} alt="رمز العضوية" width={220} height={220} /> : <p>جاري إظهار رمز العضوية…</p>}
+          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز التحقق">
+            <h2>امسح رمز التحقق</h2>
+            {counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>}
+            <p>الزبون يمسح الرمز بهاتفه ويسجّل الدخول بحسابه، فيدخل الفاتورة تلقائياً.</p>
             <div>
+              {/* لاحقاً: طباعة الرمز الثابت على طابعة الوصولات. */}
+              <button type="button" disabled title="قريباً">طباعة رمز التحقق</button>
               <button type="button" onClick={() => setMembershipOpen(false)}>إغلاق</button>
             </div>
           </div>
@@ -1491,7 +1494,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         <section className="pos-side-card">
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">
-            <button type="button" title="رمز العضوية" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>رمز العضوية</span></button>
+            <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
             <button type="button" title="المحفوظات" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>

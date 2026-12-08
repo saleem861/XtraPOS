@@ -35,7 +35,14 @@ public class MembershipRulesTests
     public void BranchAgentQrUsesThePublicSiteWhenTheServicePointsAtItself()
     {
         var origin = MembershipLinks.BranchEnrollmentOrigin("http://127.0.0.1:47335", "http://127.0.0.1:47335");
-        Assert.Equal("https://test-pos.sharbelfashion.com", origin);
+        Assert.Equal("https://app.vellpos.com", origin);
+    }
+
+    [Fact]
+    public void LegacyRealSiteSendsPhonesToTheNewName()
+    {
+        Assert.Equal("https://app.vellpos.com", MembershipLinks.PhoneOrigin(null, "https://app.xtrapos.uk/"));
+        Assert.Equal("https://app.vellpos.com", MembershipLinks.PhoneOrigin("https://app.vellpos.com", null));
     }
 
     [Fact]
