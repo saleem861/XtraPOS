@@ -321,7 +321,18 @@ public static partial class ItemCatalogStore
             }
         }
 
-        var kinds = await ReadKindsAsync(connection, transaction, activeOnly: true, cancellationToken);
+        var kinds = await ReadKindsForAsync(connection, transaction,
+        [
+            ("Type", request.ItemType),
+            ("Manufacturer", request.Manufacturer),
+            ("Taste", request.Taste),
+            ("Color", request.Color),
+            ("Size", request.Size),
+            ("Packing", request.Packing),
+            ("Category", request.Classification),
+            ("CountryOfOrigin", request.CountryOfOrigin),
+            ("Supplier", request.DefaultSupplier),
+        ], cancellationToken);
         string? Pick(string kind, string? raw, int maxLength)
         {
             var value = ItemCreateRules.CleanAttribute(raw, maxLength);
@@ -371,7 +382,7 @@ public static partial class ItemCatalogStore
             internalUnit = (reader.GetGuid(0), reader.GetString(1), reader.GetString(2));
         }
 
-        var changes = new List<ItemCatalogChange>();
+        var pending = new List<PendingLog>();
         await using (var insert = new SqlCommand(
             """
             INSERT INTO dbo.Items (
@@ -415,7 +426,7 @@ public static partial class ItemCatalogStore
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        changes.Add(await LogAsync(connection, transaction, "Items", itemId, "Insert", CentralChangeApply.Serialize(new
+        pending.Add(new PendingLog("Items", itemId, "Insert", CentralChangeApply.Serialize(new
         {
             itemNumber = number,
             itemName = name,
@@ -432,7 +443,7 @@ public static partial class ItemCatalogStore
             isActive = request.IsActive,
             isProhibited = request.IsProhibited,
             isPublishedOnline = request.IsPublishedOnline,
-        }), caller.UserId, cancellationToken));
+        })));
 
         if (internalUnit is { } unit)
         {
@@ -456,7 +467,7 @@ public static partial class ItemCatalogStore
                 await insertUnit.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            changes.Add(await LogAsync(connection, transaction, "ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
+            pending.Add(new PendingLog("ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
             {
                 units = new[]
                 {
@@ -471,65 +482,67 @@ public static partial class ItemCatalogStore
                         isActive = true,
                     },
                 },
-            }), caller.UserId, cancellationToken));
+            })));
         }
 
-        foreach (var price in prices)
+        // كل الأسعار بطلب واحد: أنواع الأسعار مرة واحدة، ثم إدراج كل الأسعار في دفعة واحدة.
+        var priceTypes = await ReadPriceTypeIdsAsync(connection, transaction, cancellationToken);
+        await using (var insertPrices = new SqlCommand { Connection = connection, Transaction = transaction })
         {
-            Guid priceTypeId;
-            await using (var type = new SqlCommand("SELECT PriceTypeID FROM dbo.PriceTypes WHERE PriceCode = @code AND IsActive = 1;", connection, transaction))
+            var sql = new System.Text.StringBuilder();
+            insertPrices.Parameters.AddWithValue("@item", itemId);
+            for (var index = 0; index < prices.Count; index++)
             {
-                type.Parameters.AddWithValue("@code", price.PriceCode);
-                priceTypeId = await type.ExecuteScalarAsync(cancellationToken) is Guid found
-                    ? found
-                    : throw new ItemEditException(StatusCodes.Status400BadRequest, $"نوع السعر {price.PriceCode} غير موجود.");
+                var price = prices[index];
+                if (!priceTypes.TryGetValue(price.PriceCode, out var priceTypeId))
+                {
+                    throw new ItemEditException(StatusCodes.Status400BadRequest, $"نوع السعر {price.PriceCode} غير موجود.");
+                }
+
+                sql.Append($"INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt) VALUES (NEWID(), @item, @type{index}, NULL, @price{index}, 1, SYSUTCDATETIME(), SYSUTCDATETIME());\n");
+                insertPrices.Parameters.AddWithValue($"@type{index}", priceTypeId);
+                var amount = insertPrices.Parameters.Add($"@price{index}", SqlDbType.Decimal);
+                amount.Precision = 19;
+                amount.Scale = 4;
+                amount.Value = price.Price;
+                pending.Add(new PendingLog("ItemPrices", itemId, "Update", CentralChangeApply.Serialize(new
+                {
+                    priceTypeId,
+                    priceCode = price.PriceCode,
+                    price = price.Price,
+                    isActive = true,
+                })));
             }
 
-            await using (var insertPrice = new SqlCommand(
-                """
-                INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
-                VALUES (NEWID(), @item, @type, NULL, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
-                """,
-                connection,
-                transaction))
+            if (sql.Length > 0)
             {
-                insertPrice.Parameters.AddWithValue("@item", itemId);
-                insertPrice.Parameters.AddWithValue("@type", priceTypeId);
-                insertPrice.Parameters.AddWithValue("@price", price.Price);
-                await insertPrice.ExecuteNonQueryAsync(cancellationToken);
+                insertPrices.CommandText = sql.ToString();
+                await insertPrices.ExecuteNonQueryAsync(cancellationToken);
             }
-
-            changes.Add(await LogAsync(connection, transaction, "ItemPrices", itemId, "Update", CentralChangeApply.Serialize(new
-            {
-                priceTypeId,
-                priceCode = price.PriceCode,
-                price = price.Price,
-                isActive = true,
-            }), caller.UserId, cancellationToken));
         }
 
         if (request.UnitCost is decimal cost)
         {
             // القرار 11: التكلفة المكتوبة عند الإضافة تكلفة أولية لكل الفروع النشطة؛ فواتير الشراء تحدّثها لكل فرع.
             var businessId = await SeedCostAsync(connection, transaction, itemId, caller.BranchId, cost, cancellationToken);
-            changes.Add(await LogAsync(connection, transaction, "ItemCosts", itemId, "Upsert", CentralChangeApply.Serialize(new
+            pending.Add(new PendingLog("ItemCosts", itemId, "Upsert", CentralChangeApply.Serialize(new
             {
                 unitCost = cost,
                 seedMissing = true,
                 businessId,
-            }), caller.UserId, cancellationToken));
+            })));
 
             // قرار المالك (8 ديسمبر): تكلفة الوحدة الداخلية تُستبدل دائماً بتكلفة العبوة ÷ عدد الوحدات.
             if (internalUnit is { } inner)
             {
                 var innerCost = ItemCreateRules.InternalUnitCost(cost, request.UnitsPerPackage);
                 await SetCostAsync(connection, transaction, inner.Id, businessId, innerCost, cancellationToken);
-                changes.Add(await LogAsync(connection, transaction, "ItemCosts", inner.Id, "Upsert", CentralChangeApply.Serialize(new
+                pending.Add(new PendingLog("ItemCosts", inner.Id, "Upsert", CentralChangeApply.Serialize(new
                 {
                     unitCost = innerCost,
                     seedMissing = true,
                     businessId,
-                }), caller.UserId, cancellationToken));
+                })));
             }
         }
 
@@ -559,6 +572,7 @@ public static partial class ItemCatalogStore
             await setting.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        var changes = await FlushLogsAsync(connection, transaction, pending, caller.UserId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new ItemCreateResult(new CreateItemResponse(itemId, number, name, false), changes);
     }
@@ -854,6 +868,159 @@ public static partial class ItemCatalogStore
         {
             throw new ItemEditException(StatusCodes.Status403Forbidden, "ليست لديك صلاحية إضافة الأصناف في الإدارة المركزية.");
         }
+    }
+
+    /// <summary>قيد في SyncChangeLog يُكتب لاحقاً مع غيره في طلب واحد.</summary>
+    private sealed record PendingLog(string EntityType, Guid EntityId, string Operation, string Payload);
+
+    /// <summary>
+    /// يكتب كل القيود بطلب واحد إلى القاعدة: أمر INSERT مستقل لكل قيد داخل الدفعة نفسها، فيبقى ترتيب
+    /// ChangeSequence بترتيب القيود (الصنف قبل وحداته وأسعاره وتكلفته) كما تحتاجه الفروع عند السحب.
+    /// </summary>
+    private static async Task<List<ItemCatalogChange>> FlushLogsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        IReadOnlyList<PendingLog> pending,
+        Guid userId,
+        CancellationToken cancellationToken)
+    {
+        var changes = new List<ItemCatalogChange>(pending.Count);
+        if (pending.Count == 0)
+        {
+            return changes;
+        }
+
+        await using var command = new SqlCommand { Connection = connection, Transaction = transaction };
+        var sql = new System.Text.StringBuilder("IF OBJECT_ID(N'dbo.SyncChangeLog', N'U') IS NOT NULL\nBEGIN\n");
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        for (var index = 0; index < pending.Count; index++)
+        {
+            sql.Append($"    INSERT INTO dbo.SyncChangeLog (EntityType, EntityId, Operation, Payload, ChangedByUserID) OUTPUT inserted.ChangeSequence VALUES (@e{index}, @i{index}, @o{index}, @p{index}, @user);\n");
+            command.Parameters.Add($"@e{index}", SqlDbType.NVarChar, 64).Value = pending[index].EntityType;
+            command.Parameters.Add($"@i{index}", SqlDbType.UniqueIdentifier).Value = pending[index].EntityId;
+            command.Parameters.Add($"@o{index}", SqlDbType.NVarChar, 16).Value = pending[index].Operation;
+            command.Parameters.Add($"@p{index}", SqlDbType.NVarChar, -1).Value = pending[index].Payload;
+        }
+
+        sql.Append("END;");
+        command.CommandText = sql.ToString();
+        var sequences = new List<long>(pending.Count);
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            do
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    sequences.Add(reader.GetInt64(0));
+                }
+            }
+            while (await reader.NextResultAsync(cancellationToken));
+        }
+
+        for (var index = 0; index < pending.Count; index++)
+        {
+            var item = pending[index];
+            changes.Add(new ItemCatalogChange(item.EntityType, item.EntityId, index < sequences.Count ? sequences[index] : 0L, item.Payload));
+        }
+
+        return changes;
+    }
+
+    private static async Task<Dictionary<string, Guid>> ReadPriceTypeIdsAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        var types = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        await using var command = new SqlCommand("SELECT PriceCode, PriceTypeID FROM dbo.PriceTypes WHERE IsActive = 1;", connection, transaction);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            types[reader.GetString(0)] = reader.GetGuid(1);
+        }
+
+        return types;
+    }
+
+    /// <summary>
+    /// للتحقق عند الحفظ: أنواع القوائم، ومن القيم فقط ما أُرسل حرفياً (طلب واحد) بدل كل القوائم.
+    /// القائمة التي لم تُطابق قيمتها حرفياً تُقرأ كاملة لمطابقتها بالتطبيع العربي.
+    /// </summary>
+    private static async Task<List<ItemAttributeKindView>> ReadKindsForAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        IReadOnlyList<(string Kind, string? Value)> submitted,
+        CancellationToken cancellationToken)
+    {
+        var wanted = submitted
+            .Select(item => (item.Kind, Value: ItemCreateRules.CleanAttribute(item.Value, ItemCreateRules.MaxClassificationLength)))
+            .Where(item => item.Value is not null)
+            .ToList();
+        var kinds = new List<(string Code, string Name, int? Order, bool Required, int Sort)>();
+        var values = new Dictionary<string, List<ItemAttributeValueView>>(StringComparer.Ordinal);
+        await using (var command = new SqlCommand { Connection = connection, Transaction = transaction })
+        {
+            var filter = new System.Text.StringBuilder();
+            for (var index = 0; index < wanted.Count; index++)
+            {
+                filter.Append(index == 0 ? "" : " OR ").Append($"(KindCode = @k{index} AND Value = @v{index})");
+                command.Parameters.Add($"@k{index}", SqlDbType.NVarChar, 30).Value = wanted[index].Kind;
+                command.Parameters.Add($"@v{index}", SqlDbType.NVarChar, 200).Value = wanted[index].Value!;
+            }
+
+            command.CommandText =
+                "SELECT KindCode, DisplayName, NameOrder, IsRequired, SortOrder FROM dbo.ItemAttributeKinds WHERE IsActive = 1 ORDER BY SortOrder;\n"
+                + (wanted.Count == 0
+                    ? "SELECT TOP (0) AttributeValueID, KindCode, Value, ValueEnglish, ExcludeFromName, SortOrder FROM dbo.ItemAttributeValues;"
+                    : $"SELECT AttributeValueID, KindCode, Value, ValueEnglish, ExcludeFromName, SortOrder FROM dbo.ItemAttributeValues WHERE IsActive = 1 AND ({filter});");
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                kinds.Add((reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? (int?)null : reader.GetByte(2), reader.GetBoolean(3), reader.GetInt32(4)));
+            }
+
+            await reader.NextResultAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var kind = reader.GetString(1);
+                if (!values.TryGetValue(kind, out var list))
+                {
+                    values[kind] = list = [];
+                }
+
+                list.Add(new ItemAttributeValueView(reader.GetGuid(0), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4), reader.GetInt32(5)));
+            }
+        }
+
+        // ما لم يُطابَق حرفياً (همزة أو تاء مربوطة مختلفة): تُقرأ قائمته كاملة للمطابقة بالتطبيع.
+        var unmatched = wanted
+            .Where(item => !values.TryGetValue(item.Kind, out var list) || !list.Any(value => string.Equals(value.Value, item.Value, StringComparison.OrdinalIgnoreCase)))
+            .Select(item => item.Kind)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var kind in unmatched)
+        {
+            await using var command = new SqlCommand(
+                "SELECT AttributeValueID, Value, ValueEnglish, ExcludeFromName, SortOrder FROM dbo.ItemAttributeValues WHERE IsActive = 1 AND KindCode = @kind;",
+                connection,
+                transaction);
+            command.Parameters.Add("@kind", SqlDbType.NVarChar, 30).Value = kind;
+            var list = new List<ItemAttributeValueView>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                list.Add(new ItemAttributeValueView(reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetBoolean(3), reader.GetInt32(4)));
+            }
+
+            values[kind] = list;
+        }
+
+        return kinds
+            .Select(kind => new ItemAttributeKindView(
+                kind.Code,
+                kind.Name,
+                kind.Order,
+                kind.Required,
+                kind.Sort,
+                values.TryGetValue(kind.Code, out var list) ? list : []))
+            .ToList();
     }
 
     private static async Task<ItemCatalogChange> LogAsync(

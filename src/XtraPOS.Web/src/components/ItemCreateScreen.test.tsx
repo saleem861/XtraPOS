@@ -108,6 +108,9 @@ describe("ItemCreateScreen", () => {
     expect(input.prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
     expect(input.requestId).toBeTruthy();
     expect(await screen.findByText("تم حفظ الصنف: 4521 — معسل الضحى تفاحتين")).toBeTruthy();
+    // الحفظ لا يعيد تحميل القوائم كلها: نموذج فارغ فوراً.
+    expect(client.setup).toHaveBeenCalledTimes(1);
+    expect(field(/رقم الصنف/).value).toBe("");
   });
 
   it("keeps a manually typed name and refuses values that are not in the list", async () => {

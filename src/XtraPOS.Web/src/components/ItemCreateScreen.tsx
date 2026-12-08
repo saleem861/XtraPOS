@@ -397,7 +397,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setBusy(true);
       setError("");
       try {
-        await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        const saved = await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        // بلا إعادة تحميل: الإصدار الجديد يكفي للحفظ التالي، والنموذج يبقى كما عدّله المستخدم.
+        setFull((current) => current ? { ...current, rowVersion: saved.rowVersion } : current);
         if (image && client.saveImage) {
           try {
             await client.saveImage(itemId, await itemImageBody(image));
@@ -409,7 +411,6 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           setImageKey((current) => current + 1);
           setPhotoVersion((current) => current + 1);
         }
-        await load(false);
         setInfo(`تم حفظ الصنف: ${full.itemNumber} — ${name.trim()}`);
       } catch (failure) {
         setError(message(failure, "تعذر حفظ الصنف."));
@@ -434,7 +435,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         setImageKey((current) => current + 1);
       }
       requestId.current = null;
-      await load(false);
+      // بلا إعادة تحميل القوائم كلها بعد كل حفظ: نموذج فارغ والقوائم كما هي (ما أُضيف بزر + موجود فيها).
+      setForm(EMPTY_FORM);
+      window.setTimeout(() => focusStep(1), 0);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
       setError(message(failure, "تعذر حفظ الصنف."));
