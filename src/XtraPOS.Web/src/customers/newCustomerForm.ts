@@ -65,7 +65,15 @@ const customerTypeDefaults: Record<string, { priceCodes: string[]; discount: num
   "مستهلك كبير": { priceCodes: ["MajorCustomer", "MajorCustomerPrice"], discount: 26.2626 },
 };
 
-export const customerEnterOrder = ["customer-number", "customer-name", "customer-phone", "customer-country", "customer-type", "customer-notes", "send-code", "otp-0", "verify-code", "save-customer"] as const;
+/** ترتيب Enter بترتيب الخانات على الشاشة (م2، 8 ديسمبر). */
+export const customerEnterOrder = [
+  "customer-number", "customer-name", "customer-phone", "customer-country",
+  "customer-type", "customer-price", "customer-discount", "customer-notes",
+  "credit-limit", "credit-days",
+  "send-code", "otp-0", "verify-code", "save-customer",
+] as const;
+
+const verificationSteps = new Set<string>(["send-code", "otp-0", "verify-code"]);
 
 export function usesDesktopCustomerKeyboard(): boolean {
   if (typeof window.matchMedia !== "function") return false;
@@ -80,10 +88,22 @@ export function customerTypeDefault(name: string, priceTypes: { priceTypeId: str
   return { priceTypeId: match.priceTypeId, discount: String(spec.discount) };
 }
 
-export function nextCustomerField(current: string): string | null {
+/**
+ * الخانة التالية بعد Enter: تتخطّى ما لا يُتاح (معطّل أو مخفي)، وتتخطّى خطوات التحقق
+ * إن لم يلزم التحقق، فتنتقل مباشرة إلى الحفظ.
+ */
+export function nextCustomerField(
+  current: string,
+  available: (id: string) => boolean = () => true,
+  verificationNeeded = true,
+): string | null {
   const index = customerEnterOrder.indexOf(current as typeof customerEnterOrder[number]);
-  if (index < 0) return customerEnterOrder[0];
-  return customerEnterOrder[index + 1] ?? null;
+  for (let next = index + 1; next < customerEnterOrder.length; next += 1) {
+    const id = customerEnterOrder[next];
+    if (!verificationNeeded && verificationSteps.has(id)) continue;
+    if (available(id)) return id;
+  }
+  return null;
 }
 
 export function exceptionalPriceSummary(rows: { itemName: string; specialPrice: number; isActive: boolean }[]): string {

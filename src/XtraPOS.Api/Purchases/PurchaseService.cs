@@ -910,17 +910,22 @@ public sealed class PurchaseService(
         }
 
         await using var central = await OpenCentralAsync(cancellationToken);
+        var hasPayments = await PaymentTablesExistAsync(central, cancellationToken);
+        var payments = hasPayments
+            ? await LedgerPaymentsAsync(central, actor.BusinessId, key, cancellationToken)
+            : new Dictionary<Guid, object>();
         var entries = new List<object>();
         decimal balance = 0;
         string? name = null;
         await using (var command = new SqlCommand(
-            """
+            $"""
             SELECT ledger.EntryID, ledger.EntryType, ledger.Amount, ledger.InvoiceID, ledger.InvoiceNumber, ledger.SupplierInvoiceNumber,
-                   ledger.PaymentMethod, ledger.EntryDate, ledger.CreatedByName, ledger.CreatedAt, branch.BranchName, ledger.SupplierName
+                   ledger.PaymentMethod, ledger.EntryDate, ledger.CreatedByName, ledger.CreatedAt, branch.BranchName, ledger.SupplierName,
+                   {(hasPayments ? "ledger.PaymentID" : "CAST(NULL AS uniqueidentifier)")}
             FROM dbo.SupplierLedger AS ledger
             LEFT JOIN dbo.Branches AS branch ON branch.BranchID = ledger.BranchID
             WHERE ledger.BusinessID = @business AND ledger.SupplierKey = @key
-            ORDER BY ledger.EntryDate, ledger.CreatedAt;
+            ORDER BY ledger.EntryDate, ledger.CreatedAt, ledger.EntryID;
             """,
             central))
         {
@@ -946,6 +951,7 @@ public sealed class PurchaseService(
                     createdByName = NullableString(reader, 8),
                     createdAt = Utc(reader.GetDateTime(9)),
                     branchName = NullableString(reader, 10),
+                    payment = reader.IsDBNull(12) ? null : payments.GetValueOrDefault(reader.GetGuid(12)),
                 });
             }
         }
@@ -960,6 +966,93 @@ public sealed class PurchaseService(
             entries,
             pending,
         };
+    }
+
+    /// <summary>جداول الدفعات (ترحيل المركز 051): بدونها يُعرض الكشف بلا تفاصيل الدفعات.</summary>
+    private static async Task<bool> PaymentTablesExistAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT CASE WHEN OBJECT_ID(N'dbo.SupplierPayments', N'U') IS NOT NULL
+                         AND OBJECT_ID(N'dbo.SupplierPaymentAllocations', N'U') IS NOT NULL
+                         AND OBJECT_ID(N'dbo.Banks', N'U') IS NOT NULL
+                         AND COL_LENGTH(N'dbo.SupplierLedger', N'PaymentID') IS NOT NULL THEN 1 ELSE 0 END;
+            """,
+            central);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    /// <summary>
+    /// تفاصيل دفعات التاجر لكشفه: البنك ورقم الشيك وتاريخ استحقاقه والمستلم والحالة والفواتير التي غطّتها بمبالغها.
+    /// تُربط بقيدَي الدفعة وإلغائها عبر PaymentID.
+    /// </summary>
+    private static async Task<Dictionary<Guid, object>> LedgerPaymentsAsync(SqlConnection central, Guid businessId, string key, CancellationToken cancellationToken)
+    {
+        var lines = new Dictionary<Guid, List<object>>();
+        await using (var command = new SqlCommand(
+            """
+            SELECT alloc.PaymentID, alloc.InvoiceID, alloc.Amount, invoice.InvoiceNumber, invoice.SupplierInvoiceNumber
+            FROM dbo.SupplierPaymentAllocations AS alloc
+            INNER JOIN dbo.SupplierPayments AS pay ON pay.PaymentID = alloc.PaymentID
+            OUTER APPLY (
+                SELECT TOP (1) ledger.InvoiceNumber, ledger.SupplierInvoiceNumber
+                FROM dbo.SupplierLedger AS ledger
+                WHERE ledger.BusinessID = pay.BusinessID AND ledger.InvoiceID = alloc.InvoiceID AND ledger.InvoiceNumber IS NOT NULL
+                ORDER BY ledger.CreatedAt DESC) AS invoice
+            WHERE pay.BusinessID = @business AND pay.SupplierKey = @key
+            ORDER BY invoice.InvoiceNumber;
+            """,
+            central))
+        {
+            Id(command, "@business", businessId);
+            Text(command, "@key", key, 200);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var paymentId = reader.GetGuid(0);
+                if (!lines.TryGetValue(paymentId, out var list)) lines[paymentId] = list = [];
+                list.Add(new
+                {
+                    invoiceId = reader.GetGuid(1),
+                    amount = reader.GetDecimal(2),
+                    invoiceNumber = reader.IsDBNull(3) ? (int?)null : reader.GetInt32(3),
+                    supplierInvoiceNumber = NullableString(reader, 4),
+                });
+            }
+        }
+
+        var payments = new Dictionary<Guid, object>();
+        await using (var command = new SqlCommand(
+            """
+            SELECT pay.PaymentID, pay.Method, bank.BankName, pay.ChequeNumber, pay.DueDate, pay.ReceiverName, pay.Status, pay.ReverseReason
+            FROM dbo.SupplierPayments AS pay
+            LEFT JOIN dbo.Banks AS bank ON bank.BankID = pay.BankID
+            WHERE pay.BusinessID = @business AND pay.SupplierKey = @key;
+            """,
+            central))
+        {
+            Id(command, "@business", businessId);
+            Text(command, "@key", key, 200);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var paymentId = reader.GetGuid(0);
+                payments[paymentId] = new
+                {
+                    paymentId,
+                    method = reader.GetString(1),
+                    bankName = NullableString(reader, 2),
+                    chequeNumber = NullableString(reader, 3),
+                    dueDate = reader.IsDBNull(4) ? (DateOnly?)null : DateOnly.FromDateTime(reader.GetDateTime(4)),
+                    receiverName = NullableString(reader, 5),
+                    status = reader.GetString(6),
+                    reverseReason = NullableString(reader, 7),
+                    invoices = lines.GetValueOrDefault(paymentId) ?? [],
+                };
+            }
+        }
+
+        return payments;
     }
 
     /// <summary>إعادة إرسال ما لم يصل المركز، بالترتيب. يتوقف عند أول خطأ ويحفظه.</summary>
