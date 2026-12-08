@@ -352,3 +352,13 @@
 .pay-badge-Paid { background: #d1fadf; color: #067647; }
 .pay-badge-Reversed { background: #eaecf0; color: #475467; }
 
+
+/* م4: نافذة «الإنترنت للزبائن» في شاشة البيع. */
+.customer-wifi-dialog { width: min(720px, 94vw); }
+.customer-wifi-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; align-items: start; }
+.customer-wifi-fields { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.customer-wifi-networks { display: flex; flex-wrap: wrap; gap: 6px; max-height: 120px; overflow: auto; }
+.customer-wifi-networks button { height: 34px; padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 999px; background: #f4f8fc; color: #14365c; font: inherit; font-weight: 700; direction: ltr; cursor: pointer; }
+.customer-wifi-networks button.is-active { border-color: #0f766e; background: #e6f6f3; color: #0f766e; }
+.customer-wifi-preview { display: grid; place-items: center; min-height: 220px; border: 1px dashed #c9d7e8; border-radius: 14px; background: #fff; color: #5b6f84; text-align: center; padding: 8px; }
+@media (max-width: 640px) { .customer-wifi-body { grid-template-columns: 1fr; } }

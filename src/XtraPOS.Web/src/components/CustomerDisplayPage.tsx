@@ -12,12 +12,15 @@ export function CustomerDisplayPage() {
   const [membership, setMembership] = useState<{ status: string; image: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [fullscreen, setFullscreen] = useState(false);
+  // م4: رمز الإنترنت للزبائن، ظاهر دائماً حتى يُخفيه المدير أو المشرف.
+  const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string }>) => {
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
+      if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
       if (event.data?.type === "ping") channel.postMessage({ type: "hello" });
     };
     const hello = () => channel.postMessage({ type: "hello" });
@@ -103,6 +106,16 @@ export function CustomerDisplayPage() {
             ? <h2>تم التحقق من العضوية</h2>
             : <><h2>امسح رمز العضوية</h2>{membership.image ? <img src={membership.image} alt="رمز العضوية" width={360} height={360} /> : null}<p>افتح كاميرا هاتفك ووجّهها إلى الرمز</p></>}
         </div>
+      ) : null}
+      {wifi && shown.phase !== "thanks" ? (
+        <aside className={fullscreen ? "cd-wifi" : "cd-wifi is-raised"} aria-label="الإنترنت للزبائن">
+          <img src={wifi.qr} alt="رمز الاتصال بالإنترنت" width={140} height={140} />
+          <div>
+            <strong>إنترنت مجاني</strong>
+            <span dir="ltr">{wifi.ssid}</span>
+            <small>امسح الرمز للاتصال</small>
+          </div>
+        </aside>
       ) : null}
       {!fullscreen ? (
         <button type="button" className="cd-fullscreen" onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)}>ملء الشاشة</button>

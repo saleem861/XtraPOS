@@ -134,6 +134,7 @@ builder.Services.AddScoped<LocalDeviceRecovery>();
 builder.Services.AddScoped<BranchDatabaseProvisioner>();
 builder.Services.AddScoped<NewTestBranchService>();
 builder.Services.AddScoped<PermissionService>();
+builder.Services.AddScoped<XtraPOS.Api.Wifi.CustomerWifiStore>();
 builder.Services.AddScoped<UserAdministrationService>();
 builder.Services.Configure<MembershipOptions>(builder.Configuration.GetSection(MembershipOptions.SectionName));
 if (builder.Environment.IsHostedSite() || isBranchAgent)
@@ -1476,6 +1477,7 @@ app.MapCreditHistoryEndpoints();
 app.MapOperationLogEndpoints();
 app.MapCentralEndpoints();
 app.MapDeviceSettingsEndpoints();
+app.MapCustomerWifiEndpoints();
 
 if (isBranchAgent)
 {

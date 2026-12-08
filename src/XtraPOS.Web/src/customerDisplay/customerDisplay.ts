@@ -159,3 +159,18 @@ interface ScreenArea {
   availWidth: number;
   availHeight: number;
 }
+
+/** م4: نص رمز الشبكة بالصيغة القياسية التي تفهمها كاميرا الموبايل: WIFI:T:WPA;S:<الاسم>;P:<الكلمة>;; */
+export function wifiQrText(ssid: string, password: string, security: string): string {
+  const escape = (value: string) => value.replace(/([\;,:"])/g, "\\$1");
+  const type = security === "nopass" ? "nopass" : security === "WEP" ? "WEP" : "WPA";
+  const pass = type === "nopass" ? "" : `P:${escape(password)};`;
+  return `WIFI:T:${type};S:${escape(ssid)};${pass};`;
+}
+
+/** رسالة رمز الشبكة على قناة شاشة الزبون: qr فارغ = إخفاء. */
+export interface CustomerWifiMessage {
+  type: "wifi";
+  qr: string;
+  ssid: string;
+}
