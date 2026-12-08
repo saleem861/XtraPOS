@@ -20,7 +20,8 @@ describe("MembershipPhonePage", () => {
     }));
     render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
     expect(screen.queryByRole("button", { name: "تأكيد" })).toBeNull();
-    await waitFor(() => expect(screen.getByText("تم التعرف على عضويتك بنجاح")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("تم التحقق من عضويتك")).toBeTruthy());
+    expect(screen.getByRole("img", { name: "تم بنجاح" })).toBeTruthy();
   });
 
   it("shows provider login when the server has no membership session", async () => {
@@ -29,12 +30,21 @@ describe("MembershipPhonePage", () => {
       if (String(url).endsWith("/complete")) {
         return { ok: false, json: async () => ({ code: "MEMBERSHIP_SESSION_REQUIRED" }) };
       }
+      if (String(url).endsWith("/config")) return { ok: true, json: async () => ({ appleLoginEnabled: true }) };
       return { ok: true, json: async () => ({ status: "Pending" }) };
     }));
     render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
-    await waitFor(() => expect(screen.getByText("يلزم تسجيل الدخول إلى العضوية.")).toBeTruthy());
-    expect(screen.getByRole("link", { name: "Google" }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token");
-    expect(screen.getByRole("link", { name: "Apple" }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token");
-    expect(screen.queryByText("تم التعرف على عضويتك بنجاح")).toBeNull();
+    await waitFor(() => expect(screen.getByText("سجّل دخولك لإتمام التحقق من عضويتك.")).toBeTruthy());
+    expect(screen.getByRole("link", { name: /Google/ }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token");
+    await waitFor(() => expect(screen.getByRole("link", { name: /Apple/ }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token"));
+    expect(screen.queryByText("تم التحقق من عضويتك")).toBeNull();
+  });
+
+  it("tells the customer the seller is finishing the registration for an unknown account", () => {
+    window.history.pushState({}, "", "/membership/counter/opaque-token?unlinked=1");
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, json: async () => ({}) })));
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+    expect(screen.getByText("تم التحقق من حسابك")).toBeTruthy();
+    window.history.pushState({}, "", "/");
   });
 });

@@ -6,7 +6,8 @@ namespace XtraPOS.Api.Setup;
 public static class BranchAgentMembershipFile
 {
     public const string GoogleClientId = "998725042091-t1p0fv71s7ajkbs104s62if1c1oviqmd.apps.googleusercontent.com";
-    public const string DefaultPhoneOrigin = "https://test-pos.sharbelfashion.com";
+    // 8 ديسمبر: الموقع الحقيقي بدل موقع التجربة. الجهاز المرتبط بموقع معيّن يبقى عليه، لأن الهاتف يجب أن يصل الخادم نفسه.
+    public const string DefaultPhoneOrigin = XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin;
 
     public static void Enable(string appsettingsPath, string? publicOrigin)
     {
@@ -33,9 +34,18 @@ public static class BranchAgentMembershipFile
 
     public static string? PhoneOrigin(string? configured, string? pairedServer)
     {
-        if (IsPhoneReachable(pairedServer)) return pairedServer!.Trim().TrimEnd('/');
-        if (IsPhoneReachable(configured)) return configured!.Trim().TrimEnd('/');
+        if (IsPhoneReachable(pairedServer)) return Current(pairedServer!);
+        if (IsPhoneReachable(configured)) return Current(configured!);
         return null;
+    }
+
+    /// <summary>العنوان السابق للموقع الحقيقي (app.xtrapos.uk) هو الخادم نفسه: الهاتف يُوجَّه إلى app.vellpos.com.</summary>
+    private static string Current(string origin)
+    {
+        var trimmed = origin.Trim().TrimEnd('/');
+        return string.Equals(trimmed, XtraPOS.Api.Configuration.HostedSiteOrigins.LegacyRealOrigin, StringComparison.OrdinalIgnoreCase)
+            ? XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin
+            : trimmed;
     }
 
     private static bool IsPhoneReachable(string? origin)
