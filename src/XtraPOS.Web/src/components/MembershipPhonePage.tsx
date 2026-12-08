@@ -21,8 +21,10 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
   const token = pathname.split("/").filter(Boolean).at(-1) ?? "";
   const counter = pathname.startsWith("/membership/counter/");
   const resource = counter ? `/api/membership/counter/${encodeURIComponent(token)}` : `/api/membership/verify/${encodeURIComponent(token)}`;
-  const unlinked = new URLSearchParams(window.location.search).get("unlinked") === "1";
-  const [view, setView] = useState<View>(unlinked ? { kind: "unlinked" } : { kind: "checking" });
+  const query = new URLSearchParams(window.location.search);
+  const unlinked = query.get("unlinked") === "1";
+  const verifiedNow = query.get("verified") === "1";
+  const [view, setView] = useState<View>(unlinked ? { kind: "unlinked" } : verifiedNow ? { kind: "verified" } : { kind: "checking" });
   const [apple, setApple] = useState(false);
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
   }, []);
 
   useEffect(() => {
-    if (unlinked) return undefined;
+    if (unlinked || verifiedNow) return undefined;
     let stop = false;
     void (async () => {
       const statusResponse = await fetch(resource, { credentials: "same-origin" });
@@ -67,7 +69,7 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       setView({ kind: "error", text: body.message ?? messages[body.code ?? ""] ?? "تعذّر التحقق من العضوية.", retry: false });
     })().catch(() => { if (!stop) setView({ kind: "error", text: messages.MEMBERSHIP_SERVER_UNAVAILABLE, retry: true }); });
     return () => { stop = true; };
-  }, [resource, unlinked]);
+  }, [resource, unlinked, verifiedNow]);
 
   const googleStart = `/api/membership/auth/google/start?return=${encodeURIComponent(pathname)}`;
   const appleStart = apple ? `/api/membership/auth/apple/start?return=${encodeURIComponent(pathname)}` : null;
@@ -83,10 +85,10 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
     ));
   }
   if (view.kind === "verified") {
-    return shell("success", "تم التحقق من عضويتك", (
+    return shell("success", "تم التحقق بنجاح", (
       <>
         <span className="mp-pill">عضو موثّق ✓</span>
-        <p className="mp-text">{counter ? "البائع يكمل فاتورتك الآن بأسعار عضويتك." : "يمكنك إغلاق هذه الصفحة."}</p>
+        <p className="mp-text">{counter ? "البائع يكمل فاتورتك الآن. يمكنك إغلاق هذه الصفحة." : "يمكنك إغلاق هذه الصفحة."}</p>
       </>
     ));
   }

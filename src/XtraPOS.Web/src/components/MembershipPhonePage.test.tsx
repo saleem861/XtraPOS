@@ -20,7 +20,7 @@ describe("MembershipPhonePage", () => {
     }));
     render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
     expect(screen.queryByRole("button", { name: "تأكيد" })).toBeNull();
-    await waitFor(() => expect(screen.getByText("تم التحقق من عضويتك")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
     expect(screen.getByRole("img", { name: "تم بنجاح" })).toBeTruthy();
   });
 
@@ -37,7 +37,18 @@ describe("MembershipPhonePage", () => {
     await waitFor(() => expect(screen.getByText("سجّل دخولك لإتمام التحقق من عضويتك.")).toBeTruthy());
     expect(screen.getByRole("link", { name: /Google/ }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token");
     await waitFor(() => expect(screen.getByRole("link", { name: /Apple/ }).getAttribute("href")).toContain("return=%2Fmembership%2Fverify%2Fopaque-token"));
-    expect(screen.queryByText("تم التحقق من عضويتك")).toBeNull();
+    expect(screen.queryByText("تم التحقق بنجاح")).toBeNull();
+  });
+
+  it("shows only the success screen when the sign-in returns verified", () => {
+    window.history.pushState({}, "", "/membership/counter/opaque-token?verified=1");
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+    expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Google/ })).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/complete"))).toBe(false);
+    window.history.pushState({}, "", "/");
   });
 
   it("tells the customer the seller is finishing the registration for an unknown account", () => {
