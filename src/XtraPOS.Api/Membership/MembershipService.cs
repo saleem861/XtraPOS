@@ -16,7 +16,13 @@ public sealed class MembershipException(string code) : Exception(code)
 public sealed record MembershipVerificationCreated(Guid VerificationRequestId, string Token, DateTime ExpiresAtUtc, int PollingIntervalMs);
 public sealed record MembershipVerificationView(Guid VerificationRequestId, string Status, DateTime ExpiresAtUtc, Guid CustomerId, Guid CounterId, Guid SaleContextId);
 public sealed record MembershipPublicStatus(string Status, DateTime? ExpiresAtUtc, string? Code);
-public sealed record MembershipSummary(bool Configured, int ActiveSessions, IReadOnlyList<string> Providers, DateTime? LastVerifiedAtUtc, string? Display);
+public sealed record MembershipSummary(bool Configured, int ActiveSessions, IReadOnlyList<string> Providers, DateTime? LastVerifiedAtUtc, string? Display)
+{
+    /// <summary>كل الحسابات الفعّالة المربوطة بالزبون (ملاحظة 3، 8 ديسمبر).</summary>
+    public IReadOnlyList<MembershipAccountView> Accounts { get; init; } = [];
+}
+
+public sealed record MembershipAccountView(Guid IdentityId, string Provider, string Display, DateTime? LinkedAtUtc, DateTime? LastAuthenticatedAtUtc);
 
 public sealed class MembershipService(
     SqlConnectionFactory connections,
@@ -224,10 +230,17 @@ public sealed class MembershipService(
 
     public async Task<MembershipSummary> SummaryAsync(Guid customerId, CancellationToken cancellationToken)
     {
-        var connectionString = await CentralConnectionStringAsync(cancellationToken);
-        if (connectionString is null) return new MembershipSummary(false, 0, [], null, null);
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        // من المكان نفسه الذي يُكتب فيه الربط (قاعدة الفرع على جهاز برنامج الفرع، وإلا المركز).
+        SqlConnection connection;
+        try
+        {
+            connection = await OpenCentralAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException)
+        {
+            return new MembershipSummary(false, 0, [], null, null);
+        }
+        await using var connectionScope = connection;
         var providers = new List<string>();
         await using (var command = new SqlCommand(
             "SELECT Provider FROM dbo.CustomerMembershipIdentities WHERE CustomerID = @customer AND Status = N'Active';", connection))
@@ -274,7 +287,70 @@ public sealed class MembershipService(
                 display = MembershipEnrollmentRules.VisibleIdentity(email, account, subject);
             }
         }
-        return new MembershipSummary(options.Value.GoogleLoginEnabled || options.Value.AppleLoginEnabled, count, providers, lastVerified, display);
+        var accounts = new List<MembershipAccountView>();
+        await using (var list = new SqlCommand(
+            """
+            SELECT IdentityID, Provider, ProviderAccountDisplay, ProviderEmail, ProviderSubject, LinkedAt, LastAuthenticatedAt
+            FROM dbo.CustomerMembershipIdentities
+            WHERE CustomerID = @customer AND Status = N'Active'
+            ORDER BY LinkedAt DESC;
+            """, connection))
+        {
+            list.Parameters.AddWithValue("@customer", customerId);
+            await using var reader = await list.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var shownAs = MembershipEnrollmentRules.VisibleIdentity(
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(2) ? null : reader.GetString(2),
+                    reader.IsDBNull(4) ? null : reader.GetString(4));
+                accounts.Add(new MembershipAccountView(
+                    reader.GetGuid(0),
+                    reader.GetString(1),
+                    shownAs ?? "",
+                    reader.IsDBNull(5) ? null : DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc),
+                    reader.IsDBNull(6) ? null : DateTime.SpecifyKind(reader.GetDateTime(6), DateTimeKind.Utc)));
+            }
+        }
+        return new MembershipSummary(options.Value.GoogleLoginEnabled || options.Value.AppleLoginEnabled, count, providers, lastVerified, display) { Accounts = accounts };
+    }
+
+    /// <summary>إلغاء ربط حساب واحد وجلساته، وتبقى حسابات الزبون الأخرى.</summary>
+    public async Task<bool> UnlinkAccountAsync(Guid customerId, Guid identityId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenCentralAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using (var identity = new SqlCommand(
+            """
+            UPDATE dbo.CustomerMembershipIdentities
+            SET Status = N'Revoked', RevokedAt = SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME()
+            WHERE IdentityID = @identity AND CustomerID = @customer AND Status = N'Active';
+            """, connection, transaction))
+        {
+            identity.Parameters.AddWithValue("@identity", identityId);
+            identity.Parameters.AddWithValue("@customer", customerId);
+            if (await identity.ExecuteNonQueryAsync(cancellationToken) != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        }
+        await using (var sessions = new SqlCommand(
+            """
+            UPDATE dbo.CustomerMembershipSessions
+            SET RevokedAt = SYSUTCDATETIME(), RevocationReason = N'StaffUnlink'
+            WHERE IdentityID = @identity AND RevokedAt IS NULL;
+            """, connection, transaction))
+        {
+            sessions.Parameters.AddWithValue("@identity", identityId);
+            await sessions.ExecuteNonQueryAsync(cancellationToken);
+        }
+        if (RecordsBranchOperations)
+        {
+            await Sync.MembershipReplica.EnqueueAsync(connection, transaction, Sync.MembershipReplica.IdentityOperation, identityId, Guid.Empty, "إلغاء ربط حساب عضوية", cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     public async Task<(string Token, DateOnly Day)> EnsureCounterTokenAsync(Guid businessId, Guid branchId, Guid counterId, CancellationToken cancellationToken)

@@ -90,6 +90,7 @@ public static class MembershipEndpoints
         staff.MapGet("", SummaryAsync);
         staff.MapPost("/revoke-all", RevokeAllAsync);
         staff.MapPost("/unlink", UnlinkAsync);
+        staff.MapPost("/accounts/{identityId:guid}/unlink", UnlinkAccountAsync);
         staff.MapGet("/exception", ReadExceptionAsync);
         staff.MapPost("/exception", MarkExceptionAsync);
         staff.MapPost("/exception/approve", ApproveExceptionAsync);
@@ -525,6 +526,23 @@ public static class MembershipEndpoints
         catch (MembershipException exception)
         {
             return Results.Json(new { code = exception.Code, message = Arabic(exception.Code) }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<IResult> UnlinkAccountAsync(Guid id, Guid identityId, HttpContext http, AuthService auth, PermissionService permissions, MembershipService membership, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null) return Results.Unauthorized();
+        if (!await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CustomersManage, cancellationToken)) return Results.Forbid();
+        try
+        {
+            return await membership.UnlinkAccountAsync(id, identityId, cancellationToken)
+                ? Results.Ok(new { unlinked = true })
+                : Results.NotFound(new { message = "الحساب غير مربوط بهذا الزبون." });
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException)
+        {
+            return Results.Json(new { message = "تعذر إلغاء ربط الحساب." }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
     }
 
