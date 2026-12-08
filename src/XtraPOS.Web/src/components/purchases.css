@@ -124,6 +124,7 @@
 .purchase-central { border-color: #f5c26b; background: #fffaeb; color: #7a2e0e; justify-content: space-between; }
 .purchase-balance strong { font-size: 20px; color: #0b3f6b; }
 .purchase-balance-shown { padding: 2px 10px; border-radius: 999px; background: #e6f1fb; color: #0c447c; font-size: 13px; font-weight: 700; }
+.ledger-payment-detail { display: block; margin-top: 2px; color: #4a5d70; font-size: 12px; font-weight: 600; line-height: 1.5; white-space: normal; }
 
 .purchase-search { display: flex; gap: 8px; }
 .purchase-search input { flex: 1; }
@@ -353,6 +354,9 @@
 .pay-badge-Reversed { background: #eaecf0; color: #475467; }
 
 
+/* 8 ديسمبر: في فاتورة الشراء ودفع التجار يتمرّر المحتوى وحده، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */
+.purchase-main:has(> .purchase-body) { overflow: hidden; }
+.purchase-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; }
 /* م4: نافذة «الإنترنت للزبائن» في شاشة البيع. */
 .customer-wifi-dialog { width: min(720px, 94vw); }
 .customer-wifi-body { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 16px; align-items: start; }

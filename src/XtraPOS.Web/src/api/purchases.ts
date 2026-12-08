@@ -135,6 +135,28 @@ export interface LedgerEntry {
   createdByName: string | null;
   createdAt: string;
   branchName: string | null;
+  /** تفاصيل الدفعة لقيدَي الدفعة وإلغائها، وإلا null (أو غائب من مركز قديم). */
+  payment?: LedgerPayment | null;
+}
+
+/** فاتورة غطّتها الدفعة والمبلغ المخصَّص لها. */
+export interface LedgerPaymentInvoice {
+  invoiceId: string;
+  invoiceNumber: number | null;
+  supplierInvoiceNumber: string | null;
+  amount: number;
+}
+
+export interface LedgerPayment {
+  paymentId: string;
+  method: string;
+  bankName: string | null;
+  chequeNumber: string | null;
+  dueDate: string | null;
+  receiverName: string | null;
+  status: "Active" | "Reversed";
+  reverseReason: string | null;
+  invoices: LedgerPaymentInvoice[];
 }
 
 export interface SupplierBalance {
@@ -333,7 +355,14 @@ function latinNumber(text: string): string {
   return text.trim().replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
 }
 
-/** يُبقي القيود المطابقة: التاريخ بين من وإلى (شاملاً)، نوع القيد، ورقم فاتورتنا أو رقم فاتورة التاجر مطابقاً تماماً. */
+function invoiceMatches(invoice: string, ours: number | null, theirs: string | null): boolean {
+  return (ours !== null && String(ours) === invoice) || latinNumber(theirs ?? "") === invoice;
+}
+
+/**
+ * يُبقي القيود المطابقة: التاريخ بين من وإلى (شاملاً)، نوع القيد، ورقم فاتورتنا أو رقم فاتورة التاجر مطابقاً تماماً.
+ * قيد الدفعة (وإلغاؤها) يطابق رقم الفاتورة إن كانت من الفواتير التي غطّتها، فتظهر الفاتورة مع دفعاتها كما في النظام القديم.
+ */
 export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): LedgerEntry[] {
   const invoice = latinNumber(filters.invoice);
   const types = filters.kind ? LEDGER_KIND_TYPES[filters.kind] : null;
@@ -343,9 +372,9 @@ export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): Le
     if (filters.to && day > filters.to) return false;
     if (types && !types.includes(entry.entryType)) return false;
     if (invoice) {
-      const ours = entry.invoiceNumber === null ? "" : String(entry.invoiceNumber);
-      const theirs = latinNumber(entry.supplierInvoiceNumber ?? "");
-      if (ours !== invoice && theirs !== invoice) return false;
+      const own = invoiceMatches(invoice, entry.invoiceNumber, entry.supplierInvoiceNumber);
+      const covered = entry.payment?.invoices.some((line) => invoiceMatches(invoice, line.invoiceNumber, line.supplierInvoiceNumber)) ?? false;
+      if (!own && !covered) return false;
     }
     return true;
   });
