@@ -7276,3 +7276,13 @@ html.pos-fit .app:has(.pos-workspace) {
 .keyboard-dock-spacer.is-open {
   height: calc(32px + clamp(190px, 30vh, 280px));
 }
+
+/* ملاحظة 3 (8 ديسمبر): كل الحسابات المرتبطة بالزبون، ولكل حساب إلغاء ربط مستقل. */
+.membership-compact:has(.membership-accounts) { flex-wrap: wrap; }
+.membership-accounts { flex: 1 0 100%; display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.membership-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 8px; border: 1px solid #e3ebf3; border-radius: 8px; background: #f8fbfe; }
+.membership-accounts .membership-provider { padding: 2px 8px; border-radius: 999px; background: #eaf2fa; color: #0b3f6b; font-size: 12px; }
+.membership-accounts .membership-provider.is-apple { background: #111; color: #fff; }
+.membership-compact .membership-accounts .membership-account-name { color: #12324d; font-weight: 800; }
+.membership-accounts small { color: #5b6f84; font-size: 12px; }
+.membership-accounts li button { margin-inline-start: auto; height: 30px; line-height: 30px; background: #fff; border: 1px solid #b42318; color: #b42318; }

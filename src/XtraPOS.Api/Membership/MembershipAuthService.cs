@@ -499,6 +499,7 @@ public sealed class MembershipAuthService(
         if (block is not null) throw new MembershipException(block);
 
         var inserted = false;
+        var identityId = Guid.NewGuid();
         if (owner is null)
         {
             var business = await CustomerBusinessAsync(connection, transaction, customerId, cancellationToken);
@@ -509,7 +510,7 @@ public sealed class MembershipAuthService(
                 VALUES
                     (@id, @business, @customer, @provider, @subject, @display, @email, SYSUTCDATETIME(), SYSUTCDATETIME(), N'Active', SYSUTCDATETIME(), SYSUTCDATETIME());
                 """, connection, transaction);
-            insert.Parameters.AddWithValue("@id", Guid.NewGuid());
+            insert.Parameters.AddWithValue("@id", identityId);
             insert.Parameters.AddWithValue("@business", business);
             insert.Parameters.AddWithValue("@customer", customerId);
             insert.Parameters.AddWithValue("@provider", provider);
@@ -518,6 +519,11 @@ public sealed class MembershipAuthService(
             insert.Parameters.AddWithValue("@email", (object?)email ?? DBNull.Value);
             await insert.ExecuteNonQueryAsync(cancellationToken);
             inserted = true;
+            // على جهاز الفرع: يُرسَل الحساب المربوط إلى المركز كباقي ربط العضوية.
+            if (membership.RecordsBranchOperations)
+            {
+                await MembershipReplica.EnqueueAsync(connection, transaction, MembershipReplica.IdentityOperation, identityId, Guid.Empty, "ربط عضوية من نقطة البيع", cancellationToken);
+            }
         }
 
         await using (var clear = new SqlCommand(

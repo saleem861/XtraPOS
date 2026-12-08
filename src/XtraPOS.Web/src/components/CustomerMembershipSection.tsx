@@ -24,6 +24,16 @@ interface Summary {
   providers?: string[];
   lastVerifiedAtUtc?: string | null;
   display?: string | null;
+  accounts?: MembershipAccount[];
+}
+
+/** حساب مربوط بالزبون (ملاحظة 3): الزبون يملك حساباً أو أكثر. */
+interface MembershipAccount {
+  identityId: string;
+  provider: string;
+  display: string;
+  linkedAtUtc?: string | null;
+  lastAuthenticatedAtUtc?: string | null;
 }
 
 export function CustomerMembershipSection({ session, customerId, identityKey = "", canUnlink, canExcept = false, exceptionLocked = false, canApproveException = false, pendingEnrollment = false, onBeforeEnroll, onPending, onException }: {
@@ -161,9 +171,19 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   }
 
   async function unlink() {
+    if (!window.confirm("إلغاء ربط كل حسابات هذا الزبون؟")) return;
     const response = await fetch(`/api/customers/${customerId}/membership/unlink`, { method: "POST", credentials: "same-origin", headers: deviceHeaders(session) });
-    setNotice(response.ok ? "تم إلغاء ربط العضوية." : "تعذر إلغاء الربط.");
-    if (response.ok) setSummary({ configured: summary?.configured, activeSessions: 0, providers: [] });
+    setNotice(response.ok ? "تم إلغاء ربط كل الحسابات." : "تعذر إلغاء الربط.");
+    if (response.ok) setSummary({ configured: summary?.configured, activeSessions: 0, providers: [], accounts: [] });
+  }
+
+  async function unlinkAccount(account: MembershipAccount) {
+    if (!window.confirm(`إلغاء ربط الحساب ${account.display}؟ تبقى حسابات الزبون الأخرى.`)) return;
+    const response = await fetch(`/api/customers/${customerId}/membership/accounts/${encodeURIComponent(account.identityId)}/unlink`, { method: "POST", credentials: "same-origin", headers: deviceHeaders(session) });
+    setNotice(response.ok ? "تم إلغاء ربط الحساب." : "تعذر إلغاء ربط الحساب.");
+    if (!response.ok) return;
+    const next = await fetch(`/api/customers/${customerId}/membership`, { credentials: "same-origin", headers: deviceHeaders(session) });
+    if (next.ok) setSummary(await next.json() as Summary);
   }
 
   useEffect(() => {
@@ -212,15 +232,28 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   }
 
   const providers = summary?.providers ?? [];
-  const linked = providers.length > 0;
+  const accounts = summary?.accounts ?? [];
+  const linked = providers.length > 0 || accounts.length > 0;
 
   return (
     <section className={`membership-compact${linked ? " is-linked" : ""}`} aria-label="العضوية الذكية">
       <strong>العضوية الذكية</strong>
       <span>{linked ? "مرتبطة" : "غير مرتبطة"}</span>
-      {linked ? providers.map((provider) => <em key={provider}>{provider}</em>) : null}
+      {linked ? <span className="membership-count">{accounts.length > 1 ? `${accounts.length} حسابات` : "حساب واحد"}</span> : null}
+      {accounts.length > 0 ? (
+        <ul className="membership-accounts" aria-label="الحسابات المرتبطة">
+          {accounts.map((account) => (
+            <li key={account.identityId}>
+              <em className={`membership-provider is-${account.provider.toLowerCase()}`}>{account.provider}</em>
+              <span className="membership-account-name" dir="ltr">{account.display}</span>
+              <small>رُبط {account.linkedAtUtc ? formatDateTime(account.linkedAtUtc) : "—"} · آخر استعمال {account.lastAuthenticatedAtUtc ? formatDateTime(account.lastAuthenticatedAtUtc) : "—"}</small>
+              {canUnlink ? <button type="button" onClick={() => void unlinkAccount(account)}>إلغاء الربط</button> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <div className="membership-register-row">
-        <button type="button" onClick={() => void startQr()}>{enrollLabel}</button>
+        <button type="button" onClick={() => void startQr()}>{linked ? "ربط حساب آخر" : enrollLabel}</button>
         <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>
         {canExcept ? <label className="membership-exception"><input type="checkbox" disabled={exceptionLocked} checked={withoutMembership} onChange={(event) => { const next = event.target.checked; if (next && !window.confirm("سيتم تسجيل الزبون بدون تعريف إلكتروني. هل تؤكد هذا الاستثناء؟")) return; setWithoutMembership(next); onException?.(next); }} /><span>تسجيل الزبون بدون تعريف إلكتروني</span></label> : null}
       </div>
@@ -231,7 +264,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
           <p>الجلسات النشطة: {summary?.activeSessions ?? 0}</p>
           <p>آخر تعرف ناجح: {summary?.lastVerifiedAtUtc ? formatDateTime(summary.lastVerifiedAtUtc) : "—"}</p>
           <button type="button" onClick={() => void revoke()}>إلغاء الجلسات</button>
-          {canUnlink ? <button type="button" onClick={() => void unlink()}>إلغاء الربط</button> : null}
+          {canUnlink ? <button type="button" onClick={() => void unlink()}>إلغاء كل الحسابات</button> : null}
         </div>
       ) : null}
       {exceptionPending ? <p>مسجّل باستثناء بانتظار موافقة المدير العام.</p> : null}
