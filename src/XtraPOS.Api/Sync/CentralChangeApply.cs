@@ -354,6 +354,14 @@ public static class CentralChangeApply
                         N'UPDATE dbo.Items SET NameIsManual = @manual, DefaultSupplier = @supplier WHERE ItemID = @id;',
                         N'@manual bit, @supplier nvarchar(200), @id uniqueidentifier',
                         @manual, @supplier, @id;
+                -- صنف جديد من «إضافة صنف»: كمية صفر معروفة لكل فرع نشط في المنشأة (العبوة بلا رصيد).
+                IF @zero = 1 AND OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
+                    INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, CreatedAt, UpdatedAt)
+                    SELECT branch.BranchID, @id, 0, 1, SYSUTCDATETIME(), SYSUTCDATETIME()
+                    FROM dbo.Branches AS branch
+                    WHERE branch.IsActive = 1
+                      AND (@business IS NULL OR branch.BusinessID = @business)
+                      AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockBalances AS balance WHERE balance.BranchID = branch.BranchID AND balance.ItemID = @id);
                 SELECT CAST(1 AS bit);
             END
             ELSE
@@ -379,6 +387,11 @@ public static class CentralChangeApply
         command.Parameters.Add("@active", SqlDbType.Bit).Value = Flag(payload, "isActive", true);
         command.Parameters.Add("@manual", SqlDbType.Bit).Value = Flag(payload, "nameIsManual", false);
         command.Parameters.Add("@supplier", SqlDbType.NVarChar, 200).Value = (object?)Text(payload, "defaultSupplier") ?? DBNull.Value;
+        command.Parameters.Add("@zero", SqlDbType.Bit).Value = Flag(payload, "startQuantityZero", false);
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value =
+            payload.TryGetProperty("businessId", out var business) && business.ValueKind == JsonValueKind.String && Guid.TryParse(business.GetString(), out var businessId)
+                ? businessId
+                : DBNull.Value;
         return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 

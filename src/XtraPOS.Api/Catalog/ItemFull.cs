@@ -244,7 +244,18 @@ public static partial class ItemCatalogStore
         var stored = await ReadStoredAsync(connection, transaction, itemId, cancellationToken)
             ?? throw new ItemEditException(StatusCodes.Status404NotFound, "الصنف غير موجود.");
 
-        var kinds = await ReadKindsAsync(connection, transaction, activeOnly: true, cancellationToken);
+        var kinds = await ReadKindsForAsync(connection, transaction,
+        [
+            ("Type", request.ItemType),
+            ("Manufacturer", request.Manufacturer),
+            ("Taste", request.Taste),
+            ("Color", request.Color),
+            ("Size", request.Size),
+            ("Packing", request.Packing),
+            ("Category", request.Classification),
+            ("CountryOfOrigin", request.CountryOfOrigin),
+            ("Supplier", request.DefaultSupplier),
+        ], cancellationToken);
         ItemAttributeKindView? Kind(string code) => kinds.FirstOrDefault(kind => kind.KindCode == code);
         var itemType = ItemFullRules.Resolve(Kind("Type"), request.ItemType, stored.ItemType, ItemCreateRules.MaxAttributeLength);
         var manufacturer = ItemFullRules.Resolve(Kind("Manufacturer"), request.Manufacturer, stored.Manufacturer, ItemCreateRules.MaxAttributeLength);
@@ -256,7 +267,7 @@ public static partial class ItemCatalogStore
         var origin = ItemFullRules.Resolve(Kind("CountryOfOrigin"), request.CountryOfOrigin, stored.CountryOfOrigin, ItemCreateRules.MaxAttributeLength);
         var supplier = ItemFullRules.Resolve(Kind("Supplier"), request.DefaultSupplier, stored.DefaultSupplier, ItemCreateRules.MaxSupplierLength);
 
-        var changes = new List<ItemCatalogChange>();
+        var pending = new List<PendingLog>();
         byte[]? rowVersion;
         await using (var update = new SqlCommand(
             """
@@ -312,7 +323,7 @@ public static partial class ItemCatalogStore
             throw new ItemEditException(StatusCodes.Status409Conflict, ItemEditing.ConflictMessage);
         }
 
-        changes.Add(await LogAsync(connection, transaction, "Items", itemId, "Update", CentralChangeApply.Serialize(new
+        pending.Add(new PendingLog("Items", itemId, "Update", CentralChangeApply.Serialize(new
         {
             itemNumber = stored.ItemNumber,
             itemName = name,
@@ -329,7 +340,7 @@ public static partial class ItemCatalogStore
             isActive = request.IsActive,
             isProhibited = request.IsProhibited,
             isPublishedOnline = request.IsPublishedOnline,
-        }), caller.UserId, cancellationToken));
+        })));
 
         // الوحدة: صف في ItemUnits فقط حين تكون الوحدة الداخلية صنفاً آخر.
         var currentUnit = await ReadOtherUnitAsync(connection, transaction, itemId, cancellationToken);
@@ -354,18 +365,12 @@ public static partial class ItemCatalogStore
         if (unitChanged)
         {
             await RejectUnitChangeWithStockAsync(connection, transaction, itemId, cancellationToken);
-            changes.Add(await WriteUnitAsync(connection, transaction, caller, itemId, currentUnit, inner, request.UnitsPerPackage, cancellationToken));
+            pending.Add(await WriteUnitAsync(connection, transaction, itemId, currentUnit, inner, request.UnitsPerPackage, cancellationToken));
         }
 
         // الأسعار الافتراضية للشركة (BranchID NULL): تُكتب فقط المتغيّرة.
-        foreach (var price in prices)
-        {
-            var change = await WriteDefaultPriceAsync(connection, transaction, caller, itemId, price, cancellationToken);
-            if (change is not null)
-            {
-                changes.Add(change);
-            }
-        }
+        var priceTypes = await ReadPriceTypeIdsAsync(connection, transaction, cancellationToken);
+        pending.AddRange(await WriteDefaultPricesAsync(connection, transaction, itemId, prices, priceTypes, cancellationToken));
 
         // التكلفة: للمدير والمشرف فقط، لكل فروع المنشأة النشطة (كما في الإنشاء وفواتير الشراء).
         if (costAllowed && request.UnitCost is decimal cost)
@@ -375,12 +380,12 @@ public static partial class ItemCatalogStore
             if (currentCost != cost)
             {
                 await SetCostAsync(connection, transaction, itemId, businessId, cost, cancellationToken);
-                changes.Add(await LogAsync(connection, transaction, "ItemCosts", itemId, "Upsert", CentralChangeApply.Serialize(new
+                pending.Add(new PendingLog("ItemCosts", itemId, "Upsert", CentralChangeApply.Serialize(new
                 {
                     unitCost = cost,
                     seedMissing = true,
                     businessId,
-                }), caller.UserId, cancellationToken));
+                })));
             }
 
             // قرار المالك: تكلفة الوحدة الداخلية تُستبدل دائماً بتكلفة العبوة ÷ عدد الوحدات.
@@ -388,16 +393,17 @@ public static partial class ItemCatalogStore
             {
                 var innerCost = ItemCreateRules.InternalUnitCost(cost, request.UnitsPerPackage);
                 await SetCostAsync(connection, transaction, innerUnit.Id, businessId, innerCost, cancellationToken);
-                changes.Add(await LogAsync(connection, transaction, "ItemCosts", innerUnit.Id, "Upsert", CentralChangeApply.Serialize(new
+                pending.Add(new PendingLog("ItemCosts", innerUnit.Id, "Upsert", CentralChangeApply.Serialize(new
                 {
                     unitCost = innerCost,
                     seedMissing = true,
                     businessId,
-                }), caller.UserId, cancellationToken));
+                })));
             }
         }
 
         await WriteInventoryClassAsync(connection, transaction, stored.ItemNumber, important, page, callerName, cancellationToken);
+        var changes = await FlushLogsAsync(connection, transaction, pending, caller.UserId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new ItemUpdateResult(RowVersions.Format(rowVersion), changes);
     }
@@ -462,10 +468,9 @@ public static partial class ItemCatalogStore
         }
     }
 
-    private static async Task<ItemCatalogChange> WriteUnitAsync(
+    private static async Task<PendingLog> WriteUnitAsync(
         SqlConnection connection,
         SqlTransaction transaction,
-        CentralCaller caller,
         Guid itemId,
         StoredUnit? current,
         (Guid Id, string Number, string Name)? inner,
@@ -480,7 +485,7 @@ public static partial class ItemCatalogStore
                 transaction);
             off.Parameters.AddWithValue("@unit", current!.ItemUnitId);
             await off.ExecuteNonQueryAsync(cancellationToken);
-            return await LogAsync(connection, transaction, "ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
+            return new PendingLog("ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
             {
                 units = new[]
                 {
@@ -495,7 +500,7 @@ public static partial class ItemCatalogStore
                         isActive = false,
                     },
                 },
-            }), caller.UserId, cancellationToken);
+            }));
         }
 
         var unitId = current?.ItemUnitId ?? Guid.NewGuid();
@@ -525,7 +530,7 @@ public static partial class ItemCatalogStore
             await write.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        return await LogAsync(connection, transaction, "ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
+        return new PendingLog("ItemUnits", itemId, "Update", CentralChangeApply.Serialize(new
         {
             units = new[]
             {
@@ -540,70 +545,74 @@ public static partial class ItemCatalogStore
                     isActive = true,
                 },
             },
-        }), caller.UserId, cancellationToken);
+        }));
     }
 
-    private static async Task<ItemCatalogChange?> WriteDefaultPriceAsync(
+    /// <summary>
+    /// الأسعار الافتراضية للشركة (BranchID NULL) بطلب واحد: يُقرأ الحالي ثم يُكتب المتغيّر فقط في دفعة واحدة.
+    /// </summary>
+    private static async Task<List<PendingLog>> WriteDefaultPricesAsync(
         SqlConnection connection,
         SqlTransaction transaction,
-        CentralCaller caller,
         Guid itemId,
-        CreateItemPrice price,
+        IReadOnlyList<CreateItemPrice> prices,
+        IReadOnlyDictionary<string, Guid> priceTypes,
         CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand(
-            """
-            DECLARE @type uniqueidentifier = (SELECT PriceTypeID FROM dbo.PriceTypes WHERE PriceCode = @code AND IsActive = 1);
-            IF @type IS NULL
-            BEGIN
-                SELECT CAST(NULL AS uniqueidentifier), CAST(0 AS bit);
-                RETURN;
-            END;
-            DECLARE @current decimal(19, 4) = (SELECT TOP (1) Price FROM dbo.ItemPrices WHERE ItemID = @item AND PriceTypeID = @type AND BranchID IS NULL AND IsActive = 1);
-            IF @current = @price
-            BEGIN
-                SELECT @type, CAST(0 AS bit);
-                RETURN;
-            END;
-            UPDATE dbo.ItemPrices
-            SET Price = @price, IsActive = 1, UpdatedAt = SYSUTCDATETIME()
-            WHERE ItemID = @item AND PriceTypeID = @type AND BranchID IS NULL;
-            IF @@ROWCOUNT = 0
-                INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
-                VALUES (NEWID(), @item, @type, NULL, @price, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
-            SELECT @type, CAST(1 AS bit);
-            """,
+        var current = new Dictionary<Guid, decimal>();
+        await using (var read = new SqlCommand(
+            "SELECT PriceTypeID, Price FROM dbo.ItemPrices WHERE ItemID = @item AND BranchID IS NULL AND IsActive = 1;",
             connection,
-            transaction);
-        command.Parameters.Add("@code", SqlDbType.NVarChar, 50).Value = price.PriceCode;
-        command.Parameters.AddWithValue("@item", itemId);
-        var amount = command.Parameters.Add("@price", SqlDbType.Decimal);
-        amount.Precision = 19;
-        amount.Scale = 4;
-        amount.Value = price.Price;
-        Guid? typeId;
-        bool written;
-        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            transaction))
         {
-            await reader.ReadAsync(cancellationToken);
-            typeId = reader.IsDBNull(0) ? null : reader.GetGuid(0);
-            written = !reader.IsDBNull(1) && reader.GetBoolean(1);
+            read.Parameters.AddWithValue("@item", itemId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                current[reader.GetGuid(0)] = reader.GetDecimal(1);
+            }
         }
 
-        if (typeId is null)
+        var logs = new List<PendingLog>();
+        await using var write = new SqlCommand { Connection = connection, Transaction = transaction };
+        write.Parameters.AddWithValue("@item", itemId);
+        var sql = new System.Text.StringBuilder();
+        for (var index = 0; index < prices.Count; index++)
         {
-            throw new ItemEditException(StatusCodes.Status400BadRequest, $"نوع السعر {price.PriceCode} غير موجود.");
-        }
+            var price = prices[index];
+            if (!priceTypes.TryGetValue(price.PriceCode, out var typeId))
+            {
+                throw new ItemEditException(StatusCodes.Status400BadRequest, $"نوع السعر {price.PriceCode} غير موجود.");
+            }
 
-        return written
-            ? await LogAsync(connection, transaction, "ItemPrices", itemId, "Update", CentralChangeApply.Serialize(new
+            if (current.TryGetValue(typeId, out var stored) && stored == price.Price)
+            {
+                continue;
+            }
+
+            sql.Append($"UPDATE dbo.ItemPrices SET Price = @price{index}, IsActive = 1, UpdatedAt = SYSUTCDATETIME() WHERE ItemID = @item AND PriceTypeID = @type{index} AND BranchID IS NULL;\n");
+            sql.Append($"IF @@ROWCOUNT = 0 INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt) VALUES (NEWID(), @item, @type{index}, NULL, @price{index}, 1, SYSUTCDATETIME(), SYSUTCDATETIME());\n");
+            write.Parameters.AddWithValue($"@type{index}", typeId);
+            var amount = write.Parameters.Add($"@price{index}", SqlDbType.Decimal);
+            amount.Precision = 19;
+            amount.Scale = 4;
+            amount.Value = price.Price;
+            logs.Add(new PendingLog("ItemPrices", itemId, "Update", CentralChangeApply.Serialize(new
             {
                 priceTypeId = typeId,
                 priceCode = price.PriceCode,
                 price = price.Price,
                 isActive = true,
-            }), caller.UserId, cancellationToken)
-            : null;
+            })));
+        }
+
+        if (sql.Length > 0)
+        {
+            write.CommandText = sql.ToString();
+            await write.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        return logs;
     }
 
     private static async Task<Guid?> BusinessOfAsync(SqlConnection connection, SqlTransaction transaction, Guid branchId, CancellationToken cancellationToken)

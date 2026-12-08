@@ -460,7 +460,18 @@ public sealed class ItemEditService(
             return await OpenBranchAsync(cancellationToken);
         }
 
-        var connectionString = await RequireCentralConnectionAsync(topology, cancellationToken);
+        // بلا فحص اتصال مسبق: فتح الاتصال نفسه هو الفحص (كان يكلّف اتصالاً إضافياً بالمركز في كل حفظ).
+        string connectionString;
+        if (topology.Mode == ItemEditing.Central)
+        {
+            connectionString = connections.CreateBranchConnectionString();
+        }
+        else
+        {
+            connectionString = topology.Settings?.BuildConnectionString(topology.Settings.DatabaseName)
+                ?? throw new ItemEditException(StatusCodes.Status503ServiceUnavailable, ItemEditing.CentralOfflineMessage);
+        }
+
         var connection = new SqlConnection(connectionString);
         try
         {
@@ -477,32 +488,43 @@ public sealed class ItemEditService(
     /// <summary>الفرع المرتبط يطبّق نتيجة المركز فوراً بالترتيب (الصنف، الوحدات، الأسعار، التكلفة) ويعلّمها في SyncInbox.</summary>
     private async Task ApplyLinkedChangesAsync(ItemTopology topology, IReadOnlyList<ItemCatalogChange> changes, CancellationToken cancellationToken)
     {
-        if (topology.Mode != ItemEditing.CentralLinked)
+        if (topology.Mode != ItemEditing.CentralLinked || changes.Count == 0)
         {
             return;
         }
 
-        foreach (var change in changes)
+        try
         {
+            // اتصال واحد لكل التغييرات، وتعليم SyncInbox كله بطلب واحد في النهاية.
             await using var connection = await OpenBranchAsync(cancellationToken);
-            await CentralChangeApply.ApplyAsync(connection, change.EntityType, change.EntityId, change.Payload, cancellationToken);
-            if (change.Sequence <= 0)
+            foreach (var change in changes)
             {
-                continue;
+                await CentralChangeApply.ApplyAsync(connection, change.EntityType, change.EntityId, change.Payload, cancellationToken);
             }
 
-            await using var command = new SqlCommand(
-                """
-                IF NOT EXISTS (SELECT 1 FROM dbo.SyncInbox WHERE EndpointID = @endpoint AND ChangeSequence = @sequence)
-                    INSERT INTO dbo.SyncInbox (EndpointID, ChangeSequence, EntityType, EntityId)
-                    VALUES (@endpoint, @sequence, @entity, @id);
-                """,
-                connection);
+            var applied = changes.Where(change => change.Sequence > 0).ToList();
+            if (applied.Count == 0)
+            {
+                return;
+            }
+
+            await using var command = new SqlCommand { Connection = connection };
+            var sql = new System.Text.StringBuilder();
             command.Parameters.AddWithValue("@endpoint", topology.EndpointId!.Value);
-            command.Parameters.AddWithValue("@sequence", change.Sequence);
-            command.Parameters.AddWithValue("@entity", change.EntityType);
-            command.Parameters.AddWithValue("@id", change.EntityId);
+            for (var index = 0; index < applied.Count; index++)
+            {
+                sql.Append($"IF NOT EXISTS (SELECT 1 FROM dbo.SyncInbox WHERE EndpointID = @endpoint AND ChangeSequence = @s{index}) INSERT INTO dbo.SyncInbox (EndpointID, ChangeSequence, EntityType, EntityId) VALUES (@endpoint, @s{index}, @e{index}, @i{index});\n");
+                command.Parameters.AddWithValue($"@s{index}", applied[index].Sequence);
+                command.Parameters.AddWithValue($"@e{index}", applied[index].EntityType);
+                command.Parameters.AddWithValue($"@i{index}", applied[index].EntityId);
+            }
+
+            command.CommandText = sql.ToString();
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            // الحفظ تمّ على المركز؛ المزامنة الدورية تُكمل نسخه إلى هذا الفرع، فلا يُعرض خطأ ولا يُعاد الحفظ.
         }
     }
 

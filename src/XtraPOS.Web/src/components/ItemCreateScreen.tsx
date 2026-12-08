@@ -297,6 +297,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const [adding, setAdding] = useState<{ kind: AttributeKind; label: string; text: string; step: number } | null>(null);
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+  // الخانة التي يُنقل إليها المؤشر بعد أن تُرسم فعلاً (بعد التحميل)، لا بمهلة ثابتة قد تسبق ظهورها.
+  const [focusRequest, setFocusRequest] = useState<number | null>(null);
   // يبقى المعرّف نفسه عند إعادة المحاولة بعد انقطاع، فلا يتكرر الصنف. أي تعديل يجدّده.
   const requestId = useRef<string | null>(null);
 
@@ -321,7 +323,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         setForm((current) => keepForm ? current : EMPTY_FORM);
       }
       setError("");
-      if (!keepForm) window.setTimeout(() => focusStep(editing ? 2 : 1), 0);
+      if (!keepForm) setFocusRequest(editing ? 2 : 1);
     } catch (problem) {
       setError(message(problem, "تعذر تحميل قوائم الأصناف."));
     } finally {
@@ -330,6 +332,13 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   }, [client, editing, itemId]);
 
   useEffect(() => { void load(false); }, [load]);
+
+  useEffect(() => {
+    if (focusRequest === null || loading) return;
+    if (!document.querySelector(`[data-step="${focusRequest}"]`)) return;
+    focusStep(focusRequest);
+    setFocusRequest(null);
+  }, [focusRequest, loading, setup, full, form]);
 
   function update(patch: Partial<FormState>) {
     requestId.current = null;
@@ -367,7 +376,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setImage(null);
     setImageKey((current) => current + 1);
     setForm(EMPTY_FORM);
-    window.setTimeout(() => focusStep(1), 0);
+    setFocusRequest(1);
   }
 
   /** «اقترح»: الخانة فارغة ← أول رقم متاح من 400؛ وإلا أول رقم متاح بعد الرقم الظاهر. */
@@ -380,7 +389,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       requestId.current = null;
       setInfo("");
       setForm((current) => withUnitDefaults({ ...current, number: next }));
-      window.setTimeout(() => focusStep(1), 0);
+      setFocusRequest(1);
     } catch (failure) {
       setError(message(failure, "تعذر اقتراح رقم."));
     }
@@ -397,7 +406,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setBusy(true);
       setError("");
       try {
-        await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        const saved = await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        // بلا إعادة تحميل: الإصدار الجديد يكفي للحفظ التالي، والنموذج يبقى كما عدّله المستخدم.
+        setFull((current) => current ? { ...current, rowVersion: saved.rowVersion } : current);
         if (image && client.saveImage) {
           try {
             await client.saveImage(itemId, await itemImageBody(image));
@@ -409,7 +420,6 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           setImageKey((current) => current + 1);
           setPhotoVersion((current) => current + 1);
         }
-        await load(false);
         setInfo(`تم حفظ الصنف: ${full.itemNumber} — ${name.trim()}`);
       } catch (failure) {
         setError(message(failure, "تعذر حفظ الصنف."));
@@ -434,7 +444,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         setImageKey((current) => current + 1);
       }
       requestId.current = null;
-      await load(false);
+      // بلا إعادة تحميل القوائم كلها بعد كل حفظ: نموذج فارغ والقوائم كما هي (ما أُضيف بزر + موجود فيها).
+      setForm(EMPTY_FORM);
+      setFocusRequest(1);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
       setError(message(failure, "تعذر حفظ الصنف."));
@@ -463,7 +475,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       const next = adding.step + 1;
       setAdding(null);
       setError("");
-      window.setTimeout(() => focusStep(next), 0);
+      setFocusRequest(next);
     } catch (failure) {
       setError(message(failure, "تعذر إضافة القيمة."));
     } finally {
