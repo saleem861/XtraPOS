@@ -96,10 +96,17 @@ describe("new customer form", () => {
     expect(reapplied?.discount).toBe("26.2626");
   });
 
-  it("skips price type and discount in the enter path and summarizes exceptional prices", () => {
-    expect(nextCustomerField("customer-type")).toBe("customer-notes");
+  it("follows the screen order in the enter path, skipping unavailable fields, and summarizes exceptional prices", () => {
+    expect(nextCustomerField("customer-type")).toBe("customer-price");
+    expect(nextCustomerField("customer-price")).toBe("customer-discount");
+    expect(nextCustomerField("customer-discount")).toBe("customer-notes");
     expect(nextCustomerField("customer-phone")).toBe("customer-country");
-    expect(["customer-price", "customer-discount"].includes(nextCustomerField("customer-name") ?? "")).toBe(false);
+    expect(nextCustomerField("customer-notes")).toBe("credit-limit");
+    // المعطّل يُتخطّى، والتحقق يُتخطّى إن لم يلزم.
+    const off = new Set(["credit-limit", "credit-days"]);
+    expect(nextCustomerField("customer-notes", (id) => !off.has(id))).toBe("send-code");
+    expect(nextCustomerField("customer-notes", (id) => !off.has(id), false)).toBe("save-customer");
+    expect(nextCustomerField("save-customer")).toBeNull();
     expect(exceptionalPriceSummary([])).toBe("لا توجد أسعار استثنائية لهذا الزبون");
     expect(exceptionalPriceSummary([{ itemName: "فحم", specialPrice: 13.5, isActive: true }])).toBe("فحم (13.50)");
   });
