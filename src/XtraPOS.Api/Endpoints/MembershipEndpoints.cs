@@ -78,6 +78,7 @@ public static class MembershipEndpoints
         app.MapGet("/api/pos/membership-counter", CounterTokenAsync);
         app.MapPost("/api/pos/membership-counter/watch", WatchCounterAsync);
         app.MapGet("/api/pos/membership-counter/result", CounterResultAsync);
+        app.MapPost("/api/pos/membership-counter/link", LinkCounterAsync);
 
         var pos = app.MapGroup("/api/pos/membership-verifications");
         pos.MapPost("", CreateAsync);
@@ -143,7 +144,14 @@ public static class MembershipEndpoints
 
                     try
                     {
-                        await membership.MarkCounterAsync(counterToken, "Unlinked", null, cancellationToken);
+                        if (Guid.TryParse(result.ReturnPath, out var unlinkedAttempt))
+                        {
+                            await membership.MarkCounterUnlinkedAsync(counterToken, unlinkedAttempt, cancellationToken);
+                        }
+                        else
+                        {
+                            await membership.MarkCounterAsync(counterToken, "Unlinked", null, cancellationToken);
+                        }
                     }
                     catch (Exception exception) when (exception is MembershipException or SqlException)
                     {
@@ -595,7 +603,37 @@ public static class MembershipEndpoints
                 await agent.ClearCounterAsync(token, cancellationToken);
             }
         }
-        return Results.Ok(new { status = result.Status, customerId = result.CustomerId });
+        return Results.Ok(new { status = result.Status, customerId = result.CustomerId, account = result.Account, provider = result.Provider });
+    }
+
+    /// <summary>م3: البائع يضيف زبوناً جديداً للحساب غير المسجّل، أو يربطه بزبون موجود.</summary>
+    private static async Task<IResult> LinkCounterAsync(HttpContext http, AuthService auth, PermissionService permissions, MembershipAuthService membershipAuth, CounterLinkRequest? request, CancellationToken cancellationToken)
+    {
+        var device = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (device is null || current is null) return Results.Unauthorized();
+        if (request is null || request.CustomerId == Guid.Empty) return Results.BadRequest(new { message = "اختر الزبون." });
+        if (!await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CustomersCreate, cancellationToken)
+            && !await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CustomersManage, cancellationToken))
+        {
+            return Results.Json(new { message = "ليست لديك صلاحية ربط حساب بزبون." }, statusCode: StatusCodes.Status403Forbidden);
+        }
+        try
+        {
+            var linked = await membershipAuth.LinkCounterIdentityAsync(device.StationId, request.CustomerId, cancellationToken);
+            return Results.Ok(new { linked });
+        }
+        catch (MembershipException exception)
+        {
+            var message = exception.Code switch
+            {
+                "MEMBERSHIP_QR_EXPIRED" => "انتهت مهلة الحساب الممسوح. اطلب من الزبون مسح الرمز مرة أخرى.",
+                "MEMBERSHIP_PROVIDER_CONFLICT" => "هذا الحساب مربوط بزبون آخر.",
+                "MEMBERSHIP_CUSTOMER_INACTIVE" => "الزبون غير نشط.",
+                _ => "تعذر ربط الحساب بالزبون.",
+            };
+            return Results.Json(new { code = exception.Code, message }, statusCode: StatusCodes.Status409Conflict);
+        }
     }
 
     private static async Task PublishLiveCounterAsync(HttpContext http, MembershipService membership, Guid stationId, CancellationToken cancellationToken)
@@ -640,6 +678,11 @@ public static class MembershipEndpoints
         {
             return Results.Json(new { code = exception.Code, message = Arabic(exception.Code) }, statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    private sealed class CounterLinkRequest
+    {
+        public Guid CustomerId { get; set; }
     }
 
     private sealed class CounterWatchRequest

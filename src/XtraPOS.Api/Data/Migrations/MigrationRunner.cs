@@ -138,6 +138,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Arabic price type names (Price0 = السعر العادي) and the duplicate Retail type hidden. Same SQL file as central 053.
     public const string PriceTypeNamesMigrationId = "064_PriceTypeNames";
     public const string PriceTypeNamesMigrationName = "Arabic price type names and hidden duplicate Retail type";
+    // Unregistered account scanned at the counter, kept for the seller to add or link. Same SQL file as central 054.
+    public const string MembershipCounterPendingMigrationId = "065_MembershipCounterPending";
+    public const string MembershipCounterPendingMigrationName = "Pending unregistered membership account at the counter";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -404,6 +407,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             PriceTypeNamesMigrationId,
             PriceTypeNamesMigrationName,
             "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
+        new(
+            MembershipCounterPendingMigrationId,
+            MembershipCounterPendingMigrationName,
+            "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

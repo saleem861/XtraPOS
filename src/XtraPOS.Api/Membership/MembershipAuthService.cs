@@ -455,6 +455,85 @@ public sealed class MembershipAuthService(
         return session;
     }
 
+    /// <summary>
+    /// م3: يربط الحساب غير المسجّل الممسوح عند هذه النقطة بزبون (جديد أُضيف للتو أو موجود).
+    /// يعيد false إن كان الحساب مربوطاً بهذا الزبون أصلاً.
+    /// </summary>
+    public async Task<bool> LinkCounterIdentityAsync(Guid counterId, Guid customerId, CancellationToken cancellationToken)
+    {
+        await using var connection = await membership.OpenCentralAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        string? provider = null;
+        string? subject = null;
+        string? email = null;
+        DateTime? pendingAt = null;
+        await using (var read = new SqlCommand(
+            """
+            SELECT PendingProvider, PendingSubject, PendingEmail, PendingAt
+            FROM dbo.MembershipCounterCodes WITH (UPDLOCK, HOLDLOCK)
+            WHERE CounterID = @id;
+            """, connection, transaction))
+        {
+            read.Parameters.AddWithValue("@id", counterId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                provider = reader.IsDBNull(0) ? null : reader.GetString(0);
+                subject = reader.IsDBNull(1) ? null : reader.GetString(1);
+                email = reader.IsDBNull(2) ? null : reader.GetString(2);
+                pendingAt = reader.IsDBNull(3) ? null : DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc);
+            }
+        }
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(subject)) throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+
+        Guid? owner = null;
+        await using (var existing = new SqlCommand(
+            "SELECT TOP (1) CustomerID FROM dbo.CustomerMembershipIdentities WHERE Provider = @provider AND ProviderSubject = @subject AND Status = N'Active';",
+            connection, transaction))
+        {
+            existing.Parameters.AddWithValue("@provider", provider);
+            existing.Parameters.AddWithValue("@subject", subject);
+            if (await existing.ExecuteScalarAsync(cancellationToken) is Guid id) owner = id;
+        }
+        var block = MembershipCounterRules.LinkBlock(pendingAt, DateTime.UtcNow, owner, customerId);
+        if (block is not null) throw new MembershipException(block);
+
+        var inserted = false;
+        if (owner is null)
+        {
+            var business = await CustomerBusinessAsync(connection, transaction, customerId, cancellationToken);
+            await using var insert = new SqlCommand(
+                """
+                INSERT INTO dbo.CustomerMembershipIdentities
+                    (IdentityID, BusinessID, CustomerID, Provider, ProviderSubject, ProviderAccountDisplay, ProviderEmail, LinkedAt, LastAuthenticatedAt, Status, CreatedAt, UpdatedAt)
+                VALUES
+                    (@id, @business, @customer, @provider, @subject, @display, @email, SYSUTCDATETIME(), SYSUTCDATETIME(), N'Active', SYSUTCDATETIME(), SYSUTCDATETIME());
+                """, connection, transaction);
+            insert.Parameters.AddWithValue("@id", Guid.NewGuid());
+            insert.Parameters.AddWithValue("@business", business);
+            insert.Parameters.AddWithValue("@customer", customerId);
+            insert.Parameters.AddWithValue("@provider", provider);
+            insert.Parameters.AddWithValue("@subject", subject);
+            insert.Parameters.AddWithValue("@display", MembershipCounterRules.AccountDisplay(email, subject) ?? subject);
+            insert.Parameters.AddWithValue("@email", (object?)email ?? DBNull.Value);
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+            inserted = true;
+        }
+
+        await using (var clear = new SqlCommand(
+            """
+            UPDATE dbo.MembershipCounterCodes
+            SET PendingProvider = NULL, PendingSubject = NULL, PendingEmail = NULL, PendingAt = NULL
+            WHERE CounterID = @id;
+            """, connection, transaction))
+        {
+            clear.Parameters.AddWithValue("@id", counterId);
+            await clear.ExecuteNonQueryAsync(cancellationToken);
+        }
+        await transaction.CommitAsync(cancellationToken);
+        return inserted;
+    }
+
     private static async Task<Guid> CustomerBusinessAsync(SqlConnection connection, SqlTransaction transaction, Guid customerId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("SELECT BusinessID FROM dbo.Customers WHERE CustomerID = @id AND IsActive = 1;", connection, transaction);

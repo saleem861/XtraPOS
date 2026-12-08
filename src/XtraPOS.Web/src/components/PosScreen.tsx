@@ -208,6 +208,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [customerOpen, setCustomerOpen] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
+  const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
   const [salesOpen, setSalesOpen] = useState(false);
@@ -270,7 +271,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const membershipSettled = useRef(false);
   const saleCustomerRef = useRef(saleCustomer);
   const cartIdRef = useRef("");
-  const applyCounterResultRef = useRef<(status: string, customerId?: string) => void>(() => undefined);
+  const applyCounterResultRef = useRef<(status: string, customerId?: string, account?: string) => void>(() => undefined);
+  // م3: حساب ممسوح غير مسجّل؛ البائع يضيف زبوناً جديداً أو يربطه بزبون موجود.
+  const [unlinkedAccount, setUnlinkedAccount] = useState<string | null>(null);
+  const [linkConfirm, setLinkConfirm] = useState<CustomerListItem | null>(null);
+  const [replaceAsk, setReplaceAsk] = useState<CustomerListItem | null>(null);
+  const [linkError, setLinkError] = useState("");
+  const [linkBusy, setLinkBusy] = useState(false);
+  const pendingLinkRef = useRef<"new" | "existing" | null>(null);
   const holdSaleCustomer = useRef(false);
   const counterTokenRef = useRef("");
   saleCustomerRef.current = saleCustomer;
@@ -814,7 +822,47 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     void changeCustomer(null);
   }
 
+  async function linkAccount(customerId: string): Promise<boolean> {
+    setLinkBusy(true);
+    setLinkError("");
+    try {
+      const response = await fetch("/api/pos/membership-counter/link", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+        body: JSON.stringify({ customerId }),
+      });
+      if (response.ok) return true;
+      const body = await response.json().catch(() => ({})) as { message?: string };
+      setLinkError(body.message || "تعذر ربط الحساب بالزبون.");
+      return false;
+    } catch {
+      setLinkError("تعذر ربط الحساب بالزبون.");
+      return false;
+    } finally {
+      setLinkBusy(false);
+    }
+  }
+
+  function endAccountLink() {
+    pendingLinkRef.current = null;
+    setUnlinkedAccount(null);
+    setLinkConfirm(null);
+    setLinkError("");
+  }
+
+  async function confirmAccountLink(customer: CustomerListItem) {
+    if (!(await linkAccount(customer.customerId))) return;
+    endAccountLink();
+    chooseCustomer(customer, true);
+  }
+
   function chooseCustomer(customer: CustomerListItem, verified = false) {
+    if (pendingLinkRef.current === "existing" && !verified && customerTarget !== "collection") {
+      setCustomerOpen(false);
+      setLinkConfirm(customer);
+      return;
+    }
     if (customerTarget === "collection") {
       setCollectionPick(customer);
       setCustomerOpen(false);
@@ -1130,14 +1178,19 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     });
   }, [cart, cartRestore, scope.businessId, scope.deviceId, scope.userId]);
 
-  applyCounterResultRef.current = (status, recognizedCustomerId) => {
+  applyCounterResultRef.current = (status, recognizedCustomerId, account) => {
     const recognized = recognizedCustomerId && recognizedCustomerId !== "00000000-0000-0000-0000-000000000000" ? recognizedCustomerId : "";
     if (status === "Verified") {
       membershipSettled.current = true;
       setMembershipOpen(false);
       const current = saleCustomerRef.current;
       if (recognized && current?.customerId !== recognized) {
-        void customers.get(recognized).then((customer) => { if (customer) chooseCustomer(customer, true); });
+        void customers.get(recognized).then((customer) => {
+          if (!customer) return;
+          // في الفاتورة زبون آخر: البائع يؤكّد الاستبدال.
+          if (current) setReplaceAsk(customer);
+          else chooseCustomer(customer, true);
+        });
         return;
       }
       if (current) {
@@ -1150,6 +1203,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       return;
     }
     if (status !== "Unlinked" && status !== "Rejected") return;
+    if (status === "Unlinked" && account) {
+      membershipSettled.current = true;
+      setMembershipOpen(false);
+      setLinkError("");
+      setUnlinkedAccount(account);
+      return;
+    }
     membershipHadCustomer.current = Boolean(saleCustomerRef.current);
     membershipSettled.current = true;
     setMembershipOpen(false);
@@ -1271,9 +1331,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       }).catch(() => undefined);
       void fetch("/api/pos/membership-counter/result", { credentials: "same-origin", headers: deviceHeaders(session) }).then(async (response) => {
         if (!response.ok) return;
-        const body = await response.json() as { status?: string; customerId?: string };
+        const body = await response.json() as { status?: string; customerId?: string; account?: string };
         if (!body.status || body.status === "Waiting") return;
-        applyCounterResultRef.current(body.status, body.customerId);
+        applyCounterResultRef.current(body.status, body.customerId, body.account);
       }).catch(() => undefined);
     }, 1000);
     return () => {
@@ -1648,14 +1708,65 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           </div>
         </div>
       ) : null}
+      {unlinkedAccount && !registerOpen && !customerOpen && !linkConfirm ? (
+        <div className="membership-dialog-backdrop" role="presentation">
+          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="حساب غير مسجّل">
+            <h2>حساب غير مسجّل</h2>
+            <p>الزبون سجّل الدخول بحساب غير مربوط بأي زبون:</p>
+            <p><strong dir="ltr">{unlinkedAccount}</strong></p>
+            {canLinkAccounts ? null : <p className="status-error">ليست لديك صلاحية إضافة زبون أو ربط حساب.</p>}
+            {linkError ? <p className="status-error">{linkError}</p> : null}
+            <div>
+              <button type="button" disabled={!canLinkAccounts || linkBusy} onClick={() => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); }}>إضافة زبون جديد</button>
+              <button type="button" disabled={!canLinkAccounts || linkBusy} onClick={() => { pendingLinkRef.current = "existing"; setCustomerTarget("sale"); openCustomerSearch(); }}>ربط بزبون موجود</button>
+              <button type="button" onClick={endAccountLink}>إلغاء</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {linkConfirm ? (
+        <div className="membership-dialog-backdrop" role="presentation">
+          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="تأكيد ربط الحساب">
+            <h2>ربط الحساب</h2>
+            <p>ربط الحساب <strong dir="ltr">{unlinkedAccount}</strong> بالزبون <strong>{linkConfirm.name}</strong> ({linkConfirm.customerNumber ?? "—"})؟</p>
+            {linkError ? <p className="status-error">{linkError}</p> : null}
+            <div>
+              <button type="button" disabled={linkBusy} onClick={() => void confirmAccountLink(linkConfirm)}>تأكيد</button>
+              <button type="button" onClick={() => { setLinkConfirm(null); setLinkError(""); }}>رجوع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+      {replaceAsk ? (
+        <div className="membership-dialog-backdrop" role="presentation">
+          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="استبدال الزبون">
+            <h2>تم التحقق من زبون آخر</h2>
+            <p>الزبون <strong>{replaceAsk.name}</strong> تحقق من عضويته، وفي الفاتورة زبون آخر. استبدال الزبون في الفاتورة؟</p>
+            <div>
+              <button type="button" onClick={() => { const next = replaceAsk; setReplaceAsk(null); chooseCustomer(next, true); }}>استبدال</button>
+              <button type="button" onClick={() => setReplaceAsk(null)}>إبقاء الحالي</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {registerOpen ? (
         <NewCustomerScreen
           session={session}
           customerId={editCustomerId}
           permissions={user.permissions}
           title={editCustomerId ? "تعديل زبون" : "إضافة زبون جديد"}
-          onBack={() => { setRegisterOpen(false); setEditCustomerId(undefined); }}
-          onSaved={(customerId) => { void customers.get(customerId).then((customer) => { if (customer) chooseCustomer(customer); }); setRegisterOpen(false); setEditCustomerId(undefined); }}
+          onBack={() => { setRegisterOpen(false); setEditCustomerId(undefined); if (pendingLinkRef.current === "new") endAccountLink(); }}
+          onSaved={(customerId) => {
+            const linking = pendingLinkRef.current === "new";
+            setRegisterOpen(false);
+            setEditCustomerId(undefined);
+            void (async () => {
+              const linked = linking ? await linkAccount(customerId) : false;
+              const customer = await customers.get(customerId);
+              if (linking && linked) endAccountLink();
+              if (customer) chooseCustomer(customer, linked);
+            })();
+          }}
         />
       ) : null}
       {customerOpen ? (
