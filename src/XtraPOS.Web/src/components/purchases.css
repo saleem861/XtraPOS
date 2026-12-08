@@ -124,6 +124,7 @@
 .purchase-central { border-color: #f5c26b; background: #fffaeb; color: #7a2e0e; justify-content: space-between; }
 .purchase-balance strong { font-size: 20px; color: #0b3f6b; }
 .purchase-balance-shown { padding: 2px 10px; border-radius: 999px; background: #e6f1fb; color: #0c447c; font-size: 13px; font-weight: 700; }
+.ledger-payment-detail { display: block; margin-top: 2px; color: #4a5d70; font-size: 12px; font-weight: 600; line-height: 1.5; white-space: normal; }
 
 .purchase-search { display: flex; gap: 8px; }
 .purchase-search input { flex: 1; }

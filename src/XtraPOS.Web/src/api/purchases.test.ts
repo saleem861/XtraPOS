@@ -104,4 +104,28 @@ describe("supplier balance filters", () => {
     expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "1" }))).toBe("");
     expect(ledgerFiltersActive({ ...EMPTY_LEDGER_FILTERS, invoice: " 15 " })).toBe(true);
   });
+
+  it("shows the payments that covered the invoice with it", () => {
+    const payment = (paymentId: string, invoices: { number: number; theirs: string | null }[]) => ({
+      paymentId,
+      method: "Cheque",
+      bankName: "بنك فلسطين",
+      chequeNumber: "1045",
+      dueDate: "2027-01-15",
+      receiverName: null,
+      status: "Active" as const,
+      reverseReason: null,
+      invoices: invoices.map((line, index) => ({ invoiceId: `i${index}`, invoiceNumber: line.number, supplierInvoiceNumber: line.theirs, amount: 25 })),
+    });
+    const withPayments = [
+      ...entries,
+      entry({ entryId: "p", entryType: "Payment", amount: -50, payment: payment("x", [{ number: 15, theirs: "4581" }, { number: 16, theirs: null }]) }),
+      entry({ entryId: "r", entryType: "PaymentReversal", amount: 50, payment: payment("x", [{ number: 15, theirs: "4581" }, { number: 16, theirs: null }]) }),
+      entry({ entryId: "q", entryType: "Payment", amount: -20, payment: payment("y", [{ number: 17, theirs: null }]) }),
+    ];
+    expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "15" }))).toBe("acpr");
+    expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "٤٥٨١" }))).toBe("apr");
+    expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "16" }))).toBe("pr");
+    expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "16", kind: "invoices" }))).toBe("");
+  });
 });

@@ -26,6 +26,8 @@ import {
   ledgerFiltersActive,
   type LedgerFilters,
   type LedgerKind,
+  type LedgerEntryType,
+  type LedgerPayment,
 } from "../api/purchases";
 import { createItemClient } from "../api/items";
 import { createItemCreateClient } from "../api/itemCreate";
@@ -942,6 +944,20 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
 // رصيد التاجر
 // ---------------------------------------------------------------------------
 
+/** سطر تفاصيل الدفعة تحت بيانها: البنك، الاستحقاق، الفواتير المغطاة بمبالغها، المستلم، والإلغاء. */
+function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): string {
+  const parts: string[] = [];
+  if (payment.bankName) parts.push(payment.bankName);
+  if (payment.dueDate) parts.push(`يستحق ${formatDate(payment.dueDate)}`);
+  parts.push(payment.invoices.length === 0
+    ? "على الحساب"
+    : `الفواتير: ${payment.invoices.map((line) => `${line.invoiceNumber ?? "؟"} (${money(line.amount)})`).join("، ")}`);
+  if (payment.receiverName) parts.push(`المستلم: ${payment.receiverName}`);
+  if (entryType === "Payment" && payment.status === "Reversed") parts.push("أُلغيت لاحقاً");
+  if (entryType === "PaymentReversal" && payment.reverseReason) parts.push(`السبب: ${payment.reverseReason}`);
+  return parts.join(" · ");
+}
+
 function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
   client: PurchaseClient;
   suppliers: string[];
@@ -1028,6 +1044,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                       <th>البيان</th>
                       <th>فاتورة التاجر</th>
                       <th>الفرع</th>
+                      <th>بواسطة</th>
                       <th>المبلغ</th>
                       <th>الرصيد</th>
                     </tr>
@@ -1036,9 +1053,13 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                     {shown.map((entry) => (
                       <tr key={entry.entryId} className={entry.invoiceId ? "is-clickable" : undefined} onClick={() => { if (entry.invoiceId) onOpen(entry.invoiceId, data.supplierName); }}>
                         <td>{formatDate(entry.entryDate)} {timeOf(entry.createdAt)}</td>
-                        <td>{LEDGER_TEXT[entry.entryType]} {entry.invoiceNumber ?? ""}</td>
+                        <td>
+                          {LEDGER_TEXT[entry.entryType]} {entry.payment?.chequeNumber ?? entry.invoiceNumber ?? ""}
+                          {entry.payment ? <small className="ledger-payment-detail">{paymentDetail(entry.payment, entry.entryType)}</small> : null}
+                        </td>
                         <td>{entry.supplierInvoiceNumber ?? "—"}</td>
                         <td>{entry.branchName ?? "—"}</td>
+                        <td>{entry.createdByName ?? "—"}</td>
                         <td className={entry.amount < 0 ? "is-negative" : undefined}>{money(entry.amount)}</td>
                         <td>{money(entry.balance)}</td>
                       </tr>
@@ -1047,7 +1068,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                 </table>
               )}
             </div>
-            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر.</p>
+            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر. فلتر رقم الفاتورة يُظهر الفاتورة والدفعات التي غطّتها.</p>
           </>
         ) : null}
       </div>
