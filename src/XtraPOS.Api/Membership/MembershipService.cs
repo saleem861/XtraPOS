@@ -360,22 +360,31 @@ public sealed class MembershipService(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<(string Status, Guid? CustomerId)> ConsumeCounterResultAsync(Guid counterId, CancellationToken cancellationToken)
+    public async Task<(string Status, Guid? CustomerId, string? Account, string? Provider)> ConsumeCounterResultAsync(Guid counterId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenCentralAsync(cancellationToken);
         await using var command = new SqlCommand(
             """
             UPDATE dbo.MembershipCounterCodes
             SET Status = N'Waiting', RecognizedCustomerID = NULL
-            OUTPUT deleted.Status, deleted.RecognizedCustomerID
+            OUTPUT deleted.Status, deleted.RecognizedCustomerID, deleted.PendingEmail, deleted.PendingSubject, deleted.PendingProvider
             WHERE CounterID = @id AND Status IN (N'Verified', N'Unlinked', N'Rejected');
             """, connection);
         command.Parameters.AddWithValue("@id", counterId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return ("Waiting", null);
+        if (!await reader.ReadAsync(cancellationToken)) return ("Waiting", null, null, null);
         var status = reader.GetString(0);
         var customer = reader.IsDBNull(1) ? (Guid?)null : reader.GetGuid(1);
-        return (status, customer);
+        string? account = null;
+        string? provider = null;
+        if (status == "Unlinked")
+        {
+            account = MembershipCounterRules.AccountDisplay(
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.IsDBNull(3) ? null : reader.GetString(3));
+            provider = reader.IsDBNull(4) ? null : reader.GetString(4);
+        }
+        return (status, customer, account, provider);
     }
 
     public async Task<MembershipPublicStatus> CounterStatusAsync(string token, CancellationToken cancellationToken)
@@ -427,17 +436,44 @@ public sealed class MembershipService(
             if (value is Guid id) customer = id;
         }
 
+        // حساب غير مسجّل (م3): يُحفظ دقائق ليضيف البائع الزبون أو يربطه بزبون موجود.
         await using var update = new SqlCommand(
             """
             UPDATE dbo.MembershipCounterCodes
-            SET Status = @status, RecognizedCustomerID = @customer, UpdatedAt = SYSUTCDATETIME()
+            SET Status = @status, RecognizedCustomerID = @customer, UpdatedAt = SYSUTCDATETIME(),
+                PendingProvider = CASE WHEN @customer IS NULL THEN @provider END,
+                PendingSubject = CASE WHEN @customer IS NULL THEN @subject END,
+                PendingEmail = CASE WHEN @customer IS NULL THEN @email END,
+                PendingAt = CASE WHEN @customer IS NULL THEN SYSUTCDATETIME() END
             WHERE PublicToken = @token AND Status = N'Waiting';
             """,
             connection);
         update.Parameters.AddWithValue("@status", customer is null ? "Unlinked" : "Verified");
-        update.Parameters.AddWithValue("@customer", (object?)customer ?? DBNull.Value);
+        update.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = (object?)customer ?? DBNull.Value;
+        update.Parameters.AddWithValue("@provider", string.IsNullOrWhiteSpace(view.Provider) ? "Google" : view.Provider);
+        update.Parameters.AddWithValue("@subject", view.Subject);
+        update.Parameters.AddWithValue("@email", string.IsNullOrWhiteSpace(view.Email) ? DBNull.Value : (object)view.Email);
         update.Parameters.AddWithValue("@token", token);
         await update.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>المسار المباشر (بلا وسيط): حساب غير مسجّل بعد الدخول على هذا الخادم نفسه.</summary>
+    public async Task MarkCounterUnlinkedAsync(string token, Guid attemptId, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenCentralAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            UPDATE code
+            SET Status = N'Unlinked', RecognizedCustomerID = NULL,
+                PendingProvider = attempt.Provider, PendingSubject = attempt.ProviderSubject, PendingEmail = NULL, PendingAt = SYSUTCDATETIME()
+            FROM dbo.MembershipCounterCodes AS code
+            CROSS JOIN dbo.MembershipAuthAttempts AS attempt
+            WHERE code.PublicToken = @token AND code.UpdatedAt > DATEADD(minute, -2, SYSUTCDATETIME())
+              AND attempt.AttemptID = @attempt AND attempt.ProviderSubject IS NOT NULL;
+            """, connection);
+        command.Parameters.AddWithValue("@token", token);
+        command.Parameters.AddWithValue("@attempt", attemptId);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private MembershipPublicStatus? RelayCounterStatus(string token)

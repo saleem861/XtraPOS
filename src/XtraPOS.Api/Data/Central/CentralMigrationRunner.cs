@@ -131,6 +131,9 @@ public sealed class CentralMigrationRunner
     // Arabic price type names and the duplicate Retail type hidden. Same SQL file as branch 064. Back up first.
     public const string PriceTypeNamesMigrationId = "053_CentralPriceTypeNames";
     public const string PriceTypeNamesMigrationName = "Arabic price type names and hidden duplicate Retail type";
+    // Unregistered account scanned at the counter, kept for the seller to add or link. Same SQL file as branch 065. Back up first.
+    public const string MembershipCounterPendingMigrationId = "054_CentralMembershipCounterPending";
+    public const string MembershipCounterPendingMigrationName = "Pending unregistered membership account at the counter";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -187,6 +190,7 @@ public sealed class CentralMigrationRunner
         (SupplierPaymentsMigrationId, SupplierPaymentsMigrationName, "XtraPOS.Api.Data.Central.Migrations.051_CentralSupplierPayments.sql"),
         (ItemCatalogDefinitionsMigrationId, ItemCatalogDefinitionsMigrationName, "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
         (PriceTypeNamesMigrationId, PriceTypeNamesMigrationName, "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
+        (MembershipCounterPendingMigrationId, MembershipCounterPendingMigrationName, "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
     ];
 
     private static readonly string ApplicationVersion =
