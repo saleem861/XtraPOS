@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { formatQuantity, inventoryStatus, priceLabel } from "../catalog/format";
-import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement } from "../catalog/types";
+import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement, ItemStockBranch } from "../catalog/types";
 import { formatDateTime } from "../dateFormat";
 import { Waiting } from "./Waiting";
 
@@ -26,9 +26,22 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
   );
 }
 
-/** «المخزون»: كمية الصنف في هذا الفرع، وحالته في الفرع، وسعر الفرع الخاص. */
-export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCatalogClient; itemId: string; onClose: () => void }) {
+/**
+ * «المخزون» و«الحركة» في نافذة واحدة بفلتر «الفرع» (ملاحظة المالك 8 ديسمبر):
+ * فرع هذا الجهاز افتراضياً من قاعدته، مع حالته في الفرع وسعره الخاص؛ والفروع الأخرى من المركز (الكمية والحركات).
+ */
+export function ItemStockDialog({ catalog, itemId, initialView = "stock", title, onClose }: {
+  catalog: ItemCatalogClient;
+  itemId: string;
+  initialView?: "stock" | "moves";
+  title?: string;
+  onClose: () => void;
+}) {
+  const [view, setView] = useState<"stock" | "moves">(initialView);
+  const [branches, setBranches] = useState<ItemStockBranch[]>([]);
+  const [branchId, setBranchId] = useState("");
   const [inventory, setInventory] = useState<ItemInventory | null>(null);
+  const [moves, setMoves] = useState<ItemMovement[] | null>(null);
   const [form, setForm] = useState<ItemEditForm | null>(null);
   const [available, setAvailable] = useState(true);
   const [active, setActive] = useState(true);
@@ -36,21 +49,52 @@ export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCat
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  const current = branches.find((branch) => branch.branchId === branchId);
+  const isCurrent = !branchId || !!current?.isCurrent;
+  const remoteBranch = isCurrent ? undefined : branchId;
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([catalog.loadInventory(itemId), catalog.loadEditForm(itemId)])
-      .then(([stock, edit]) => {
+    if (!catalog.loadStockBranches) return;
+    void catalog.loadStockBranches()
+      .then((list) => {
         if (cancelled) return;
-        setInventory(stock);
-        setForm(edit);
-        setAvailable(edit.isAvailable);
-        setActive(edit.branchActive);
-        setBranchPrices(Object.fromEntries(edit.prices.map((price) => [price.priceCode, price.branchPrice === null || price.branchPrice === undefined ? "" : String(price.branchPrice)])));
+        setBranches(list);
+        setBranchId((selected) => selected || list.find((branch) => branch.isCurrent)?.branchId || "");
       })
-      .catch((failure: unknown) => { if (!cancelled) setError(message(failure, "تعذر تحميل مخزون الصنف.")); });
+      .catch(() => { /* بلا قائمة فروع: فرع هذا الجهاز وحده */ });
     return () => { cancelled = true; };
-  }, [catalog, itemId]);
+  }, [catalog]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    setInfo("");
+    const load = view === "stock"
+      ? Promise.all([
+          catalog.loadInventory(itemId, remoteBranch),
+          isCurrent ? catalog.loadEditForm(itemId) : Promise.resolve(null),
+        ]).then(([stock, edit]) => {
+          if (cancelled) return;
+          setInventory(stock);
+          setForm(edit);
+          if (edit) {
+            setAvailable(edit.isAvailable);
+            setActive(edit.branchActive);
+            setBranchPrices(Object.fromEntries(edit.prices.map((price) => [price.priceCode, price.branchPrice === null || price.branchPrice === undefined ? "" : String(price.branchPrice)])));
+          }
+        })
+      : catalog.loadMovements(itemId, remoteBranch).then((result) => {
+          if (!cancelled) setMoves([...result].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
+        });
+    void load
+      .catch((failure: unknown) => { if (!cancelled) setError(message(failure, view === "stock" ? "تعذر تحميل مخزون الصنف." : "تعذر تحميل حركات الصنف.")); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [catalog, itemId, view, remoteBranch, isCurrent]);
 
   async function saveState() {
     setBusy(true);
@@ -85,13 +129,29 @@ export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCat
   }
 
   const status = inventory ? inventoryStatus(inventory) : null;
+  const showForm = view === "stock" && isCurrent && form;
   return (
-    <Dialog title="المخزون" onClose={onClose}>
-      {!inventory && !error ? <Waiting compact label="جاري التحميل…" /> : null}
+    <Dialog title={title ?? (view === "stock" ? "المخزون" : "الحركة")} onClose={onClose}>
+      <div className="item-form-filter">
+        <div className="item-form-views" role="tablist" aria-label="العرض">
+          <button type="button" role="tab" aria-selected={view === "stock"} className={view === "stock" ? "is-active" : undefined} onClick={() => setView("stock")}>المخزون</button>
+          <button type="button" role="tab" aria-selected={view === "moves"} className={view === "moves" ? "is-active" : undefined} onClick={() => setView("moves")}>الحركة</button>
+        </div>
+        {branches.length > 0 ? (
+          <label className="item-form-branch">الفرع
+            <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+              {branches.map((branch) => (
+                <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الجهاز)" : ""}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+      </div>
+      {loading ? <Waiting compact label="جاري التحميل…" /> : null}
       {busy ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
-      {inventory ? (
+      {view === "stock" && inventory && !loading ? (
         <dl className="item-form-facts">
-          <dt>الكمية في هذا الفرع</dt>
+          <dt>الكمية في {current?.branchName ?? "هذا الفرع"}</dt>
           <dd>{status ?? formatQuantity(inventory.onHandQuantity ?? 0)}</dd>
           {inventory.isDerived ? (
             <>
@@ -101,7 +161,7 @@ export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCat
           ) : null}
         </dl>
       ) : null}
-      {form ? (
+      {showForm ? (
         <>
           <div className="item-create-switches">
             <label className="item-toggle"><input type="checkbox" checked={available} disabled={!form.canEditBranchState} onChange={(event) => setAvailable(event.target.checked)} />متوفر في الفرع</label>
@@ -124,7 +184,7 @@ export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCat
                       inputMode="decimal"
                       placeholder="سعر الشركة"
                       disabled={!form.canEditBranchPrice}
-                      onChange={(event) => setBranchPrices((current) => ({ ...current, [price.priceCode]: event.target.value }))}
+                      onChange={(event) => setBranchPrices((currentPrices) => ({ ...currentPrices, [price.priceCode]: event.target.value }))}
                     />
                   </td>
                   <td>
@@ -136,39 +196,15 @@ export function ItemStockDialog({ catalog, itemId, onClose }: { catalog: ItemCat
           </table>
         </>
       ) : null}
-      {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {info ? <p className="purchase-hint" role="status">{info}</p> : null}
-    </Dialog>
-  );
-}
-
-/** «الحركة»: حركات مخزون الصنف في هذا الفرع، الأحدث أولاً. */
-export function ItemMovementsDialog({ catalog, itemId, onClose }: { catalog: ItemCatalogClient; itemId: string; onClose: () => void }) {
-  const [rows, setRows] = useState<ItemMovement[] | null>(null);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let cancelled = false;
-    void catalog.loadMovements(itemId)
-      .then((result) => {
-        if (!cancelled) setRows([...result].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
-      })
-      .catch((failure: unknown) => { if (!cancelled) setError(message(failure, "تعذر تحميل حركات الصنف.")); });
-    return () => { cancelled = true; };
-  }, [catalog, itemId]);
-
-  return (
-    <Dialog title="الحركة" onClose={onClose}>
-      {!rows && !error ? <Waiting compact label="جاري التحميل…" /> : null}
-      {rows ? (
-        rows.length === 0 ? <p className="purchase-empty">لا توجد حركات لهذا الصنف في هذا الفرع.</p> : (
+      {view === "moves" && moves && !loading ? (
+        moves.length === 0 ? <p className="purchase-empty">لا توجد حركات لهذا الصنف في {current?.branchName ?? "هذا الفرع"}.</p> : (
           <div className="item-form-scroll">
             <table className="item-form-table">
               <thead>
                 <tr><th>التاريخ والوقت</th><th>الحركة</th><th>الكمية</th><th>ملاحظات</th></tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => (
+                {moves.map((row, index) => (
                   <tr key={`${row.occurredAt}-${index}`}>
                     <td>{formatDateTime(row.occurredAt)}</td>
                     <td>{row.movementName}</td>
@@ -182,6 +218,12 @@ export function ItemMovementsDialog({ catalog, itemId, onClose }: { catalog: Ite
         )
       ) : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
+      {info ? <p className="purchase-hint" role="status">{info}</p> : null}
     </Dialog>
   );
+}
+
+/** «الحركة»: النافذة نفسها مفتوحة على الحركات. */
+export function ItemMovementsDialog(props: { catalog: ItemCatalogClient; itemId: string; title?: string; onClose: () => void }) {
+  return <ItemStockDialog {...props} initialView="moves" />;
 }

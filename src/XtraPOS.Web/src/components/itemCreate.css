@@ -469,3 +469,78 @@
   font-weight: 700;
   cursor: pointer;
 }
+
+/* نافذة «المخزون/الحركة»: التبديل بين العرضين وفلتر الفرع في سطر واحد. */
+.item-form-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.item-form-views {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.item-form-views button {
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #f4f8fc;
+  color: #14365c;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.item-form-views button.is-active {
+  border-color: #0b3f6b;
+  background: #0b3f6b;
+  color: #fff;
+}
+
+.item-form-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: #14365c;
+}
+
+.item-form-branch select {
+  height: 36px;
+  min-width: 180px;
+  padding: 0 10px;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #f8fbff;
+  font: inherit;
+}
+
+/* استعراض الأصناف: أزرار «المخزون» و«الحركة» و«حذف» في كل صف، صغيرة ومتساوية. */
+.item-table .item-row-actions {
+  white-space: nowrap;
+}
+
+.item-table .item-row-actions button {
+  height: 30px;
+  margin-inline-start: 4px;
+  padding: 0 10px;
+  border: 1px solid #c9d7e8;
+  border-radius: 8px;
+  background: #f4f8fc;
+  color: #14365c;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.item-table .item-row-actions button.is-danger {
+  border-color: #f1b8b2;
+  background: #fff;
+  color: #b42318;
+}

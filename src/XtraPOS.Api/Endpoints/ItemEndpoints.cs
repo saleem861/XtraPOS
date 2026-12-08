@@ -20,6 +20,8 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/image", ImageAsync);
         group.MapPut("/{id:guid}/image", SaveImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
+        group.MapGet("/stock-branches", StockBranchesAsync);
+        group.MapPut("/{id:guid}/active", SetActiveAsync);
         group.MapGet("/next-number", NextNumberAsync);
         group.MapPost("", CreateAsync);
         group.MapPost("/attributes/{kind}", AddAttributeValueAsync);
@@ -131,6 +133,44 @@ public static class ItemEndpoints
         return await ExecuteAsync(async () => Results.Ok(await edits.UpdateFullAsync(caller.Caller!, name, id, request, CanSeeCost(user), cancellationToken)));
     }
 
+    private static async Task<IResult> StockBranchesAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        return await ExecuteAsync(async () => Results.Ok(await edits.StockBranchesAsync(caller.Caller!, cancellationToken)));
+    }
+
+    /// <summary>«حذف» في الاستعراض = إيقاف الصنف (والموقوف: «إعادة»). للمدير أو صاحب Items.Deactivate.</summary>
+    private static async Task<IResult> SetActiveAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        ItemEditService edits,
+        SetItemActiveRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsDeactivate], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        if (request is null)
+        {
+            return Results.BadRequest(new { message = "الطلب فارغ." });
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            await edits.SetActiveAsync(access.Caller!, id, request.IsActive, cancellationToken);
+            return Results.Ok(new { isActive = request.IsActive });
+        });
+    }
+
     private static async Task<IResult> CreateSetupAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
     {
         var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate], cancellationToken);
@@ -197,7 +237,7 @@ public static class ItemEndpoints
             || permissions.Any(code => current.Permissions.Contains(code, StringComparer.Ordinal));
         if (!allowed)
         {
-            return (Results.Json(new { message = "ليست لديك صلاحية إضافة الأصناف." }, statusCode: StatusCodes.Status403Forbidden), null, null);
+            return (Results.Json(new { message = "ليست لديك صلاحية هذا الإجراء على الأصناف." }, statusCode: StatusCodes.Status403Forbidden), null, null);
         }
 
         var name = string.IsNullOrWhiteSpace(current.FullName) ? current.DisplayName : current.FullName;
@@ -375,14 +415,25 @@ public static class ItemEndpoints
     private static async Task<IResult> InventoryAsync(
         HttpContext http,
         Guid id,
+        Guid? branchId,
         AuthService auth,
         ItemCatalogService catalog,
+        ItemEditService edits,
         CancellationToken cancellationToken)
     {
         var caller = await RequireViewAsync(http, auth, cancellationToken);
         if (caller.Result is not null)
         {
             return caller.Result;
+        }
+
+        if (branchId is Guid other && other != caller.Caller!.BranchId)
+        {
+            return await ExecuteAsync(async () =>
+            {
+                var remote = await edits.BranchStockAsync(id, other, cancellationToken);
+                return remote is null ? Results.NotFound() : Results.Ok(remote);
+            });
         }
 
         var inventory = await catalog.GetInventoryViewAsync(caller.Caller!.BranchId, id, cancellationToken);
@@ -392,14 +443,25 @@ public static class ItemEndpoints
     private static async Task<IResult> MovementsAsync(
         HttpContext http,
         Guid id,
+        Guid? branchId,
         AuthService auth,
         ItemCatalogService catalog,
+        ItemEditService edits,
         CancellationToken cancellationToken)
     {
         var caller = await RequireViewAsync(http, auth, cancellationToken);
         if (caller.Result is not null)
         {
             return caller.Result;
+        }
+
+        if (branchId is Guid other && other != caller.Caller!.BranchId)
+        {
+            return await ExecuteAsync(async () =>
+            {
+                var remote = await edits.BranchMovementsAsync(id, other, cancellationToken);
+                return remote is null ? Results.NotFound() : Results.Ok(remote);
+            });
         }
 
         var movements = await catalog.GetMovementViewsAsync(caller.Caller!.BranchId, id, cancellationToken);
