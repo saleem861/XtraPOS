@@ -175,6 +175,12 @@ describe("ItemCreateScreen", () => {
       window.matchMedia = original;
     }
   });
+  it("puts the cursor in the item number once the lists have loaded", async () => {
+    const { client } = fakeClient();
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(document.activeElement).toBe(field(/رقم الصنف/)));
+  });
+
   it("suggests 400 first, then the next free number, and fills the unit defaults", async () => {
     const { client } = fakeClient();
     render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);

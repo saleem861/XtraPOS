@@ -426,6 +426,10 @@ public static partial class ItemCatalogStore
             await insert.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // 8 ديسمبر (قرار المالك): الصنف الجديد ليس له مخزون سابق، فيبدأ بكمية صفر معروفة في كل فروع المنشأة النشطة؛
+        // فالبيع والشراء بعده يُحسبان مباشرة. العبوة (وحدتها صنف آخر) مخزونها عند صنف وحدتها، فلا رصيد لها.
+        var startsAtZero = internalUnit is null;
+        var businessId = await SeedBalancesAsync(connection, transaction, itemId, number, caller.BranchId, request.UnitCost, startsAtZero, cancellationToken);
         pending.Add(new PendingLog("Items", itemId, "Insert", CentralChangeApply.Serialize(new
         {
             itemNumber = number,
@@ -443,6 +447,8 @@ public static partial class ItemCatalogStore
             isActive = request.IsActive,
             isProhibited = request.IsProhibited,
             isPublishedOnline = request.IsPublishedOnline,
+            startQuantityZero = startsAtZero,
+            businessId,
         })));
 
         if (internalUnit is { } unit)
@@ -523,8 +529,7 @@ public static partial class ItemCatalogStore
 
         if (request.UnitCost is decimal cost)
         {
-            // القرار 11: التكلفة المكتوبة عند الإضافة تكلفة أولية لكل الفروع النشطة؛ فواتير الشراء تحدّثها لكل فرع.
-            var businessId = await SeedCostAsync(connection, transaction, itemId, caller.BranchId, cost, cancellationToken);
+            // القرار 11: التكلفة المكتوبة عند الإضافة تكلفة أولية لكل الفروع النشطة (كُتبت مع الأرصدة أعلاه)؛ فواتير الشراء تحدّثها.
             pending.Add(new PendingLog("ItemCosts", itemId, "Upsert", CentralChangeApply.Serialize(new
             {
                 unitCost = cost,
@@ -655,32 +660,52 @@ public static partial class ItemCatalogStore
         return new AttributeValueResult(saved.View, [change]);
     }
 
-    /// <summary>تكلفة أولية لكل فرع نشط في منشأة المستخدم؛ يعيد رقم المنشأة ليُقيَّد به التطبيق في الفروع.</summary>
-    private static async Task<Guid?> SeedCostAsync(
+    /// <summary>
+    /// أرصدة الصنف الجديد لكل فرع نشط في منشأة المستخدم: كمية صفر معروفة (أو غير معروفة للعبوة) والتكلفة الأولية إن كُتبت.
+    /// على المركز يُكتب معها رصيد المرجع (BranchStockSnapshots) صفراً. يعيد رقم المنشأة ليُقيَّد به التطبيق في الفروع.
+    /// </summary>
+    private static async Task<Guid?> SeedBalancesAsync(
         SqlConnection connection,
         SqlTransaction transaction,
         Guid itemId,
+        string itemNumber,
         Guid callerBranchId,
-        decimal cost,
+        decimal? cost,
+        bool startsAtZero,
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
             """
             DECLARE @business uniqueidentifier = (SELECT BusinessID FROM dbo.Branches WHERE BranchID = @branch);
-            IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
+            IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL AND (@zero = 1 OR @cost IS NOT NULL)
                 INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
-                SELECT branch.BranchID, @item, NULL, 0, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                SELECT branch.BranchID, @item, CASE WHEN @zero = 1 THEN 0 END, @zero, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
                 FROM dbo.Branches AS branch
                 WHERE branch.IsActive = 1
                   AND branch.BusinessID = @business
                   AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockBalances AS balance WHERE balance.BranchID = branch.BranchID AND balance.ItemID = @item);
+            IF @zero = 1 AND OBJECT_ID(N'dbo.BranchStockSnapshots', N'U') IS NOT NULL
+                EXEC sp_executesql
+                    N'INSERT INTO dbo.BranchStockSnapshots (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, BalanceUpdatedAt)
+                      SELECT branch.BranchID, @item, @number, 0, 1, SYSUTCDATETIME()
+                      FROM dbo.Branches AS branch
+                      WHERE branch.IsActive = 1
+                        AND branch.BusinessID = @business
+                        AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockSnapshots AS snap WHERE snap.BranchID = branch.BranchID AND snap.ItemID = @item);',
+                    N'@item uniqueidentifier, @number nvarchar(100), @business uniqueidentifier',
+                    @item, @number, @business;
             SELECT @business;
             """,
             connection,
             transaction);
-        command.Parameters.AddWithValue("@item", itemId);
-        command.Parameters.AddWithValue("@branch", callerBranchId);
-        command.Parameters.AddWithValue("@cost", cost);
+        command.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = itemId;
+        command.Parameters.Add("@number", SqlDbType.NVarChar, 100).Value = itemNumber;
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = callerBranchId;
+        command.Parameters.Add("@zero", SqlDbType.Bit).Value = startsAtZero;
+        var costParameter = command.Parameters.Add("@cost", SqlDbType.Decimal);
+        costParameter.Precision = 19;
+        costParameter.Scale = 4;
+        costParameter.Value = (object?)cost ?? DBNull.Value;
         return await command.ExecuteScalarAsync(cancellationToken) as Guid?;
     }
 
