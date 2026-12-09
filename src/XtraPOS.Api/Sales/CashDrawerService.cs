@@ -25,10 +25,11 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         await PullDenominationsAsync(cancellationToken);
         await using var connection = await OpenLocalAsync(cancellationToken);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
-        var open = await sessions.GetCurrentAsync(actor, cancellationToken);
+        // No manual shift start in the POS: the device's cash session is opened implicitly.
+        await sessions.EnsureOpenAsync(actor, cancellationToken);
         return new
         {
-            shiftOpen = open is not null,
+            shiftOpen = true,
             attempt = 1,
             parentCountId = (Guid?)null,
             denominations,
@@ -43,6 +44,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         CancellationToken cancellationToken)
     {
         await PullDenominationsAsync(cancellationToken);
+        await sessions.EnsureOpenAsync(actor, cancellationToken);
         var expected = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
         if (expected is null)
         {

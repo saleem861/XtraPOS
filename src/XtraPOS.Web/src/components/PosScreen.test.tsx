@@ -423,112 +423,14 @@ describe("POS cashier screen", () => {
     expect(screen.getByText("جلدة راس")).toBeTruthy();
   });
 
-  it("opens and closes the branch cash session without checking out or storing it locally", async () => {
+  it("sells right after login with no shift start or close controls", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
-    let open = false;
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url);
       calls.push(`${init?.method ?? "GET"} ${path} ${init?.body ?? ""}`);
       if (path.endsWith("/health")) return new Response("ok");
-      if (path.endsWith("/api/pos/cash-session/current")) {
-        return json({ session: open ? openSession("25") : null });
-      }
-      if (path.endsWith("/api/pos/cash-session/open")) {
-        expect(init?.body).toBe('{"openingCashAmount":25}');
-        open = true;
-        return json({ session: openSession("25") });
-      }
-      if (path.endsWith("/api/pos/cash-session/close")) {
-        expect(init?.body).toBe('{"countedCashAmount":20}');
-        open = false;
-        return json({
-          session: {
-            ...openSession("25"),
-            status: "Closed",
-            expectedCashAmount: 25,
-            countedCashAmount: 20,
-            cashDifference: -5,
-            closedAt: "2026-10-22T12:00:00Z",
-          },
-        });
-      }
-      return new Response("missing", { status: 404 });
-    }));
-
-    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
-    expect(await screen.findByText(/الوردية مغلقة/)).toBeTruthy();
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
-    expect(screen.queryByRole("button", { name: "إتمام البيع" })).toBeNull();
-    await cashier.click(screen.getByRole("button", { name: "بدء الوردية" }));
-    const start = screen.getByRole("dialog", { name: "بدء الوردية" });
-    expect(start.className).toContain("pos-shift");
-    expect(within(start).getByText(/المبلغ النقدي الموجود فعليًا/)).toBeTruthy();
-    await cashier.type(within(start).getByLabelText("الرصيد الافتتاحي للصندوق"), "25");
-    await cashier.click(within(start).getByRole("button", { name: "بدء الوردية" }));
-    expect(await screen.findByText(/الوردية مفتوحة/)).toBeTruthy();
-    expect(screen.queryByRole("dialog", { name: "بدء الوردية" })).toBeNull();
-    expect(screen.getByRole("button", { name: "إتمام البيع" })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف")));
-
-    await cashier.click(screen.getByRole("button", { name: "إغلاق الوردية" }));
-    const close = screen.getByRole("dialog", { name: "إغلاق الوردية" });
-    expect(within(close).getByText(/المتوقع في الصندوق: 25/)).toBeTruthy();
-    await cashier.type(within(close).getByLabelText(/جرد الصندوق/), "20");
-    expect(within(close).getByText(/عجز/)).toBeTruthy();
-    await cashier.click(within(close).getByRole("button", { name: "إغلاق الوردية" }));
-    expect(await screen.findByText(/المبلغ المتوقع 25/)).toBeTruthy();
-    expect(screen.getByText(/الفعلي 20/)).toBeTruthy();
-    expect(screen.getByText(/الفرق -5/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "بدء الوردية" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "إتمام البيع" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("رقم الصنف")));
-    expect(calls.some((call) => /\/api\/(stock|sales|payments)/.test(call))).toBe(false);
-    const source = readFileSync(resolve("src/api/cashSession.ts"), "utf8");
-    expect(source.includes("indexedDB")).toBe(false);
-    const css = readFileSync(resolve("src/styles/app.css"), "utf8");
-    expect(css).toContain("width: min(430px, calc(100vw - 32px))");
-    expect(css).toContain(".pos-modal-actions");
-  });
-
-  it("rejects a bad opening amount and keeps a single fast-entry input", async () => {
-    installFakeIndexedDb();
-    const cashier = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      if (String(url).endsWith("/health")) return new Response("ok");
-      if (String(url).includes("/api/pos/cash-session/current")) return json({ session: null, expectedCashPreview: null });
-      if (String(url).includes("/api/pos/cash-session/open")) {
-        expect(init?.body).toBe('{"openingCashAmount":0}');
-        return json({ session: openSession("0") });
-      }
-      return new Response("missing", { status: 404 });
-    }));
-    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
-    await cashier.click(await screen.findByRole("button", { name: "بدء الوردية" }));
-    const start = screen.getByRole("dialog", { name: "بدء الوردية" });
-    await cashier.type(within(start).getByLabelText("الرصيد الافتتاحي للصندوق"), "-5");
-    await cashier.click(within(start).getByRole("button", { name: "بدء الوردية" }));
-    expect(within(start).getByText(/صفراً أو أكبر/)).toBeTruthy();
-    expect((within(start).getByLabelText("الرصيد الافتتاحي للصندوق") as HTMLInputElement).value).toBe("-5");
-    await cashier.clear(within(start).getByLabelText("الرصيد الافتتاحي للصندوق"));
-    await cashier.type(within(start).getByLabelText("الرصيد الافتتاحي للصندوق"), "abc");
-    await cashier.click(within(start).getByRole("button", { name: "بدء الوردية" }));
-    expect(screen.getByRole("dialog", { name: "بدء الوردية" })).toBeTruthy();
-    expect(screen.getAllByRole("textbox")).toHaveLength(2);
-    const amount = within(screen.getByRole("dialog", { name: "بدء الوردية" })).getByLabelText("الرصيد الافتتاحي للصندوق");
-    await cashier.clear(amount);
-    await cashier.type(amount, "0");
-    await cashier.click(within(screen.getByRole("dialog", { name: "بدء الوردية" })).getByRole("button", { name: "بدء الوردية" }));
-    expect(await screen.findByText(/الوردية مفتوحة/)).toBeTruthy();
-  });
-
-  it("loads an existing open shift and blocks closing over an unsold cart", async () => {
-    installFakeIndexedDb();
-    const cashier = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
-      const path = String(url);
-      if (path.endsWith("/health")) return new Response("ok");
-      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("100"), expectedCashPreview: 120 });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
       if (path.includes("/api/pricing/items/")) {
         return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
       }
@@ -536,17 +438,36 @@ describe("POS cashier screen", () => {
       return new Response("missing", { status: 404 });
     }));
     render(<PosScreen session={session} user={user} onBack={() => undefined} />);
-    expect(await screen.findByText(/الوردية مفتوحة/)).toBeTruthy();
+    const commit = await screen.findByRole("button", { name: "إتمام البيع" });
+    expect((commit as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "بدء الوردية" })).toBeNull();
-    expect(screen.getByRole("button", { name: "إتمام البيع" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "إغلاق الوردية" })).toBeNull();
+    expect(screen.queryByText(/الوردية مغلقة|الوردية مفتوحة/)).toBeNull();
     await cashier.type(screen.getByLabelText("رقم الصنف"), "#224{Enter}");
     expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
-    await cashier.click(screen.getByRole("button", { name: "إغلاق الوردية" }));
-    expect(screen.getByText(/توجد أصناف في السلة لم يتم إتمام بيعها/)).toBeTruthy();
-    expect(screen.queryByLabelText(/جرد الصندوق/)).toBeNull();
-    await cashier.click(screen.getByRole("button", { name: "العودة للسلة" }));
-    expect(screen.getByText(/صنف منخفض/)).toBeTruthy();
-    expect(screen.queryByText(/توجد أصناف في السلة/)).toBeNull();
+    expect((screen.getByRole("button", { name: "إتمام البيع" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(calls.some((call) => /cash-session\/(open|close)/.test(call))).toBe(false);
+    const source = readFileSync(resolve("src/api/cashSession.ts"), "utf8");
+    expect(source.includes("indexedDB")).toBe(false);
+  });
+
+  it("enables selling even when the cash session cannot be read", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return new Response("down", { status: 503 });
+      if (path.includes("/api/pricing/items/")) {
+        return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "إتمام البيع" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("edits quantity from the current value with the keyboard and keypad", async () => {
