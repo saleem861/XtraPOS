@@ -402,7 +402,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
             <FilterCheck label="النقطة" checked={useStation} disabled={!useBranch} onChange={(value) => { if (useBranch) setUseStation(value); }}>
               <select aria-label="النقطة" disabled={!useBranch || !useStation} value={stationNumber} onChange={(event) => setStationNumber(event.target.value)}>
                 <option value="">اختر النقطة</option>
-                {visibleStations.map((station) => <option key={`${station.branchId}-${station.stationNumber}`} value={`${station.branchId}:${station.stationNumber}`}>{station.stationNumber} — {station.stationName}</option>)}
+                {distinctBy(visibleStations, (station) => `${station.stationNumber} — ${station.stationName}`).map((station) => <option key={`${station.branchId}-${station.stationNumber}`} value={`${station.branchId}:${station.stationNumber}`}>{station.stationNumber} — {station.stationName}</option>)}
               </select>
             </FilterCheck>
             <FilterCheck label="رقم الزبون" checked={useCustomer} onChange={setUseCustomer}><input aria-label="رقم الزبون" placeholder="رقم الزبون" disabled={!useCustomer} value={customerNumber} onChange={(event) => setCustomerNumber(event.target.value)} /></FilterCheck>

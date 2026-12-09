@@ -1,4 +1,5 @@
 import { CirclePlus } from "lucide-react";
+import { distinctBy } from "../distinct";
 import { useEffect, useId, useRef, useState } from "react";
 import { findValue, matchValues, type AttributeValue } from "../api/itemCreate";
 
@@ -24,7 +25,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const completion = useRef<{ typed: string; full: string } | null>(null);
-  const matches = matchValues(values, value);
+  const matches = distinctBy(matchValues(values, value), (item) => item.value);
   const known = findValue(values, value);
   const unknown = value.trim() !== "" && !known;
 

@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { distinctBy } from "../distinct";
 import { exactSupplier, matchSuppliers } from "../api/purchases";
 
 /**
@@ -21,7 +22,7 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
   const id = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const completion = useRef<{ typed: string; full: string } | null>(null);
-  const matches = matchSuppliers(suppliers, value);
+  const matches = distinctBy(matchSuppliers(suppliers, value), (name) => name);
   const known = exactSupplier(suppliers, value);
 
   useEffect(() => {

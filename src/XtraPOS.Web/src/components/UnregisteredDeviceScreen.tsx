@@ -134,7 +134,7 @@ export function UnregisteredDeviceScreen({ onRecovered, onCancel, intent = "join
                 <label className="field">
                   <span>نقطة البيع</span>
                   <select value={stationId} onChange={(event) => setStationId(event.target.value)} disabled={pending}>
-                    {distinctBy(context.stations, (station) => station.stationId).map((station) => (
+                    {distinctBy(context.stations, (station) => station.stationName).map((station) => (
                       <option key={station.stationId} value={station.stationId}>{station.stationName}</option>
                     ))}
                   </select>

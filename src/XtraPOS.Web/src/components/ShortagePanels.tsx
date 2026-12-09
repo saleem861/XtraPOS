@@ -676,14 +676,14 @@ function RouteFilter({ branches, showFrom, from, to, onFrom, onTo }: {
         <label>من:
           <select value={from} onChange={(event) => onFrom(event.target.value)} aria-label="من الفرع">
             <option value="">الكل</option>
-            {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+            {distinctBy(branches, (name) => name).map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
       ) : null}
       <label>إلى:
         <select value={to} onChange={(event) => onTo(event.target.value)} aria-label="إلى الفرع">
           <option value="">الكل</option>
-          {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+          {distinctBy(branches, (name) => name).map((name) => <option key={name} value={name}>{name}</option>)}
         </select>
       </label>
     </div>
@@ -2224,7 +2224,7 @@ function SupplyRequestsView({ requests, suppliers, status, onStatus, onAction }:
                 <button type="button" className="ghost-button" onClick={() => onAction(request.requestId, "revert")}>تراجع / إعادة لمسؤول الشراء</button>
                 <select value={reassign[request.requestId] ?? ""} onChange={(event) => setReassign((current) => ({ ...current, [request.requestId]: event.target.value }))} aria-label="تاجر آخر">
                   <option value="">تاجر آخر</option>
-                  {suppliers.filter((supplier) => supplier.isActive && supplier.supplierId !== request.supplierId).map((supplier) => (
+                  {distinctBy(suppliers.filter((supplier) => supplier.isActive && supplier.supplierId !== request.supplierId), (supplier) => supplier.name).map((supplier) => (
                     <option key={supplier.supplierId} value={supplier.supplierId}>{supplier.name}</option>
                   ))}
                 </select>

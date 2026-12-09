@@ -196,19 +196,19 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
           <label>الموظف
             <select value={filters.employeeId} onChange={(event) => { setNumberSearch(numbers[event.target.value] ?? ""); change({ employeeId: event.target.value }); }}>
               <option value="">كل الموظفين</option>
-              {users.map((row) => <option key={row.id} value={row.id}>{numbers[row.id] ? `${row.name} — ${numbers[row.id]}` : row.name}</option>)}
+              {distinctBy(users, (row) => row.name).map((row) => <option key={row.id} value={row.id}>{numbers[row.id] ? `${row.name} — ${numbers[row.id]}` : row.name}</option>)}
             </select>
           </label>
           <label>الفرع
             <select value={filters.branchId} disabled={!data?.canManageAll} onChange={(event) => change({ branchId: event.target.value, stationId: "" })}>
               <option value="">{data?.canManageAll ? "كل الفروع" : "فرعي"}</option>
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              {distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
           <label>النقطة
             <select value={filters.stationId} onChange={(event) => change({ stationId: event.target.value })}>
               <option value="">كل النقاط</option>
-              {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
+              {distinctBy(stations, (station) => `${station.stationNumber} — ${station.name}`).map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
             </select>
           </label>
           <label>النوع

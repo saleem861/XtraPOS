@@ -150,7 +150,7 @@ export function QuickItemsSettingsScreen({ session, onBack }: { session: DeviceS
           <label>القائمة
             <select value={branchId} disabled={saving} onChange={(event) => { setMessage(""); setBranchId(event.target.value); }}>
               <option value={ALL}>كل الفروع (الافتراضية)</option>
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              {distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
             </select>
           </label>
           <label>رقم الصنف
