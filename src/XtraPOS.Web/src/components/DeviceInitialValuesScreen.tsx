@@ -1,13 +1,30 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Building2, Monitor, Printer } from "lucide-react";
 import {
   ALL_POINTS,
+  CASH_DRAWER_MODE,
   createDeviceSettingsClient,
   CUSTOMER_DISPLAY_ENABLED,
   pointLabel,
+  RECEIPT_PAPER_WIDTH,
+  RECEIPT_PRINT_ALWAYS,
+  RECEIPT_PRINTER_ENABLED,
   settingValue,
+  type DeviceSettingChanges,
   type DeviceSettingValue,
   type PointSettings,
 } from "../api/deviceSettings";
+import {
+  buildReceiptHtml,
+  chooseDrawerPort,
+  describeBehavior,
+  isSerialSupported,
+  kickCashDrawer,
+  printReceiptHtml,
+  readReceiptConfig,
+  type DrawerMode,
+  type PaperWidth,
+} from "../pos/receiptPrinter";
 import { createTransferClient, type TransferSettings } from "../api/transfers";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
@@ -37,7 +54,47 @@ function syncLine(point: PointSettings) {
   return "لم تصل نسخة هذه النقطة من الإدارة المركزية بعد.";
 }
 
-/** القيم الأولية: تفتح على النقطة الحالية، ويختار المدير أي نقطة في أي فرع أو جميع النقاط. */
+const PAPER_OPTIONS: { value: PaperWidth; label: string }[] = [
+  { value: "80", label: "80 ملم" },
+  { value: "58", label: "58 ملم" },
+];
+
+const DRAWER_OPTIONS: { value: DrawerMode; label: string; hint: string }[] = [
+  { value: "printer", label: "مع الطباعة عبر تعريف الطابعة", hint: "الدرج موصول بالطابعة ويفتح مع كل وصل إذا فُعّل ذلك في تعريفها على ويندوز." },
+  { value: "serial", label: "أمر فتح مباشر عبر منفذ الطابعة", hint: "يفتح الدرج عند إتمام البيع حتى دون طباعة، وزر «الجرار» يفتحه. يحتاج ربط المنفذ مرة واحدة على الجهاز." },
+  { value: "none", label: "لا يوجد درج", hint: "لا يُرسل أي أمر لفتح الدرج." },
+];
+
+function valuesOf(settings: DeviceSettingValue[] | undefined): DeviceSettingChanges {
+  const config = readReceiptConfig(settings);
+  return {
+    [CUSTOMER_DISPLAY_ENABLED]: settingValue(settings, CUSTOMER_DISPLAY_ENABLED),
+    [RECEIPT_PRINTER_ENABLED]: config.enabled,
+    [RECEIPT_PRINT_ALWAYS]: config.printAlways,
+    [RECEIPT_PAPER_WIDTH]: config.paperWidth,
+    [CASH_DRAWER_MODE]: config.drawerMode,
+  };
+}
+
+function asSettings(values: DeviceSettingChanges): DeviceSettingValue[] {
+  return Object.entries(values).map(([key, value]) => ({
+    key, label: key, kind: typeof value === "boolean" ? "boolean" : "choice", value,
+    isDefault: false, updatedAtUtc: null, updatedByName: null, source: null,
+  }));
+}
+
+/** آخر تعديل بين إعدادات الطابعة والدرج. */
+function latestOf(settings: DeviceSettingValue[] | undefined, keys: readonly string[]) {
+  return (settings ?? [])
+    .filter((item) => keys.includes(item.key) && !item.isDefault)
+    .sort((a, b) => (b.updatedAtUtc ?? "").localeCompare(a.updatedAtUtc ?? ""))[0];
+}
+
+/**
+ * القيم الأولية: تفتح على النقطة الحالية، ويختار المدير أي نقطة في أي فرع أو جميع النقاط.
+ * الإعدادات في بطاقات: شاشة الزبون، طابعة الوصولات ودرج النقود، وإعدادات الشركة.
+ * عند الفتح تُعرض القيم المحفوظة دائماً (كان النموذج القديم لا يعرضها).
+ */
 export function DeviceInitialValuesScreen({ session, user, onBack }: {
   session: DeviceSession;
   user: CurrentUser;
@@ -48,12 +105,14 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const [canManageAll, setCanManageAll] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>("");
-  const [enabled, setEnabled] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [values, setValues] = useState<DeviceSettingChanges>(() => valuesOf(undefined));
+  const [initial, setInitial] = useState<DeviceSettingChanges>(() => valuesOf(undefined));
+  const [touched, setTouched] = useState<string[]>([]);
   const [pending, setPending] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [deviceNote, setDeviceNote] = useState("");
 
   const point = selected === ALL_POINTS ? null : points.find((item) => item.deviceId === selected) ?? null;
   const transfers = useMemo(() => createTransferClient(session), [session]);
@@ -108,24 +167,48 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
 
   useEffect(() => { void load(); }, [load]);
 
+  // القيم المحفوظة تُعرض عند الفتح وعند تغيير النقطة. لجميع النقاط: نقطة البداية هي النقطة الحالية،
+  // و«شاشة الزبون» مفعّلة فقط إن كانت مفعّلة في كل النقاط.
   useEffect(() => {
-    setDirty(false);
+    setTouched([]);
+    setDeviceNote("");
+    let next: DeviceSettingChanges;
     if (selected === ALL_POINTS) {
-      setEnabled(points.length > 0 && points.every((item) => settingValue(item.settings, CUSTOMER_DISPLAY_ENABLED)));
+      const base = points.find((item) => item.isCurrent) ?? points[0];
+      next = {
+        ...valuesOf(base?.settings),
+        [CUSTOMER_DISPLAY_ENABLED]: points.length > 0 && points.every((item) => settingValue(item.settings, CUSTOMER_DISPLAY_ENABLED)),
+      };
     } else {
-      setEnabled(settingValue(point?.settings, CUSTOMER_DISPLAY_ENABLED));
+      next = valuesOf(point?.settings);
     }
+    setValues(next);
+    setInitial(next);
   }, [selected, points, point]);
 
+  function change(updates: DeviceSettingChanges) {
+    setMessage("");
+    setValues((current) => ({ ...current, ...updates }));
+    setTouched((current) => [...new Set([...current, ...Object.keys(updates)])]);
+  }
+
+  // لجميع النقاط يُرسل كل ما لمسه المستخدم؛ لنقطة واحدة يُرسل ما اختلف عن المحفوظ فقط.
+  const changes: DeviceSettingChanges = Object.fromEntries(
+    touched
+      .filter((key) => selected === ALL_POINTS || values[key] !== initial[key])
+      .map((key) => [key, values[key]]),
+  );
+  const dirty = Object.keys(changes).length > 0;
+
   async function save() {
-    if (!selected) return;
+    if (!selected || !dirty) return;
     setPending(true);
     setError("");
     setMessage("");
     try {
       const target = selected === ALL_POINTS ? ALL_POINTS : point;
       if (!target) throw new Error("اختر نقطة.");
-      const result = await client.save(target, { [CUSTOMER_DISPLAY_ENABLED]: enabled });
+      const result = await client.save(target, changes);
       setMessage(result.message);
       await load(selected);
     } catch (caught) {
@@ -135,87 +218,233 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
     }
   }
 
-  const setting = point?.settings.find((item) => item.key === CUSTOMER_DISPLAY_ENABLED);
+  const config = readReceiptConfig(asSettings(values));
+  const behavior = describeBehavior(config);
+  const isCurrentPoint = point?.isCurrent === true;
+
+  function testPrint() {
+    const html = buildReceiptHtml({
+      businessName: user.businessDisplayName || user.businessName,
+      branchName: user.branchName,
+      cashierName: user.displayName,
+      saleNumber: null,
+      when: new Date(),
+      customerName: null,
+      lines: [{ name: "صنف تجريبي", quantity: "1", unitPrice: "10.00", total: "10.00" }],
+      discountTotal: "0",
+      total: "10.00",
+      payments: [{ method: "Cash", amount: "10.00", tenderedAmount: "20.00", changeAmount: "10.00" }],
+      test: true,
+    }, config.paperWidth);
+    setDeviceNote(printReceiptHtml(html) ? "أُرسل وصل تجريبي إلى الطابعة الافتراضية." : "تعذرت الطباعة من هذا المتصفح.");
+  }
+
+  async function linkPort() {
+    setDeviceNote(await chooseDrawerPort());
+  }
+
+  async function testDrawer() {
+    setDeviceNote((await kickCashDrawer()).message);
+  }
+
+  const displaySetting = point?.settings.find((item) => item.key === CUSTOMER_DISPLAY_ENABLED);
+  const printerSetting = latestOf(point?.settings, [RECEIPT_PRINTER_ENABLED, RECEIPT_PRINT_ALWAYS, RECEIPT_PAPER_WIDTH, CASH_DRAWER_MODE]);
+  const locked = pending || !selected;
+
   return (
     <section className="card device-settings" style={{ position: "relative" }}>
       <ScreenHeader title="القيم الأولية" context={`${user.branchName} · ${user.deviceName}`} onBack={onBack} />
       {!loaded ? <Waiting label="جاري تحميل نقاط البيع وقيمها…" /> : <>
       {pending ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
 
-      <label className="device-point-picker">
-        <span>النقطة</span>
-        <select
-          value={selected}
-          disabled={pending || !canManageAll}
-          onChange={(event) => { setMessage(""); setSelected(event.target.value); }}
-        >
-          {points.map((item) => (
-            <option key={item.deviceId} value={item.deviceId}>
-              {pointLabel(item)}{item.isCurrent ? " — النقطة الحالية" : ""}
-            </option>
-          ))}
-          {canManageAll ? <option value={ALL_POINTS}>جميع النقاط في كل الفروع</option> : null}
-        </select>
-      </label>
-      {notice ? <p className="device-settings-hint">{notice}</p> : null}
-      <p className="device-settings-hint">
-        {selected === ALL_POINTS
-          ? "سيُطبَّق الإعداد على كل نقاط البيع في كل الفروع."
-          : point?.isCurrent
-            ? "هذه النقطة التي تعمل عليها الآن. التعديل يخصها وحدها."
-            : "التعديل يخص النقطة المختارة وحدها، ويصل إلى فرعها بعد ترحيله إلى الإدارة المركزية."}
-      </p>
-
-      <div className="device-setting-row">
-        <label className="check-line">
-          <input
-            type="checkbox"
-            checked={enabled}
-            disabled={pending || !selected}
-            onChange={(event) => { setEnabled(event.target.checked); setDirty(true); setMessage(""); }}
-          />
-          <span>تفعيل شاشة الزبون</span>
+      <div className="iv-target">
+        <label className="device-point-picker">
+          <span>النقطة</span>
+          <select
+            value={selected}
+            disabled={pending || !canManageAll}
+            onChange={(event) => { setMessage(""); setSelected(event.target.value); }}
+          >
+            {points.map((item) => (
+              <option key={item.deviceId} value={item.deviceId}>
+                {pointLabel(item)}{item.isCurrent ? " — النقطة الحالية" : ""}
+              </option>
+            ))}
+            {canManageAll ? <option value={ALL_POINTS}>جميع النقاط في كل الفروع</option> : null}
+          </select>
         </label>
-        {point ? <small>{describeChange(setting)}</small> : null}
-        {point ? <small>{syncLine(point)}</small> : null}
+        {notice ? <p className="device-settings-hint">{notice}</p> : null}
+        <p className="device-settings-hint">
+          {selected === ALL_POINTS
+            ? "سيُطبَّق ما تغيّره فقط على كل نقاط البيع في كل الفروع."
+            : point?.isCurrent
+              ? "هذه النقطة التي تعمل عليها الآن. التعديل يخصها وحدها."
+              : "التعديل يخص النقطة المختارة وحدها، ويصل إلى فرعها بعد ترحيله إلى الإدارة المركزية."}
+        </p>
+        {point ? <small className="iv-sync">{syncLine(point)}</small> : null}
       </div>
 
-      {error ? <p className="form-error">{error}</p> : null}
-      {message ? <p className="update-result is-ok" role="status">{message}</p> : null}
-      <button className="primary-button" type="button" disabled={pending || !dirty} onClick={() => void save()}>
-        {selected === ALL_POINTS ? "حفظ لجميع النقاط" : "حفظ"}
-      </button>
+      <div className="iv-cards">
+        <section className="iv-card" aria-label="شاشة الزبون">
+          <h3 className="iv-card-title"><Monitor aria-hidden="true" />شاشة الزبون</h3>
+          <label className="iv-switch">
+            <input
+              type="checkbox"
+              checked={values[CUSTOMER_DISPLAY_ENABLED] === true}
+              disabled={locked}
+              onChange={(event) => change({ [CUSTOMER_DISPLAY_ENABLED]: event.target.checked })}
+            />
+            <span>تفعيل شاشة الزبون</span>
+          </label>
+          <small>تُفتح على الشاشة الثانية تلقائياً عند فتح شاشة البيع.</small>
+          {point ? <small>{describeChange(displaySetting)}</small> : null}
+        </section>
 
-      <section className="device-setting-row device-company-settings" aria-label="إعدادات الشركة">
-        <h3>إعدادات الشركة (كل الفروع)</h3>
-        <label className="check-line">
-          <input
-            type="checkbox"
-            checked={requireReceipt}
-            disabled={transferBusy || !transferSettings?.canManage}
-            onChange={(event) => { setRequireReceipt(event.target.checked); setTransferNote(""); }}
-          />
-          <span>تأكيد استلام التحويل بين الفروع</span>
-        </label>
-        <small>
-          {requireReceipt
-            ? "عند التثبيت تُخصم الكميات من المرسِل، وتُضاف للمستلِم عندما يؤكد الاستلام ويكتب ما وصل فعلاً."
-            : "بلا تأكيد (الافتراضي): عند التثبيت تُخصم الكميات من المرسِل وتُضاف للمستلِم معاً."}
-        </small>
-        {transferSettings?.updatedAt ? <small>آخر تعديل{transferSettings.updatedByName ? ` بواسطة ${transferSettings.updatedByName}` : ""} · {formatTime(transferSettings.updatedAt)}</small> : null}
-        {transferSettings && !transferSettings.canManage ? <small>تغيير هذا الإعداد للمدير والمشرف فقط.</small> : null}
-        {transferNote ? <p className="device-settings-hint" role="status">{transferNote}</p> : null}
-        {transferSettings?.canManage ? (
-          <button
-            className="primary-button"
-            type="button"
-            disabled={transferBusy || requireReceipt === transferSettings.requireReceipt}
-            onClick={() => void saveTransferSettings()}
-          >
-            حفظ إعداد التحويل
-          </button>
-        ) : null}
-      </section>
+        <section className="iv-card iv-printer" aria-label="طابعة الوصولات ودرج النقود">
+          <h3 className="iv-card-title"><Printer aria-hidden="true" />طابعة الوصولات ودرج النقود</h3>
+
+          <div className="iv-field">
+            <span className="iv-field-label" id="iv-has-printer">هل توجد طابعة وصولات على هذه النقطة؟</span>
+            <div className="iv-segment" role="radiogroup" aria-labelledby="iv-has-printer">
+              {[{ value: true, label: "نعم" }, { value: false, label: "لا" }].map((option) => (
+                <button
+                  key={option.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={config.enabled === option.value}
+                  className={config.enabled === option.value ? "is-selected" : undefined}
+                  disabled={locked}
+                  onClick={() => {
+                    if (config.enabled === option.value) return;
+                    // كالنظام القديم: اختيار «نعم» يبدأ دائماً بـ«الطباعة لكل زبون» مطفأة.
+                    change(option.value
+                      ? { [RECEIPT_PRINTER_ENABLED]: true, [RECEIPT_PRINT_ALWAYS]: false }
+                      : { [RECEIPT_PRINTER_ENABLED]: false });
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+            <small>الطابعة هي الطابعة الافتراضية في ويندوز على جهاز الكاشير.</small>
+          </div>
+
+          {config.enabled ? <>
+            <label className="iv-switch">
+              <input
+                type="checkbox"
+                checked={config.printAlways}
+                disabled={locked}
+                onChange={(event) => change({ [RECEIPT_PRINT_ALWAYS]: event.target.checked })}
+              />
+              <span>طباعة وصل لكل زبون تلقائياً</span>
+            </label>
+            <small>إن أُطفئ: لا يُطبع وصل إلا بزر «طباعة وصل» عندما يطلبه الزبون.</small>
+
+            <div className="iv-field">
+              <span className="iv-field-label" id="iv-paper">عرض ورق الوصل</span>
+              <div className="iv-segment" role="radiogroup" aria-labelledby="iv-paper">
+                {PAPER_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={config.paperWidth === option.value}
+                    className={config.paperWidth === option.value ? "is-selected" : undefined}
+                    disabled={locked}
+                    onClick={() => change({ [RECEIPT_PAPER_WIDTH]: option.value })}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <fieldset className="iv-field iv-choices">
+              <legend className="iv-field-label">طريقة فتح درج النقود</legend>
+              {DRAWER_OPTIONS.map((option) => (
+                <label key={option.value} className={config.drawerMode === option.value ? "iv-choice is-selected" : "iv-choice"}>
+                  <input
+                    type="radio"
+                    name="iv-drawer"
+                    value={option.value}
+                    checked={config.drawerMode === option.value}
+                    disabled={locked}
+                    onChange={() => change({ [CASH_DRAWER_MODE]: option.value })}
+                  />
+                  <span>
+                    <strong>{option.label}</strong>
+                    <small>{option.hint}</small>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+
+            {isCurrentPoint ? (
+              <div className="iv-device-tools" aria-label="تجربة على هذا الجهاز">
+                <span className="iv-field-label">تجربة على هذا الجهاز</span>
+                <div className="iv-tool-buttons">
+                  <button type="button" className="ghost-button" disabled={pending} onClick={testPrint}>طباعة وصل تجريبي</button>
+                  {config.drawerMode === "serial" ? <>
+                    <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void linkPort()}>ربط منفذ الطابعة</button>
+                    <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
+                  </> : null}
+                </div>
+                <small>للطباعة المباشرة دون نافذة الطباعة: شغّل Chrome على جهاز الكاشير بالخيار --kiosk-printing.</small>
+                {deviceNote ? <p className="device-settings-hint" role="status">{deviceNote}</p> : null}
+              </div>
+            ) : null}
+          </> : null}
+
+          <div className="iv-summary" aria-label="ماذا يحدث عند البيع">
+            <strong>ماذا يحدث عند البيع؟</strong>
+            <ul>{behavior.map((line) => <li key={line}>{line}</li>)}</ul>
+          </div>
+          {point ? <small>{describeChange(printerSetting)}</small> : null}
+        </section>
+
+        <section className="iv-card device-company-settings" aria-label="إعدادات الشركة">
+          <h3 className="iv-card-title"><Building2 aria-hidden="true" />إعدادات الشركة (كل الفروع)</h3>
+          <label className="iv-switch">
+            <input
+              type="checkbox"
+              checked={requireReceipt}
+              disabled={transferBusy || !transferSettings?.canManage}
+              onChange={(event) => { setRequireReceipt(event.target.checked); setTransferNote(""); }}
+            />
+            <span>تأكيد استلام التحويل بين الفروع</span>
+          </label>
+          <small>
+            {requireReceipt
+              ? "عند التثبيت تُخصم الكميات من المرسِل، وتُضاف للمستلِم عندما يؤكد الاستلام ويكتب ما وصل فعلاً."
+              : "بلا تأكيد (الافتراضي): عند التثبيت تُخصم الكميات من المرسِل وتُضاف للمستلِم معاً."}
+          </small>
+          {transferSettings?.updatedAt ? <small>آخر تعديل{transferSettings.updatedByName ? ` بواسطة ${transferSettings.updatedByName}` : ""} · {formatTime(transferSettings.updatedAt)}</small> : null}
+          {transferSettings && !transferSettings.canManage ? <small>تغيير هذا الإعداد للمدير والمشرف فقط.</small> : null}
+          {transferNote ? <p className="device-settings-hint" role="status">{transferNote}</p> : null}
+          {transferSettings?.canManage ? (
+            <button
+              className="primary-button"
+              type="button"
+              disabled={transferBusy || requireReceipt === transferSettings.requireReceipt}
+              onClick={() => void saveTransferSettings()}
+            >
+              حفظ إعداد التحويل
+            </button>
+          ) : null}
+        </section>
+      </div>
+
+      <div className="iv-savebar">
+        <button className="primary-button" type="button" disabled={pending || !dirty} onClick={() => void save()}>
+          {selected === ALL_POINTS ? "حفظ لجميع النقاط" : "حفظ"}
+        </button>
+        <div className="iv-savebar-status">
+          {error ? <p className="form-error">{error}</p> : null}
+          {message ? <p className="update-result is-ok" role="status">{message}</p> : null}
+          {!error && !message ? <small>{dirty ? `تغييرات غير محفوظة: ${Object.keys(changes).length}` : "لا تغييرات غير محفوظة."}</small> : null}
+        </div>
+      </div>
       </>}
     </section>
   );

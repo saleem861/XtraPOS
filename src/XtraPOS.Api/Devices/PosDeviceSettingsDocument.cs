@@ -8,16 +8,45 @@ namespace XtraPOS.Api.Devices;
 /// تعريف إعداد واحد من «القيم الأولية للنقطة الحالية».
 /// لإضافة إعداد جديد لاحقاً: أضف تعريفاً إلى <see cref="PosDeviceSettingsCatalog.All"/> فقط.
 /// </summary>
-public sealed record PosDeviceSettingDefinition(string Key, string Label, string Kind, JsonNode DefaultValue);
+public sealed record PosDeviceSettingDefinition(
+    string Key,
+    string Label,
+    string Kind,
+    JsonNode DefaultValue,
+    IReadOnlyList<PosDeviceSettingOption>? Options = null);
+
+/// <summary>خيار واحد لإعداد من نوع «اختيار».</summary>
+public sealed record PosDeviceSettingOption(string Value, string Label);
 
 public static class PosDeviceSettingsCatalog
 {
     public const string BooleanKind = "boolean";
+    public const string ChoiceKind = "choice";
     public const string CustomerDisplayEnabled = "customerDisplay.enabled";
+
+    // طابعة الوصولات ودرج النقود (بديل نموذج «إعدادات الطباعة» في النظام القديم وجدول InitialValues فيه).
+    // تُحفظ لكل نقطة بيع في مستند القيم الأولية نفسه، فلا يُضاف جدول ولا عمود، وتبقى جداول المركز والفروع متطابقة.
+    public const string ReceiptPrinterEnabled = "receiptPrinter.enabled";
+    public const string ReceiptPrintAlways = "receiptPrinter.printAlways";
+    public const string ReceiptPaperWidth = "receiptPrinter.paperWidth";
+    public const string CashDrawerMode = "cashDrawer.mode";
 
     public static readonly IReadOnlyList<PosDeviceSettingDefinition> All =
     [
         new(CustomerDisplayEnabled, "تفعيل شاشة الزبون", BooleanKind, JsonValue.Create(false)!),
+        new(ReceiptPrinterEnabled, "يوجد طابعة وصولات", BooleanKind, JsonValue.Create(false)!),
+        new(ReceiptPrintAlways, "طباعة وصل لكل زبون تلقائياً", BooleanKind, JsonValue.Create(false)!),
+        new(ReceiptPaperWidth, "عرض ورق الوصل", ChoiceKind, JsonValue.Create("80")!,
+        [
+            new("80", "80 ملم"),
+            new("58", "58 ملم"),
+        ]),
+        new(CashDrawerMode, "طريقة فتح درج النقود", ChoiceKind, JsonValue.Create("printer")!,
+        [
+            new("printer", "مع الطباعة عبر تعريف الطابعة"),
+            new("serial", "أمر فتح مباشر عبر منفذ الطابعة"),
+            new("none", "لا يوجد درج"),
+        ]),
     ];
 
     public static PosDeviceSettingDefinition? Find(string key) =>
@@ -172,6 +201,13 @@ public static class PosDeviceSettingsDocument
                 throw new PosDeviceSettingsException($"قيمة «{definition.Label}» يجب أن تكون نعم أو لا.");
             }
 
+            if (definition.Kind == PosDeviceSettingsCatalog.ChoiceKind
+                && (value.ValueKind != JsonValueKind.String
+                    || definition.Options?.Any(option => option.Value == value.GetString()) != true))
+            {
+                throw new PosDeviceSettingsException($"قيمة «{definition.Label}» غير مسموحة.");
+            }
+
             result[key] = new PosDeviceSettingEntry(
                 JsonNode.Parse(value.GetRawText()),
                 Truncate(nowUtc),
@@ -198,7 +234,8 @@ public static class PosDeviceSettingsDocument
                     entry is null,
                     entry?.UpdatedAtUtc,
                     entry?.UpdatedByName,
-                    entry?.Source);
+                    entry?.Source,
+                    definition.Options);
             })
             .ToArray();
     }
@@ -303,7 +340,8 @@ public sealed record PosDeviceSettingValue(
     bool IsDefault,
     DateTime? UpdatedAtUtc,
     string? UpdatedByName,
-    string? Source);
+    string? Source,
+    IReadOnlyList<PosDeviceSettingOption>? Options = null);
 
 public sealed class PosDeviceSettingsException(string message, int statusCode = StatusCodes.Status400BadRequest) : Exception(message)
 {

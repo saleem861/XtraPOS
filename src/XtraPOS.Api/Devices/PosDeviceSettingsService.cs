@@ -444,10 +444,13 @@ public sealed class PosDeviceSettingsService(
                 : $"{operation.Points.Count} نقاط";
         var values = string.Join("، ", operation.Settings.Select(pair =>
         {
-            var label = PosDeviceSettingsCatalog.Find(pair.Key)?.Label ?? pair.Key;
+            var definition = PosDeviceSettingsCatalog.Find(pair.Key);
+            var label = definition?.Label ?? pair.Key;
             var text = pair.Value.Value is JsonValue value && value.TryGetValue<bool>(out var flag)
                 ? flag ? "مفعّل" : "غير مفعّل"
-                : pair.Value.Value?.ToJsonString() ?? "";
+                : pair.Value.Value is JsonValue choice && choice.TryGetValue<string>(out var picked)
+                    ? definition?.Options?.FirstOrDefault(option => option.Value == picked)?.Label ?? picked
+                    : pair.Value.Value?.ToJsonString() ?? "";
             return $"{label}: {text}";
         }));
         var description = $"القيم الأولية ({target}): {values}";
