@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { MembershipPhoneShell, MembershipProviderButtons, type MembershipTone } from "./MembershipPhoneShell";
+import { MembershipPhoneShell, MembershipProviderButtons, type MembershipShop, type MembershipTone } from "./MembershipPhoneShell";
 
 const messages: Record<string, string> = {
   MEMBERSHIP_QR_EXPIRED: "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً.",
@@ -26,6 +26,7 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
   const verifiedNow = query.get("verified") === "1";
   const [view, setView] = useState<View>(unlinked ? { kind: "unlinked" } : verifiedNow ? { kind: "verified" } : { kind: "checking" });
   const [apple, setApple] = useState(false);
+  const [shop, setShop] = useState<MembershipShop | null>(null);
 
   useEffect(() => {
     let stop = false;
@@ -40,13 +41,28 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
   }, []);
 
   useEffect(() => {
+    // بعد العودة من الدخول تظهر النتيجة فوراً؛ نسأل عن اسم المحل فقط لنعرضه على الشاشة.
+    if (!unlinked && !verifiedNow) return undefined;
+    let stop = false;
+    void fetch(resource, { credentials: "same-origin" })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const found = readShop(await response.json() as ShopFields);
+        if (!stop && found) setShop(found);
+      })
+      .catch(() => undefined);
+    return () => { stop = true; };
+  }, [resource, unlinked, verifiedNow]);
+
+  useEffect(() => {
     if (unlinked || verifiedNow) return undefined;
     let stop = false;
     void (async () => {
       const statusResponse = await fetch(resource, { credentials: "same-origin" });
       const csrf = document.cookie.split("; ").find((row) => row.startsWith("xtrapos-membership-csrf="))?.split("=")[1] ?? "";
-      const status = await statusResponse.json() as { status?: string; code?: string };
+      const status = await statusResponse.json() as { status?: string; code?: string } & ShopFields;
       if (stop) return;
+      setShop(readShop(status));
       if (status.status !== "Pending") {
         setView({ kind: "error", text: messages[status.code ?? ""] ?? "تعذّر التحقق من العضوية.", retry: status.code === "MEMBERSHIP_SERVER_UNAVAILABLE" });
         return;
@@ -73,7 +89,9 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
 
   const googleStart = `/api/membership/auth/google/start?return=${encodeURIComponent(pathname)}`;
   const appleStart = apple ? `/api/membership/auth/apple/start?return=${encodeURIComponent(pathname)}` : null;
-  const shell = (tone: MembershipTone, title: string, content: ReactNode) => <MembershipPhoneShell tone={tone} title={title}>{content}</MembershipPhoneShell>;
+  const shell = (tone: MembershipTone, title: string, content: ReactNode, shopLabel?: string) => (
+    <MembershipPhoneShell tone={tone} title={title} shop={shopLabel ? shop : null} shopLabel={shopLabel}>{content}</MembershipPhoneShell>
+  );
 
   if (view.kind === "checking") return shell("wait", "جارٍ التحقق…", <p className="mp-text">لحظات ونتعرّف على عضويتك.</p>);
   if (view.kind === "login") {
@@ -90,12 +108,12 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
         <span className="mp-pill">عضو موثّق ✓</span>
         <p className="mp-text">{counter ? "البائع يكمل فاتورتك الآن. يمكنك إغلاق هذه الصفحة." : "يمكنك إغلاق هذه الصفحة."}</p>
       </>
-    ));
+    ), "عضويتك لدى");
   }
   if (view.kind === "unlinked") {
     return shell("info", "تم التحقق من حسابك", (
       <p className="mp-text">حسابك غير مسجّل لدى المحل بعد. البائع يكمل تسجيلك الآن، ثم امسح الرمز مرة أخرى.</p>
-    ));
+    ), "أهلاً بك في");
   }
   return shell("error", "تعذّر الإكمال", (
     <>
@@ -103,4 +121,13 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       {view.retry ? <div className="mp-actions"><button type="button" className="mp-button" onClick={() => window.location.reload()}>إعادة المحاولة</button></div> : null}
     </>
   ));
+}
+
+type ShopFields = { shopName?: string | null; branchName?: string | null };
+
+function readShop(body: ShopFields | null | undefined): MembershipShop | null {
+  const name = body?.shopName?.trim();
+  if (!name) return null;
+  const branch = body?.branchName?.trim();
+  return { name, branch: branch && branch !== name ? branch : null };
 }

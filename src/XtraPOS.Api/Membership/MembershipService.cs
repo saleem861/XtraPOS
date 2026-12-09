@@ -15,7 +15,17 @@ public sealed class MembershipException(string code) : Exception(code)
 
 public sealed record MembershipVerificationCreated(Guid VerificationRequestId, string Token, DateTime ExpiresAtUtc, int PollingIntervalMs);
 public sealed record MembershipVerificationView(Guid VerificationRequestId, string Status, DateTime ExpiresAtUtc, Guid CustomerId, Guid CounterId, Guid SaleContextId);
-public sealed record MembershipPublicStatus(string Status, DateTime? ExpiresAtUtc, string? Code);
+public sealed record MembershipPublicStatus(string Status, DateTime? ExpiresAtUtc, string? Code)
+{
+    /// <summary>اسم المحل الذي أنشأ الرمز، يظهر على موبايل الزبون (فارغ إن تعذّرت معرفته).</summary>
+    public string? ShopName { get; init; }
+
+    /// <summary>اسم الفرع، يظهر تحت اسم المحل حين يختلف عنه.</summary>
+    public string? BranchName { get; init; }
+
+    public MembershipPublicStatus WithShop(MembershipShop? shop) =>
+        shop is null ? this : this with { ShopName = shop.ShopName, BranchName = shop.BranchName };
+}
 public sealed record MembershipSummary(bool Configured, int ActiveSessions, IReadOnlyList<string> Providers, DateTime? LastVerifiedAtUtc, string? Display)
 {
     /// <summary>كل الحسابات الفعّالة المربوطة بالزبون (ملاحظة 3، 8 ديسمبر).</summary>
@@ -160,14 +170,21 @@ public sealed class MembershipService(
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
-            "SELECT Status, ExpiresAt FROM dbo.MembershipVerificationRequests WHERE QRTokenHash = @hash;", connection);
+            """
+            SELECT request.Status, request.ExpiresAt, business.BusinessName, business.BusinessDisplayName, branch.BranchName
+            FROM dbo.MembershipVerificationRequests AS request
+            LEFT JOIN dbo.Businesses AS business ON business.BusinessID = request.BusinessID
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = request.BranchID
+            WHERE request.QRTokenHash = @hash;
+            """, connection);
         command.Parameters.Add("@hash", SqlDbType.Binary, 32).Value = MembershipTokens.Hash(token);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return new MembershipPublicStatus("Missing", null, "MEMBERSHIP_REQUEST_NOT_FOUND");
         var status = reader.GetString(0);
         var expires = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc);
-        if (status == "Pending" && expires <= DateTime.UtcNow) return new MembershipPublicStatus("Expired", expires, "MEMBERSHIP_QR_EXPIRED");
-        return new MembershipPublicStatus(status, expires, null);
+        var shop = MembershipShop.From(NullableString(reader, 2), NullableString(reader, 3), NullableString(reader, 4));
+        if (status == "Pending" && expires <= DateTime.UtcNow) return new MembershipPublicStatus("Expired", expires, "MEMBERSHIP_QR_EXPIRED").WithShop(shop);
+        return new MembershipPublicStatus(status, expires, null).WithShop(shop);
     }
 
     public async Task CompleteAsync(string token, string? sessionToken, CancellationToken cancellationToken)
@@ -476,9 +493,37 @@ public sealed class MembershipService(
             stored = null;
         }
 
-        if (relayed is not null && (stored is null || stored.Status is "Missing")) return relayed;
-        return stored ?? relayed ?? new MembershipPublicStatus("Missing", null, "MEMBERSHIP_SERVER_UNAVAILABLE");
+        var shop = stored?.ShopName is string storedShop ? new MembershipShop(storedShop, stored.BranchName) : relay.ReadCounterShop(token);
+        if (relayed is not null && (stored is null || stored.Status is "Missing")) return relayed.WithShop(shop);
+        return (stored ?? relayed ?? new MembershipPublicStatus("Missing", null, "MEMBERSHIP_SERVER_UNAVAILABLE")).WithShop(shop);
     }
+
+    /// <summary>اسم المحل والفرع لرمز نقطة البيع، ليُنشر مع الرمز على الخادم العام. لا يرمي أبداً.</summary>
+    public async Task<MembershipShop?> ReadCounterShopAsync(string token, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await OpenCentralAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                """
+                SELECT business.BusinessName, business.BusinessDisplayName, branch.BranchName
+                FROM dbo.MembershipCounterCodes AS code
+                LEFT JOIN dbo.Businesses AS business ON business.BusinessID = code.BusinessID
+                LEFT JOIN dbo.Branches AS branch ON branch.BranchID = code.BranchID
+                WHERE code.PublicToken = @token;
+                """, connection);
+            command.Parameters.AddWithValue("@token", token);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            return MembershipShop.From(NullableString(reader, 0), NullableString(reader, 1), NullableString(reader, 2));
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string? NullableString(SqlDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
 
     public bool CounterRelayRecognized(string token) =>
         relay.ReadCounter(token, DateTime.UtcNow)?.Status == "Verified";
@@ -564,13 +609,20 @@ public sealed class MembershipService(
     {
         await using var connection = await OpenCentralAsync(cancellationToken);
         await using var command = new SqlCommand(
-            "SELECT UpdatedAt FROM dbo.MembershipCounterCodes WHERE PublicToken = @token;", connection);
+            """
+            SELECT code.UpdatedAt, business.BusinessName, business.BusinessDisplayName, branch.BranchName
+            FROM dbo.MembershipCounterCodes AS code
+            LEFT JOIN dbo.Businesses AS business ON business.BusinessID = code.BusinessID
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = code.BranchID
+            WHERE code.PublicToken = @token;
+            """, connection);
         command.Parameters.AddWithValue("@token", token);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
-        if (value is not DateTime updated) return new MembershipPublicStatus("Missing", null, "MEMBERSHIP_REQUEST_NOT_FOUND");
-        updated = DateTime.SpecifyKind(updated, DateTimeKind.Utc);
-        if (updated <= DateTime.UtcNow.AddMinutes(-2)) return new MembershipPublicStatus("Expired", updated, "MEMBERSHIP_COUNTER_IDLE");
-        return new MembershipPublicStatus("Pending", updated, null);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return new MembershipPublicStatus("Missing", null, "MEMBERSHIP_REQUEST_NOT_FOUND");
+        var updated = DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc);
+        var shop = MembershipShop.From(NullableString(reader, 1), NullableString(reader, 2), NullableString(reader, 3));
+        if (updated <= DateTime.UtcNow.AddMinutes(-2)) return new MembershipPublicStatus("Expired", updated, "MEMBERSHIP_COUNTER_IDLE").WithShop(shop);
+        return new MembershipPublicStatus("Pending", updated, null).WithShop(shop);
     }
 
     public async Task MarkCounterAsync(string token, string status, Guid? customerId, CancellationToken cancellationToken)

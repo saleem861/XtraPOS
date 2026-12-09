@@ -152,7 +152,7 @@ public static class BranchAgentEndpoints
             return Results.BadRequest(new { message = "رمز الكاونتر غير مكتمل." });
         }
 
-        relay.TouchCounter(token, DateTime.UtcNow);
+        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName);
         return Results.NoContent();
     }
 

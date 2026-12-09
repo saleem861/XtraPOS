@@ -469,7 +469,7 @@ public sealed class BranchAgentWorker(
         return await response.Content.ReadFromJsonAsync<SharedEnrollmentView>(Json, cancellationToken);
     }
 
-    public async Task<bool> PublishCounterAsync(string token, CancellationToken cancellationToken)
+    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow.Ticks;
         if (_counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
@@ -477,7 +477,7 @@ public sealed class BranchAgentWorker(
             return true;
         }
 
-        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token }, cancellationToken);
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName }, cancellationToken);
         if (response is null || !response.IsSuccessStatusCode)
         {
             DiagnosticLog.Write(environment, "membership-counter", "public-publish-failed");

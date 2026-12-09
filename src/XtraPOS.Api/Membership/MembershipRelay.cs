@@ -109,7 +109,7 @@ public sealed class MembershipRelay
         }
     }
 
-    public void TouchCounter(string token, DateTime utcNow)
+    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null)
     {
         if (!MembershipLinks.IsEnrollmentToken(token)) throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         lock (_gate)
@@ -123,7 +123,24 @@ public sealed class MembershipRelay
             }
 
             entry.SeenAtUtc = utcNow;
+            var shop = MembershipShop.Clean(shopName);
+            if (shop is not null)
+            {
+                entry.ShopName = shop;
+                entry.BranchName = MembershipShop.Clean(branchName);
+            }
             Save();
+        }
+    }
+
+    /// <summary>اسم المحل الذي نشره الفرع مع رمز نقطة البيع، ليظهر على موبايل الزبون.</summary>
+    public MembershipShop? ReadCounterShop(string token)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token)) return null;
+        lock (_gate)
+        {
+            var entry = FindCounter(token);
+            return entry?.ShopName is string shop ? new MembershipShop(shop, entry.BranchName) : null;
         }
     }
 
@@ -307,6 +324,8 @@ public sealed class MembershipRelay
     {
         public string TokenHash { get; set; } = "";
         public DateTime SeenAtUtc { get; set; }
+        public string? ShopName { get; set; }
+        public string? BranchName { get; set; }
         public string? ResultStatus { get; set; }
         public string? Provider { get; set; }
         public string? Subject { get; set; }

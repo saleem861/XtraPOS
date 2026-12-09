@@ -58,4 +58,39 @@ describe("MembershipPhonePage", () => {
     expect(screen.getByText("تم التحقق من حسابك")).toBeTruthy();
     window.history.pushState({}, "", "/");
   });
+
+  it("shows the shop and branch names on the success screen", async () => {
+    document.cookie = "xtrapos-membership=session; xtrapos-membership-csrf=csrf";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).endsWith("/complete")) return { ok: true, json: async () => ({ status: "Verified" }) };
+      return { ok: true, json: async () => ({ status: "Pending", shopName: "محلات النور", branchName: "فرع الرملة" }) };
+    }));
+    render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
+    await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
+    expect(screen.getByText("محلات النور")).toBeTruthy();
+    expect(screen.getByText("فرع الرملة")).toBeTruthy();
+    expect(screen.getByText("عضويتك لدى")).toBeTruthy();
+  });
+
+  it("reads the shop name for the success screen after sign-in without completing again", async () => {
+    window.history.pushState({}, "", "/membership/counter/opaque-token?verified=1");
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => ({ status: "Pending", shopName: "محلات النور" }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+    await waitFor(() => expect(screen.getByText("محلات النور")).toBeTruthy());
+    expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/complete"))).toBe(false);
+    window.history.pushState({}, "", "/");
+  });
+
+  it("keeps the success screen without a shop plate when the name is unknown", async () => {
+    document.cookie = "xtrapos-membership=session; xtrapos-membership-csrf=csrf";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).endsWith("/complete")) return { ok: true, json: async () => ({ status: "Verified" }) };
+      return { ok: true, json: async () => ({ status: "Pending" }) };
+    }));
+    render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
+    await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
+    expect(screen.queryByText("عضويتك لدى")).toBeNull();
+  });
 });

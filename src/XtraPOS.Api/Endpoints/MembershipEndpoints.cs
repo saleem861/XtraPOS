@@ -572,7 +572,7 @@ public static class MembershipEndpoints
         var agent = http.RequestServices.GetService<BranchAgentWorker>();
         if (agent is not null)
         {
-            await agent.PublishCounterAsync(counter.Token, cancellationToken);
+            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken);
         }
         var phoneUrl = PhonePage(http, membership, "/membership/counter/" + counter.Token);
         if (phoneUrl is null)
@@ -663,7 +663,7 @@ public static class MembershipEndpoints
             var token = await membership.ReadCounterTokenAsync(stationId, cancellationToken);
             if (agent is not null && !string.IsNullOrWhiteSpace(token))
             {
-                await agent.PublishCounterAsync(token, cancellationToken);
+                await agent.PublishCounterAsync(token, await membership.ReadCounterShopAsync(token, cancellationToken), cancellationToken);
             }
         }
         catch (Exception exception) when (exception is MembershipException or SqlException)
