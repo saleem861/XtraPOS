@@ -15,6 +15,10 @@ namespace XtraPOS.Api.Endpoints;
 
 public static class ApiEndpoints
 {
+    /// <summary>
+    /// إزالة برنامج الفرع بعد إعادة التهيئة (9 ديسمبر): مهمة ويندوز مستقلة تعمل باسم SYSTEM، فتكمل الحذف
+    /// حتى بعد توقف الخدمة نفسها. تزيل الخدمة ومجلدها ومهمة التحديث، وتكتب سجلاً في ProgramData.
+    /// </summary>
     private static void ScheduleBranchServiceRemoval()
     {
         if (!OperatingSystem.IsWindows())
@@ -23,20 +27,50 @@ public static class ApiEndpoints
         }
 
         var install = AppContext.BaseDirectory.TrimEnd('\\');
-        var script = Path.Combine(Path.GetTempPath(), "xtrapos-reset-branch.ps1");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "XtraPOS");
+        Directory.CreateDirectory(folder);
+        var script = Path.Combine(folder, "reset-branch.ps1");
         var body = """
+            $ErrorActionPreference = 'Continue'
             $install = '__INSTALL__'
+            $log = '__LOG__'
+            function Note($text) { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('s') + ' ' + $text) }
+            Note 'reset started'
+            Start-Sleep -Seconds 2
             & sc.exe stop XtraPOSBranchAgent | Out-Null
-            for ($i = 0; $i -lt 40; $i++) {
+            for ($i = 0; $i -lt 60; $i++) {
               $state = & sc.exe query XtraPOSBranchAgent 2>&1 | Out-String
-              if ($state -match 'FAILED 1060' -or $state -match 'STOPPED') { break }
+              if ($state -match '1060' -or $state -match 'STOPPED') { break }
               Start-Sleep -Seconds 1
             }
             & sc.exe delete XtraPOSBranchAgent | Out-Null
-            if (Test-Path $install) { Remove-Item $install -Recurse -Force }
+            Note ('service deleted: ' + $LASTEXITCODE)
+            & cmd.exe /c "schtasks.exe /End /TN XtraPOSUpdater >nul 2>&1"
+            & cmd.exe /c "schtasks.exe /Delete /TN XtraPOSUpdater /F >nul 2>&1"
+            $updater = Join-Path $env:ProgramData 'XtraPOS\Updater'
+            for ($i = 0; $i -lt 10; $i++) {
+              if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction SilentlyContinue }
+              if (Test-Path -LiteralPath $updater) { Remove-Item -LiteralPath $updater -Recurse -Force -ErrorAction SilentlyContinue }
+              if (-not (Test-Path -LiteralPath $install) -and -not (Test-Path -LiteralPath $updater)) { break }
+              Start-Sleep -Seconds 2
+            }
+            Note ('folder removed: ' + (-not (Test-Path -LiteralPath $install)))
+            & cmd.exe /c "schtasks.exe /Delete /TN XtraPOSResetBranch /F >nul 2>&1"
+            Note 'reset finished'
             """;
-        body = body.Replace("__INSTALL__", install.Replace("'", "''"), StringComparison.Ordinal);
+        body = body
+            .Replace("__INSTALL__", install.Replace("'", "''"), StringComparison.Ordinal)
+            .Replace("__LOG__", Path.Combine(folder, "reset-branch.log").Replace("'", "''"), StringComparison.Ordinal);
         File.WriteAllText(script, body);
+
+        var run = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"";
+        if (RunQuiet("schtasks.exe", $"/Create /F /TN XtraPOSResetBranch /SC ONCE /ST 23:59 /RU SYSTEM /RL HIGHEST /TR \"{run.Replace("\"", "\\\"", StringComparison.Ordinal)}\"") == 0
+            && RunQuiet("schtasks.exe", "/Run /TN XtraPOSResetBranch") == 0)
+        {
+            return;
+        }
+
+        // بلا مجدول المهام: كما كان، عملية فرعية مباشرة.
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = "powershell.exe",
@@ -44,6 +78,24 @@ public static class ApiEndpoints
             CreateNoWindow = true,
             UseShellExecute = false,
         });
+    }
+
+    private static int RunQuiet(string file, string arguments)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(file, arguments)
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+            });
+            if (process is null) return 1;
+            return process.WaitForExit(15000) ? process.ExitCode : 1;
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return 1;
+        }
     }
 
     private static readonly SemaphoreSlim CentralProbeGate = new(1, 1);

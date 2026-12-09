@@ -11,13 +11,14 @@ namespace XtraPOS.BranchAgent.Setup;
 internal static class Program
 {
     // الموقع الذي نُزّل منه المثبّت (app.vellpos.com أو test-pos)، فيرتبط برنامج الفرع به.
-    private static string Site = XtraPOS.Api.Configuration.HostedSiteOrigins.TestOrigin;
+    private static string Site = XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin;
     private const string InstallDirectory = @"C:\Program Files\XtraPOS\BranchAgent";
     private const string ServiceName = "XtraPOSBranchAgent";
 
     /// <summary>
     /// 1) --site https://app.vellpos.com  2) Zone.Identifier الذي يكتبه المتصفح مع الملف المحمَّل
-    /// 3) موقع التجربة كما كان. يُقبل فقط أحد المواقع المعروفة.
+    /// 3) الموقع الحقيقي app.vellpos.com (9 ديسمبر؛ كان موقع التجربة). موقع التجربة يُطلب صراحةً بـ --site.
+    /// يُقبل فقط أحد المواقع المعروفة.
     /// </summary>
     private static string ResolveSite(string[] args)
     {
@@ -45,10 +46,10 @@ internal static class Program
         }
         catch (Exception)
         {
-            // لا توجد بيانات التحميل (نُسخ الملف يدوياً): يبقى الموقع الافتراضي.
+            // لا توجد بيانات التحميل (نُسخ الملف يدوياً، أو حُفظ في مجلد متزامن): يبقى الموقع الافتراضي.
         }
 
-        return XtraPOS.Api.Configuration.HostedSiteOrigins.TestOrigin;
+        return XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin;
     }
 
     [STAThread]
