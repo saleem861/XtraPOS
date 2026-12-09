@@ -2,15 +2,25 @@ import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 
 export const CUSTOMER_DISPLAY_ENABLED = "customerDisplay.enabled";
+export const RECEIPT_PRINTER_ENABLED = "receiptPrinter.enabled";
+export const RECEIPT_PRINT_ALWAYS = "receiptPrinter.printAlways";
+export const RECEIPT_PAPER_WIDTH = "receiptPrinter.paperWidth";
+export const CASH_DRAWER_MODE = "cashDrawer.mode";
 export const ALL_POINTS = "all";
 
 export type DeviceSettingSource = "Branch" | "Central";
 
+export interface DeviceSettingOption {
+  value: string;
+  label: string;
+}
+
 export interface DeviceSettingValue {
   key: string;
   label: string;
-  kind: "boolean";
-  value: boolean;
+  kind: "boolean" | "choice";
+  value: boolean | string;
+  options?: DeviceSettingOption[] | null;
   isDefault: boolean;
   updatedAtUtc: string | null;
   updatedByName: string | null;
@@ -57,7 +67,7 @@ export interface SaveResult {
   message: string;
 }
 
-export type DeviceSettingChanges = Record<string, boolean>;
+export type DeviceSettingChanges = Record<string, boolean | string>;
 
 async function readJson<T>(response: Response, fallback: string): Promise<T> {
   if (response.status === 401) {
@@ -81,7 +91,13 @@ async function readJson<T>(response: Response, fallback: string): Promise<T> {
 }
 
 export function settingValue(settings: DeviceSettingValue[] | undefined, key: string): boolean {
-  return settings?.find((setting) => setting.key === key)?.value ?? false;
+  return settings?.find((setting) => setting.key === key)?.value === true;
+}
+
+/** قيمة إعداد من نوع «اختيار»، أو البديل إن لم تكن نصاً. */
+export function settingChoice(settings: DeviceSettingValue[] | undefined, key: string, fallback: string): string {
+  const value = settings?.find((setting) => setting.key === key)?.value;
+  return typeof value === "string" && value ? value : fallback;
 }
 
 /** «كاونتر 1 - Labtop»: اسم النقطة ثم الفرع. */

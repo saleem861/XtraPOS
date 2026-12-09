@@ -7286,3 +7286,238 @@ html.pos-fit .app:has(.pos-workspace) {
 .membership-compact .membership-accounts .membership-account-name { color: #12324d; font-weight: 800; }
 .membership-accounts small { color: #5b6f84; font-size: 12px; }
 .membership-accounts li button { margin-inline-start: auto; height: 30px; line-height: 30px; background: #fff; border: 1px solid #b42318; color: #b42318; }
+
+/* القيم الأولية: بطاقات منفصلة لكل مجموعة إعدادات، وشريط حفظ ثابت أسفل الشاشة */
+.device-settings .iv-target {
+  display: grid;
+  gap: 0.25rem;
+  max-width: 640px;
+}
+
+.device-settings .iv-target .device-settings-hint {
+  margin: 0;
+}
+
+.device-settings .iv-sync {
+  color: #64748b;
+}
+
+.device-settings .iv-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+.device-settings .iv-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #c9d7e8;
+  border-radius: 12px;
+}
+
+.device-settings .iv-printer {
+  grid-row: span 2;
+}
+
+.device-settings .iv-card small {
+  color: #64748b;
+}
+
+.device-settings .iv-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+  color: #0b3f6b;
+}
+
+.device-settings .iv-card-title svg {
+  width: 22px;
+  height: 22px;
+  color: #0d63d8;
+}
+
+.device-settings .iv-field {
+  display: grid;
+  gap: 6px;
+}
+
+.device-settings .iv-field-label {
+  font-weight: 700;
+}
+
+.device-settings .iv-segment {
+  display: flex;
+  gap: 8px;
+}
+
+.device-settings .iv-segment button {
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid #c9d7e8;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f172a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.device-settings .iv-segment button.is-selected {
+  background: #0d63d8;
+  border-color: #0d63d8;
+  color: #fff;
+}
+
+.device-settings .iv-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.device-settings .iv-switch input {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 46px;
+  height: 26px;
+  margin: 0;
+  border-radius: 13px;
+  background: #cbd5e1;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.device-settings .iv-switch input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  inset-inline-start: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: inset-inline-start 0.15s;
+}
+
+.device-settings .iv-switch input:checked {
+  background: #10a56f;
+}
+
+.device-settings .iv-switch input:checked::after {
+  inset-inline-start: 23px;
+}
+
+.device-settings .iv-switch input:focus-visible {
+  outline: 2px solid #2580e8;
+  outline-offset: 2px;
+}
+
+.device-settings .iv-switch input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.device-settings .iv-choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.device-settings .iv-choices legend {
+  margin-bottom: 6px;
+}
+
+.device-settings .iv-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #c9d7e8;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.device-settings .iv-choice + .iv-choice {
+  margin-top: 6px;
+}
+
+.device-settings .iv-choice.is-selected {
+  border-color: #0d63d8;
+  background: rgba(13, 99, 216, 0.08);
+}
+
+.device-settings .iv-choice input {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+}
+
+.device-settings .iv-choice span {
+  display: grid;
+  gap: 2px;
+}
+
+.device-settings .iv-device-tools {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px dashed #c9d7e8;
+  border-radius: 8px;
+}
+
+.device-settings .iv-tool-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.device-settings .iv-tool-buttons button {
+  min-height: 44px;
+}
+
+.device-settings .iv-summary {
+  padding: 12px;
+  border-radius: 8px;
+  background: #eaf1f8;
+}
+
+.device-settings .iv-summary ul {
+  margin: 6px 0 0;
+  padding-inline-start: 1.25rem;
+}
+
+.device-settings .iv-summary li + li {
+  margin-top: 4px;
+}
+
+.device-settings .iv-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 0;
+  background: #fff;
+  border-top: 1px solid #c9d7e8;
+}
+
+.device-settings .iv-savebar-status p {
+  margin: 0;
+}
+
+.device-settings .iv-savebar .primary-button {
+  min-width: 160px;
+  min-height: 48px;
+}

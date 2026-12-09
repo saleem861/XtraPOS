@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CUSTOMER_DISPLAY_ENABLED, type PointSettings, type PointsList } from "../api/deviceSettings";
+import { CASH_DRAWER_MODE, CUSTOMER_DISPLAY_ENABLED, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue, type PointSettings, type PointsList } from "../api/deviceSettings";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { HomeScreen } from "./HomeScreen";
@@ -118,6 +118,45 @@ describe("DeviceInitialValuesScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "حفظ لجميع النقاط" }));
     await waitFor(() => expect(saved).toHaveLength(2));
     expect(saved[1]).toEqual({ scope: "All", values: { [CUSTOMER_DISPLAY_ENABLED]: true } });
+  });
+
+  it("shows the saved printer values on open and saves only what changed", async () => {
+    const current = point("d1", "فرع نابلس", 1, false, true);
+    const saved: DeviceSettingValue[] = [
+      { key: RECEIPT_PRINTER_ENABLED, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: "2026-12-01T10:00:00.000Z", updatedByName: "مدير", source: "Branch" },
+      { key: RECEIPT_PRINT_ALWAYS, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: "2026-12-01T10:00:00.000Z", updatedByName: "مدير", source: "Branch" },
+      { key: RECEIPT_PAPER_WIDTH, label: "", kind: "choice", value: "58", isDefault: false, updatedAtUtc: null, updatedByName: null, source: null },
+    ];
+    current.settings = [...current.settings, ...saved];
+    const requests = stubServer({ points: [current], canManageAll: false, notice: null });
+    render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+
+    await screen.findByRole("combobox");
+    expect((await screen.findByRole("radio", { name: "نعم" })).getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByRole("checkbox", { name: "طباعة وصل لكل زبون تلقائياً" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByRole("radio", { name: "58 ملم" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/يُطبع وصل بعرض 58 ملم/)).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("radio", { name: /أمر فتح مباشر/ }));
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toEqual(expect.objectContaining({ values: { [CASH_DRAWER_MODE]: "serial" } }));
+  });
+
+  it("hides printer options on No and resets always-print when Yes is chosen", async () => {
+    const requests = stubServer({ points: [point("d1", "فرع نابلس", 1, false, true)], canManageAll: false, notice: null });
+    render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+
+    expect((await screen.findByRole("radio", { name: "لا" })).getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByRole("checkbox", { name: "طباعة وصل لكل زبون تلقائياً" })).toBeNull();
+
+    await userEvent.click(screen.getByRole("radio", { name: "نعم" }));
+    const always = screen.getByRole("checkbox", { name: "طباعة وصل لكل زبون تلقائياً" }) as HTMLInputElement;
+    expect(always.checked).toBe(false);
+    expect(screen.getByRole("button", { name: "طباعة وصل تجريبي" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    expect(requests[0]).toEqual(expect.objectContaining({ values: { [RECEIPT_PRINTER_ENABLED]: true } }));
   });
 
   it("fills the point picker with distinct entries", async () => {

@@ -37,6 +37,17 @@ import {
 } from "lucide-react";
 import { InvoicePreview } from "./SaleA4Sheet";
 import { buildA4Document, publicHttpsBase, whatsAppShareUrl } from "../cart/saleA4";
+import {
+  buildReceiptHtml,
+  drawerButtonAction,
+  kickCashDrawer,
+  NO_PRINTER,
+  printReceiptHtml,
+  readReceiptConfig,
+  saleAction,
+  type ReceiptData,
+  type ReceiptPrinterConfig,
+} from "../pos/receiptPrinter";
 import { HeldDraftsScreen } from "./HeldDraftsScreen";
 import { CashSessionClientError, createCashSessionClient, isNonNegativeMoney, type CashSessionState } from "../api/cashSession";
 import { CheckoutClientError, createCheckoutClient, type CompletedSale } from "../api/checkout";
@@ -357,6 +368,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [creditDeferred, setCreditDeferred] = useState("");
   const [invoiceQr, setInvoiceQr] = useState("");
   const [displayEnabled, setDisplayEnabled] = useState(false);
+  // طابعة الوصولات ودرج النقود لهذه النقطة (الإعدادات، القيم الأولية)، ووصل آخر بيعة لزر «طباعة وصل».
+  const [printerConfig, setPrinterConfig] = useState<ReceiptPrinterConfig>(NO_PRINTER);
+  const [lastReceipt, setLastReceipt] = useState<ReceiptData | null>(null);
   const gesture = useRef({ x: 0, y: 0, moved: false, scrolled: false, cancelled: false });
   const cartRegionRef = useRef<HTMLDivElement>(null);
 
@@ -1044,6 +1058,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     try {
       const heldId = cart.heldSaleId;
       const phone = saleCustomer?.phone ?? null;
+      const receiptSource = buildA4Document({
+        cart,
+        businessName: user.businessDisplayName || user.businessName,
+        branchName: user.branchName,
+        cashierName: user.displayName,
+        customerNumber: saleCustomer?.customerNumber ?? null,
+        customerName: saleCustomer?.name ?? null,
+      });
       const completed = await checkoutClient.checkout(cart, payments);
       if (heldId) {
         try { await heldSales.release(heldId); } catch { setMessage("تم البيع، وتعذر إغلاق المسودة المحفوظة."); }
@@ -1065,11 +1087,35 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setTendered("");
       setCashPart("");
       setMessage("");
+      const saleReceipt: ReceiptData | null = receiptSource ? {
+        businessName: receiptSource.businessName,
+        branchName: receiptSource.branchName,
+        cashierName: receiptSource.cashierName,
+        saleNumber: completed.saleNumber || null,
+        when: new Date(),
+        customerName: saleCustomer?.name ?? null,
+        lines: receiptSource.lines.map((line) => ({ name: line.name, quantity: line.quantity, unitPrice: line.unitPrice, total: line.total })),
+        discountTotal: receiptSource.discountTotal,
+        total: completed.total || receiptSource.total,
+        payments: completed.payments,
+      } : null;
+      setLastReceipt(saleReceipt);
+      runPrinterAction(saleAction(printerConfig), saleReceipt);
       focusEntry();
     } catch (error) {
       setMessage(error instanceof CheckoutClientError ? error.message : "تعذر إتمام البيع. السلة محفوظة.");
     } finally {
       setCheckoutPending(false);
+    }
+  }
+
+  /** طباعة الوصل و/أو فتح الدرج بحسب إعدادات النقطة. الفشل لا يمس البيع المحفوظ، ويظهر كرسالة فقط. */
+  function runPrinterAction(action: { print: boolean; kickDrawer: boolean }, data: ReceiptData | null) {
+    if (action.print && data && !printReceiptHtml(buildReceiptHtml(data, printerConfig.paperWidth))) {
+      setMessage("تم البيع، وتعذرت طباعة الوصل.");
+    }
+    if (action.kickDrawer) {
+      void kickCashDrawer().then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
     }
   }
 
@@ -1228,8 +1274,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   useEffect(() => {
     let stop = false;
     void createDeviceSettingsClient(session).current()
-      .then((current) => { if (!stop) setDisplayEnabled(settingValue(current.settings, CUSTOMER_DISPLAY_ENABLED)); })
-      .catch(() => { if (!stop) setDisplayEnabled(false); });
+      .then((current) => {
+        if (stop) return;
+        setDisplayEnabled(settingValue(current.settings, CUSTOMER_DISPLAY_ENABLED));
+        setPrinterConfig(readReceiptConfig(current.settings));
+      })
+      .catch(() => { if (!stop) { setDisplayEnabled(false); setPrinterConfig(NO_PRINTER); } });
     return () => { stop = true; };
   }, [session]);
 
@@ -1594,14 +1644,23 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
               const creditAction = label === "تأجيل الدفع";
               const salesAction = label === "المبيعات";
               const drawerAction = label === "الجرار";
+              const receiptAction = label === "إيصال";
               const displayAction = label === "شاشة";
               const purchasesAction = label === "مشتريات الزبون";
               const creditAllowed = creditEnabled && (user.permissions.includes("Credit.Create") || user.permissions.includes("System.Administer"));
               const collectionAllowed = collectionEnabled && (user.permissions.includes("Credit.Collect") || user.permissions.includes("System.Administer"));
               return (
                 <span key={label} style={{ display: "contents" }}>
-                  <button type="button" disabled={displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
-                    if (drawerAction) { setDrawerOpen(true); return; }
+                  <button type="button" disabled={receiptAction ? !printerConfig.enabled || !lastReceipt : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
+                    ? !printerConfig.enabled ? "لا توجد طابعة وصولات لهذه النقطة. أضفها من الإعدادات، القيم الأولية." : lastReceipt ? "طباعة وصل آخر بيعة" : "لا توجد بيعة مكتملة بعد."
+                    : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
+                    if (receiptAction) { if (lastReceipt) runPrinterAction({ print: true, kickDrawer: false }, lastReceipt); return; }
+                    if (drawerAction) {
+                      const kick = drawerButtonAction(printerConfig);
+                      if (kick.kickDrawer) void kickCashDrawer().then((result) => { if (!result.ok) setMessage(result.message); });
+                      setDrawerOpen(true);
+                      return;
+                    }
                     if (displayAction) {
                       void openCustomerDisplay().then((opened) => { if (!opened) setMessage("اسمح للمتصفح بفتح النوافذ المنبثقة لهذا الموقع لعرض شاشة الزبون."); });
                       return;

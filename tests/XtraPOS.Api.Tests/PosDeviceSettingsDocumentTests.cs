@@ -116,6 +116,47 @@ public sealed class PosDeviceSettingsDocumentTests
     }
 
     [Fact]
+    public void ReceiptPrinter_DefaultsMatchTheLegacyForm()
+    {
+        var effective = PosDeviceSettingsDocument.Effective(PosDeviceSettingsDocument.Parse(null));
+        Assert.False(effective.Single(value => value.Key == PosDeviceSettingsCatalog.ReceiptPrinterEnabled).Value.GetValue<bool>());
+        Assert.False(effective.Single(value => value.Key == PosDeviceSettingsCatalog.ReceiptPrintAlways).Value.GetValue<bool>());
+        var width = effective.Single(value => value.Key == PosDeviceSettingsCatalog.ReceiptPaperWidth);
+        Assert.Equal("80", width.Value.GetValue<string>());
+        Assert.Contains(width.Options!, option => option.Value == "58");
+        Assert.Equal("printer", effective.Single(value => value.Key == PosDeviceSettingsCatalog.CashDrawerMode).Value.GetValue<string>());
+    }
+
+    [Fact]
+    public void BuildChanges_AcceptsOnlyListedChoices()
+    {
+        var changes = PosDeviceSettingsDocument.BuildChanges(
+            new Dictionary<string, JsonElement>
+            {
+                [PosDeviceSettingsCatalog.ReceiptPaperWidth] = JsonSerializer.SerializeToElement("58"),
+                [PosDeviceSettingsCatalog.CashDrawerMode] = JsonSerializer.SerializeToElement("serial"),
+            },
+            T0,
+            BranchUser,
+            null,
+            PosDeviceSettingSources.Branch);
+        Assert.Equal("58", changes[PosDeviceSettingsCatalog.ReceiptPaperWidth].Value!.GetValue<string>());
+
+        Assert.Throws<PosDeviceSettingsException>(() => PosDeviceSettingsDocument.BuildChanges(
+            new Dictionary<string, JsonElement> { [PosDeviceSettingsCatalog.ReceiptPaperWidth] = JsonSerializer.SerializeToElement("110") },
+            T0,
+            BranchUser,
+            null,
+            PosDeviceSettingSources.Branch));
+        Assert.Throws<PosDeviceSettingsException>(() => PosDeviceSettingsDocument.BuildChanges(
+            new Dictionary<string, JsonElement> { [PosDeviceSettingsCatalog.CashDrawerMode] = JsonSerializer.SerializeToElement(true) },
+            T0,
+            BranchUser,
+            null,
+            PosDeviceSettingSources.Branch));
+    }
+
+    [Fact]
     public void Parse_IgnoresCorruptJson()
     {
         Assert.Empty(PosDeviceSettingsDocument.Parse("{not json"));
