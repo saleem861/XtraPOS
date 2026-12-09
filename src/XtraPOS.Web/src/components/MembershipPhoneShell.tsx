@@ -4,8 +4,11 @@ import "./membershipPhone.css";
 
 export type MembershipTone = "welcome" | "wait" | "success" | "info" | "error";
 
+/** اسم المحل (الشركة) والفرع الذي مسح الزبون رمزه، كما يعيده الخادم. */
+export type MembershipShop = { name: string; branch?: string | null };
+
 /** إطار صفحات العضوية على موبايل الزبون: علامة VellPOS، بطاقة في الوسط، ورمز الحالة. */
-export function MembershipPhoneShell({ tone, title, children }: { tone: MembershipTone; title: string; children?: ReactNode }) {
+export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضويتك لدى", children }: { tone: MembershipTone; title: string; shop?: MembershipShop | null; shopLabel?: string; children?: ReactNode }) {
   return (
     <main className="mp-page" dir="rtl" aria-label="عضوية VellPOS">
       <header className="mp-brand" aria-hidden="true">
@@ -15,10 +18,26 @@ export function MembershipPhoneShell({ tone, title, children }: { tone: Membersh
       <section className={`mp-card is-${tone}`} aria-live="polite">
         <div className="mp-state">{stateIcon(tone)}</div>
         <h1 className="mp-title">{title}</h1>
+        {shop ? <MembershipShopPlate shop={shop} label={shopLabel} /> : null}
         {children}
       </section>
       <footer className="mp-foot">عضوية آمنة · VellPOS</footer>
     </main>
+  );
+}
+
+/** لوحة اسم المحل: حرف أول بدائرة ملوّنة، الاسم بخط كبير، والفرع تحته. */
+function MembershipShopPlate({ shop, label }: { shop: MembershipShop; label: string }) {
+  const initial = Array.from(shop.name.trim())[0] ?? "";
+  return (
+    <div className="mp-shop" aria-label={`المحل: ${shop.name}${shop.branch ? ` - ${shop.branch}` : ""}`}>
+      <span className="mp-shop-mark" aria-hidden="true">{initial}</span>
+      <span className="mp-shop-text">
+        <span className="mp-shop-label">{label}</span>
+        <strong className="mp-shop-name">{shop.name}</strong>
+        {shop.branch ? <span className="mp-shop-branch">{shop.branch}</span> : null}
+      </span>
+    </div>
   );
 }
 

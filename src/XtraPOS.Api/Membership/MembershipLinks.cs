@@ -62,6 +62,29 @@ public sealed record SharedEnrollmentView(
 public sealed class SharedCounterPublish
 {
     public string? Token { get; set; }
+    public string? ShopName { get; set; }
+    public string? BranchName { get; set; }
+}
+
+/// <summary>اسم المحل (الشركة) والفرع كما يظهران للزبون بعد مسح رمز التحقق.</summary>
+public sealed record MembershipShop(string ShopName, string? BranchName)
+{
+    private const int MaxLength = 120;
+
+    public static string? Clean(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0) return null;
+        return text.Length <= MaxLength ? text : text[..MaxLength];
+    }
+
+    public static MembershipShop? From(string? businessName, string? businessDisplayName, string? branchName)
+    {
+        var shop = Clean(businessDisplayName) ?? Clean(businessName);
+        if (shop is null) return null;
+        var branch = Clean(branchName);
+        return new MembershipShop(shop, branch is null || string.Equals(branch, shop, StringComparison.OrdinalIgnoreCase) ? null : branch);
+    }
 }
 
 public sealed record SharedCounterView(string Status, string? Provider, string? Subject, string? Email, string? Display);

@@ -95,6 +95,37 @@ public class MembershipRelayTests
         Assert.Null(relay.ReadCounter(token, now)?.Subject);
     }
 
+    [Fact]
+    public void CounterHeartbeatCarriesTheShopNameForThePhone()
+    {
+        using var directory = new TempDirectory();
+        var relay = new MembershipRelay(directory.Path);
+        var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
+        var token = MembershipTokens.CreateOpaqueToken();
+
+        relay.TouchCounter(token, now);
+        Assert.Null(relay.ReadCounterShop(token));
+
+        relay.TouchCounter(token, now, "  محلات النور  ", "فرع الرملة");
+        var shop = relay.ReadCounterShop(token);
+        Assert.Equal("محلات النور", shop?.ShopName);
+        Assert.Equal("فرع الرملة", shop?.BranchName);
+
+        // نبضة بلا اسم (خادم فرع أقدم) لا تمسح الاسم المعروف.
+        relay.TouchCounter(token, now.AddSeconds(30));
+        Assert.Equal("محلات النور", relay.ReadCounterShop(token)?.ShopName);
+        Assert.Equal("محلات النور", new MembershipRelay(directory.Path).ReadCounterShop(token)?.ShopName);
+    }
+
+    [Fact]
+    public void ShopNamePrefersTheDisplayNameAndHidesARepeatedBranch()
+    {
+        Assert.Equal(new MembershipShop("النور", "فرع 2"), MembershipShop.From("Alnoor LLC", " النور ", "فرع 2"));
+        Assert.Equal(new MembershipShop("Alnoor LLC", null), MembershipShop.From("Alnoor LLC", "  ", "alnoor llc"));
+        Assert.Null(MembershipShop.From(null, "", "فرع 1"));
+        Assert.Equal(120, MembershipShop.Clean(new string('x', 300))!.Length);
+    }
+
     private sealed class TempDirectory : IDisposable
     {
         public TempDirectory()
