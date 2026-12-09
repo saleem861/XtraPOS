@@ -284,8 +284,9 @@ public sealed class InventoryRelayService(
                 table.Rows.Add(
                     reader.GetGuid(0),
                     reader.GetString(1),
-                    reader.IsDBNull(2) ? DBNull.Value : reader.GetDecimal(2),
-                    reader.GetBoolean(3),
+                    // Quantity is always known: an old unknown balance is sent as zero.
+                    reader.GetBoolean(3) && !reader.IsDBNull(2) ? reader.GetDecimal(2) : 0m,
+                    true,
                     reader.IsDBNull(4) ? DBNull.Value : reader.GetDecimal(4),
                     changedAt,
                     !reader.IsDBNull(6) && reader.GetBoolean(6));
@@ -671,18 +672,8 @@ public sealed class InventoryRelayService(
                         }
                     }
 
-                    bool initialized;
-                    await using (var balance = new SqlCommand(
-                        "SELECT IsQuantityInitialized FROM dbo.BranchStockBalances WITH (UPDLOCK, HOLDLOCK) WHERE BranchID = @branch AND ItemID = @item;",
-                        session.Connection,
-                        session.Transaction))
-                    {
-                        balance.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
-                        balance.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = request.ItemId;
-                        initialized = await balance.ExecuteScalarAsync(token) is true;
-                    }
-
-                    var plan = InventoryRelayRules.PlanCorrection(request.Quantity, request.Delta, initialized);
+                    // Quantity is always known: the branch balance (zero when never counted) takes the difference.
+                    var plan = InventoryRelayRules.PlanCorrection(request.Quantity, request.Delta, branchInitialized: true);
                     var now = DateTime.UtcNow;
                     var result = plan.ByDifference
                         ? await stock.PostDeltaAsync(

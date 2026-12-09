@@ -690,7 +690,7 @@ public static partial class ItemCatalogStore
     }
 
     /// <summary>
-    /// أرصدة الصنف الجديد لكل فرع نشط في منشأة المستخدم: كمية صفر معروفة (أو غير معروفة للعبوة) والتكلفة الأولية إن كُتبت.
+    /// أرصدة الصنف الجديد لكل فرع نشط في منشأة المستخدم: كمية صفر (الكمية معروفة دوماً) والتكلفة الأولية إن كُتبت.
     /// على المركز يُكتب معها رصيد المرجع (BranchStockSnapshots) صفراً. يعيد رقم المنشأة ليُقيَّد به التطبيق في الفروع.
     /// </summary>
     private static async Task<Guid?> SeedBalancesAsync(
@@ -708,7 +708,7 @@ public static partial class ItemCatalogStore
             DECLARE @business uniqueidentifier = (SELECT BusinessID FROM dbo.Branches WHERE BranchID = @branch);
             IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL AND (@zero = 1 OR @cost IS NOT NULL)
                 INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
-                SELECT branch.BranchID, @item, CASE WHEN @zero = 1 THEN 0 END, @zero, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                SELECT branch.BranchID, @item, 0, 1, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
                 FROM dbo.Branches AS branch
                 WHERE branch.IsActive = 1
                   AND branch.BusinessID = @business
@@ -757,7 +757,7 @@ public static partial class ItemCatalogStore
                 WHERE balance.ItemID = @item AND (@business IS NULL OR branch.BusinessID = @business);
 
                 INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
-                SELECT branch.BranchID, @item, NULL, 0, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                SELECT branch.BranchID, @item, 0, 1, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
                 FROM dbo.Branches AS branch
                 WHERE branch.IsActive = 1
                   AND (@business IS NULL OR branch.BusinessID = @business)

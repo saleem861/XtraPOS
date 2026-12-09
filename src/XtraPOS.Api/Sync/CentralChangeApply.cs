@@ -138,10 +138,10 @@ public static class CentralChangeApply
                 UPDATE dbo.BranchStockBalances
                 SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
                 WHERE ItemID = @item;
-                -- seedMissing: تكلفة أولية لصنف جديد؛ صف لكل فرع نشط بلا كمية مُهيّأة.
+                -- seedMissing: تكلفة أولية لصنف جديد؛ صف لكل فرع نشط بكمية صفر (الكمية معروفة دوماً).
                 IF @seed = 1 AND EXISTS (SELECT 1 FROM dbo.Items WHERE ItemID = @item)
                     INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost, CreatedAt, UpdatedAt)
-                    SELECT branch.BranchID, @item, NULL, 0, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
+                    SELECT branch.BranchID, @item, 0, 1, @cost, SYSUTCDATETIME(), SYSUTCDATETIME()
                     FROM dbo.Branches AS branch
                     WHERE branch.IsActive = 1
                       AND (@business IS NULL OR branch.BusinessID = @business)

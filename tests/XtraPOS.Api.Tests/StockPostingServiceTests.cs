@@ -10,7 +10,7 @@ namespace XtraPOS.Api.Tests;
 public sealed class StockPostingServiceTests(BranchApiFixture fixture)
 {
     [Fact]
-    public async Task Deltas_DoNotInitializeUnknownStock()
+    public async Task Deltas_StartOldUnknownStockFromZero()
     {
         var branchId = await BranchIdAsync();
         var known = await InsertItemAsync("SP6-KNOWN");
@@ -39,9 +39,10 @@ public sealed class StockPostingServiceTests(BranchApiFixture fixture)
             await service.PostDeltaAsync(Delta(branchId, unknown, StockSourceTypes.Sale, -2, 4), null, CancellationToken.None);
             await service.PostDeltaAsync(Delta(branchId, unknown, StockSourceTypes.SaleReturn, 2, 4), null, CancellationToken.None);
             await service.PostDeltaAsync(Delta(branchId, unknown, StockSourceTypes.OpeningBalance, 9, 4), null, CancellationToken.None);
-            Assert.False(await InitializedAsync(branchId, unknown));
-            Assert.Null(await QuantityAsync(branchId, unknown));
-            Assert.Null(await CostAsync(branchId, unknown));
+            // Quantity is always known: an old unknown balance counts from zero.
+            Assert.True(await InitializedAsync(branchId, unknown));
+            Assert.Equal(14m, await QuantityAsync(branchId, unknown));
+            Assert.Equal(4m, await CostAsync(branchId, unknown));
             Assert.Equal(4, await MovementCountAsync(branchId, unknown));
         }
         finally
@@ -69,7 +70,7 @@ public sealed class StockPostingServiceTests(BranchApiFixture fixture)
             var fromUnknown = await service.SetAbsoluteQuantityAsync(
                 Absolute(branchId, counted, StockSourceTypes.InventoryCount, 20, null), null, CancellationToken.None);
             Assert.Equal(StockPostingModes.Absolute, fromUnknown.PostingMode);
-            Assert.Null(fromUnknown.PreviousQuantity);
+            Assert.Equal(0m, fromUnknown.PreviousQuantity);
             Assert.Equal(20m, fromUnknown.ObservedQuantity);
             Assert.Equal(20m, fromUnknown.QuantityDelta);
             Assert.Equal(20m, fromUnknown.ResultingQuantity);
@@ -192,7 +193,7 @@ public sealed class StockPostingServiceTests(BranchApiFixture fixture)
     }
 
     [Fact]
-    public async Task MissingBalance_DeltaStaysUnknown_AndAbsoluteInitializes()
+    public async Task MissingBalance_DeltaStartsFromZero_AndAbsoluteSets()
     {
         var branchId = await BranchIdAsync();
         var deltaItem = await InsertItemAsync("SP6-MISSING-D");
@@ -201,8 +202,8 @@ public sealed class StockPostingServiceTests(BranchApiFixture fixture)
         {
             var service = Service();
             await service.PostDeltaAsync(Delta(branchId, deltaItem, StockSourceTypes.Purchase, 5, 2), null, CancellationToken.None);
-            Assert.False(await InitializedAsync(branchId, deltaItem));
-            Assert.Null(await QuantityAsync(branchId, deltaItem));
+            Assert.True(await InitializedAsync(branchId, deltaItem));
+            Assert.Equal(5m, await QuantityAsync(branchId, deltaItem));
             Assert.Equal(1, await MovementCountAsync(branchId, deltaItem));
 
             await service.SetAbsoluteQuantityAsync(

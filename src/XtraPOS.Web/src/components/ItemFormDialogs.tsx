@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { formatQuantity, inventoryStatus, priceLabel } from "../catalog/format";
+import { formatQuantity, priceLabel } from "../catalog/format";
 import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement, ItemStockBranch } from "../catalog/types";
 import { formatDateTime } from "../dateFormat";
 import { Waiting } from "./Waiting";
@@ -128,7 +128,6 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
     }
   }
 
-  const status = inventory ? inventoryStatus(inventory) : null;
   const showForm = view === "stock" && isCurrent && form;
   return (
     <Dialog title={title ?? (view === "stock" ? "المخزون" : "الحركة")} onClose={onClose}>
@@ -152,7 +151,7 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
       {view === "stock" && inventory && !loading ? (
         <dl className="item-form-facts">
           <dt>الكمية في {current?.branchName ?? "هذا الفرع"}</dt>
-          <dd>{status ?? formatQuantity(inventory.onHandQuantity ?? 0)}</dd>
+          <dd>{formatQuantity(inventory.onHandQuantity ?? 0)}</dd>
           {inventory.isDerived ? (
             <>
               <dt>مخزونه من</dt>

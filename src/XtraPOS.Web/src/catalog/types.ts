@@ -75,6 +75,7 @@ export interface ItemUnits {
   baseQuantityFactor: number;
 }
 
+/** الخادم يعيد «Known» دوماً؛ القيمتان الأخريان باقيتان للتوافق مع نسخ أقدم. */
 export type QuantityState = "BranchPending" | "NotCounted" | "Known";
 
 export interface ItemInventory {

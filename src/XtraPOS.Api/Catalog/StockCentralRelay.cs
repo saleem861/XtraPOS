@@ -359,12 +359,10 @@ public static class StockCentralRelay
                 SET OnHandQuantity = CASE
                         WHEN target.IsQuantityInitialized = 1 AND target.OnHandQuantity IS NOT NULL
                             THEN target.OnHandQuantity + ISNULL(latest.TotalDelta, 0)
-                        ELSE COALESCE(latest.LatestResulting, target.OnHandQuantity)
+                        ELSE COALESCE(latest.LatestResulting, ISNULL(latest.TotalDelta, 0))
                     END,
-                    IsQuantityInitialized = CASE
-                        WHEN target.IsQuantityInitialized = 1 AND target.OnHandQuantity IS NOT NULL THEN 1
-                        WHEN latest.LatestResulting IS NOT NULL THEN 1
-                        ELSE target.IsQuantityInitialized END,
+                    -- Quantity is always known: an unknown snapshot starts from zero.
+                    IsQuantityInitialized = 1,
                     LastMovementAt = CASE WHEN target.LastMovementAt IS NULL OR target.LastMovementAt < latest.LatestAt
                                           THEN latest.LatestAt ELSE target.LastMovementAt END,
                     BalanceUpdatedAt = CASE WHEN target.BalanceUpdatedAt < latest.LatestAt THEN latest.LatestAt ELSE target.BalanceUpdatedAt END,
@@ -374,8 +372,8 @@ public static class StockCentralRelay
 
                 INSERT INTO dbo.BranchStockSnapshots
                     (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, DailySalesRate, BalanceUpdatedAt, LastMovementAt)
-                SELECT latest.BranchID, latest.ItemID, latest.ItemNumber, latest.LatestResulting,
-                       CASE WHEN latest.LatestResulting IS NOT NULL THEN 1 ELSE 0 END, NULL, latest.LatestAt, latest.LatestAt
+                SELECT latest.BranchID, latest.ItemID, latest.ItemNumber, COALESCE(latest.LatestResulting, ISNULL(latest.TotalDelta, 0)),
+                       1, NULL, latest.LatestAt, latest.LatestAt
                 FROM #latest AS latest
                 WHERE NOT EXISTS (SELECT 1 FROM dbo.BranchStockSnapshots AS target
                                   WHERE target.BranchID = latest.BranchID AND target.ItemID = latest.ItemID);

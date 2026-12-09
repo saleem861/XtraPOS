@@ -875,7 +875,7 @@ public sealed class ItemEditService(
                 SELECT 1 FROM dbo.StockMovements WHERE BranchID = @branch AND ItemID IN ({string.Join(", ", names)})
             ) OR EXISTS (
                 SELECT 1 FROM dbo.BranchStockBalances
-                WHERE BranchID = @branch AND IsQuantityInitialized = 1 AND ItemID IN ({string.Join(", ", names)})
+                WHERE BranchID = @branch AND ISNULL(OnHandQuantity, 0) <> 0 AND ItemID IN ({string.Join(", ", names)})
             ) THEN 1 ELSE 0 END;
             """;
         return (int)(await command.ExecuteScalarAsync(cancellationToken) ?? 0) == 1;

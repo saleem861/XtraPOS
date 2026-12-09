@@ -1476,8 +1476,8 @@ public sealed class PurchaseService(
                 central is not null
                     ? """
                       SELECT owner.ItemID,
-                             (SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END
-                              FROM dbo.BranchStockSnapshots AS snapshot WHERE snapshot.ItemID = owner.ItemID AND snapshot.BranchID = @branch),
+                             ISNULL((SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END
+                              FROM dbo.BranchStockSnapshots AS snapshot WHERE snapshot.ItemID = owner.ItemID AND snapshot.BranchID = @branch), 0),
                              COALESCE(stock.UnitCost,
                                       (SELECT TOP (1) other.UnitCost FROM dbo.BranchStockBalances AS other
                                        INNER JOIN dbo.Branches AS branch ON branch.BranchID = other.BranchID
@@ -1493,7 +1493,7 @@ public sealed class PurchaseService(
                       WHERE owner.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
                       """
                     : """
-                      SELECT owner.ItemID, CASE WHEN stock.IsQuantityInitialized = 1 THEN stock.OnHandQuantity END, stock.UnitCost,
+                      SELECT owner.ItemID, ISNULL(CASE WHEN stock.IsQuantityInitialized = 1 THEN stock.OnHandQuantity END, 0), stock.UnitCost,
                              CAST(NULL AS decimal(18, 4)), owner.ItemNumber, owner.ItemName
                       FROM dbo.Items AS owner
                       LEFT JOIN dbo.BranchStockBalances AS stock ON stock.ItemID = owner.ItemID AND stock.BranchID = @branch

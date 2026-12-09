@@ -131,15 +131,14 @@ public sealed class ItemCatalogService(BranchDbContext db)
             .SingleOrDefaultAsync(
                 stock => stock.BranchId == branchId && stock.ItemId == resolution.StockOwnerItemId,
                 cancellationToken);
-        var quantity = balance is { IsQuantityInitialized: true }
-            ? resolution.DerivedQuantity(balance.OnHandQuantity)
-            : null;
+        // Quantity is always known: no balance or an old unknown one reads as zero.
+        var quantity = resolution.DerivedQuantity(KnownQuantity(balance));
         return new BranchInventoryRecord(
             row.ItemBranchInventoryId,
             row.BranchId,
             row.ItemId,
             quantity,
-            balance?.IsQuantityInitialized ?? false,
+            true,
             row.UnitCost,
             row.DailySalesRate,
             row.AvailabilityDays,
@@ -387,23 +386,9 @@ public sealed class ItemCatalogService(BranchDbContext db)
                 stock => stock.BranchId == branchId && stock.ItemId == resolution.StockOwnerItemId,
                 cancellationToken);
 
-        string state;
-        decimal? quantity;
-        if (!branchReady)
-        {
-            state = ItemQuantityState.BranchPending;
-            quantity = null;
-        }
-        else if (balance is not { IsQuantityInitialized: true })
-        {
-            state = ItemQuantityState.NotCounted;
-            quantity = null;
-        }
-        else
-        {
-            state = ItemQuantityState.Known;
-            quantity = resolution.DerivedQuantity(balance.OnHandQuantity);
-        }
+        // Quantity is always known (9 Dec 2026): a missing or never-counted balance is zero.
+        var state = ItemQuantityState.Known;
+        var quantity = resolution.DerivedQuantity(KnownQuantity(balance));
 
         return new ItemInventoryView(
             branchReady,
@@ -414,6 +399,9 @@ public sealed class ItemCatalogService(BranchDbContext db)
             state,
             quantity);
     }
+
+    private static decimal KnownQuantity(BranchStockBalance? balance) =>
+        balance is { IsQuantityInitialized: true, OnHandQuantity: decimal quantity } ? quantity : 0m;
 
     public async Task<IReadOnlyList<ItemMovementView>?> GetMovementViewsAsync(
         Guid branchId,

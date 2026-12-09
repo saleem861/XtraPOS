@@ -505,7 +505,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     if (!items) return;
     try {
       const stock = await items.loadInventory(item.itemId);
-      setUnitStock({ number: item.itemNumber, quantity: stock.quantityState === "Known" ? stock.onHandQuantity ?? 0 : null });
+      setUnitStock({ number: item.itemNumber, quantity: stock.onHandQuantity ?? 0 });
     } catch {
       // الكمية للعرض فقط.
     }
@@ -912,7 +912,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                 {unitStock ? (
                   <p className="purchase-hint item-create-unit-stock" role="status">
                     {unitStock.quantity === null
-                      ? `الكمية محسوبة من الصنف ${unitStock.number}، وكميته غير معروفة بعد.`
+                      ? `الكمية محسوبة من الصنف ${unitStock.number}...`
                       : `الكمية: ${formatQuantity(unitStock.quantity / (parseAmount(form.units) || 1))} (محسوبة من الصنف ${unitStock.number}: ${formatQuantity(unitStock.quantity)} ÷ ${form.units || 1})`}
                   </p>
                 ) : null}

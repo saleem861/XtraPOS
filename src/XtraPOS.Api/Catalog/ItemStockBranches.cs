@@ -116,14 +116,13 @@ public static partial class ItemCatalogStore
             connection);
         command.Parameters.AddWithValue("@branch", branchId);
         command.Parameters.AddWithValue("@item", owner.ItemId);
-        decimal? quantity = null;
-        var known = false;
+        // Quantity is always known: a missing or never-counted balance is zero.
+        var quantity = 0m;
         await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
         {
-            if (await reader.ReadAsync(cancellationToken))
+            if (await reader.ReadAsync(cancellationToken) && reader.GetBoolean(2) && !reader.IsDBNull(1))
             {
-                known = reader.GetBoolean(2) && !reader.IsDBNull(1);
-                quantity = known ? reader.GetDecimal(1) : null;
+                quantity = reader.GetDecimal(1);
             }
         }
 
@@ -133,8 +132,8 @@ public static partial class ItemCatalogStore
             owner.Derived ? owner.Number : null,
             owner.Derived ? owner.Name : null,
             owner.Factor,
-            known ? ItemQuantityState.Known : ItemQuantityState.NotCounted,
-            known && quantity is decimal value ? value / owner.Factor : null);
+            ItemQuantityState.Known,
+            quantity / owner.Factor);
     }
 
     /// <summary>حركات الصنف في فرع آخر من حركات المركز، الأحدث أولاً.</summary>

@@ -168,7 +168,7 @@ describe("item catalog", () => {
     expect(screen.getByText(formatPrice(0))).toBeTruthy();
     expect(screen.getAllByText("—").length).toBeGreaterThan(0);
     await user.click(screen.getByRole("tab", { name: "المخزون" }));
-    expect(screen.getByText("لم يتم تهيئة مخزون هذا الفرع بعد")).toBeTruthy();
+    expect(screen.getByText("0", { selector: ".quantity-figure" })).toBeTruthy();
     expect(screen.getByText("الكمية تُحتسب من مخزون الوحدة الأساسية")).toBeTruthy();
     expect(screen.queryByText("0.00")).toBeNull();
     await user.click(screen.getByRole("tab", { name: "الحركة" }));
