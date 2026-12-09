@@ -1,0 +1,902 @@
+import { ArrowLeftRight, CalendarDays, CheckCheck, CircleCheck, CirclePlus, Eye, FileSpreadsheet, Inbox, PackageCheck, Pencil, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Search, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { parseAmount } from "../api/purchases";
+import {
+  createTransferClient,
+  differenceText,
+  draftLinesFrom,
+  quantityError,
+  receiveDifference,
+  receivedError,
+  statusText,
+  totalQuantity,
+  type TransferBranch,
+  type TransferClient,
+  type TransferDetail,
+  type TransferDraftLine,
+  type TransferFilters,
+  type TransferItemInfo,
+  type TransferSummary,
+} from "../api/transfers";
+import { formatDate, formatDateTime, formatTime } from "../dateFormat";
+import { openPrintHtml } from "../inventory/followUpPrint";
+import { buildTransferHtml } from "../inventory/transferPrint";
+import type { DeviceSession } from "../types/setup";
+import { DateInput } from "./DateInput";
+import { FullKeyboard, writeFocused } from "./FullKeyboard";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { PosPadCard } from "./PosNumberPad";
+import { PurchaseItemSearch } from "./PurchaseItemSearch";
+import { ScreenHeader } from "./ScreenHeader";
+import { Waiting } from "./Waiting";
+import "./purchases.css";
+
+type View = { kind: "menu" } | { kind: "edit"; transferId: string | null; back: View; nonce?: number } | { kind: "browse" };
+
+const qty = (value: number | null | undefined) =>
+  value === null || value === undefined ? "—" : value.toLocaleString("en-US", { maximumFractionDigits: 4 });
+
+function message(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
+}
+
+function isoDay(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function today(): string {
+  return isoDay(new Date());
+}
+
+function weekAgo(): string {
+  const date = new Date();
+  date.setDate(date.getDate() - 6);
+  return isoDay(date);
+}
+
+/** الأرقام العربية الهندية تُقرأ لاتينية، فتطابق رقم الصنف المخزَّن. */
+function latinDigits(text: string): string {
+  return text.replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0));
+}
+
+function desktopKeyboardAvailable(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
+}
+
+/** «تحويل بضاعة»: بطاقتان، تحويل جديد واستعراض التحويلات. */
+export function TransfersScreen({ session, userName = "", onBack }: { session: DeviceSession; userName?: string; onBack: () => void }) {
+  const client = useMemo(() => createTransferClient(session), [session]);
+  const [view, setView] = useState<View>({ kind: "menu" });
+
+  if (view.kind === "edit") {
+    return (
+      <TransferEditor
+        key={view.transferId ?? `new-${view.nonce}`}
+        client={client}
+        companyName={session.businessName}
+        userName={userName}
+        transferId={view.transferId}
+        onBack={() => setView(view.back)}
+      />
+    );
+  }
+
+  if (view.kind === "browse") {
+    return (
+      <TransferBrowser
+        client={client}
+        onOpen={(transferId) => setView({ kind: "edit", transferId, back: view })}
+        onBack={() => setView({ kind: "menu" })}
+      />
+    );
+  }
+
+  return (
+    <section className="card home-menu purchases" dir="rtl" aria-label="تحويل بضاعة">
+      <ScreenHeader title="تحويل بضاعة" onBack={onBack} />
+      <div className="home-nav">
+        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() })}>
+          <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
+          <span><strong>تحويل بضاعة</strong><small>تحويل أصناف من فرع إلى فرع أو مستودع</small></span>
+        </button>
+        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "browse" })}>
+          <span className="home-nav-icon" aria-hidden="true"><ReceiptText /></span>
+          <span><strong>استعراض</strong><small>التحويلات، والواردة بانتظار الاستلام</small></span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// شاشة التحويل
+// ---------------------------------------------------------------------------
+
+type Confirm = "send" | "unsend" | "delete" | "leave" | "receive" | null;
+
+/** الخانات بترتيب Enter: من ← إلى ← الملاحظات ← رقم الصنف. */
+const ENTRY_STEP = 4;
+
+function focusStep(step: number) {
+  const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  if (!field) return;
+  field.focus();
+  if (field instanceof HTMLInputElement) field.select();
+}
+
+function focusLine(key: string, field: "quantity" | "received"): boolean {
+  const input = document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="${field}"]`);
+  if (!input) return false;
+  input.focus();
+  input.select();
+  return document.activeElement === input;
+}
+
+interface LiveQuantity {
+  from: number | null;
+  to: number | null;
+}
+
+function TransferEditor({ client, companyName, userName, transferId, onBack }: {
+  client: TransferClient;
+  companyName: string;
+  userName: string;
+  transferId: string | null;
+  onBack: () => void;
+}) {
+  const [branches, setBranches] = useState<TransferBranch[]>([]);
+  const [requireReceipt, setRequireReceipt] = useState(false);
+  const [detail, setDetail] = useState<TransferDetail | null>(null);
+  const [fromBranch, setFromBranch] = useState("");
+  const [toBranch, setToBranch] = useState("");
+  const [notes, setNotes] = useState("");
+  const [lines, setLines] = useState<TransferDraftLine[]>([]);
+  const [live, setLive] = useState<Record<string, LiveQuantity>>({});
+  const [dirty, setDirty] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [entry, setEntry] = useState("");
+  const [choices, setChoices] = useState<TransferItemInfo[] | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const desktopKeyboard = desktopKeyboardAvailable();
+  const entryRef = useRef<HTMLInputElement>(null);
+  const pendingFocus = useRef<{ key: string; field: "quantity" | "received" } | null>(null);
+
+  const header = detail?.transfer ?? null;
+  const status = header?.status ?? "Draft";
+  const editable = status === "Draft";
+  const receiving = header?.canReceive === true;
+  const showReceived = header?.requiresReceipt === true && status !== "Draft";
+
+  const fill = useCallback((loaded: TransferDetail) => {
+    setDetail(loaded);
+    setFromBranch(loaded.transfer.fromBranchId);
+    setToBranch(loaded.transfer.toBranchId);
+    setNotes(loaded.transfer.notes ?? "");
+    setLines(draftLinesFrom(loaded));
+    setLive(Object.fromEntries(loaded.lines.map((line) => [line.itemId, { from: line.fromQuantity, to: line.toQuantity }])));
+    setDirty(false);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    Promise.all([client.setup(), transferId ? client.get(transferId) : Promise.resolve(null)])
+      .then(([setup, loaded]) => {
+        if (!alive) return;
+        setBranches(setup.branches);
+        setRequireReceipt(setup.requireReceipt);
+        if (loaded) fill(loaded);
+        else setFromBranch(setup.currentBranchId);
+      })
+      .catch((cause) => { if (alive) setError(message(cause, "تعذر تجهيز التحويل.")); })
+      .finally(() => {
+        if (!alive) return;
+        setLoading(false);
+        window.setTimeout(() => focusStep(transferId ? ENTRY_STEP : 2), 0);
+      });
+    return () => { alive = false; };
+  }, [client, fill, transferId]);
+
+  const applyPendingFocus = useCallback(() => {
+    const wanted = pendingFocus.current;
+    if (wanted && focusLine(wanted.key, wanted.field)) pendingFocus.current = null;
+  }, []);
+
+  function requestLineFocus(key: string, field: "quantity" | "received") {
+    pendingFocus.current = { key, field };
+    applyPendingFocus();
+    for (const delay of [0, 40, 120, 300]) window.setTimeout(applyPendingFocus, delay);
+  }
+
+  useEffect(() => {
+    applyPendingFocus();
+  }, [lines, searchOpen, choices, applyPendingFocus]);
+
+  const total = totalQuantity(lines);
+  const firstError = lines.map((line) => quantityError(line)).find(Boolean) ?? "";
+  const branchName = (id: string) => branches.find((branch) => branch.branchId === id)?.branchName ?? "";
+
+  function touch() {
+    setDirty(true);
+    setInfo("");
+  }
+
+  function updateLine(key: string, patch: Partial<TransferDraftLine>) {
+    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+    // الكمية المستلمة لا تُحفظ إلا بتأكيد الاستلام، فلا تجعل التحويل «غير محفوظ».
+    if (Object.keys(patch).some((field) => field !== "received")) touch();
+  }
+
+  function needBranches(): boolean {
+    if (!fromBranch) { setError("اختر الفرع المرسِل."); focusStep(1); return false; }
+    if (!toBranch) { setError("اختر الفرع المستلِم."); focusStep(2); return false; }
+    if (fromBranch === toBranch) { setError("الفرع المرسِل والمستلِم لا يكونان الفرع نفسه."); focusStep(2); return false; }
+    return true;
+  }
+
+  function addItem(item: TransferItemInfo) {
+    setChoices(null);
+    setSearchOpen(false);
+    setEntry("");
+    if (!item.valid) {
+      setError(`وحدات الصنف ${item.itemNumber} غير صالحة. صحّحها أولاً.`);
+      return;
+    }
+    const existing = lines.find((line) => line.itemId === item.itemId);
+    if (existing) {
+      setError(`الصنف ${item.itemNumber} موجود في التحويل. عدّل كميته.`);
+      setHighlight(existing.key);
+      requestLineFocus(existing.key, "quantity");
+      return;
+    }
+    setError("");
+    const key = `new-${item.itemId}-${Date.now()}`;
+    setLines((current) => [...current, {
+      key,
+      itemId: item.itemId,
+      itemNumber: item.itemNumber,
+      itemName: item.itemName,
+      unitsPerItem: item.unitsPerItem,
+      ownerItemNumber: item.ownerItemNumber,
+      quantity: "1",
+      received: "1",
+    }]);
+    setLive((current) => ({ ...current, [item.itemId]: { from: item.onHand, to: current[item.itemId]?.to ?? null } }));
+    setHighlight(key);
+    touch();
+    requestLineFocus(key, "quantity");
+  }
+
+  async function addByEntry() {
+    const text = latinDigits(entry.trim());
+    if (!text || !editable) return;
+    if (!needBranches()) return;
+    setBusy("search");
+    setError("");
+    try {
+      // خانة رقم الصنف مطابقة تامة لرقمه فقط. البحث بالاسم من «بحث عن صنف».
+      const found = await client.items(text, fromBranch);
+      const exact = found.items.filter((item) => item.itemNumber === text);
+      if (exact.length === 1) addItem(exact[0]);
+      else if (exact.length === 0) { setError(`لا يوجد صنف برقم ${text}. للبحث بالاسم استعمل «بحث عن صنف».`); entryRef.current?.select(); }
+      else setChoices(exact);
+    } catch (cause) {
+      setError(message(cause, "تعذر البحث عن الصنف."));
+      entryRef.current?.focus();
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** Enter: الرأس خانة بعد خانة، رقم الصنف يضيف، الكمية تعود لرقم الصنف، والمستلمة تنتقل للسطر التالي. */
+  function enterFrom(target: Element | null) {
+    if (!(target instanceof HTMLElement)) { focusStep(ENTRY_STEP); return; }
+    if (target === entryRef.current) { void addByEntry(); return; }
+    const line = target.dataset.line;
+    const field = target.dataset.field;
+    if (line && field === "received") {
+      const index = lines.findIndex((candidate) => candidate.key === line);
+      const next = lines[index + 1];
+      if (next) focusLine(next.key, "received");
+      return;
+    }
+    if (line) { focusStep(ENTRY_STEP); return; }
+    const step = Number(target.dataset.step);
+    if (step > 0 && step < ENTRY_STEP) { focusStep(step + 1); return; }
+    focusStep(ENTRY_STEP);
+  }
+
+  function onEnterKey(event: ReactKeyboardEvent<HTMLElement>) {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    event.stopPropagation();
+    enterFrom(event.currentTarget);
+  }
+
+  function pressPad(key: string) {
+    if (key === "Enter") {
+      enterFrom(document.activeElement);
+      return;
+    }
+    if (key === "Del") writeFocused("", true, true);
+    else if (key === "BS") writeFocused("", true);
+    else writeFocused(key);
+  }
+
+  async function save(quiet = false): Promise<TransferDetail | null> {
+    setError("");
+    setInfo("");
+    if (!needBranches()) return null;
+    if (firstError) { setError(firstError); return null; }
+    setBusy("save");
+    try {
+      const saved = await client.save({
+        transferId: header?.transferId ?? null,
+        fromBranchId: fromBranch,
+        toBranchId: toBranch,
+        notes,
+        lines: lines.map((line) => ({ itemId: line.itemId, quantity: parseAmount(line.quantity) ?? 0 })),
+      });
+      fill(saved);
+      if (!quiet) setInfo("تم الحفظ.");
+      return saved;
+    } catch (cause) {
+      setError(message(cause, "تعذر حفظ التحويل."));
+      return null;
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function sendTransfer() {
+    setConfirm(null);
+    const saved = dirty || !detail ? await save(true) : detail;
+    if (!saved) return;
+    setBusy("send");
+    setError("");
+    try {
+      const result = await client.sendTransfer(saved.transfer.transferId);
+      fill(result);
+      setInfo(result.transfer.status === "InTransit"
+        ? `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName}، وتُضاف إلى ${result.transfer.toBranchName} عند تأكيد الاستلام.`
+        : `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName} وأُضيفت إلى ${result.transfer.toBranchName}.`);
+    } catch (cause) {
+      setError(message(cause, "تعذر تثبيت التحويل."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function receive() {
+    setConfirm(null);
+    if (!header) return;
+    const problem = lines.map((line) => receivedError(line)).find(Boolean);
+    if (problem) { setError(problem); return; }
+    setBusy("receive");
+    setError("");
+    try {
+      const result = await client.receive(header.transferId, lines.map((line) => ({ lineId: line.key, receivedQuantity: parseAmount(line.received) ?? 0 })));
+      fill(result);
+      setInfo(result.transfer.hasDifference
+        ? "تم الاستلام وأُضيف ما وصل فعلاً. سُجّل الفرق بين المرسَل والمستلَم ويراه المدير في الاستعراض."
+        : "تم الاستلام وأُضيفت الكميات إلى هذا الفرع.");
+    } catch (cause) {
+      setError(message(cause, "تعذر تأكيد الاستلام."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function unsend() {
+    setConfirm(null);
+    if (!header) return;
+    setBusy("unsend");
+    setError("");
+    try {
+      fill(await client.unsend(header.transferId));
+      setInfo("أُلغي التثبيت: عادت الكميات كما كانت في الفرعين، والتحويل مسودة يمكن تعديله.");
+    } catch (cause) {
+      setError(message(cause, "تعذر إلغاء التثبيت."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function remove() {
+    setConfirm(null);
+    if (!header) { onBack(); return; }
+    setBusy("delete");
+    try {
+      await client.remove(header.transferId);
+      onBack();
+    } catch (cause) {
+      setError(message(cause, "تعذر حذف التحويل."));
+      setBusy("");
+    }
+  }
+
+  async function exportExcel() {
+    if (!header) return;
+    if (dirty && !(await save(true))) return;
+    setBusy("export");
+    try {
+      const { blob, fileName } = await client.exportExcel(header.transferId);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = fileName;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (cause) {
+      setError(message(cause, "تعذر تصدير التحويل."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function printDocument(format: "a4" | "receipt", withButton: boolean) {
+    return buildTransferHtml({
+      companyName,
+      transferNumber: header?.transferNumber ?? null,
+      fromBranchName: branchName(fromBranch) || header?.fromBranchName || "",
+      toBranchName: branchName(toBranch) || header?.toBranchName || "",
+      createdAt: header?.sentAt ?? header?.createdAt ?? new Date().toISOString(),
+      statusText: header ? statusText(header.status, header.requiresReceipt) : "مسودة",
+      notes,
+      userName: header?.sentByName ?? header?.createdByName ?? userName,
+      showReceived,
+      lines: lines.map((line) => ({
+        itemNumber: line.itemNumber,
+        itemName: line.itemName,
+        quantity: parseAmount(line.quantity) ?? 0,
+        received: showReceived ? parseAmount(line.received) : null,
+      })),
+    }, format, withButton);
+  }
+
+  function print(format: "a4" | "receipt") {
+    if (!openPrintHtml(printDocument(format, true))) setError("تعذر فتح نافذة الطباعة. اسمح للمتصفح بفتح النوافذ المنبثقة.");
+  }
+
+  function leave() {
+    setConfirm(null);
+    onBack();
+  }
+
+  const title = header ? `تحويل بضاعة رقم ${header.transferNumber}` : "تحويل بضاعة جديد";
+  const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
+    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !header || !editable || header.everSent, run: () => setConfirm("delete") },
+    { key: "save", label: "حفظ", icon: Save, disabled: !editable, run: () => void save() },
+    editable
+      ? { key: "send", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: () => setConfirm("send") }
+      : { key: "unsend", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", run: () => setConfirm("unsend") },
+    { key: "receive", label: "تأكيد الاستلام", icon: PackageCheck, tone: "is-success", disabled: !receiving, run: () => setConfirm("receive") },
+    { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument("a4", false)) },
+    { key: "print", label: "طباعة", icon: Printer, disabled: lines.length === 0, run: () => print("a4") },
+    { key: "receipt", label: "طباعة وصل", icon: ReceiptText, disabled: lines.length === 0, run: () => print("receipt") },
+    { key: "excel", label: "تصدير Excel", icon: FileSpreadsheet, disabled: !header, run: () => void exportExcel() },
+  ];
+
+  return (
+    <section className="new-customer purchase-screen transfer-screen" dir="rtl" aria-label={title} data-own-enter="">
+      <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : leave())} />
+      <div className="pos-desktop-shell purchase-layout">
+        <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
+          {loading ? <Waiting label="جاري تجهيز التحويل…" /> : null}
+          {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
+          <div className="purchase-body">
+            <div className="purchase-header">
+              <label className="purchase-field purchase-number">رقم التحويل
+                <input value={header ? String(header.transferNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
+              </label>
+              <label className="purchase-field">من
+                <select data-step={1} value={fromBranch} disabled={!editable} aria-label="الفرع المرسِل" onKeyDown={onEnterKey} onChange={(event) => { setFromBranch(event.target.value); touch(); }}>
+                  <option value="">اختر الفرع</option>
+                  {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الفرع)" : ""}</option>)}
+                </select>
+              </label>
+              <label className="purchase-field">إلى
+                <select data-step={2} value={toBranch} disabled={!editable} aria-label="الفرع المستلِم" onKeyDown={onEnterKey} onChange={(event) => { setToBranch(event.target.value); touch(); }}>
+                  <option value="">اختر الفرع</option>
+                  {branches.filter((branch) => branch.branchId !== fromBranch).map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الفرع)" : ""}</option>)}
+                </select>
+              </label>
+              <label className="purchase-field">الوقت
+                <input value={header ? formatDateTime(header.sentAt ?? header.createdAt) : formatDateTime(new Date())} readOnly aria-readonly="true" tabIndex={-1} />
+              </label>
+              <label className="purchase-field purchase-notes">ملاحظات
+                <input data-step={3} value={notes} maxLength={1000} disabled={!editable} onKeyDown={onEnterKey} onChange={(event) => { setNotes(event.target.value); touch(); }} />
+              </label>
+              <div className="purchase-total-box" aria-label="مجموع الكميات">
+                <span>المجموع · {lines.length} صنف</span>
+                <strong>{qty(total)}</strong>
+              </div>
+            </div>
+
+            {header ? (
+              <div className={editable ? "purchase-status" : "purchase-status is-approved"}>
+                {editable ? <Pencil aria-hidden="true" /> : <CheckCheck aria-hidden="true" />}
+                <strong>{statusText(header.status, header.requiresReceipt)}</strong>
+                {header.sentAt ? <span>ثبّته {header.sentByName ?? "—"} في {formatDateTime(header.sentAt)}</span> : null}
+                {header.requiresReceipt && header.receivedAt ? <span>استلمه {header.receivedByName ?? "—"} في {formatDateTime(header.receivedAt)}</span> : null}
+                {header.hasDifference ? <span className="purchase-warning">يوجد فرق بين المرسَل والمستلَم</span> : null}
+                {header.pendingPostings > 0 ? <span>بعض الكميات لم تصل قاعدة الفرع بعد، وتصلها في أول مزامنة.</span> : null}
+                {header.failedMessage ? <span className="purchase-warning">تعذر التطبيق في أحد الفرعين: {header.failedMessage}</span> : null}
+              </div>
+            ) : requireReceipt ? (
+              <p className="purchase-hint">تأكيد الاستلام مفعّل: تُخصم الكميات من المرسِل عند التثبيت، وتُضاف للمستلِم عند تأكيده الاستلام.</p>
+            ) : null}
+
+            {editable ? (
+              <div className="pos-toolbar purchase-toolbar">
+                <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
+                  <label htmlFor="transfer-entry">رقم الصنف</label>
+                  <input
+                    id="transfer-entry"
+                    ref={entryRef}
+                    data-step={ENTRY_STEP}
+                    dir="ltr"
+                    autoComplete="off"
+                    aria-label="رقم الصنف"
+                    value={entry}
+                    placeholder="أدخل رقم الصنف..."
+                    onKeyDown={onEnterKey}
+                    onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
+                  />
+                  <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
+                </form>
+                <button className="nav-button" type="button" onClick={() => { if (needBranches()) setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>
+              </div>
+            ) : null}
+
+            {choices ? (
+              <div className="purchase-results" role="listbox" aria-label="نتائج البحث">
+                {choices.map((item) => (
+                  <button key={item.itemId} type="button" role="option" aria-selected={false} onClick={() => addItem(item)}>
+                    <strong>{item.itemNumber}</strong>
+                    <span>{item.itemName}</span>
+                    <small>الكمية لدى المرسِل {qty(item.onHand)}</small>
+                  </button>
+                ))}
+                <button type="button" className="purchase-results-close" onClick={() => setChoices(null)}><X aria-hidden="true" />إغلاق</button>
+              </div>
+            ) : null}
+
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
+
+            <div className="purchase-lines">
+              {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>الصنف</th>
+                      <th>الكمية</th>
+                      {showReceived ? <th>المستلمة</th> : null}
+                      {showReceived ? <th>الفرق</th> : null}
+                      <th>كمية المرسِل</th>
+                      <th>كمية المستلِم قبل التثبيت</th>
+                      <th>كمية المستلِم بعد التثبيت</th>
+                      {editable ? <th aria-label="حذف" /> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((line, index) => {
+                      const saved = detail?.lines.find((candidate) => candidate.lineId === line.key);
+                      const now = live[line.itemId];
+                      const problem = editable ? quantityError(line) : "";
+                      const difference = receiveDifference(line);
+                      return (
+                        <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
+                          <td>{index + 1}</td>
+                          <td className="purchase-item">
+                            <strong>{line.itemNumber}</strong>
+                            <span>{line.itemName}</span>
+                            {line.unitsPerItem !== 1 ? <small>= {qty(line.unitsPerItem)} × {line.ownerItemNumber}</small> : null}
+                          </td>
+                          <td>
+                            {editable ? (
+                              <input
+                                inputMode="decimal"
+                                data-line={line.key}
+                                data-field="quantity"
+                                aria-label={`كمية ${line.itemNumber}`}
+                                value={line.quantity}
+                                aria-invalid={problem ? true : undefined}
+                                onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, { quantity: event.target.value, received: event.target.value })}
+                              />
+                            ) : qty(parseAmount(line.quantity))}
+                          </td>
+                          {showReceived ? (
+                            <td>
+                              {receiving ? (
+                                <input
+                                  inputMode="decimal"
+                                  data-line={line.key}
+                                  data-field="received"
+                                  aria-label={`المستلمة ${line.itemNumber}`}
+                                  value={line.received}
+                                  onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                  onKeyDown={onEnterKey}
+                                  onChange={(event) => updateLine(line.key, { received: event.target.value })}
+                                />
+                              ) : saved?.receivedQuantity === null || saved?.receivedQuantity === undefined ? "—" : qty(saved.receivedQuantity)}
+                            </td>
+                          ) : null}
+                          {showReceived ? (
+                            <td className={difference < 0 ? "is-negative" : undefined}>
+                              {receiving || (saved?.receivedQuantity ?? null) !== null ? differenceText(difference) : "—"}
+                            </td>
+                          ) : null}
+                          <td>
+                            {saved?.fromBefore != null && saved.fromAfter != null
+                              ? <span>{qty(saved.fromBefore)} ← <strong>{qty(saved.fromAfter)}</strong></span>
+                              : qty(now?.from ?? null)}
+                          </td>
+                          <td>{saved?.toBefore != null ? qty(saved.toBefore) : qty(now?.to ?? null)}</td>
+                          <td>{saved?.toAfter != null ? <strong>{qty(saved.toAfter)}</strong> : "—"}</td>
+                          {editable ? (
+                            <td>
+                              <button type="button" className="purchase-remove" aria-label={`حذف ${line.itemNumber}`} onClick={() => { setLines((current) => current.filter((candidate) => candidate.key !== line.key)); touch(); }}>
+                                <Trash2 aria-hidden="true" />
+                              </button>
+                            </td>
+                          ) : null}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          {desktopKeyboard ? <KeyboardToggle lettersOnly /> : null}
+          {desktopKeyboard && keyboardVisible && !searchOpen && !confirm && !preview ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+        </div>
+
+        <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
+          <section className="pos-side-card">
+            <h3>الإجراءات</h3>
+            <div className="pos-quick-grid purchase-actions-grid">
+              {actions.map(({ key, label, icon: Icon, disabled, tone, run }) => (
+                <button key={key} type="button" className={tone} disabled={!!busy || loading || disabled} onClick={run}>
+                  <Icon aria-hidden="true" /><span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <PosPadCard onKey={pressPad} className="purchase-pad-card" />
+        </aside>
+      </div>
+
+      {searchOpen ? (
+        <PurchaseItemSearch<TransferItemInfo>
+          client={{ items: (search) => client.items(search, fromBranch) }}
+          extraTitle="الكمية لدى المرسِل"
+          extraValue={(item) => qty(item.onHand)}
+          onPick={addItem}
+          onClose={() => setSearchOpen(false)}
+        />
+      ) : null}
+
+      {preview ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog purchase-preview" role="dialog" aria-modal="true" aria-label="معاينة التحويل">
+            <iframe title="معاينة التحويل" srcDoc={preview} />
+            <div className="purchase-dialog-actions">
+              <button type="button" className="primary-button" onClick={() => { setPreview(null); print("a4"); }}><Printer aria-hidden="true" />طباعة</button>
+              <button type="button" onClick={() => setPreview(null)}>إغلاق</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {confirm ? (
+        <ConfirmDialog
+          kind={confirm}
+          count={lines.length}
+          total={total}
+          fromName={branchName(fromBranch) || header?.fromBranchName || "المرسِل"}
+          toName={branchName(toBranch) || header?.toBranchName || "المستلِم"}
+          requireReceipt={header?.status === "Draft" || !header ? requireReceipt : header.requiresReceipt}
+          received={header?.status === "Received"}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            if (confirm === "send") void sendTransfer();
+            else if (confirm === "unsend") void unsend();
+            else if (confirm === "delete") void remove();
+            else if (confirm === "receive") void receive();
+            else leave();
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function ConfirmDialog({ kind, count, total, fromName, toName, requireReceipt, received, onCancel, onConfirm }: {
+  kind: Exclude<Confirm, null>;
+  count: number;
+  total: number;
+  fromName: string;
+  toName: string;
+  requireReceipt: boolean;
+  received: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const text = {
+    send: {
+      title: "تثبيت التحويل",
+      body: requireReceipt
+        ? `${count} صنف بمجموع ${qty(total)}. تُخصم الكميات من ${fromName} الآن، وتُضاف إلى ${toName} عند تأكيد الاستلام هناك.`
+        : `${count} صنف بمجموع ${qty(total)}. تُخصم الكميات من ${fromName} وتُضاف إلى ${toName} الآن.`,
+      action: "تثبيت",
+    },
+    unsend: {
+      title: "إلغاء تثبيت التحويل",
+      body: received
+        ? `تعود الكميات إلى ${fromName} وتُخصم من ${toName}، ويعود التحويل مسودة يمكن تعديله.`
+        : `تعود الكميات إلى ${fromName}، ويعود التحويل مسودة يمكن تعديله.`,
+      action: "إلغاء التثبيت",
+    },
+    receive: {
+      title: "تأكيد الاستلام",
+      body: `تُضاف الكميات المستلمة فعلاً إلى ${toName}. أي فرق عن المرسَل يُسجَّل عجزاً أو زيادة.`,
+      action: "تأكيد الاستلام",
+    },
+    delete: { title: "حذف التحويل", body: "تُحذف المسودة نهائياً. لا يتغير المخزون.", action: "حذف" },
+    leave: { title: "تغييرات غير محفوظة", body: "الخروج بدون حفظ يُضيّع التعديلات.", action: "خروج بدون حفظ" },
+  }[kind];
+  const positive = kind === "send" || kind === "receive";
+  return (
+    <div className="purchase-dialog-backdrop" role="presentation">
+      <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label={text.title}>
+        <h3>{text.title}</h3>
+        <p>{text.body}</p>
+        <div className="purchase-dialog-actions">
+          <button type="button" className={positive ? "primary-button" : "purchase-delete"} onClick={onConfirm}>{text.action}</button>
+          <button type="button" onClick={onCancel}>رجوع</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// الاستعراض
+// ---------------------------------------------------------------------------
+
+function TransferBrowser({ client, onOpen, onBack }: {
+  client: TransferClient;
+  onOpen: (transferId: string) => void;
+  onBack: () => void;
+}) {
+  const [filters, setFilters] = useState<TransferFilters>({ from: today(), to: today(), branchId: "", status: "" });
+  const [incoming, setIncoming] = useState(false);
+  const [branches, setBranches] = useState<TransferBranch[]>([]);
+  const [rows, setRows] = useState<TransferSummary[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const request = useRef(0);
+  const desktopKeyboard = desktopKeyboardAvailable();
+  const [keyboardVisible] = useFullKeyboardVisible();
+  const withKeyboard = desktopKeyboard && keyboardVisible;
+
+  useEffect(() => {
+    client.setup().then((setup) => setBranches(setup.branches)).catch(() => setBranches([]));
+  }, [client]);
+
+  const load = useCallback(async (current: TransferFilters, onlyIncoming: boolean) => {
+    const id = ++request.current;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await client.list(current, onlyIncoming);
+      if (id === request.current) setRows(result.transfers);
+    } catch (cause) {
+      if (id === request.current) setError(message(cause, "تعذر تحميل التحويلات."));
+    } finally {
+      if (id === request.current) setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    void load(filters, incoming);
+  }, [load, filters, incoming]);
+
+  const change = (patch: Partial<TransferFilters>) => { setIncoming(false); setFilters((current) => ({ ...current, ...patch })); };
+  const quantity = (rows ?? []).reduce((sum, row) => sum + row.totalQuantity, 0);
+
+  return (
+    <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="استعراض التحويلات">
+      <ScreenHeader title="استعراض التحويلات" onBack={onBack} />
+      <div className="purchases-body" style={{ position: "relative" }}>
+        <form className="purchase-filters" onSubmit={(event) => { event.preventDefault(); void load(filters, incoming); }}>
+          <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label className="purchase-field">الفرع
+            <select value={filters.branchId} onChange={(event) => change({ branchId: event.target.value })}>
+              <option value="">كل الفروع</option>
+              {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
+            </select>
+          </label>
+          <label className="purchase-field">الحالة
+            <select value={filters.status} onChange={(event) => change({ status: event.target.value as TransferFilters["status"] })}>
+              <option value="">الكل</option>
+              <option value="Draft">مسودة</option>
+              <option value="InTransit">بانتظار الاستلام</option>
+              <option value="Received">مثبتة / مستلمة</option>
+            </select>
+          </label>
+          <div className="purchase-filter-tools">
+            <button type="button" onClick={() => change({ from: today(), to: today() })}><CalendarDays aria-hidden="true" />اليوم</button>
+            <button type="button" onClick={() => change({ from: weekAgo(), to: today() })}><CalendarDays aria-hidden="true" />أسبوع</button>
+            <button type="button" className={incoming ? "is-active" : undefined} aria-pressed={incoming} onClick={() => setIncoming((value) => !value)}><Inbox aria-hidden="true" />الواردة إليّ</button>
+            <button type="submit"><RefreshCw aria-hidden="true" />تحديث</button>
+          </div>
+        </form>
+
+        {incoming ? <p className="purchase-hint">التحويلات المرسلة إلى هذا الفرع وتنتظر تأكيد الاستلام.</p> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        {loading && !rows ? <Waiting label="جاري تحميل التحويلات…" /> : null}
+        {loading && rows ? <Waiting variant="overlay" label="جاري التحديث…" /> : null}
+        {rows ? (
+          <div className="purchase-lines purchase-list">
+            {rows.length === 0 ? <p className="purchase-empty">{incoming ? "لا توجد تحويلات واردة بانتظار الاستلام." : "لا توجد تحويلات بهذه الشروط."}</p> : (
+              <table>
+                <thead>
+                  <tr>
+                    <th>رقم التحويل</th>
+                    <th>التاريخ</th>
+                    <th>الوقت</th>
+                    <th>من</th>
+                    <th>إلى</th>
+                    <th>الموظف</th>
+                    <th>الأصناف</th>
+                    <th>مجموع الكميات</th>
+                    <th>الحالة</th>
+                    <th>اختر</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.transferId} className="is-clickable" tabIndex={0} onClick={() => onOpen(row.transferId)} onKeyDown={(event) => { if (event.key === "Enter") onOpen(row.transferId); }}>
+                      <td>{row.transferNumber}</td>
+                      <td>{formatDate(row.sentAt ?? row.createdAt)}</td>
+                      <td>{formatTime(row.sentAt ?? row.createdAt)}</td>
+                      <td>{row.fromBranchName}</td>
+                      <td>{row.toBranchName}</td>
+                      <td>{row.sentByName ?? row.createdByName ?? "—"}</td>
+                      <td>{row.lineCount}</td>
+                      <td>{qty(row.totalQuantity)}</td>
+                      <td>
+                        <span className={row.status === "Draft" ? "purchase-badge" : row.status === "InTransit" ? "purchase-badge is-pending" : "purchase-badge is-approved"}>{statusText(row.status, row.requiresReceipt)}</span>
+                        {row.hasDifference ? <span className="purchase-badge is-pending">فرق في الاستلام</span> : null}
+                        {row.waitingBranches > 0 && row.status !== "Draft" ? <span className="purchase-badge" title="تصل قاعدة الفرع في أول مزامنة">بانتظار الفرع</span> : null}
+                      </td>
+                      <td><button type="button" className="nav-button" onClick={(event) => { event.stopPropagation(); onOpen(row.transferId); }}>اختر</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {rows.length > 0 ? <p className="purchase-sum">عدد التحويلات: <strong>{rows.length}</strong> · مجموع الكميات: <strong>{qty(quantity)}</strong></p> : null}
+          </div>
+        ) : null}
+      </div>
+      {desktopKeyboard ? <KeyboardToggle /> : null}
+      {withKeyboard ? <FullKeyboard onEnter={() => void load(filters, incoming)} /> : null}
+    </section>
+  );
+}

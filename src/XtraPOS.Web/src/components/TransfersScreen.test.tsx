@@ -1,0 +1,139 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { TransferDetail, TransferItemInfo, TransferSummary } from "../api/transfers";
+import type { CurrentUser, DeviceSession } from "../types/setup";
+import { HomeScreen } from "./HomeScreen";
+import { TransfersScreen } from "./TransfersScreen";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const session = {
+  deviceId: "d1", businessId: "b", branchId: "store", stationId: "s", deviceName: "المخزن", deviceType: "POS", deviceToken: "token",
+  registeredAt: "2026-01-01", businessName: "المتجر", branchName: "المستودع", branchType: "Warehouse", stationName: "كاونتر 1", stationNumber: 1,
+} as DeviceSession;
+
+function makeUser(permissions: string[]): CurrentUser {
+  return {
+    userId: "u", username: "sup", displayName: "مشرف", roles: [], permissions,
+    businessName: "المتجر", branchName: "المستودع", stationName: "كاونتر 1", deviceName: "المخزن",
+  } as CurrentUser;
+}
+
+const sugar: TransferItemInfo = {
+  itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", valid: true, ownerItemNumber: "100", ownerItemName: "سكر 1 كغ", unitsPerItem: 1, onHand: 40,
+};
+
+const setup = {
+  currentBranchId: "store",
+  requireReceipt: false,
+  canManageSettings: true,
+  branches: [
+    { branchId: "store", branchName: "المستودع", isCurrent: true },
+    { branchId: "nablus", branchName: "فرع نابلس", isCurrent: false },
+  ],
+};
+
+function detail(status: TransferDetail["transfer"]["status"], quantity: number, requiresReceipt = false, canReceive = false): TransferDetail {
+  const sent = status !== "Draft";
+  return {
+    transfer: {
+      transferId: "t1", transferNumber: 12, fromBranchId: "store", fromBranchName: "المستودع", toBranchId: "nablus", toBranchName: "فرع نابلس",
+      status, statusText: "", requiresReceipt, notes: null, totalQuantity: quantity, lineCount: 1, hasDifference: false, everSent: sent,
+      createdAt: "2026-12-09T08:00:00Z", createdByName: "مشرف", sentAt: sent ? "2026-12-09T08:05:00Z" : null, sentByName: sent ? "مشرف" : null,
+      receivedAt: status === "Received" ? "2026-12-09T08:05:00Z" : null, receivedByName: null, pendingPostings: 0, failedMessage: null, canReceive,
+    },
+    lines: [{
+      lineId: "l1", lineNumber: 1, itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", quantity, receivedQuantity: status === "Received" ? quantity : null,
+      unitsPerItem: 1, ownerItemNumber: "100", ownerItemName: "سكر 1 كغ", fromQuantity: sent ? 40 - quantity : 40, toQuantity: sent && !requiresReceipt ? quantity : 0,
+      fromBefore: sent ? 40 : null, fromAfter: sent ? 40 - quantity : null, toBefore: sent && !requiresReceipt ? 0 : null, toAfter: sent && !requiresReceipt ? quantity : null,
+    }],
+  };
+}
+
+type Call = { url: string; method: string; body: unknown };
+
+function stub(calls: Call[], options: { list?: TransferSummary[]; get?: TransferDetail } = {}) {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    if (url === "/api/transfers/setup") return reply(setup);
+    if (url.startsWith("/api/transfers/items")) return reply({ items: [sugar] });
+    if (url === "/api/transfers" && method === "POST") return reply(detail("Draft", 5));
+    if (url.endsWith("/send")) return reply(detail("Received", 5));
+    if (url.endsWith("/receive")) return reply({ ...detail("Received", 5, true), transfer: { ...detail("Received", 5, true).transfer, hasDifference: true } });
+    if (url.startsWith("/api/transfers?")) return reply({ transfers: options.list ?? [] });
+    if (url === "/api/transfers/t1" && options.get) return reply(options.get);
+    return reply({});
+  }));
+}
+
+describe("TransfersScreen", () => {
+  it("shows the transfer card on the home screen only with the permission", () => {
+    const { unmount } = render(<HomeScreen session={session} user={makeUser([])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
+    expect(screen.queryByRole("button", { name: /تحويل بضاعة/ })).toBeNull();
+    unmount();
+    render(<HomeScreen session={session} user={makeUser(["Transfers.Manage"])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
+    expect(screen.getByRole("button", { name: /تحويل بضاعة/ })).toBeTruthy();
+  });
+
+  it("opens with two cards, adds an item by number, saves, then sends quantities only", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    expect(screen.getByRole("button", { name: /^استعراض/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await screen.findByDisplayValue("عند الحفظ");
+    await waitFor(() => expect((screen.getByLabelText("الفرع المرسِل") as HTMLSelectElement).value).toBe("store"));
+
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    const quantity = await screen.findByLabelText("كمية 100");
+    fireEvent.change(quantity, { target: { value: "5" } });
+    expect(screen.getByLabelText("مجموع الكميات").textContent).toContain("5");
+
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
+    const dialog = await screen.findByRole("dialog", { name: "تثبيت التحويل" });
+    expect(dialog.textContent).toContain("تُخصم الكميات من المستودع وتُضاف إلى فرع نابلس الآن");
+    await user.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+
+    await screen.findByText(/ثُبّت التحويل/);
+    const save = calls.find((call) => call.url === "/api/transfers" && call.method === "POST");
+    expect(save?.body).toEqual({ transferId: null, fromBranchId: "store", toBranchId: "nablus", notes: "", lines: [{ itemId: "i1", quantity: 5 }] });
+    expect(JSON.stringify(save?.body)).not.toContain("cost");
+    expect(calls.some((call) => call.url === "/api/transfers/t1/send" && call.method === "POST")).toBe(true);
+    expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
+  });
+
+  it("receives an incoming transfer with the quantity that arrived", async () => {
+    const calls: Call[] = [];
+    const incoming: TransferSummary = {
+      transferId: "t1", transferNumber: 12, createdAt: "2026-12-09T08:00:00Z", fromBranchId: "nablus", fromBranchName: "فرع نابلس",
+      toBranchId: "store", toBranchName: "المستودع", status: "InTransit", statusText: "", requiresReceipt: true, totalQuantity: 5, lineCount: 1,
+      hasDifference: false, createdByName: "مشرف", sentAt: "2026-12-09T08:05:00Z", sentByName: "مشرف", receivedAt: null, receivedByName: null,
+      notes: null, waitingBranches: 0,
+    };
+    stub(calls, { list: [incoming], get: detail("InTransit", 5, true, true) });
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^استعراض/ }));
+    await user.click(screen.getByRole("button", { name: /الواردة إليّ/ }));
+    await waitFor(() => expect(calls.some((call) => call.url.includes("incoming=true"))).toBe(true));
+    await user.click(await screen.findByRole("button", { name: "اختر" }));
+
+    const received = await screen.findByLabelText("المستلمة 100");
+    fireEvent.change(received, { target: { value: "4" } });
+    expect(screen.getByText("عجز 1")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "تأكيد الاستلام" }));
+    const dialog = await screen.findByRole("dialog", { name: "تأكيد الاستلام" });
+    await user.click(within(dialog).getByRole("button", { name: "تأكيد الاستلام" }));
+    await screen.findByText(/سُجّل الفرق/);
+    expect(calls.find((call) => call.url.endsWith("/receive"))?.body).toEqual({ lines: [{ lineId: "l1", receivedQuantity: 4 }] });
+  });
+});

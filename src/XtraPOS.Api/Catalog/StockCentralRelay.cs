@@ -323,6 +323,18 @@ public static class StockCentralRelay
                         ELSE N'Branch' END
                 FROM #mov AS source;
 
+                -- حركة تحويل طبّقها المركز أولاً (StockTransferPostings) ثم طبّقها الفرع: صدى لا يُضاف ثانية.
+                IF OBJECT_ID(N'dbo.StockTransferPostings', N'U') IS NOT NULL
+                    EXEC sys.sp_executesql N'
+                        UPDATE source
+                        SET Origin = N''Echo''
+                        FROM #mov AS source
+                        WHERE source.HistoryOnly = 0
+                          AND source.SourceType IN (N''TransferOut'', N''TransferIn'', N''TransferReversal'')
+                          AND EXISTS (SELECT 1 FROM dbo.StockTransferPostings AS posting
+                                      WHERE posting.PostingID = source.SourceLineID
+                                        AND posting.BranchID = source.BranchID);';
+
                 INSERT INTO dbo.BranchStockMovements
                     (StockMovementID, BranchID, ItemID, ItemNumber, SourceType, SourceDocumentID, SourceLineID, PostingMode,
                      PreviousQuantity, QuantityDelta, ResultingQuantity, OccurredAt, CreatedAt, Origin, AppliedToBalance)

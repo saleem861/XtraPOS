@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, Truck, TriangleAlert, Users, UsersRound } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, Truck, TriangleAlert, Users, UsersRound } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -24,6 +24,7 @@ import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
 import { PurchasesScreen } from "./PurchasesScreen";
+import { TransfersScreen } from "./TransfersScreen";
 
 interface HomeScreenProps {
   session: DeviceSession;
@@ -53,6 +54,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [showQuickItems, setShowQuickItems] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [showPurchases, setShowPurchases] = useState(false);
+  const [showTransfers, setShowTransfers] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [deleteDatabase, setDeleteDatabase] = useState(false);
   const [resetError, setResetError] = useState("");
@@ -74,6 +76,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const canManageStars = isAdmin || user.permissions.includes("Customers.Manage");
   const canManagePurchases = isAdmin || user.permissions.includes("Purchases.Manage");
   const canReversePayment = isAdmin || user.permissions.includes("Purchases.ReversePayment");
+  const canManageTransfers = isAdmin || user.permissions.includes("Transfers.Manage");
   const canConfigureDevice = isAdmin || user.permissions.includes("Devices.ConfigureCurrent") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
 
   useEffect(() => {
@@ -97,6 +100,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
       setShowQuickItems(false);
       setShowLicense(false);
       setShowPurchases(false);
+      setShowTransfers(false);
       setResetOpen(false);
     };
     window.addEventListener("xtrapos-home", home);
@@ -132,6 +136,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
 
   if (showPurchases && canManagePurchases) {
     return <PurchasesScreen session={session} userName={user.displayName} canReversePayment={canReversePayment} onBack={() => setShowPurchases(false)} />;
+  }
+
+  if (showTransfers && canManageTransfers) {
+    return <TransfersScreen session={session} userName={user.displayName} onBack={() => setShowTransfers(false)} />;
   }
 
   if (showItems && showQuickItems && canManageQuickItems) {
@@ -385,6 +393,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
             <span>
               <strong>الفواتير والتجار</strong>
               <small>فواتير الشراء ورصيد التجار</small>
+            </span>
+          </button>
+        ) : null}
+        {canManageTransfers ? (
+          <button className="home-nav-card" type="button" onClick={() => setShowTransfers(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
+            <span>
+              <strong>تحويل بضاعة</strong>
+              <small>التحويل بين الفروع والمستودع</small>
             </span>
           </button>
         ) : null}

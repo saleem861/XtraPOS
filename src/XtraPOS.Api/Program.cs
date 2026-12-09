@@ -287,6 +287,8 @@ builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryRelayService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.ShortageService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.ShortageAdminService>();
 builder.Services.AddScoped<XtraPOS.Api.Purchases.PurchaseService>();
+builder.Services.AddScoped<XtraPOS.Api.Transfers.TransferPostingApplier>();
+builder.Services.AddScoped<XtraPOS.Api.Transfers.TransferService>();
 builder.Services.AddScoped<XtraPOS.Api.Purchases.SupplierPaymentService>();
 builder.Services.AddScoped<SalePaymentService>();
 builder.Services.AddScoped<CheckoutService>();
@@ -1478,6 +1480,7 @@ app.MapOperationLogEndpoints();
 app.MapCentralEndpoints();
 app.MapDeviceSettingsEndpoints();
 app.MapCustomerWifiEndpoints();
+app.MapTransferEndpoints();
 
 if (isBranchAgent)
 {

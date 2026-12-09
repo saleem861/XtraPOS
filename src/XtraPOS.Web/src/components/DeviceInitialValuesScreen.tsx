@@ -8,6 +8,7 @@ import {
   type DeviceSettingValue,
   type PointSettings,
 } from "../api/deviceSettings";
+import { createTransferClient, type TransferSettings } from "../api/transfers";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
 import { Waiting } from "./Waiting";
@@ -55,6 +56,34 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const [error, setError] = useState("");
 
   const point = selected === ALL_POINTS ? null : points.find((item) => item.deviceId === selected) ?? null;
+  const transfers = useMemo(() => createTransferClient(session), [session]);
+  const [transferSettings, setTransferSettings] = useState<TransferSettings | null>(null);
+  const [requireReceipt, setRequireReceipt] = useState(false);
+  const [transferNote, setTransferNote] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    transfers.settings()
+      .then((loaded) => { if (alive) { setTransferSettings(loaded); setRequireReceipt(loaded.requireReceipt === true); } })
+      .catch((cause) => { if (alive) setTransferNote(cause instanceof Error ? cause.message : "تعذر تحميل إعداد التحويل."); });
+    return () => { alive = false; };
+  }, [transfers]);
+
+  async function saveTransferSettings() {
+    setTransferBusy(true);
+    setTransferNote("");
+    try {
+      const saved = await transfers.saveSettings(requireReceipt);
+      setTransferSettings(saved);
+      setRequireReceipt(saved.requireReceipt);
+      setTransferNote("تم حفظ إعداد التحويل لكل الفروع.");
+    } catch (cause) {
+      setTransferNote(cause instanceof Error ? cause.message : "تعذر حفظ إعداد التحويل.");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
 
   const load = useCallback(async (keep?: string) => {
     setPending(true);
@@ -156,6 +185,37 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
       <button className="primary-button" type="button" disabled={pending || !dirty} onClick={() => void save()}>
         {selected === ALL_POINTS ? "حفظ لجميع النقاط" : "حفظ"}
       </button>
+
+      <section className="device-setting-row device-company-settings" aria-label="إعدادات الشركة">
+        <h3>إعدادات الشركة (كل الفروع)</h3>
+        <label className="check-line">
+          <input
+            type="checkbox"
+            checked={requireReceipt}
+            disabled={transferBusy || !transferSettings?.canManage}
+            onChange={(event) => { setRequireReceipt(event.target.checked); setTransferNote(""); }}
+          />
+          <span>تأكيد استلام التحويل بين الفروع</span>
+        </label>
+        <small>
+          {requireReceipt
+            ? "عند التثبيت تُخصم الكميات من المرسِل، وتُضاف للمستلِم عندما يؤكد الاستلام ويكتب ما وصل فعلاً."
+            : "بلا تأكيد (الافتراضي): عند التثبيت تُخصم الكميات من المرسِل وتُضاف للمستلِم معاً."}
+        </small>
+        {transferSettings?.updatedAt ? <small>آخر تعديل{transferSettings.updatedByName ? ` بواسطة ${transferSettings.updatedByName}` : ""} · {formatTime(transferSettings.updatedAt)}</small> : null}
+        {transferSettings && !transferSettings.canManage ? <small>تغيير هذا الإعداد للمدير والمشرف فقط.</small> : null}
+        {transferNote ? <p className="device-settings-hint" role="status">{transferNote}</p> : null}
+        {transferSettings?.canManage ? (
+          <button
+            className="primary-button"
+            type="button"
+            disabled={transferBusy || requireReceipt === transferSettings.requireReceipt}
+            onClick={() => void saveTransferSettings()}
+          >
+            حفظ إعداد التحويل
+          </button>
+        ) : null}
+      </section>
       </>}
     </section>
   );

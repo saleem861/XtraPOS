@@ -366,3 +366,6 @@
 .customer-wifi-networks button.is-active { border-color: #0f766e; background: #e6f6f3; color: #0f766e; }
 .customer-wifi-preview { display: grid; place-items: center; min-height: 220px; border: 1px dashed #c9d7e8; border-radius: 14px; background: #fff; color: #5b6f84; text-align: center; padding: 8px; }
 @media (max-width: 640px) { .customer-wifi-body { grid-template-columns: 1fr; } }
+
+/* تحويل بضاعة: زر «الواردة إليّ» المفعّل في الاستعراض. */
+.purchase-filter-tools button.is-active { border-color: #0f766e; background: #e6f6f3; color: #0f766e; }
