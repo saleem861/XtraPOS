@@ -21,6 +21,7 @@ public sealed class InventoryRelayService(
     SqlConnectionFactory connections,
     InventoryCountService counting,
     StockPostingService stock,
+    XtraPOS.Api.Transfers.TransferPostingApplier transfers,
     ILogger<InventoryRelayService> logger)
 {
     public const string SalesRateSettingKey = "InventorySalesRateDate";
@@ -86,6 +87,17 @@ public sealed class InventoryRelayService(
 
             await PullCustomInventoriesAsync(local, central, branch, cancellationToken);
             await ApplyCorrectionRequestsAsync(local, central, branch, cancellationToken);
+        }
+
+        // التحويل بين الفروع: حركات ثبّتها المركز لهذا الفرع (خصم المرسِل، إضافة المستلِم، أو عكسهما).
+        try
+        {
+            var transferred = await transfers.ApplyPendingAsync(local, central, branch, cancellationToken);
+            if (transferred > 0) logger.LogInformation("Inventory: applied {Count} transfer posting(s) from central.", transferred);
+        }
+        catch (SqlException error)
+        {
+            logger.LogWarning(error, "Inventory: transfer postings were not applied this cycle.");
         }
 
         var corrections = await PushCorrectionsAsync(local, central, branch, cancellationToken);

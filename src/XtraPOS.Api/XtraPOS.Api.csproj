@@ -380,6 +380,9 @@
     <EmbeddedResource Include="Data\Shared\QuantityAlwaysKnown.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\StockTransfers.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.StockTransfers.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>

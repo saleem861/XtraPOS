@@ -1,6 +1,13 @@
 import { Search, X } from "lucide-react";
 import { useRef, useState } from "react";
-import type { PurchaseClient, PurchaseItemInfo } from "../api/purchases";
+import type { PurchaseItemInfo } from "../api/purchases";
+
+/** أقل ما تحتاجه النافذة من الصنف. */
+interface SearchItem {
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+}
 
 const ARABIC_ROWS = [
   ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
@@ -19,14 +26,23 @@ const ENGLISH_ROWS = [
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-/** نافذة «بحث عن صنف» بشكل نافذة شاشة البيع: اسم الصنف أو رقمه، النتائج، ولوحة الحروف والأرقام. */
-export function PurchaseItemSearch({ client, onPick, onClose }: {
-  client: PurchaseClient;
-  onPick: (item: PurchaseItemInfo) => void;
+function costOf(item: SearchItem): string {
+  return "currentCost" in item ? money((item as Partial<PurchaseItemInfo>).currentCost) : "—";
+}
+
+/**
+ * نافذة «بحث عن صنف» بشكل نافذة شاشة البيع: اسم الصنف أو رقمه، النتائج، ولوحة الحروف والأرقام.
+ * العمود الثالث التكلفة افتراضياً (الفواتير)، أو ما تمرّره الشاشة (الكمية في التحويل).
+ */
+export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ client, onPick, onClose, extraTitle = "التكلفة", extraValue = costOf }: {
+  client: { items: (search: string) => Promise<{ items: T[] }> };
+  onPick: (item: T) => void;
   onClose: () => void;
+  extraTitle?: string;
+  extraValue?: (item: T) => string;
 }) {
   const [text, setText] = useState("");
-  const [results, setResults] = useState<PurchaseItemInfo[]>([]);
+  const [results, setResults] = useState<T[]>([]);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -103,14 +119,14 @@ export function PurchaseItemSearch({ client, onPick, onClose }: {
             <div className="pos-search-columns" role="row">
               <span role="columnheader">رقم الصنف</span>
               <span role="columnheader">اسم الصنف</span>
-              <span role="columnheader">التكلفة</span>
+              <span role="columnheader">{extraTitle}</span>
             </div>
             <div className="pos-search-body">
               {results.map((item, index) => (
                 <button key={item.itemId} type="button" className={index === selected ? "is-selected" : undefined} onClick={() => onPick(item)}>
                   <span role="cell">{item.itemNumber}</span>
                   <span role="cell">{item.itemName}</span>
-                  <span role="cell">{money(item.currentCost)}</span>
+                  <span role="cell">{extraValue(item)}</span>
                 </button>
               ))}
               {done && !error && results.length === 0 ? <p className="pos-search-empty">لا توجد أصناف مطابقة للبحث</p> : null}

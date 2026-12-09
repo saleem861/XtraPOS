@@ -144,6 +144,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Quantity is always known: unknown quantities become zero. Same SQL file as central 055.
     public const string QuantityAlwaysKnownMigrationId = "066_QuantityAlwaysKnown";
     public const string QuantityAlwaysKnownMigrationName = "Unknown stock quantities become zero";
+    // Stock transfers between branches (quantity only). Same SQL file as central 056.
+    public const string StockTransfersMigrationId = "067_StockTransfers";
+    public const string StockTransfersMigrationName = "Stock transfers between branches";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -418,6 +421,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             QuantityAlwaysKnownMigrationId,
             QuantityAlwaysKnownMigrationName,
             "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
+        new(
+            StockTransfersMigrationId,
+            StockTransfersMigrationName,
+            "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

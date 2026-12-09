@@ -137,6 +137,9 @@ public sealed class CentralMigrationRunner
     // Quantity is always known: unknown quantities become zero. Same SQL file as branch 066. Back up first.
     public const string QuantityAlwaysKnownMigrationId = "055_CentralQuantityAlwaysKnown";
     public const string QuantityAlwaysKnownMigrationName = "Unknown stock quantities become zero";
+    // Stock transfers between branches (quantity only). Same SQL file as branch 067. Back up first.
+    public const string StockTransfersMigrationId = "056_CentralStockTransfers";
+    public const string StockTransfersMigrationName = "Stock transfers between branches";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -195,6 +198,7 @@ public sealed class CentralMigrationRunner
         (PriceTypeNamesMigrationId, PriceTypeNamesMigrationName, "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
         (MembershipCounterPendingMigrationId, MembershipCounterPendingMigrationName, "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
         (QuantityAlwaysKnownMigrationId, QuantityAlwaysKnownMigrationName, "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
+        (StockTransfersMigrationId, StockTransfersMigrationName, "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
     ];
 
     private static readonly string ApplicationVersion =
