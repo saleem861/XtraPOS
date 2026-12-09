@@ -19,6 +19,7 @@ import {
   type TransferSummary,
 } from "../api/transfers";
 import { formatDate, formatDateTime, formatTime } from "../dateFormat";
+import { distinctBranches } from "../distinct";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { buildTransferHtml } from "../inventory/transferPrint";
 import type { DeviceSession } from "../types/setup";
@@ -190,7 +191,7 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
     Promise.all([client.setup(), transferId ? client.get(transferId) : Promise.resolve(null)])
       .then(([setup, loaded]) => {
         if (!alive) return;
-        setBranches(setup.branches);
+        setBranches(distinctBranches(setup.branches, (branch) => branch.branchName, (branch) => branch.isCurrent));
         setRequireReceipt(setup.requireReceipt);
         if (loaded) fill(loaded);
         else setFromBranch(setup.currentBranchId);
@@ -794,7 +795,7 @@ function TransferBrowser({ client, onOpen, onBack }: {
   const withKeyboard = desktopKeyboard && keyboardVisible;
 
   useEffect(() => {
-    client.setup().then((setup) => setBranches(setup.branches)).catch(() => setBranches([]));
+    client.setup().then((setup) => setBranches(distinctBranches(setup.branches, (branch) => branch.branchName, (branch) => branch.isCurrent))).catch(() => setBranches([]));
   }, [client]);
 
   const load = useCallback(async (current: TransferFilters, onlyIncoming: boolean) => {

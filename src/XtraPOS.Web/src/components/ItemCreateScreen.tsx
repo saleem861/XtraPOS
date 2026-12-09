@@ -1,4 +1,5 @@
 import { Boxes, CircleCheck, ClipboardCopy, ClipboardPaste, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Search, Sparkles, Unlock } from "lucide-react";
+import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   applyLadder,
@@ -979,7 +980,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
               <label className="purchase-field"><span>التعبئة</span>
                 <select value={defineUnit.packing} onChange={(event) => setDefineUnit({ ...defineUnit, packing: event.target.value })}>
                   <option value="">—</option>
-                  {packings.map((item) => <option key={item.attributeValueId} value={item.value}>{item.value}</option>)}
+                  {distinctBy(packings, (item) => item.value).map((item) => <option key={item.attributeValueId} value={item.value}>{item.value}</option>)}
                 </select>
               </label>
               <dl className="item-define-unit-summary">

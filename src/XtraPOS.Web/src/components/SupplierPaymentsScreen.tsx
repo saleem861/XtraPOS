@@ -1,4 +1,5 @@
 import { CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet } from "lucide-react";
+import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { exactSupplier, parseAmount, round4 } from "../api/purchases";
 import {
@@ -348,7 +349,7 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, onBack,
                 <div className="supplier-bank-row">
                   <select id="payment-bank" data-step={2} value={bankId} onKeyDown={onEnterKey} onChange={(event) => chooseBank(event.target.value)}>
                     {banks.length === 0 ? <option value="">لا توجد بنوك. أضف بنكاً بزر +</option> : null}
-                    {banks.map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
+                    {distinctBy(banks, (item) => item.name).map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
                   </select>
                   <button type="button" className="supplier-bank-add" aria-label="إضافة بنك" title="إضافة بنك" onClick={() => { setError(""); setDialog("bank"); }}>
                     <CirclePlus aria-hidden="true" />

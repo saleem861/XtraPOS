@@ -317,7 +317,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
         </select>
         <select aria-label="الفرع" value={query.branchId} onChange={(event) => setQuery({ ...query, branchId: event.target.value })}>
           <option value="">كل الفروع</option>
-          {distinctBy(catalog?.branches, (branch) => branch.branchId).map((branch) => (
+          {distinctBy(catalog?.branches, (branch) => branch.branchName).map((branch) => (
             <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>
           ))}
         </select>

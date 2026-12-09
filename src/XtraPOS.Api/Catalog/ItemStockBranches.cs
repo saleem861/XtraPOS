@@ -45,25 +45,9 @@ public static partial class ItemCatalogStore
     /// <summary>الفروع النشطة في منشأة فرع المستخدم، وفرع الجهاز أولاً.</summary>
     public static async Task<IReadOnlyList<ItemStockBranch>> ReadStockBranchesAsync(SqlConnection connection, Guid currentBranchId, CancellationToken cancellationToken)
     {
-        var branches = new List<ItemStockBranch>();
-        await using var command = new SqlCommand(
-            """
-            DECLARE @business uniqueidentifier = (SELECT BusinessID FROM dbo.Branches WHERE BranchID = @current);
-            SELECT BranchID, BranchName
-            FROM dbo.Branches
-            WHERE BranchID = @current OR (IsActive = 1 AND BusinessID = @business)
-            ORDER BY CASE WHEN BranchID = @current THEN 0 ELSE 1 END, BranchName;
-            """,
-            connection);
-        command.Parameters.AddWithValue("@current", currentBranchId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            var id = reader.GetGuid(0);
-            branches.Add(new ItemStockBranch(id, reader.GetString(1), id == currentBranchId));
-        }
-
-        return branches;
+        // أسماء غير مكررة (قرار المالك 9 ديسمبر).
+        var branches = await BranchDirectory.ReadDistinctAsync(connection, null, currentBranchId, null, cancellationToken);
+        return branches.Select(branch => new ItemStockBranch(branch.BranchId, branch.BranchName, branch.BranchId == currentBranchId)).ToList();
     }
 
     private sealed record StockOwner(Guid ItemId, string Number, string Name, decimal Factor, bool Derived);

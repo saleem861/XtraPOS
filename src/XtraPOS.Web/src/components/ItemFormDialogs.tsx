@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { distinctBranches } from "../distinct";
 import { formatQuantity, priceLabel } from "../catalog/format";
 import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement, ItemStockBranch } from "../catalog/types";
 import { formatDateTime } from "../dateFormat";
@@ -139,7 +140,7 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
         {branches.length > 0 ? (
           <label className="item-form-branch">الفرع
             <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
-              {branches.map((branch) => (
+              {distinctBranches(branches, (branch) => branch.branchName, (branch) => branch.isCurrent).map((branch) => (
                 <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الجهاز)" : ""}</option>
               ))}
             </select>

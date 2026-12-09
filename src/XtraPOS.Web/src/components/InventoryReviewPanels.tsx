@@ -31,7 +31,7 @@ import { Pager, usePaging } from "./Pager";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import { Waiting } from "./Waiting";
-import { distinctBy } from "../distinct";
+import { distinctBranches, distinctBy } from "../distinct";
 import type { ShortageClient } from "../api/shortages";
 import { BranchQuantities } from "./ShortagePanels";
 import { DateInput } from "./DateInput";
@@ -156,7 +156,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
           <label>الفرع
             <select value={filter.branchId} onChange={(event) => setFilter({ ...filter, branchId: event.target.value, userId: "" })}>
               <option value="all">الكل</option>
-              {branches.map((branch) => (
+              {distinctBranches(branches, (branch) => branch.branchName, (branch) => branch.current).map((branch) => (
                 <option key={branch.branchId} value={branch.current ? "" : branch.branchId}>
                   {branch.branchName}{branch.current ? " (هذا الفرع)" : ""}
                 </option>

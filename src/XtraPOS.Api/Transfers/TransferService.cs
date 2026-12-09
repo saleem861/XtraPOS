@@ -87,7 +87,8 @@ public sealed class TransferService(
     public async Task<object> SetupAsync(PosDeviceContext actor, bool canManageSettings, CancellationToken cancellationToken)
     {
         await using var central = await OpenCentralAsync(cancellationToken);
-        var branches = await BranchesAsync(central, null, actor.BusinessId, cancellationToken);
+        // أسماء غير مكررة: عند تكرار الاسم يبقى فرع الجهاز أو الفرع الذي يعمل فعلاً (قرار المالك 9 ديسمبر).
+        var branches = await BranchDirectory.ReadDistinctAsync(central, null, actor.BranchId, actor.BusinessId, cancellationToken);
         return new
         {
             currentBranchId = actor.BranchId,
@@ -95,9 +96,9 @@ public sealed class TransferService(
             canManageSettings,
             branches = branches.Select(branch => new
             {
-                branchId = branch.Key,
-                branchName = branch.Value,
-                isCurrent = branch.Key == actor.BranchId,
+                branchId = branch.BranchId,
+                branchName = branch.BranchName,
+                isCurrent = branch.BranchId == actor.BranchId,
             }),
         };
     }

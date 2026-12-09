@@ -9,3 +9,9 @@ export function distinctBy<T>(items: readonly T[] | undefined, key: (item: T) =>
   }
   return result;
 }
+
+/** قائمة الفروع بأسماء غير مكررة: الفرع الحالي أولاً، فيبقى هو عند تكرار اسمه. */
+export function distinctBranches<T>(items: readonly T[] | undefined, name: (item: T) => string, isCurrent: (item: T) => boolean): T[] {
+  const ordered = [...(items ?? [])].sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a)));
+  return distinctBy(ordered, name);
+}
