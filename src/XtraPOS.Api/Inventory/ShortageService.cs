@@ -335,7 +335,7 @@ public sealed class ShortageService(InventoryCountService counting)
         await using (var command = new SqlCommand(
             $"""
              SELECT item.ItemID, item.ItemNumber, item.ItemName, target.BranchID,
-                    CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, snapshot.DailySalesRate
+                    ISNULL(CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, 0), snapshot.DailySalesRate
              FROM (SELECT DISTINCT ItemID FROM ({scope}) AS candidates) AS scope
              INNER JOIN dbo.Items AS item ON item.ItemID = scope.ItemID
              CROSS JOIN dbo.ShortageRunBranches AS target
@@ -685,7 +685,7 @@ public sealed class ShortageService(InventoryCountService counting)
         await using var command = new SqlCommand(
             """
             SELECT branch.BranchID, branch.BranchName,
-                   CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, snapshot.DailySalesRate, snapshot.ReceivedAt,
+                   ISNULL(CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, 0), snapshot.DailySalesRate, snapshot.ReceivedAt,
                    lastCount.CountedQuantity, lastCount.CountedAt, lastCount.CountedByName,
                    lastCount.SystemQuantityAtCount, lastCount.QuantityBeforePosting, lastCount.QuantityAfterPosting,
                    pending.NewQuantity, pending.RequestedAt, pending.ExpectedQuantity, pending.DeltaQuantity

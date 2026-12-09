@@ -123,7 +123,8 @@ public static class CentralStock
             itemName = reader.IsDBNull(1) ? null : reader.GetString(1);
         }
 
-        decimal? current = null;
+        // Quantity is always known: a missing or never-counted snapshot is zero.
+        decimal? current = 0m;
         await using (var balance = new SqlCommand(
             """
             SELECT CASE WHEN IsQuantityInitialized = 1 THEN OnHandQuantity END

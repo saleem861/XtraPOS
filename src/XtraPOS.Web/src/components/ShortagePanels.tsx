@@ -757,7 +757,7 @@ function balanceRoute(note: string | null): { from: string; to: string } | null 
 }
 
 function knownQuantity(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "غير معروف";
+  if (value === null || value === undefined) return "—";
   return formatQuantity(value);
 }
 
@@ -838,7 +838,6 @@ function ShortageItemRow({ client, runId, item, tab, editable, canClassify, runB
       ) : null}
       {tab === "delete" && item.substituteItemNumber ? <p className="ls-meta">الصنف البديل: {item.substituteItemNumber}</p> : null}
       {item.missingRate ? <p className="ls-warning">سرعة البيع غير محسوبة في فرع أو أكثر (حُسبت صفراً).</p> : null}
-      {item.missingQuantity ? <p className="ls-warning">الرصيد غير معروف في فرع أو أكثر (حُسب صفراً).</p> : null}
       {tab === "open" && summary ? <p className="ls-meta">{summary}{item.processedByName ? ` · ${item.processedByName}` : ""}</p> : null}
       <div className="ls-actions shortage-chips">
         {editable && !item.isProcessed ? (
@@ -1105,7 +1104,7 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
           <button key={branch.branchId} type="button" className={toId === branch.branchId ? "is-selected" : undefined} onClick={() => setToId(branch.branchId)}>{branch.branchName ?? "فرع"}</button>
         ))}
       </div>
-      <p className="shortage-action-muted">الكمية الحالية للفرع المصدر: {from ? knownQuantity(from.currentQuantity) : "—"}</p>
+      <p className="shortage-action-muted">الكمية الحالية للفرع المصدر: {from ? knownQuantity(from.currentQuantity ?? 0) : "—"}</p>
       <p className="shortage-action-muted">المتاح حسب الحساب من المصدر: {from ? formatQuantity(from.surplus) : "—"}</p>
       <p className="shortage-action-muted">احتياج الفرع الهدف حسب الحساب: {to ? formatQuantity(to.need) : "—"}</p>
       <QuantityStepper label="الكمية المطلوب موازنتها" ariaLabel="كمية الموازنة" value={qty} onChange={setQty} onEnter={accept} />
@@ -1250,7 +1249,7 @@ function liveBranchFor(all: ItemBranchState[] | null, branch: { branchId: string
 
 function currentQuantityText(live: ItemBranchState[] | null, branch: RunItemBranch): string {
   if (live === null) return "جاري التحميل...";
-  return knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity);
+  return knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity ?? 0);
 }
 
 function CountLines({ client, item, onMessage }: { client: ShortageClient; item: RunItem; onMessage: (message: string) => void }) {
@@ -1314,7 +1313,7 @@ function QuantitiesLines({ client, item, runId, onRecalculated, onMessage, onBus
     if (value === null) { onMessage("أدخل الكمية الصحيحة. الصفر مسموح والسالبة غير مسموحة."); return; }
     const row = liveBranchFor(live, branch);
     void run("جاري التصحيح...", async () => {
-      const result = await client.correct(item.itemId, row?.branchId ?? branch.branchId, requestId, value, CORRECTION_REASON, row?.quantity ?? null);
+      const result = await client.correct(item.itemId, row?.branchId ?? branch.branchId, requestId, value, CORRECTION_REASON, row?.quantity ?? 0);
       // المالك 4 ديسمبر: يُعاد حساب المطلوب فوراً بالكمية الجديدة، ويُخفى الصنف إن أصبح غير مطلوب.
       const recalculated = runId ? await client.recalculate(runId, item.itemId, branch.branchId, value) : null;
       return { result, recalculated };
@@ -1336,7 +1335,7 @@ function QuantitiesLines({ client, item, runId, onRecalculated, onMessage, onBus
       {item.branches.map((branch) => {
         const row = liveBranchFor(live, branch);
         const name = branch.branchName ?? "فرع";
-        const assumed = row?.quantity ?? null;
+        const assumed = row?.quantity ?? 0;
         return (
           <section key={branch.branchId} className="shortage-action-branch is-start">
             <strong>{name}</strong>
@@ -1410,15 +1409,15 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
   function correct(branch: ItemBranchState) {
     const value = parseCountInput(quantity.trim() === "" ? "0" : quantity);
     if (value === null) { onMessage("أدخل الكمية الصحيحة. الصفر مسموح والسالبة غير مسموحة."); return; }
-    const difference = correctionDifference(branch.quantity, value);
+    // الكمية معروفة دوماً: رصيد لم يُعَدّ يُعامل صفراً.
+    const assumed = branch.quantity ?? 0;
+    const difference = correctionDifference(assumed, value) ?? 0;
     onConfirm({
       title: "تصحيح الكمية",
-      message: difference === null
-        ? `رصيد ${branch.branchName} غير معروف على المركز، فسيُكتب ${formatQuantity(value)} على المركز كما هو، ويأخذه الفرع في أول مزامنة. هل تريد المتابعة؟`
-        : `المفترضة ${formatQuantity(branch.quantity)}، المعدودة ${formatQuantity(value)}، الفارق ${formatDifference(difference)}. يُثبَّت الفارق على المركز فوراً، ويأخذه ${branch.branchName} في أول مزامنة بإضافته إلى رصيده الحالي. هل تريد المتابعة؟`,
+      message: `المفترضة ${formatQuantity(assumed)}، المعدودة ${formatQuantity(value)}، الفارق ${formatDifference(difference)}. يُثبَّت الفارق على المركز فوراً، ويأخذه ${branch.branchName} في أول مزامنة بإضافته إلى رصيده الحالي. هل تريد المتابعة؟`,
       accept: "تصحيح",
       onAccept: () => {
-        void run("جاري التصحيح...", () => client.correct(itemId, branch.branchId, requestId, value, CORRECTION_REASON, branch.quantity)).then((result) => {
+        void run("جاري التصحيح...", () => client.correct(itemId, branch.branchId, requestId, value, CORRECTION_REASON, assumed)).then((result) => {
           if (!result) return;
           setTarget("");
           setQuantity("");
@@ -1438,7 +1437,7 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
         <article key={branch.branchId} className={target === branch.branchId ? "inventory-branch-card is-selected" : "inventory-branch-card"}>
           <div className="inventory-branch-head">
             <span>{branch.branchName}{branch.current ? " (هذا الفرع)" : ""}</span>
-            <strong>{branch.quantity === null ? "غير معروفة" : formatQuantity(branch.quantity)}</strong>
+            <strong>{formatQuantity(branch.quantity ?? 0)}</strong>
           </div>
           {branch.pendingCorrection !== null ? (
             <small className="inventory-hint">
@@ -1454,7 +1453,7 @@ export function BranchQuantities({ client, itemId, canCorrect, quiet = false, on
             <div className="inventory-decision">
               <label>الكمية الصحيحة<CountQuantityField label={`الكمية الصحيحة ${branch.branchName}`} saveOnConfirm={false} value={quantity} onFocus={(event) => event.currentTarget.select()} onChange={(next) => { setQuantity(next); setRequestId(newRequestId()); }} onEnter={() => correct(branch)} /></label>
               <p className="inventory-hint" aria-label="فارق التصحيح">
-                المفترضة {formatQuantity(branch.quantity)} · الفارق {formatDifference(correctionDifference(branch.quantity, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
+                المفترضة {formatQuantity(branch.quantity ?? 0)} · الفارق {formatDifference(correctionDifference(branch.quantity ?? 0, parseCountInput(quantity.trim() === "" ? "0" : quantity)))}
               </p>
               <DialogActions accept="تثبيت التصحيح" onAccept={() => correct(branch)} onCancel={() => setTarget("")} />
             </div>
@@ -2057,7 +2056,7 @@ function TaskQuantitiesDialog({ client, itemId, runId, itemNumber, itemName, onC
               <section key={branch.branchId} className="lf-qty-branch">
                 <h3>{branch.branchName || "فرع"}</h3>
                 <span className="lf-qty-label">الكمية الحالية الآن</span>
-                <span className="lf-qty-value">{live === null ? "جاري التحميل..." : knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity)}</span>
+                <span className="lf-qty-value">{live === null ? "جاري التحميل..." : knownQuantity(liveBranchFor(live, branch)?.quantity ?? branch.currentQuantity ?? 0)}</span>
                 <span className="lf-qty-label">السرعة المستخدمة في الحساب</span>
                 <span className="lf-qty-value">{dailySpeed(branch.dailySalesRate)}</span>
                 <span className="lf-qty-label">الهدف حسب SupplyDays</span>

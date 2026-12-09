@@ -172,7 +172,7 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
         CancellationToken cancellationToken)
     {
         var cost = decimal.Round(ownerCost, 4, MidpointRounding.AwayFromZero);
-        await LockOrCreateUnknownAsync(session, branchId, ownerItemId, cancellationToken);
+        await LockOrCreateBalanceAsync(session, branchId, ownerItemId, cancellationToken);
         await using (var command = new SqlCommand(
             """
             UPDATE dbo.BranchStockBalances
@@ -211,7 +211,7 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
     {
         RequireSource(request.SourceType, request.SourceLineId, absolute: false);
         await RequirePhysicalOwnerAsync(session, request.OwnerItemId, cancellationToken);
-        var balance = await LockOrCreateUnknownAsync(session, request.BranchId, request.OwnerItemId, cancellationToken);
+        var balance = await LockOrCreateBalanceAsync(session, request.BranchId, request.OwnerItemId, cancellationToken);
         var existing = await FindMovementAsync(
             session,
             request.BranchId,
@@ -226,7 +226,8 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
         decimal? resultingQuantity = null;
         decimal? resultingCost = balance.UnitCost;
         var initialized = balance.IsQuantityInitialized;
-        if (balance.IsQuantityInitialized && balance.OnHandQuantity is decimal current)
+        // Quantity is always known: a balance never counted starts from zero.
+        if (balance.OnHandQuantity is decimal current)
         {
             resultingQuantity = current + request.PhysicalDelta;
             resultingCost = NextAverage(current, balance.UnitCost, request.PhysicalDelta, request.MovementUnitCost);
@@ -274,7 +275,7 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
     {
         RequireSource(request.SourceType, request.SourceLineId, absolute: true);
         await RequirePhysicalOwnerAsync(session, request.OwnerItemId, cancellationToken);
-        var balance = await LockOrCreateUnknownAsync(session, request.BranchId, request.OwnerItemId, cancellationToken);
+        var balance = await LockOrCreateBalanceAsync(session, request.BranchId, request.OwnerItemId, cancellationToken);
         var existing = await FindMovementAsync(
             session,
             request.BranchId,
@@ -408,7 +409,7 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
         }
     }
 
-    private static async Task<BalanceRow> LockOrCreateUnknownAsync(
+    private static async Task<BalanceRow> LockOrCreateBalanceAsync(
         StockPostingSession session,
         Guid branchId,
         Guid ownerItemId,
@@ -423,7 +424,7 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
         const string insertSql = """
             INSERT INTO dbo.BranchStockBalances
                 (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, CreatedAt, UpdatedAt)
-            VALUES (@branch, @item, NULL, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+            VALUES (@branch, @item, 0, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
             """;
         try
         {
@@ -460,9 +461,11 @@ public sealed class StockPostingService(SqlConnectionFactory connections)
             return null;
         }
 
+        // Quantity is always known: an old unknown balance reads as zero.
+        var known = reader.GetBoolean(1) && !reader.IsDBNull(0);
         return new BalanceRow(
-            reader.IsDBNull(0) ? null : reader.GetDecimal(0),
-            reader.GetBoolean(1),
+            known ? reader.GetDecimal(0) : 0m,
+            IsQuantityInitialized: true,
             reader.IsDBNull(2) ? null : reader.GetDecimal(2));
     }
 

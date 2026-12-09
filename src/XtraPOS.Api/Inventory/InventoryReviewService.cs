@@ -984,17 +984,18 @@ public sealed class InventoryReviewService(
             classifiedAt = reader.IsDBNull(5) ? null : Utc(reader.GetDateTime(5));
             classifiedBy = reader.IsDBNull(6) ? null : reader.GetString(6);
             var known = !reader.IsDBNull(8) && reader.GetBoolean(8) && !reader.IsDBNull(7);
-            onHand = known ? reader.GetDecimal(7) : null;
+            onHand = known ? reader.GetDecimal(7) : 0m;
             dailyRate = reader.IsDBNull(9) ? null : reader.GetDecimal(9);
         }
 
         if (central is not null)
         {
-            onHand = null;
+            // Quantity is always known: a branch with no snapshot row reads as zero.
+            onHand = 0m;
             dailyRate = null;
             await using var balance = new SqlCommand(
                 """
-                SELECT CASE WHEN IsQuantityInitialized = 1 THEN OnHandQuantity END, DailySalesRate
+                SELECT ISNULL(CASE WHEN IsQuantityInitialized = 1 THEN OnHandQuantity END, 0), DailySalesRate
                 FROM dbo.BranchStockSnapshots WHERE BranchID = @branch AND ItemID = @item;
                 """,
                 central);

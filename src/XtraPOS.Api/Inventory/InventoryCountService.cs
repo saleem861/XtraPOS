@@ -970,9 +970,10 @@ public sealed class InventoryCountService(
         command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
         command.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = itemId;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return (null, false);
-        var quantity = reader.IsDBNull(0) ? (decimal?)null : reader.GetDecimal(0);
-        return (quantity, reader.GetBoolean(1) && quantity is not null);
+        // Quantity is always known: a missing or never-counted balance is zero.
+        if (!await reader.ReadAsync(cancellationToken)) return (0m, true);
+        var known = reader.GetBoolean(1) && !reader.IsDBNull(0);
+        return (known ? reader.GetDecimal(0) : 0m, true);
     }
 
     private static async Task<Guid?> FindOpenSessionAsync(
@@ -1436,7 +1437,7 @@ public sealed class InventoryCountService(
             SELECT line.SessionItemID, line.ItemID, line.CountedQuantity,
                    CASE WHEN line.SystemQuantityKnown = 1 THEN line.SystemQuantityAtCount END,
                    item.ItemNumber, LEFT(item.ItemName, 500),
-                   CASE WHEN snap.IsQuantityInitialized = 1 THEN snap.OnHandQuantity END
+                   ISNULL(CASE WHEN snap.IsQuantityInitialized = 1 THEN snap.OnHandQuantity END, 0)
             FROM dbo.InventorySessionItems AS line
             LEFT JOIN dbo.Items AS item ON item.ItemID = line.ItemID
             LEFT JOIN dbo.BranchStockSnapshots AS snap WITH (UPDLOCK, HOLDLOCK)
@@ -1471,10 +1472,10 @@ public sealed class InventoryCountService(
 
             INSERT INTO dbo.BranchStockSnapshots
                 (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, DailySalesRate, BalanceUpdatedAt, LastMovementAt)
-            SELECT @branch, line.ItemID, line.ItemNumber, line.Counted, 1, NULL, @now, @now
+            SELECT @branch, line.ItemID, line.ItemNumber,
+                   line.CurrentQty + (line.Counted - COALESCE(line.Expected, line.CurrentQty)), 1, NULL, @now, @now
             FROM #finalizeLines AS line
-            WHERE line.CurrentQty IS NULL
-              AND NOT EXISTS (
+            WHERE NOT EXISTS (
                   SELECT 1 FROM dbo.BranchStockSnapshots AS snap
                   WHERE snap.BranchID = @branch AND snap.ItemID = line.ItemID);
 
@@ -1715,10 +1716,8 @@ public sealed class InventoryCountService(
                 CountedQuantity = pending.CountedQuantity,
                 SystemQuantityAtCount = CASE
                     WHEN line.SystemQuantityKnown = 1 THEN line.SystemQuantityAtCount
-                    ELSE CASE WHEN balance.IsQuantityInitialized = 1 THEN balance.OnHandQuantity END END,
-                SystemQuantityKnown = CASE
-                    WHEN line.SystemQuantityKnown = 1 THEN 1
-                    WHEN balance.IsQuantityInitialized = 1 THEN 1 ELSE 0 END,
+                    ELSE ISNULL(CASE WHEN balance.IsQuantityInitialized = 1 THEN balance.OnHandQuantity END, 0) END,
+                SystemQuantityKnown = 1,
                 CountedAt = SYSUTCDATETIME(),
                 CountedByUserID = @user,
                 CountedByName = @userName

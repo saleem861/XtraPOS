@@ -213,8 +213,9 @@ public sealed class CheckoutTests(BranchApiFixture fixture)
 
             var unknown = Assert.IsType<CheckoutSucceeded>(await service.CheckoutAsync(
                 actor, Guid.NewGuid(), null, [Fixed(unknownId, 2m, 3m, 2m)], [Pay("Cash", 6m, 6m)], CancellationToken.None)).Sale;
-            Assert.Equal(0, await QueryIntAsync($"SELECT IsQuantityInitialized FROM dbo.BranchStockBalances WHERE ItemID = '{unknownId}';"));
-            Assert.Equal(1, await QueryIntAsync($"SELECT CASE WHEN OnHandQuantity IS NULL THEN 1 ELSE 0 END FROM dbo.BranchStockBalances WHERE ItemID = '{unknownId}';"));
+            // Quantity is always known: an item without a balance starts from zero.
+            Assert.Equal(1, await QueryIntAsync($"SELECT IsQuantityInitialized FROM dbo.BranchStockBalances WHERE ItemID = '{unknownId}';"));
+            Assert.Equal(-2m, await QueryDecimalAsync($"SELECT OnHandQuantity FROM dbo.BranchStockBalances WHERE ItemID = '{unknownId}';"));
             Assert.Null(await QueryNullableDecimalAsync($"SELECT UnitCostSnapshot FROM dbo.SaleItems WHERE SaleID = '{unknown.SaleId}';"));
             Assert.Equal(VariableValuePricing.CostUnavailable, await QueryTextAsync($"SELECT CostSource FROM dbo.SaleItems WHERE SaleID = '{unknown.SaleId}';"));
         }

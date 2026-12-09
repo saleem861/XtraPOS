@@ -134,6 +134,9 @@ public sealed class CentralMigrationRunner
     // Unregistered account scanned at the counter, kept for the seller to add or link. Same SQL file as branch 065. Back up first.
     public const string MembershipCounterPendingMigrationId = "054_CentralMembershipCounterPending";
     public const string MembershipCounterPendingMigrationName = "Pending unregistered membership account at the counter";
+    // Quantity is always known: unknown quantities become zero. Same SQL file as branch 066. Back up first.
+    public const string QuantityAlwaysKnownMigrationId = "055_CentralQuantityAlwaysKnown";
+    public const string QuantityAlwaysKnownMigrationName = "Unknown stock quantities become zero";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -191,6 +194,7 @@ public sealed class CentralMigrationRunner
         (ItemCatalogDefinitionsMigrationId, ItemCatalogDefinitionsMigrationName, "XtraPOS.Api.Data.Shared.ItemCatalogDefinitions.sql"),
         (PriceTypeNamesMigrationId, PriceTypeNamesMigrationName, "XtraPOS.Api.Data.Shared.PriceTypeNames.sql"),
         (MembershipCounterPendingMigrationId, MembershipCounterPendingMigrationName, "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
+        (QuantityAlwaysKnownMigrationId, QuantityAlwaysKnownMigrationName, "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
     ];
 
     private static readonly string ApplicationVersion =

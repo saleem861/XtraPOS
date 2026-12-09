@@ -184,7 +184,7 @@ public static class LegacyItemSpeed
 
                 INSERT INTO dbo.BranchStockSnapshots
                     (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, DailySalesRate, SalesRateLocked, BalanceUpdatedAt)
-                SELECT @branch, source.ItemID, source.ItemNumber, NULL, 0, source.DailySalesRate, 1, SYSUTCDATETIME()
+                SELECT @branch, source.ItemID, source.ItemNumber, 0, 1, source.DailySalesRate, 1, SYSUTCDATETIME()
                 FROM #legacyRates AS source
                 WHERE NOT EXISTS (
                     SELECT 1 FROM dbo.BranchStockSnapshots AS target

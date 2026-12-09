@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { blank, formatFactor, formatPrice, formatQuantity, inventoryStatus, priceLabel } from "../catalog/format";
+import { blank, formatFactor, formatPrice, formatQuantity, priceLabel } from "../catalog/format";
 import { formatDate, formatDateTime } from "../dateFormat";
 import type { ItemCatalogClient, ItemDetail, ItemEditForm, ItemInventory, ItemMovement, ItemPrice, ItemUnits } from "../catalog/types";
 import { itemImageBody } from "../inventory/itemImage";
@@ -72,7 +72,7 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
   const linked = form?.topology === "CentralLinked" || form?.topology === "Central";
   const sellPrice = prices?.find((price) => price.priceCode === "Price0");
   const sellValue = sellPrice ? (sellPrice.branchPrice ?? sellPrice.price ?? sellPrice.defaultPrice ?? null) : null;
-  const quantityKnown = inventory && !inventoryStatus(inventory) ? formatQuantity(inventory.onHandQuantity ?? 0) : "—";
+  const quantityKnown = inventory ? formatQuantity(inventory.onHandQuantity ?? 0) : "—";
   const lastMovement = movements && movements.length > 0
     ? movements.reduce((latest, movement) => (movement.occurredAt > latest ? movement.occurredAt : latest), movements[0].occurredAt)
     : null;
@@ -520,11 +520,10 @@ function UnitsTab({
 }
 
 function InventoryTab({ inventory }: { inventory: ItemInventory }) {
-  const status = inventoryStatus(inventory);
   return (
     <div className="item-card stack">
       {inventory.isDerived ? <p className="owner-note">الكمية تُحتسب من مخزون الوحدة الأساسية</p> : null}
-      {status ? <p className="catalog-status">{status}</p> : <p className="quantity-figure">{formatQuantity(inventory.onHandQuantity ?? 0)}</p>}
+      <p className="quantity-figure">{formatQuantity(inventory.onHandQuantity ?? 0)}</p>
     </div>
   );
 }

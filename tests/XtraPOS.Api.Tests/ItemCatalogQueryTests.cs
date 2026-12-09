@@ -171,8 +171,9 @@ public sealed class ItemCatalogQueryTests(BranchApiFixture fixture)
             Assert.Equal("وحدة الأساس", units.Units.Single().CurrentItemName);
 
             var pending = await catalog.GetInventoryViewAsync(branchId, packageId, CancellationToken.None);
-            Assert.Equal(ItemQuantityState.BranchPending, pending!.QuantityState);
-            Assert.Null(pending.OnHandQuantity);
+            // Quantity is always known: a branch with no balances reads as zero.
+            Assert.Equal(ItemQuantityState.Known, pending!.QuantityState);
+            Assert.Equal(0m, pending.OnHandQuantity);
             Assert.True(pending.IsDerived);
 
             await ExecuteAsync(
@@ -181,8 +182,8 @@ public sealed class ItemCatalogQueryTests(BranchApiFixture fixture)
                 VALUES ('{branchId}', '{ownerId}', NULL, 0);
                 """);
             var unknown = await catalog.GetInventoryViewAsync(branchId, packageId, CancellationToken.None);
-            Assert.Equal(ItemQuantityState.NotCounted, unknown!.QuantityState);
-            Assert.Null(unknown.OnHandQuantity);
+            Assert.Equal(ItemQuantityState.Known, unknown!.QuantityState);
+            Assert.Equal(0m, unknown.OnHandQuantity);
 
             await ExecuteAsync(
                 $"""

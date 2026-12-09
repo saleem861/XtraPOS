@@ -141,6 +141,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Unregistered account scanned at the counter, kept for the seller to add or link. Same SQL file as central 054.
     public const string MembershipCounterPendingMigrationId = "065_MembershipCounterPending";
     public const string MembershipCounterPendingMigrationName = "Pending unregistered membership account at the counter";
+    // Quantity is always known: unknown quantities become zero. Same SQL file as central 055.
+    public const string QuantityAlwaysKnownMigrationId = "066_QuantityAlwaysKnown";
+    public const string QuantityAlwaysKnownMigrationName = "Unknown stock quantities become zero";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -411,6 +414,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             MembershipCounterPendingMigrationId,
             MembershipCounterPendingMigrationName,
             "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
+        new(
+            QuantityAlwaysKnownMigrationId,
+            QuantityAlwaysKnownMigrationName,
+            "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

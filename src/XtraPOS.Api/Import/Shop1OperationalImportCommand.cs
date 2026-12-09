@@ -330,8 +330,9 @@ public static class Shop1OperationalImportCommand
                 INSERT INTO dbo.BranchStockBalances
                     (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, CreatedAt, UpdatedAt)
                 SELECT @branch, item.ItemID,
-                    CASE WHEN source.Initialize = 1 THEN source.Quantity ELSE NULL END,
-                    source.Initialize,
+                    -- Quantity is always known: an untrusted legacy quantity starts at zero.
+                    CASE WHEN source.Initialize = 1 THEN source.Quantity ELSE 0 END,
+                    1,
                     SYSUTCDATETIME(), SYSUTCDATETIME()
                 FROM #Stock AS source
                 INNER JOIN dbo.Items AS item ON item.ItemNumber = source.OwnerNumber
@@ -497,7 +498,7 @@ public static class Shop1OperationalImportCommand
             UNION ALL SELECT 'OrphanBalances', COUNT(*) FROM dbo.BranchStockBalances AS balance WHERE NOT EXISTS (SELECT 1 FROM dbo.Items AS item WHERE item.ItemID = balance.ItemID)
             UNION ALL SELECT 'OrphanMovements', COUNT(*) FROM dbo.StockMovements AS movement WHERE NOT EXISTS (SELECT 1 FROM dbo.Items AS item WHERE item.ItemID = movement.ItemID)
             UNION ALL SELECT 'MovementWithoutBalance', COUNT(*) FROM dbo.StockMovements AS movement WHERE NOT EXISTS (SELECT 1 FROM dbo.BranchStockBalances AS balance WHERE balance.BranchID = movement.BranchID AND balance.ItemID = movement.ItemID AND balance.IsQuantityInitialized = 1)
-            UNION ALL SELECT 'BalanceWithoutMovement', COUNT(*) FROM dbo.BranchStockBalances AS balance WHERE balance.IsQuantityInitialized = 1 AND NOT EXISTS (SELECT 1 FROM dbo.StockMovements AS movement INNER JOIN dbo.StockMovementTypes AS movementType ON movementType.MovementTypeID = movement.MovementTypeID WHERE movement.BranchID = balance.BranchID AND movement.ItemID = balance.ItemID AND movementType.MovementCode = N'OpeningBalance');
+            UNION ALL SELECT 'BalanceWithoutMovement', COUNT(*) FROM dbo.BranchStockBalances AS balance WHERE balance.IsQuantityInitialized = 1 AND balance.OnHandQuantity <> 0 AND NOT EXISTS (SELECT 1 FROM dbo.StockMovements AS movement INNER JOIN dbo.StockMovementTypes AS movementType ON movementType.MovementTypeID = movement.MovementTypeID WHERE movement.BranchID = balance.BranchID AND movement.ItemID = balance.ItemID AND movementType.MovementCode = N'OpeningBalance');
             SELECT priceType.PriceCode, COUNT(*)
             FROM dbo.ItemPrices AS price
             INNER JOIN dbo.PriceTypes AS priceType ON priceType.PriceTypeID = price.PriceTypeID
