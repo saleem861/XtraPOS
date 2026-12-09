@@ -139,19 +139,27 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
       {updateMessage ? (
         <p className={updateMessage.ok ? "update-result is-ok" : "update-result is-error"} role="status" aria-live="polite">{updateMessage.text}</p>
       ) : null}
-      <form className="form" onSubmit={handleSubmit}>
-        <label className="field">
+      {/* id/name + autocomplete let the browser and password managers remember and suggest the employee number. */}
+      <form className="form" name="login" method="post" onSubmit={handleSubmit}>
+        <label className="field" htmlFor="login-username">
           <span>اسم المستخدم</span>
           <input
+            id="login-username"
+            name="username"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             autoComplete="username"
             disabled={pending}
           />
         </label>
-        <label className="field">
+        <label className="field" htmlFor="login-password">
           <span>كلمة المرور</span>
           <input
+            id="login-password"
+            name="password"
             type="password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}

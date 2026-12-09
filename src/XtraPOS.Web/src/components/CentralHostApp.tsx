@@ -551,8 +551,8 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
         <p>{session.branchName} — {session.stationName} (نقطة رقم {session.stationNumber})</p>
       </header>
       <form className="form" onSubmit={(event) => void submit(event)}>
-        <label className="field"><span>اسم المستخدم</span><input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="off" disabled={pending} /></label>
-        <label className="field"><span>كلمة المرور</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
+        <label className="field"><span>اسم المستخدم</span><input id="employee-login-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="off" spellCheck={false} disabled={pending} /></label>
+        <label className="field"><span>كلمة المرور</span><input id="employee-login-password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "دخول"}</button>
