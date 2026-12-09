@@ -2328,7 +2328,8 @@ async function defaultConnectionTest(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      intent: target === "central" ? value.centralIntent : "existing",
+      // قاعدة فرع جديدة على جهاز آخر: الاختبار يفحص صلاحية الإنشاء، لا وجود القاعدة (9 ديسمبر).
+      intent: target === "central" ? value.centralIntent : target === "branch" && value.branchIntent === "new" ? "new" : "existing",
       locationKind: target === "central" ? value.centralLocation : "Remote",
       server: target === "central"
         ? (value.centralLocation === "Remote" ? value.centralServer.trim() : (value.centralServer.trim() || "localhost"))
