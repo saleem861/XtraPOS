@@ -5,8 +5,12 @@ $env:VITE_RELEASE_SERIAL = $serial
 $publish = Join-Path $PWD "artifacts\branch-agent-release-$serial"
 $zip = Join-Path $PWD "artifacts\XtraPOS-BranchAgent.zip"
 New-Item -ItemType Directory -Force -Path $publish | Out-Null
-dotnet publish (Join-Path $PWD "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -r win-x64 --self-contained false -o $publish
+dotnet publish (Join-Path $PWD "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw "API publish failed with $LASTEXITCODE." }
+# The service carries .NET 8 inside the package, so a device needs no .NET installed (a device with only .NET 10 failed on 10 Dec 2026).
+foreach ($runtimeFile in @("hostfxr.dll", "coreclr.dll", "Microsoft.AspNetCore.dll")) {
+  if (-not (Test-Path (Join-Path $publish $runtimeFile))) { throw "The branch agent package is missing $runtimeFile; it must be published self-contained." }
+}
 Push-Location (Join-Path $PWD "src\XtraPOS.Web")
 try {
   if (-not (Test-Path "node_modules\lucide-react\package.json")) {
@@ -29,7 +33,7 @@ New-Item -ItemType Directory -Force -Path $updaterOut | Out-Null
 Copy-Item (Join-Path $PWD "deploy\updater\*.ps1") $updaterOut -Force
 Set-Content -Path (Join-Path $publish "release.json") -Value (@{ serial = $serial; tag = "branch-agent-$serial" } | ConvertTo-Json) -Encoding ascii
 $setupOut = Join-Path $PWD "artifacts\branch-agent-setup-$serial"
-dotnet publish (Join-Path $PWD "src\XtraPOS.BranchAgent.Setup\XtraPOS.BranchAgent.Setup.csproj") -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o $setupOut
+dotnet publish (Join-Path $PWD "src\XtraPOS.BranchAgent.Setup\XtraPOS.BranchAgent.Setup.csproj") -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o $setupOut
 if ($LASTEXITCODE -ne 0) { throw "Branch agent installer publish failed with $LASTEXITCODE." }
 Get-ChildItem $publish -Include *.pdb,*.xml -Recurse -File | Remove-Item -Force
 $localData = Join-Path $publish "App_Data"

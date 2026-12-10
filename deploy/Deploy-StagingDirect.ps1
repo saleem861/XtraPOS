@@ -60,8 +60,11 @@ $agentPublish = Join-Path $root "artifacts\branch-agent-publish"
 $setupPublish = Join-Path $root "artifacts\branch-agent-setup"
 if (Test-Path $agentPublish) { Remove-Item $agentPublish -Recurse -Force }
 if (Test-Path $setupPublish) { Remove-Item $setupPublish -Recurse -Force }
-dotnet publish (Join-Path $root "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -r win-x64 --self-contained false -o $agentPublish
+dotnet publish (Join-Path $root "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -r win-x64 --self-contained true -o $agentPublish
 if ($LASTEXITCODE -ne 0) { throw "Branch agent publish failed." }
+foreach ($runtimeFile in @("hostfxr.dll", "coreclr.dll", "Microsoft.AspNetCore.dll")) {
+    if (-not (Test-Path (Join-Path $agentPublish $runtimeFile))) { throw "The branch agent package is missing $runtimeFile; it must be published self-contained." }
+}
 Get-ChildItem $agentPublish -Filter "appsettings.*.json" | Remove-Item -Force
 $agentSettings = Join-Path $agentPublish "appsettings.json"
 $prepared = Get-Content $agentSettings -Raw | ConvertFrom-Json
@@ -82,7 +85,7 @@ Copy-Item (Join-Path $root "src\XtraPOS.Web\dist\*") $agentWeb -Recurse -Force
 $agentUpdater = Join-Path $agentPublish "Updater"
 New-Item -ItemType Directory -Force -Path $agentUpdater | Out-Null
 Copy-Item (Join-Path $root "deploy\updater\*.ps1") $agentUpdater -Force
-dotnet publish (Join-Path $root "src\XtraPOS.BranchAgent.Setup\XtraPOS.BranchAgent.Setup.csproj") -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o $setupPublish
+dotnet publish (Join-Path $root "src\XtraPOS.BranchAgent.Setup\XtraPOS.BranchAgent.Setup.csproj") -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o $setupPublish
 if ($LASTEXITCODE -ne 0) { throw "Branch agent installer publish failed." }
 $zip = Join-Path $downloads "branch-agent.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
