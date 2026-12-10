@@ -8,15 +8,18 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>XtraPOS-BranchAgent-Setup</AssemblyName>
     <Version>0.3.0</Version>
-      <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <PublishSingleFile>true</PublishSingleFile>
-    <SelfContained>false</SelfContained>
+    <!-- Carries .NET 8 inside the exe, so a new device needs no .NET installed (10 Dec 2026: a device with only .NET 10 failed). -->
+    <SelfContained>true</SelfContained>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
     <Compile Include="..\XtraPOS.Api\Setup\BranchAgentMembershipFile.cs" Link="BranchAgentMembershipFile.cs" />
     <Compile Include="..\XtraPOS.Api\Configuration\HostedSiteOrigins.cs" Link="HostedSiteOrigins.cs" />
+    <Compile Include="..\XtraPOS.Api\Setup\BranchAgentStartFailure.cs" Link="BranchAgentStartFailure.cs" />
   </ItemGroup>
 </Project>
 

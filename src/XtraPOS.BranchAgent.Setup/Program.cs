@@ -63,12 +63,7 @@ internal static class Program
                 throw new InvalidOperationException("التثبيت متاح على ويندوز فقط.");
             }
 
-            var runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
-            if (!runtime.Contains(".NET 8", StringComparison.Ordinal))
-            {
-                throw new InvalidOperationException("يلزم تثبيت .NET 8 على هذا الجهاز قبل تثبيت الخدمة.");
-            }
-
+            // المثبّت والخدمة يُنشران self-contained (يحملان .NET 8 داخلهما)، فلا يلزم .NET على الجهاز.
             var temp = Path.Combine(Path.GetTempPath(), "xtrapos-branch-agent-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             var zipPath = Path.Combine(temp, "branch-agent.zip");
@@ -95,7 +90,7 @@ internal static class Program
             StartService();
             if (!WaitForStatus())
             {
-                throw new InvalidOperationException("تم نسخ الخدمة، لكن لم يبدأ الاستماع المحلي. أعد تشغيل المثبّت.");
+                throw new InvalidOperationException(BranchAgentStartFailure.Describe(0, RecentServiceErrors()));
             }
 
             var updater = InstallUpdater();
@@ -254,7 +249,39 @@ internal static class Program
         var started = Run("sc.exe", $"start {ServiceName}");
         if (started != 0)
         {
-            throw new InvalidOperationException("تعذر تشغيل الخدمة بعد التثبيت.");
+            throw new InvalidOperationException(BranchAgentStartFailure.Describe(started, RecentServiceErrors()));
+        }
+    }
+
+    /// <summary>
+    /// آخر أخطاء .NET Runtime / Application Error عن XtraPOS.Api خلال 10 دقائق من سجل Application،
+    /// لتظهر في رسالة الفشل بدل أن يبحث عنها المستخدم في PowerShell.
+    /// </summary>
+    private static string RecentServiceErrors()
+    {
+        try
+        {
+            const string query = "*[System[Provider[@Name='.NET Runtime' or @Name='Application Error'] and TimeCreated[timediff(@SystemTime) <= 600000]]]";
+            var output = RunAndRead("wevtutil.exe", $"qe Application /q:\"{query}\" /c:10 /rd:true /f:text");
+            if (output.ExitCode != 0 || string.IsNullOrWhiteSpace(output.StdOut))
+            {
+                return "";
+            }
+
+            // wevtutil /f:text يبدأ كل حدث بسطر "Event[n]:".
+            var events = output.StdOut.Split("Event[", StringSplitOptions.RemoveEmptyEntries);
+            var match = events.FirstOrDefault(entry => entry.Contains("XtraPOS.Api", StringComparison.OrdinalIgnoreCase));
+            if (match is null)
+            {
+                return "";
+            }
+
+            var description = match.IndexOf("Description:", StringComparison.OrdinalIgnoreCase);
+            return description >= 0 ? match[(description + "Description:".Length)..].Trim() : match.Trim();
+        }
+        catch (Exception)
+        {
+            return "";
         }
     }
 
