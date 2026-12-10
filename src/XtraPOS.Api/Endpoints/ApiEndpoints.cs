@@ -63,11 +63,25 @@ public static class ApiEndpoints
             .Replace("__LOG__", Path.Combine(folder, "reset-branch.log").Replace("'", "''"), StringComparison.Ordinal);
         File.WriteAllText(script, body);
 
-        var run = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"";
-        if (RunQuiet("schtasks.exe", $"/Create /F /TN XtraPOSResetBranch /SC ONCE /ST 23:59 /RU SYSTEM /RL HIGHEST /TR \"{run.Replace("\"", "\\\"", StringComparison.Ordinal)}\"") == 0
-            && RunQuiet("schtasks.exe", "/Run /TN XtraPOSResetBranch") == 0)
+        // The task is registered from XML so it also starts on battery power.
+        // schtasks /Create /SC defaults to "do not start on batteries", and /Run then reports success while Windows skips the task.
+        var log = Path.Combine(folder, "reset-branch.log");
+        try { File.Delete(log); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        var taskXml = Path.Combine(folder, "reset-branch-task.xml");
+        File.WriteAllText(taskXml, ResetTaskXml(script), System.Text.Encoding.Unicode);
+        var registered = RunQuiet("schtasks.exe", $"/Create /F /TN XtraPOSResetBranch /XML \"{taskXml}\"") == 0;
+        try { File.Delete(taskXml); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        if (registered && RunQuiet("schtasks.exe", "/Run /TN XtraPOSResetBranch") == 0)
         {
-            return;
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                if (File.Exists(log))
+                {
+                    return;
+                }
+
+                Thread.Sleep(500);
+            }
         }
 
         // بلا مجدول المهام: كما كان، عملية فرعية مباشرة.
@@ -78,6 +92,40 @@ public static class ApiEndpoints
             CreateNoWindow = true,
             UseShellExecute = false,
         });
+    }
+
+    public static string ResetTaskXml(string script)
+    {
+        var arguments = System.Security.SecurityElement.Escape($"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"");
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <RegistrationInfo>
+                <Description>XtraPOS branch reset. Removes the branch service and its folder.</Description>
+              </RegistrationInfo>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>S-1-5-18</UserId>
+                  <RunLevel>HighestAvailable</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <StartWhenAvailable>true</StartWhenAvailable>
+                <Hidden>true</Hidden>
+                <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
+                <Enabled>true</Enabled>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>powershell.exe</Command>
+                  <Arguments>{arguments}</Arguments>
+                </Exec>
+              </Actions>
+            </Task>
+            """;
     }
 
     private static int RunQuiet(string file, string arguments)
