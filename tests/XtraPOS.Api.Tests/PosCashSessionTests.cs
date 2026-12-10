@@ -302,6 +302,35 @@ public sealed class PosCashSessionTests(BranchApiFixture fixture)
         }
     }
 
+    [Fact]
+    public async Task SessionApi_CurrentOpensASessionImplicitlySoTheCashierCanSellAfterLogin()
+    {
+        using var client = DeviceClient();
+        var login = await client.PostAsJsonAsync("/api/auth/login", new { username = fixture.Username, password = Password });
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        try
+        {
+            await ExecuteAsync($"DELETE FROM dbo.POSCashSessions WHERE DeviceID = '{fixture.DeviceId}' AND Status = N'Open' AND NOT EXISTS (SELECT 1 FROM dbo.Sales WHERE Sales.CashSessionID = POSCashSessions.CashSessionID);");
+            var first = await client.GetAsync("/api/pos/cash-session/current");
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+            using var firstDocument = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
+            var session = firstDocument.RootElement.GetProperty("session");
+            Assert.Equal("Open", session.GetProperty("status").GetString());
+            Assert.Equal(0m, session.GetProperty("openingCashAmount").GetDecimal());
+            var sessionId = session.GetProperty("cashSessionId").GetGuid();
+
+            var second = await client.GetAsync("/api/pos/cash-session/current");
+            using var secondDocument = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
+            Assert.Equal(sessionId, secondDocument.RootElement.GetProperty("session").GetProperty("cashSessionId").GetGuid());
+            Assert.Equal(1, await QueryIntAsync($"SELECT COUNT(*) FROM dbo.POSCashSessions WHERE DeviceID = '{fixture.DeviceId}' AND Status = N'Open';"));
+        }
+        finally
+        {
+            await CleanupAsync([fixture.DeviceId], [], [], null, null);
+            await ExecuteAsync("UPDATE dbo.Users SET FailedLoginCount = 0, LockoutEndAt = NULL WHERE NormalizedUsername = N'ADMIN';");
+        }
+    }
+
     private async Task<CashSessionOpenResult> OpenInNewScopeAsync(PosDeviceContext actor, decimal amount)
     {
         using var scope = fixture.Factory.Services.CreateScope();

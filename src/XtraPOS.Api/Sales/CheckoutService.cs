@@ -70,7 +70,8 @@ public sealed class CheckoutService(
     VariableValuePricingResolver variablePricing,
     StockPostingService stock,
     SalePaymentService payments,
-    PermissionService permissions)
+    PermissionService permissions,
+    CashSessionService? cashSessions = null)
 {
     public Task<CheckoutResult> CheckoutAsync(
         PosDeviceContext actor,
@@ -116,7 +117,13 @@ public sealed class CheckoutService(
 
         if (await FindOpenSessionIdAsync(connection, null, actor, cancellationToken) is null)
         {
-            throw new CheckoutException(CheckoutCodes.CashSessionRequired, "يجب فتح الصندوق أولاً.", StatusCodes.Status409Conflict);
+            // No manual shift start in the POS: open the device's cash session implicitly.
+            if (cashSessions is null)
+            {
+                throw new CheckoutException(CheckoutCodes.CashSessionRequired, "يجب فتح الصندوق أولاً.", StatusCodes.Status409Conflict);
+            }
+
+            await cashSessions.EnsureOpenAsync(actor, cancellationToken);
         }
 
         var prepared = new List<PreparedLine>();
@@ -584,6 +591,12 @@ public sealed class CheckoutService(
         if (sessionId is null && claimedSessionId != Guid.Empty)
         {
             sessionId = await FindClaimedOpenSessionIdAsync(connection, actor, claimedSessionId, cancellationToken);
+        }
+
+        if (sessionId is null && requireOpenSession && cashSessions is not null)
+        {
+            // No manual shift start in the POS: open the device's cash session implicitly.
+            sessionId = (await cashSessions.EnsureOpenAsync(actor, cancellationToken)).CashSessionId;
         }
 
         if (sessionId is null && requireOpenSession)

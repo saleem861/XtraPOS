@@ -19,16 +19,18 @@ public static class CashSessionEndpoints
         CashSessionService sessions,
         CancellationToken cancellationToken)
     {
-        var actor = await RequireAsync(http, auth, permissions, cancellationToken);
+        // Any signed-in user on a POS device can sell: there is no manual shift start,
+        // so reading the current session opens one implicitly when the device has none.
+        var actor = await RequireAsync(http, auth, permissions, cancellationToken, requireCashSessionPermission: false);
         if (actor.Result is not null)
         {
             return actor.Result;
         }
 
-        var current = await sessions.GetCurrentAsync(actor.Context!, cancellationToken);
-        var expectedCashPreview = current is null
-            ? null
-            : await sessions.PreviewExpectedCashAsync(actor.Context!, cancellationToken);
+        var current = await sessions.EnsureOpenAsync(actor.Context!, cancellationToken);
+        var expectedCashPreview = await permissions.HasPermissionAsync(actor.Context!.UserId, PermissionCodes.PosCashSession, cancellationToken)
+            ? await sessions.PreviewExpectedCashAsync(actor.Context!, cancellationToken)
+            : null;
         return Results.Ok(new { session = current, expectedCashPreview });
     }
 
@@ -96,7 +98,8 @@ public static class CashSessionEndpoints
         HttpContext http,
         AuthService auth,
         PermissionService permissions,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool requireCashSessionPermission = true)
     {
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         if (current is null || current.MustChangePassword)
@@ -104,7 +107,7 @@ public static class CashSessionEndpoints
             return (Results.Unauthorized(), null);
         }
 
-        if (!await permissions.HasPermissionAsync(current.UserId, PermissionCodes.PosCashSession, cancellationToken))
+        if (requireCashSessionPermission && !await permissions.HasPermissionAsync(current.UserId, PermissionCodes.PosCashSession, cancellationToken))
         {
             return (Results.Forbid(), null);
         }

@@ -26,6 +26,17 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         return open.OpeningCashAmount + completedCash;
     }
 
+    /// <summary>
+    /// The POS has no manual shift start: once a user is signed in on a device they can sell.
+    /// Every sale, payment and drawer count still belongs to a cash session, so one is opened
+    /// implicitly (opening cash 0) when the device has none.
+    /// </summary>
+    public async Task<CashSessionState> EnsureOpenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        var result = await OpenAsync(actor, 0m, cancellationToken);
+        return result.Session;
+    }
+
     public async Task<CashSessionOpenResult> OpenAsync(
         PosDeviceContext actor,
         decimal openingCashAmount,

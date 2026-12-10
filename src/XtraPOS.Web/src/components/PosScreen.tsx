@@ -10,7 +10,6 @@ import {
   CirclePlus,
   Clock3,
   Coins,
-  LockKeyhole,
   Monitor,
   PackageSearch,
   Percent,
@@ -49,7 +48,7 @@ import {
   type ReceiptPrinterConfig,
 } from "../pos/receiptPrinter";
 import { HeldDraftsScreen } from "./HeldDraftsScreen";
-import { CashSessionClientError, createCashSessionClient, isNonNegativeMoney, type CashSessionState } from "../api/cashSession";
+import { createCashSessionClient, isNonNegativeMoney, type CashSessionState } from "../api/cashSession";
 import { CheckoutClientError, createCheckoutClient, type CompletedSale } from "../api/checkout";
 import { createHeldSaleClient, HeldSaleClientError } from "../api/heldSales";
 import { createItemClient } from "../api/items";
@@ -331,15 +330,6 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [priceError, setPriceError] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [cashSession, setCashSession] = useState<CashSessionState | null>(null);
-  const [cashStatus, setCashStatus] = useState<"loading" | "ready" | "unavailable">("loading");
-  const [cashMessage, setCashMessage] = useState("");
-  const [opening, setOpening] = useState(false);
-  const [closing, setClosing] = useState(false);
-  const [openingAmount, setOpeningAmount] = useState("");
-  const [countedAmount, setCountedAmount] = useState("");
-  const [closedSummary, setClosedSummary] = useState<CashSessionState | null>(null);
-  const [expectedPreview, setExpectedPreview] = useState<string | null>(null);
-  const [closeBlocked, setCloseBlocked] = useState(false);
   const database = useMemo(() => createIndexedDbDraftDatabase(), []);
   const pricing = useMemo(() => createPricingClient(session), [session]);
   const customers = useMemo(() => createCustomerClient(session), [session]);
@@ -481,26 +471,22 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     return () => { cancelled = true; };
   }, [cart?.customerId, session]);
 
+  // No shift start/close in the POS: signing in is enough to sell. The server opens the
+  // device's cash session implicitly; it is read here only for debt collections.
   useEffect(() => {
     let cancelled = false;
-    setCashStatus("loading");
     void cashSessions.current()
       .then((current) => {
         if (cancelled) return;
         setCashSession(current.session);
-        setExpectedPreview(current.expectedCashPreview);
-        setCashStatus("ready");
       })
-      .catch(() => {
-        if (cancelled) return;
-        setCashStatus("unavailable");
-      });
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [cashSessions]);
 
-  const surfaceOpen = searchOpen || customerOpen || paying || opening || closing || closeBlocked || quantityTarget !== null || priceEdit !== null || missingItem !== null;
+  const surfaceOpen = searchOpen || customerOpen || paying || quantityTarget !== null || priceEdit !== null || missingItem !== null;
 
   function focusEntry() {
     if (surfaceOpen) return;
@@ -603,16 +589,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       if (quantityTarget) setQuantityTarget(null);
       else if (priceEdit) setPriceEdit(null);
       else if (paying) setPaying(false);
-      else if (opening) setOpening(false);
-      else if (closeBlocked) setCloseBlocked(false);
-      else if (closing) setClosing(false);
       else if (missingItem) setMissingItem(null);
       else if (customerOpen) setCustomerOpen(false);
       else if (searchOpen) closeSearch();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [quantityTarget, priceEdit, paying, opening, closing, closeBlocked, searchOpen, customerOpen, missingItem]);
+  }, [quantityTarget, priceEdit, paying, searchOpen, customerOpen, missingItem]);
 
   async function persist(next: CartDraft) {
     setCart(next);
@@ -923,36 +906,6 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     void changeCustomer(null);
   }
 
-  async function submitOpen() {
-    if (!isNonNegativeMoney(openingAmount)) {
-      setCashMessage("الرصيد الافتتاحي يجب أن يكون صفراً أو أكبر، بدون قيمة سالبة.");
-      return;
-    }
-    try {
-      const opened = await cashSessions.open(openingAmount);
-      setCashSession(opened);
-      setCashStatus("ready");
-      setOpening(false);
-      setOpeningAmount("");
-      setExpectedPreview(opened.openingCashAmount);
-      setClosedSummary(null);
-      setCashMessage("");
-      focusEntry();
-    } catch (error) {
-      if (error instanceof CashSessionClientError && error.session) {
-        setCashSession(error.session);
-        setCashStatus("ready");
-        setOpening(false);
-        setCashMessage("");
-        return;
-      }
-      if (error instanceof CashSessionClientError && error.unavailable) {
-        setCashStatus("unavailable");
-      }
-      setCashMessage(error instanceof Error ? error.message : "تعذر بدء الوردية.");
-    }
-  }
-
   const showCheckoutKeypad = payMethod !== "Card";
 
   function pushPayDigit(digit: string) {
@@ -1116,29 +1069,6 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     }
     if (action.kickDrawer) {
       void kickCashDrawer().then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
-    }
-  }
-
-  async function submitClose() {
-    if (!isNonNegativeMoney(countedAmount)) {
-      setCashMessage("المبلغ الفعلي يجب أن يكون صفراً أو أكبر.");
-      return;
-    }
-    try {
-      const closed = await cashSessions.close(countedAmount);
-      setClosedSummary(closed);
-      setCashSession(null);
-      setExpectedPreview(null);
-      setCashStatus("ready");
-      setClosing(false);
-      setCountedAmount("");
-      setCashMessage("");
-      focusEntry();
-    } catch (error) {
-      if (error instanceof CashSessionClientError && error.unavailable) {
-        setCashStatus("unavailable");
-      }
-      setCashMessage(error instanceof Error ? error.message : "تعذر إغلاق الوردية.");
     }
   }
 
@@ -1546,11 +1476,6 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         <span><ShoppingBag className="pos-pro-icon" aria-hidden="true" />{totals.lineCount} أصناف</span>
         <span><Box className="pos-pro-icon" aria-hidden="true" />{addDecimals(totals.fixedQuantity, cart.lines.reduce((sum, line) => line.lineType === "VariableValueByWeight" ? addDecimals(sum, line.quantity) : sum, "0"))} وحدات</span>
         <span><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</span>
-        <span className={cashSession ? "status-ok" : "status-error"}>
-          {cashStatus === "loading" ? "جاري قراءة الوردية" : cashStatus === "unavailable" ? "حالة الوردية غير متاحة" : cashSession ? "● الوردية مفتوحة" : "● الوردية مغلقة"}
-        </span>
-        {cashSession ? <span className="pos-shift-who">الموظف: {cashSession.openedByDisplayName} · بدأت: {shiftClock(cashSession.openedAt)}</span> : null}
-        {cashSession ? <button className="nav-button" type="button" onClick={() => cart.lines.length > 0 ? setCloseBlocked(true) : setClosing(true)}><LockKeyhole className="pos-pro-icon" aria-hidden="true" />إغلاق الوردية</button> : null}
       </div>
       <div className="pos-cart pos-cart-region" role="table" onScroll={onCartScroll}>
         <div className="pos-cart-head-bar">
@@ -1624,11 +1549,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         ) : (
           <button className="nav-button" type="button" onClick={() => setConfirmClear(true)}><Trash2 className="pos-pro-icon" aria-hidden="true" />مسح السلة</button>
         )}
-        {cashStatus === "ready" && !cashSession ? (
-          <button className="primary-button pos-commit" type="button" onClick={() => { setCashMessage(""); setOpening(true); }}>بدء الوردية</button>
-        ) : (
-          <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || !cashSession || checkoutPending} onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع</button>
-        )}
+        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع</button>
       </div>
       </div>
       <aside className="pos-sidebar pos-pro" aria-label="الشريط الجانبي" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -2104,78 +2025,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           </form>
         </div>
       ) : null}
-      {opening ? (
-        <div className="pos-overlay">
-          <form className="pos-modal pos-shift" role="dialog" aria-label="بدء الوردية" onSubmit={(event) => { event.preventDefault(); void submitOpen(); }}>
-            <h3>بدء الوردية</h3>
-            <p>سيتم فتح وردية جديدة على هذا الكاونتر. فتح صندوق النقدية وبدء الوردية.</p>
-            <p>الموظف: {user.displayName}</p>
-            <p>الكاونتر: {session.stationName}</p>
-            <label htmlFor="opening-cash">الرصيد الافتتاحي للصندوق</label>
-            <input id="opening-cash" autoFocus inputMode="decimal" value={openingAmount} onChange={(event) => setOpeningAmount(event.target.value)} />
-            {finePointer ? <NumericKeypad allowDecimal onDigit={(digit) => setOpeningAmount((current) => appendMoney(current, digit))} onClear={() => setOpeningAmount("")} /> : null}
-            <p className="pos-help">هذا هو المبلغ النقدي الموجود فعليًا في الدرج عند بداية الوردية.</p>
-            {cashMessage ? <p className="status-error">{cashMessage}</p> : null}
-            <div className="pos-modal-actions">
-              <button className="nav-button" type="button" onClick={() => setOpening(false)}>إلغاء</button>
-              <button className="primary-button" type="submit">بدء الوردية</button>
-            </div>
-          </form>
-        </div>
-      ) : null}
-      {closeBlocked ? (
-        <div className="pos-overlay">
-          <div className="pos-modal pos-shift" role="dialog" aria-label="سلّة غير مباعة">
-            <h3>إغلاق الوردية</h3>
-            <p>توجد أصناف في السلة لم يتم إتمام بيعها.</p>
-            <div className="pos-modal-actions">
-              <button className="nav-button" type="button" onClick={() => setCloseBlocked(false)}>إلغاء إغلاق الوردية</button>
-              <button className="primary-button" type="button" onClick={() => setCloseBlocked(false)}>العودة للسلة</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {closing && cashSession ? (
-        <div className="pos-overlay">
-          <form className="pos-modal pos-shift" role="dialog" aria-label="إغلاق الوردية" onSubmit={(event) => { event.preventDefault(); void submitClose(); }}>
-            <h3>إغلاق الوردية</h3>
-            <p>بدأت الوردية: {shiftClock(cashSession.openedAt)}</p>
-            <p>الرصيد الافتتاحي: {cashSession.openingCashAmount} ₪</p>
-            <p>المبيعات النقدية: {cashSales(cashSession.openingCashAmount, expectedPreview)} ₪</p>
-            <p>المتوقع في الصندوق: {expectedPreview ?? cashSession.openingCashAmount} ₪</p>
-            <label htmlFor="counted-cash">جرد الصندوق — المبلغ النقدي الفعلي</label>
-            <input id="counted-cash" autoFocus inputMode="decimal" value={countedAmount} onChange={(event) => setCountedAmount(event.target.value)} />
-            {finePointer ? <NumericKeypad allowDecimal onDigit={(digit) => setCountedAmount((current) => appendMoney(current, digit))} onClear={() => setCountedAmount("")} /> : null}
-            {isNonNegativeMoney(countedAmount) ? <p>الفرق: {cashGap(expectedPreview ?? cashSession.openingCashAmount, countedAmount)}</p> : null}
-            {cashMessage ? <p className="status-error">{cashMessage}</p> : null}
-            <div className="pos-modal-actions">
-              <button className="nav-button" type="button" onClick={() => setClosing(false)}>إلغاء</button>
-              <button className="primary-button" type="submit">إغلاق الوردية</button>
-            </div>
-          </form>
-        </div>
-      ) : null}
-      {closedSummary ? <p className="pos-help">المبلغ المتوقع {closedSummary.expectedCashAmount} | الفعلي {closedSummary.countedCashAmount} | الفرق {closedSummary.cashDifference}</p> : null}
     </section>
   );
-}
-
-function shiftClock(value: string) {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
-}
-
-function cashSales(opening: string, expected: string | null) {
-  if (!expected) return "0";
-  return subtractDecimals(expected, opening);
-}
-
-function cashGap(expected: string, counted: string) {
-  const difference = subtractDecimals(counted, expected);
-  if (Number(difference) === 0) return "متطابق";
-  if (difference.startsWith("-")) return `عجز ${difference.slice(1)} ₪`;
-  return `زيادة ${difference} ₪`;
 }
 
 function ReadonlyPriceBox({ value }: { value: string }) {
