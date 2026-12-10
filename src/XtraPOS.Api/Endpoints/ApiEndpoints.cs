@@ -16,8 +16,9 @@ namespace XtraPOS.Api.Endpoints;
 public static class ApiEndpoints
 {
     /// <summary>
-    /// إزالة برنامج الفرع بعد إعادة التهيئة (9 ديسمبر): مهمة ويندوز مستقلة تعمل باسم SYSTEM، فتكمل الحذف
-    /// حتى بعد توقف الخدمة نفسها. تزيل الخدمة ومجلدها ومهمة التحديث، وتكتب سجلاً في ProgramData.
+    /// إزالة برنامج الفرع بعد إعادة التهيئة: مهمة ويندوز مستقلة تعمل باسم SYSTEM، فتكمل الحذف
+    /// حتى بعد توقف الخدمة نفسها. تُسجَّل من XML لتعمل على البطارية أيضاً، ولا تُعدّ ناجحة إلا إذا
+    /// بدأ السكربت فعلاً (ظهر سجله)؛ وإلا تُشغَّل عملية فرعية مباشرة.
     /// </summary>
     private static void ScheduleBranchServiceRemoval()
     {
@@ -30,47 +31,22 @@ public static class ApiEndpoints
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "XtraPOS");
         Directory.CreateDirectory(folder);
         var script = Path.Combine(folder, "reset-branch.ps1");
-        var body = """
-            $ErrorActionPreference = 'Continue'
-            $install = '__INSTALL__'
-            $log = '__LOG__'
-            function Note($text) { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('s') + ' ' + $text) }
-            Note 'reset started'
-            Start-Sleep -Seconds 2
-            & sc.exe stop XtraPOSBranchAgent | Out-Null
-            for ($i = 0; $i -lt 60; $i++) {
-              $state = & sc.exe query XtraPOSBranchAgent 2>&1 | Out-String
-              if ($state -match '1060' -or $state -match 'STOPPED') { break }
-              Start-Sleep -Seconds 1
-            }
-            & sc.exe delete XtraPOSBranchAgent | Out-Null
-            Note ('service deleted: ' + $LASTEXITCODE)
-            & cmd.exe /c "schtasks.exe /End /TN XtraPOSUpdater >nul 2>&1"
-            & cmd.exe /c "schtasks.exe /Delete /TN XtraPOSUpdater /F >nul 2>&1"
-            $updater = Join-Path $env:ProgramData 'XtraPOS\Updater'
-            for ($i = 0; $i -lt 10; $i++) {
-              if (Test-Path -LiteralPath $install) { Remove-Item -LiteralPath $install -Recurse -Force -ErrorAction SilentlyContinue }
-              if (Test-Path -LiteralPath $updater) { Remove-Item -LiteralPath $updater -Recurse -Force -ErrorAction SilentlyContinue }
-              if (-not (Test-Path -LiteralPath $install) -and -not (Test-Path -LiteralPath $updater)) { break }
-              Start-Sleep -Seconds 2
-            }
-            Note ('folder removed: ' + (-not (Test-Path -LiteralPath $install)))
-            & cmd.exe /c "schtasks.exe /Delete /TN XtraPOSResetBranch /F >nul 2>&1"
-            Note 'reset finished'
-            """;
-        body = body
-            .Replace("__INSTALL__", install.Replace("'", "''"), StringComparison.Ordinal)
-            .Replace("__LOG__", Path.Combine(folder, "reset-branch.log").Replace("'", "''"), StringComparison.Ordinal);
-        File.WriteAllText(script, body);
+        var log = Path.Combine(folder, "reset-branch.log");
+        File.WriteAllText(script, BranchServiceRemoval.BuildScript(install, log));
+        TryDelete(log);
 
-        var run = $"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script}\"";
-        if (RunQuiet("schtasks.exe", $"/Create /F /TN XtraPOSResetBranch /SC ONCE /ST 23:59 /RU SYSTEM /RL HIGHEST /TR \"{run.Replace("\"", "\\\"", StringComparison.Ordinal)}\"") == 0
-            && RunQuiet("schtasks.exe", "/Run /TN XtraPOSResetBranch") == 0)
+        var taskXml = Path.Combine(folder, "reset-branch-task.xml");
+        File.WriteAllText(taskXml, BranchServiceRemoval.BuildTaskXml(script), System.Text.Encoding.Unicode);
+        var started = RunQuiet("schtasks.exe", $"/Create /F /TN {BranchServiceRemoval.TaskName} /XML \"{taskXml}\"") == 0
+            && RunQuiet("schtasks.exe", $"/Run /TN {BranchServiceRemoval.TaskName}") == 0
+            && WaitForFile(log, TimeSpan.FromSeconds(10));
+        TryDelete(taskXml);
+        if (started)
         {
             return;
         }
 
-        // بلا مجدول المهام: كما كان، عملية فرعية مباشرة.
+        // المهمة لم تبدأ: عملية فرعية مباشرة.
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
         {
             FileName = "powershell.exe",
@@ -78,6 +54,33 @@ public static class ApiEndpoints
             CreateNoWindow = true,
             UseShellExecute = false,
         });
+    }
+
+    private static bool WaitForFile(string path, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            if (File.Exists(path))
+            {
+                return true;
+            }
+
+            Thread.Sleep(250);
+        }
+
+        return File.Exists(path);
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     private static int RunQuiet(string file, string arguments)
