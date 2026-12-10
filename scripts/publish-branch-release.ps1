@@ -101,6 +101,8 @@ New-Item -ItemType Directory -Force -Path $deviceDir | Out-Null
 Copy-Item $deviceZip (Join-Path $deviceDir "branch-agent.zip") -Force
 Copy-Item (Join-Path $setupOut "XtraPOS-BranchAgent-Setup.exe") (Join-Path $deviceDir "XtraPOS-BranchAgent-Setup.exe") -Force
 Set-Content -Path (Join-Path $deviceDir "branch-agent.sha256") -Value $hash -Encoding ascii
+# Publish-AppSite.ps1 refuses to ship a device package built from another commit.
+Set-Content -Path (Join-Path $PWD "artifacts\branch-agent-commit.txt") -Value ((& git rev-parse HEAD).Trim() + " " + $tag) -Encoding ascii
 Set-Content -Path (Join-Path $deviceDir "branch-agent.json") -Value (@{ version = "0.3.0"; sha256 = $hash } | ConvertTo-Json) -Encoding ascii
 $bash = "C:\Program Files\Git\bin\bash.exe"
 $key = Join-Path $PWD ".ssh\xtrapos_staging_deploy"

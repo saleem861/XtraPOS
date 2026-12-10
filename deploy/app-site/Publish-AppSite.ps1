@@ -23,6 +23,17 @@ foreach ($name in @("branch-agent.zip", "branch-agent.sha256", "branch-agent.jso
 
 $sha = (& git -C $root rev-parse HEAD).Trim()
 if ($sha.Length -ne 40) { throw "The local git commit SHA is required." }
+
+# Devices update from the GitHub release that pull-test-publish.ps1 creates, not from this site.
+# A package built before the last git pull means the devices would not get this code.
+$commitFile = Join-Path $root "artifacts\branch-agent-commit.txt"
+$built = if (Test-Path $commitFile) { (Get-Content $commitFile -Raw).Trim() } else { "" }
+$builtSha = ($built -split ' ')[0]
+if ($builtSha -ne $sha) {
+    $builtText = if ($built) { $built } else { "unknown" }
+    throw "The device package was built from $builtText, but the code is now at $($sha.Substring(0, 7)). Run pull-test-publish.ps1 again until it prints ALL STEPS PASSED, then run this script."
+}
+Write-Host "Device package: $built" -ForegroundColor Green
 $version = "app-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($sha.Substring(0, 7))"
 $release = Join-Path $root "artifacts\staging\$version"
 $apiOut = Join-Path $release "api"
