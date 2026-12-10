@@ -62,6 +62,18 @@ public sealed class BranchAgentSelfContainedTests
         Assert.Contains("BranchAgentStartFailure.cs", setup, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Installer_sets_up_the_updater_before_starting_the_service()
+    {
+        // 10 Dec 2026: Shop2's service start failed, so the updater was never installed and
+        // «تحديث التطبيق» could not send its request after the service was fixed.
+        var program = File.ReadAllText(Path.Combine(FindRoot(), "src", "XtraPOS.BranchAgent.Setup", "Program.cs"));
+        var updater = program.IndexOf("var updater = InstallUpdater();", StringComparison.Ordinal);
+        var start = program.IndexOf("StartService();", StringComparison.Ordinal);
+        Assert.True(updater > 0, "The installer no longer installs the updater.");
+        Assert.True(updater < start, "The updater must be installed before the service is started.");
+    }
+
     private static string FindRoot()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);

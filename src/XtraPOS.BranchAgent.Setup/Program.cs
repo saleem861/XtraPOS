@@ -87,13 +87,15 @@ internal static class Program
 
             GrantLocalSqlCreate();
             ConfigureService();
+            // يُثبَّت برنامج التحديث قبل تشغيل الخدمة: إن فشل التشغيل ثم أُصلح لاحقاً يبقى زر «تحديث التطبيق» يعمل
+            // (10 ديسمبر: جهاز فرع 2 بقي بلا برنامج تحديث بعد فشل التشغيل).
+            var updater = InstallUpdater();
             StartService();
             if (!WaitForStatus())
             {
                 throw new InvalidOperationException(BranchAgentStartFailure.Describe(0, RecentServiceErrors()));
             }
 
-            var updater = InstallUpdater();
             MessageBox.Show(
                 updater ? "تم تثبيت خدمة VellPOS وبرنامج التحديث وتشغيلهما. ارجع إلى صفحة الإعداد."
                         : "تم تثبيت خدمة VellPOS وتشغيلها، لكن تعذر تثبيت برنامج التحديث. زر «تحديث التطبيق» لن يعمل حتى يُثبَّت. ارجع إلى صفحة الإعداد.",
