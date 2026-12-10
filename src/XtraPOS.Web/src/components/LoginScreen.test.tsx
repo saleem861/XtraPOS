@@ -133,3 +133,18 @@ describe("login update button", () => {
     }
   });
 });
+
+describe("login autofill", () => {
+  afterEach(() => cleanup());
+
+  it("marks the employee number and password for browser autofill", () => {
+    const { container } = render(<LoginScreen session={session} pending={false} error="" onSubmit={() => undefined} />);
+    const username = container.querySelector("#login-username") as HTMLInputElement;
+    const password = container.querySelector("#login-password") as HTMLInputElement;
+    expect(username.name).toBe("username");
+    expect(username.getAttribute("autocomplete")).toBe("username");
+    expect(password.name).toBe("password");
+    expect(password.getAttribute("autocomplete")).toBe("current-password");
+    expect(username.form).toBe(password.form);
+  });
+});
