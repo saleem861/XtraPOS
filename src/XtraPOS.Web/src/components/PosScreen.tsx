@@ -1068,7 +1068,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setMessage("تم البيع، وتعذرت طباعة الوصل.");
     }
     if (action.kickDrawer) {
-      void kickCashDrawer().then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
+      void kickCashDrawer(session, printerConfig).then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
     }
   }
 
@@ -1578,7 +1578,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                     if (receiptAction) { if (lastReceipt) runPrinterAction({ print: true, kickDrawer: false }, lastReceipt); return; }
                     if (drawerAction) {
                       const kick = drawerButtonAction(printerConfig);
-                      if (kick.kickDrawer) void kickCashDrawer().then((result) => { if (!result.ok) setMessage(result.message); });
+                      if (kick.kickDrawer) void kickCashDrawer(session, printerConfig).then((result) => { if (!result.ok) setMessage(result.message); });
                       setDrawerOpen(true);
                       return;
                     }
