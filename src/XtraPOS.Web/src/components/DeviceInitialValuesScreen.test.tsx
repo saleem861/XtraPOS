@@ -71,10 +71,50 @@ function stubServer(list: PointsList) {
   return saved;
 }
 
+async function openSection(name: RegExp) {
+  await userEvent.click(await screen.findByRole("button", { name }));
+}
+
 describe("DeviceInitialValuesScreen", () => {
+  it("opens on one card per setting, each opening its own screen, and back returns to the cards", async () => {
+    stubServer({ points: [point("d1", "فرع نابلس", 1, false, true)], canManageAll: false, notice: null });
+    render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+
+    expect(screen.getByRole("button", { name: /^شاشة الزبون/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^طابعة الوصولات ودرج النقود/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^إعدادات الشركة/ })).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+
+    await openSection(/^شاشة الزبون/);
+    const display = await screen.findByRole("checkbox", { name: "تفعيل شاشة الزبون" }) as HTMLInputElement;
+    expect(screen.queryByRole("radio", { name: "نعم" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "تأكيد استلام التحويل بين الفروع" })).toBeNull();
+
+    // الرجوع يلغي ما لم يُحفظ ويعيد البطاقات.
+    await userEvent.click(display);
+    expect(screen.getByText("تغييرات غير محفوظة: 1")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(screen.getByRole("button", { name: /^طابعة الوصولات ودرج النقود/ })).toBeTruthy();
+    await openSection(/^شاشة الزبون/);
+    expect((screen.getByRole("checkbox", { name: "تفعيل شاشة الزبون" }) as HTMLInputElement).checked).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+
+    await openSection(/^طابعة الوصولات ودرج النقود/);
+    expect(await screen.findByRole("radio", { name: "لا" })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: "تفعيل شاشة الزبون" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+
+    await openSection(/^إعدادات الشركة/);
+    expect(screen.getByRole("checkbox", { name: "تأكيد استلام التحويل بين الفروع" })).toBeTruthy();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "حفظ" })).toBeNull();
+  });
+
   it("opens on the current point and saves it through the relay log", async () => {
     const saved = stubServer({ points: [point("d1", "فرع نابلس", 1, false, true)], canManageAll: false, notice: null });
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+    await openSection(/^شاشة الزبون/);
 
     const picker = await screen.findByRole("combobox");
     await waitFor(() => expect((picker as HTMLSelectElement).value).toBe("d1"));
@@ -98,6 +138,7 @@ describe("DeviceInitialValuesScreen", () => {
       notice: null,
     });
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ManageAll"])} onBack={() => {}} />);
+    await openSection(/^شاشة الزبون/);
 
     const picker = await screen.findByRole("combobox") as HTMLSelectElement;
     await waitFor(() => expect(picker.value).toBe("d1"));
@@ -130,6 +171,7 @@ describe("DeviceInitialValuesScreen", () => {
     current.settings = [...current.settings, ...saved];
     const requests = stubServer({ points: [current], canManageAll: false, notice: null });
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+    await openSection(/^طابعة الوصولات ودرج النقود/);
 
     await screen.findByRole("combobox");
     expect((await screen.findByRole("radio", { name: "نعم" })).getAttribute("aria-checked")).toBe("true");
@@ -146,6 +188,7 @@ describe("DeviceInitialValuesScreen", () => {
   it("hides printer options on No and resets always-print when Yes is chosen", async () => {
     const requests = stubServer({ points: [point("d1", "فرع نابلس", 1, false, true)], canManageAll: false, notice: null });
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+    await openSection(/^طابعة الوصولات ودرج النقود/);
 
     expect((await screen.findByRole("radio", { name: "لا" })).getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("checkbox", { name: "طباعة وصل لكل زبون تلقائياً" })).toBeNull();
@@ -171,6 +214,7 @@ describe("DeviceInitialValuesScreen", () => {
       notice: null,
     });
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ManageAll"])} onBack={() => {}} />);
+    await openSection(/^شاشة الزبون/);
 
     const picker = await screen.findByRole("combobox") as HTMLSelectElement;
     await waitFor(() => expect(picker.value).toBe("d1"));
