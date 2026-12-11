@@ -117,3 +117,24 @@ export function normalizeLicenseCode(value: string): string | null {
 export function joinLink(siteOrigin: string, joinCode: string): string {
   return `${siteOrigin.replace(/\/+$/, "")}/?join=${encodeURIComponent(joinCode)}`;
 }
+
+/** بوابة الترخيص على هذا الحاسوب: بلا ترخيص سليم يتوقف البيع والجرد والتقارير. */
+export interface LicenseGate {
+  state: string;
+  blocked: boolean;
+  message: string | null;
+  companyName: string | null;
+  expiresAt: string | null;
+  legacy: boolean;
+}
+
+/** null حين لا توجد بوابة (الموقع أو نسخة أقدم)، فلا يُقفل شيء من الواجهة. */
+export async function getLicenseGate(): Promise<LicenseGate | null> {
+  try {
+    const response = await fetch("/api/license-gate", { headers: { Accept: "application/json" } });
+    if (!response.ok) return null;
+    return (await response.json()) as LicenseGate;
+  } catch {
+    return null;
+  }
+}
