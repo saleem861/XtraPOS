@@ -93,6 +93,26 @@ public static class SaleCentralRelay
             await note.ExecuteNonQueryAsync(cancellationToken);
             throw;
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // خطأ غير SQL (قراءة قيمة فارغة، تحويل نوع...) كان يوقف الطابور بصمت: لا رسالة ولا وقت محاولة.
+            await NoteFailureAsync(branch, operationId, exception.GetType().Name + ": " + exception.Message, cancellationToken);
+            throw;
+        }
+    }
+
+    internal static async Task NoteFailureAsync(SqlConnection branch, Guid operationId, string detail, CancellationToken cancellationToken)
+    {
+        await using var note = new SqlCommand(
+            """
+            UPDATE dbo.BranchOperationLog
+            SET ResultMessage = @message, LastAttemptAt = SYSUTCDATETIME(), AttemptCount = AttemptCount + 1
+            WHERE OperationID = @operation AND Status NOT IN (N'Completed', N'Cancelled');
+            """,
+            branch);
+        note.Parameters.Add("@message", SqlDbType.NVarChar, -1).Value = "تعذر ترحيل البيعة: " + detail;
+        note.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = operationId;
+        await note.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task CopyAsync(SqlConnection branch, SqlConnection central, Guid saleId, CancellationToken cancellationToken)
