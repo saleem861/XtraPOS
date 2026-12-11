@@ -1063,13 +1063,71 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   }
 
   /** طباعة الوصل و/أو فتح الدرج بحسب إعدادات النقطة. الفشل لا يمس البيع المحفوظ، ويظهر كرسالة فقط. */
-  function runPrinterAction(action: { print: boolean; kickDrawer: boolean }, data: ReceiptData | null) {
+  function runPrinterAction(action: { print: boolean; kickDrawer: boolean }, data: ReceiptData | null, config: ReceiptPrinterConfig = printerConfig) {
     if (action.print && data) {
-      void printReceipt(session, printerConfig, data).then((result) => { if (!result.ok) setMessage(`تعذرت طباعة الوصل. ${result.message}`); });
+      void printReceipt(session, config, data).then((result) => { if (!result.ok) setMessage(`تعذرت طباعة الوصل. ${result.message}`); });
     }
     if (action.kickDrawer) {
-      void kickCashDrawer(session, printerConfig).then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
+      void kickCashDrawer(session, config).then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
     }
+  }
+
+  /** يقرأ إعدادات الطابعة من جديد، فيعمل ما عُدّل في القيم الأولية دون إعادة فتح شاشة البيع. */
+  async function freshPrinterConfig(): Promise<ReceiptPrinterConfig> {
+    try {
+      const config = readReceiptConfig((await createDeviceSettingsClient(session).current()).settings);
+      setPrinterConfig(config);
+      return config;
+    } catch {
+      return printerConfig;
+    }
+  }
+
+  /** زر «إيصال»: وصل آخر بيعة، وإن لم توجد فوصل السلة الحالية، مباشرة على الطابعة المضبوطة. */
+  async function printReceiptButton() {
+    const config = await freshPrinterConfig();
+    if (!config.enabled) {
+      setMessage("لا توجد طابعة وصولات لهذه النقطة. أضفها من الإعدادات، القيم الأولية.");
+      return;
+    }
+    let data = lastReceipt;
+    if (!data && cart && cart.lines.length > 0) {
+      const draft = buildA4Document({
+        cart,
+        businessName: user.businessDisplayName || user.businessName,
+        branchName: user.branchName,
+        cashierName: user.displayName,
+        customerNumber: saleCustomer?.customerNumber ?? null,
+        customerName: saleCustomer?.name ?? null,
+      });
+      data = draft ? {
+        businessName: draft.businessName, branchName: draft.branchName, cashierName: draft.cashierName,
+        saleNumber: null, when: new Date(), customerName: saleCustomer?.name ?? null,
+        lines: draft.lines.map((line) => ({ name: line.name, quantity: line.quantity, unitPrice: line.unitPrice, total: line.total })),
+        discountTotal: draft.discountTotal, total: draft.total, payments: [],
+      } : null;
+    }
+    if (!data) {
+      setMessage("لا توجد بيعة ولا أصناف في السلة لطباعة وصل.");
+      return;
+    }
+    const result = await printReceipt(session, config, data);
+    setMessage(result.ok ? "" : `تعذرت طباعة الوصل. ${result.message}`);
+  }
+
+  /** زر «الجرار»: يفتح الدرج دون طباعة، ويُظهر السبب إن لم يُفتح. */
+  async function openDrawerButton() {
+    const config = await freshPrinterConfig();
+    if (!config.enabled) {
+      setMessage("لا توجد طابعة وصولات لهذه النقطة، فلا يُفتح الدرج. أضفها من الإعدادات، القيم الأولية.");
+      return;
+    }
+    if (!drawerButtonAction(config).kickDrawer) {
+      setMessage("طريقة فتح الدرج المختارة لا تفتحه دون طباعة. غيّرها من الإعدادات، القيم الأولية.");
+      return;
+    }
+    const result = await kickCashDrawer(session, config);
+    if (!result.ok) setMessage(result.message);
   }
 
   function openPrice(lineId: string, kind: "unit" | "total", value: string) {
@@ -1616,13 +1674,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
               const collectionAllowed = collectionEnabled && (user.permissions.includes("Credit.Collect") || user.permissions.includes("System.Administer"));
               return (
                 <span key={label} style={{ display: "contents" }}>
-                  <button type="button" disabled={receiptAction ? !printerConfig.enabled || !lastReceipt : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
-                    ? !printerConfig.enabled ? "لا توجد طابعة وصولات لهذه النقطة. أضفها من الإعدادات، القيم الأولية." : lastReceipt ? "طباعة وصل آخر بيعة" : "لا توجد بيعة مكتملة بعد."
+                  <button type="button" disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
+                    ? lastReceipt ? "طباعة وصل آخر بيعة" : "طباعة وصل السلة الحالية"
                     : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
-                    if (receiptAction) { if (lastReceipt) runPrinterAction({ print: true, kickDrawer: false }, lastReceipt); return; }
+                    if (receiptAction) { void printReceiptButton(); return; }
                     if (drawerAction) {
-                      const kick = drawerButtonAction(printerConfig);
-                      if (kick.kickDrawer) void kickCashDrawer(session, printerConfig).then((result) => { if (!result.ok) setMessage(result.message); });
+                      void openDrawerButton();
                       setDrawerOpen(true);
                       return;
                     }

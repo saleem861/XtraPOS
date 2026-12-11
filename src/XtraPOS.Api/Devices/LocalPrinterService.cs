@@ -9,7 +9,8 @@ public sealed record LocalPrinterInfo(string Name, bool IsDefault, IReadOnlyList
 
 public sealed record LocalPrinterList(bool Supported, string? Message, IReadOnlyList<LocalPrinterInfo> Printers);
 
-public sealed record OpenDrawerRequest(string? PrinterName, string? PaperSource);
+/// <summary>Method: "emptyPrint" (مستند فارغ على مصدر No Cut No Feed، كالقديم) أو "raw" (أمر ESC/POS مباشر عبر الطابعة).</summary>
+public sealed record OpenDrawerRequest(string? PrinterName, string? PaperSource, string? Method = null);
 
 /// <summary>Unsupported: الجهاز ليس عليه برنامج الفرع (أو ليس ويندوز)، فتطبع الواجهة من المتصفح بدلاً منه.</summary>
 public sealed record OpenDrawerResult(bool Ok, string Message, string? PrinterName = null, string? PaperSource = null, bool Unsupported = false);
@@ -82,6 +83,12 @@ public static class LocalPrinterService
             if (printer is null)
             {
                 return new OpenDrawerResult(false, "لا توجد طابعة معرّفة على هذا الجهاز.");
+            }
+
+            if (string.Equals(request.Method, "raw", StringComparison.OrdinalIgnoreCase))
+            {
+                RawPrinter.Send(printer, RawPrinter.DrawerKick);
+                return new OpenDrawerResult(true, "تم إرسال أمر فتح الدرج مباشرة إلى الطابعة.", printer);
             }
 
             var source = PickPaperSource(sources, request.PaperSource);

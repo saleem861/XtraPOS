@@ -31,7 +31,7 @@ import {
  */
 
 export type PaperWidth = "80" | "58";
-export type DrawerMode = "emptyPrint" | "printer" | "serial" | "none";
+export type DrawerMode = "rawKick" | "emptyPrint" | "printer" | "serial" | "none";
 
 export interface ReceiptPrinterConfig {
   enabled: boolean;
@@ -45,16 +45,16 @@ export interface ReceiptPrinterConfig {
   receiptPaperSource: string;
 }
 
-export const NO_PRINTER: ReceiptPrinterConfig = { enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" };
+export const NO_PRINTER: ReceiptPrinterConfig = { enabled: false, printAlways: false, paperWidth: "80", drawerMode: "rawKick", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" };
 
 export function readReceiptConfig(settings: DeviceSettingValue[] | undefined): ReceiptPrinterConfig {
   const width = settingChoice(settings, RECEIPT_PAPER_WIDTH, "80");
-  const drawer = settingChoice(settings, CASH_DRAWER_MODE, "emptyPrint");
+  const drawer = settingChoice(settings, CASH_DRAWER_MODE, "rawKick");
   return {
     enabled: settingValue(settings, RECEIPT_PRINTER_ENABLED),
     printAlways: settingValue(settings, RECEIPT_PRINT_ALWAYS),
     paperWidth: width === "58" ? "58" : "80",
-    drawerMode: drawer === "serial" || drawer === "none" || drawer === "printer" ? drawer : "emptyPrint",
+    drawerMode: drawer === "serial" || drawer === "none" || drawer === "printer" || drawer === "emptyPrint" ? drawer : "rawKick",
     drawerPrinter: settingText(settings, CASH_DRAWER_PRINTER),
     drawerPaperSource: settingText(settings, CASH_DRAWER_PAPER_SOURCE),
     receiptPaperSource: settingText(settings, RECEIPT_PAPER_SOURCE),
@@ -75,12 +75,13 @@ export function saleAction(config: ReceiptPrinterConfig): PrinterAction {
     // كالقديم: مع «طباعة دائماً» يفتح الدرج مع الوصل نفسه، ودونها يُرسل الأمر الفارغ فقط.
     return { print: config.printAlways, kickDrawer: !config.printAlways };
   }
-  return { print: config.printAlways, kickDrawer: config.drawerMode === "serial" };
+  // الأمر المباشر لا يعتمد على تعريف الطابعة، فيُرسل مع كل بيعة (مع الوصل أو دونه).
+  return { print: config.printAlways, kickDrawer: config.drawerMode === "serial" || config.drawerMode === "rawKick" };
 }
 
 /** زر «الجرار»: يفتح الدرج دون طباعة إن كانت الطريقة تسمح بذلك. */
 export function drawerButtonAction(config: ReceiptPrinterConfig): PrinterAction {
-  return { print: false, kickDrawer: config.enabled && (config.drawerMode === "serial" || config.drawerMode === "emptyPrint") };
+  return { print: false, kickDrawer: config.enabled && (config.drawerMode === "serial" || config.drawerMode === "emptyPrint" || config.drawerMode === "rawKick") };
 }
 
 /** سطور تشرح ما سيحدث، تُعرض في شاشة القيم الأولية بلغة بسيطة. */
@@ -92,7 +93,9 @@ export function describeBehavior(config: ReceiptPrinterConfig): string[] {
   if (config.printAlways) {
     lines.push(`عند إتمام البيع يُطبع وصل بعرض ${config.paperWidth} ملم لكل زبون ويُقص.`);
     if (config.drawerMode === "printer" || config.drawerMode === "emptyPrint") lines.push("يفتح الدرج مع الطباعة إذا كان مفعّلاً في تعريف الطابعة.");
-    if (config.drawerMode === "serial") lines.push("ويُرسل أمر فتح الدرج مباشرة إلى الطابعة.");
+    if (config.drawerMode === "serial" || config.drawerMode === "rawKick") lines.push("ويُرسل أمر فتح الدرج مباشرة إلى الطابعة.");
+  } else if (config.drawerMode === "rawKick") {
+    lines.push("عند إتمام البيع يُرسل أمر فتح الدرج مباشرة إلى الطابعة، فيُفتح الدرج دون ورق.");
   } else if (config.drawerMode === "emptyPrint") {
     lines.push("عند إتمام البيع يُرسل أمر طباعة فارغ فيُفتح الدرج فقط، ولا يخرج ورق.");
   } else if (config.drawerMode === "serial") {
@@ -103,7 +106,7 @@ export function describeBehavior(config: ReceiptPrinterConfig): string[] {
     lines.push("عند إتمام البيع لا يُطبع وصل.");
   }
   lines.push(`زر «طباعة وصل» في شاشة البيع يطبع وصل آخر بيعة عند طلب الزبون.`);
-  if (config.drawerMode === "serial" || config.drawerMode === "emptyPrint") lines.push("زر «الجرار» يفتح الدرج ثم يعرض شاشة عدّ النقد.");
+  if (config.drawerMode === "serial" || config.drawerMode === "emptyPrint" || config.drawerMode === "rawKick") lines.push("زر «الجرار» يفتح الدرج ثم يعرض شاشة عدّ النقد.");
   return lines;
 }
 
@@ -327,14 +330,15 @@ export async function listLocalPrinters(session: DeviceSession): Promise<LocalPr
   }
 }
 
-async function emptyPrintDrawer(session: DeviceSession, config: ReceiptPrinterConfig): Promise<{ ok: boolean; message: string }> {
-  const result = await postLocal(session, "/api/local-printer/open-drawer", { printerName: config.drawerPrinter || null, paperSource: config.drawerPaperSource || null });
+async function agentDrawer(session: DeviceSession, config: ReceiptPrinterConfig, method: "emptyPrint" | "raw"): Promise<{ ok: boolean; message: string }> {
+  const result = await postLocal(session, "/api/local-printer/open-drawer", { printerName: config.drawerPrinter || null, paperSource: config.drawerPaperSource || null, method });
   return { ok: result.ok, message: result.message || (result.ok ? "تم فتح الدرج." : "تعذر فتح الدرج.") };
 }
 
 /** يفتح الدرج دون طباعة بالطريقة المختارة للنقطة. */
 export async function kickCashDrawer(session: DeviceSession, config: ReceiptPrinterConfig): Promise<{ ok: boolean; message: string }> {
-  if (config.drawerMode === "emptyPrint") return emptyPrintDrawer(session, config);
+  if (config.drawerMode === "rawKick") return agentDrawer(session, config, "raw");
+  if (config.drawerMode === "emptyPrint") return agentDrawer(session, config, "emptyPrint");
   if (config.drawerMode === "serial") return kickSerialDrawer();
   return { ok: false, message: "طريقة فتح الدرج المختارة لا تفتحه دون طباعة." };
 }

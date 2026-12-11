@@ -179,7 +179,7 @@ describe("DeviceInitialValuesScreen", () => {
     expect(screen.getByRole("radio", { name: "58 ملم" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText(/يُطبع وصل بعرض 58 ملم/)).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("radio", { name: /أمر فتح مباشر/ }));
+    await userEvent.click(screen.getByRole("radio", { name: /عبر منفذ الطابعة/ }));
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]).toEqual(expect.objectContaining({ values: { [CASH_DRAWER_MODE]: "serial" } }));
@@ -224,7 +224,8 @@ describe("DeviceInitialValuesScreen", () => {
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
     await openSection(/^طابعة الوصولات ودرج النقود/);
 
-    expect((await screen.findByRole("radio", { name: /أمر طباعة فارغ/ }) as HTMLInputElement).checked).toBe(true);
+    expect((await screen.findByRole("radio", { name: /ESC\/POS/ }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(screen.getByRole("radio", { name: /أمر طباعة فارغ/ }));
     const printer = await screen.findByRole("combobox", { name: "طابعة الوصولات" }) as HTMLSelectElement;
     // «تلقائي» يعرض مصادر الطابعة التي سيختارها برنامج الفرع (التي فيها No Cut No Feed).
     expect(screen.getAllByRole("option", { name: "Document[No Feed, No Cut]" })).toHaveLength(2);
@@ -234,6 +235,7 @@ describe("DeviceInitialValuesScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toEqual(expect.objectContaining({ values: {
+      [CASH_DRAWER_MODE]: "emptyPrint",
       [CASH_DRAWER_PRINTER]: "POS-80",
       [RECEIPT_PAPER_SOURCE]: "Document[Feed, Cut]",
       [CASH_DRAWER_PAPER_SOURCE]: "Document[No Feed, No Cut]",

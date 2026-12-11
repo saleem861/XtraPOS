@@ -57,6 +57,18 @@ public sealed class LocalPrinterServiceTests
     }
 
     [Fact]
+    public void Drawer_kick_pulses_both_drawer_pins()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(10, typeof(RawPrinter).GetField("DrawerKick")!.GetValue(null) is byte[] bytes ? bytes.Length : 0);
+            return;
+        }
+
+        Assert.Equal(new byte[] { 0x1B, 0x70, 0x00, 0x19, 0xFA, 0x1B, 0x70, 0x01, 0x19, 0xFA }, RawPrinter.DrawerKick);
+    }
+
+    [Fact]
     public void Reports_unsupported_off_windows()
     {
         if (OperatingSystem.IsWindows())
@@ -66,6 +78,7 @@ public sealed class LocalPrinterServiceTests
 
         Assert.False(LocalPrinterService.List().Supported);
         Assert.False(LocalPrinterService.OpenDrawer(new OpenDrawerRequest(null, null)).Ok);
+        Assert.False(LocalPrinterService.OpenDrawer(new OpenDrawerRequest("POS-80", null, "raw")).Ok);
         Assert.False(LocalPrinterService.PrintReceipt(new ReceiptPrintRequest(null, null, "80", "a", "b", "c", null, "", null, [], "0", "0", [])).Ok);
     }
 }
