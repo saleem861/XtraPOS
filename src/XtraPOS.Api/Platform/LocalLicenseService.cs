@@ -151,13 +151,13 @@ public sealed class LocalLicenseService(
 
         try
         {
-            var view = await PostAsync<DeviceLicenseView>(site.Origin, "api/license/device", new DeviceStatusRequest(device.DeviceId, MachineFingerprint.Current), cancellationToken);
+            var view = await PostAsync<DeviceLicenseView>(site.Origin, "api/license/device", new DeviceStatusRequest(device.DeviceId, MachineFingerprint.Current, device.BusinessId), cancellationToken);
             await RecordSignedAsync(view.Signed, view.CompanyName, cancellationToken);
             return LicenseRefreshOutcome.Updated;
         }
-        catch (PlatformException exception) when (exception.Status is StatusCodes.Status404NotFound)
+        catch (PlatformException exception) when (exception.Status is StatusCodes.Status404NotFound or StatusCodes.Status409Conflict)
         {
-            // غير مسجّل: لا حالة موقّعة، فتبقى البوابة مغلقة.
+            // غير مسجّل أو حد الأجهزة ممتلئ: لا حالة موقّعة، فتبقى البوابة مغلقة.
             return LicenseRefreshOutcome.Updated;
         }
         catch (PlatformException exception)

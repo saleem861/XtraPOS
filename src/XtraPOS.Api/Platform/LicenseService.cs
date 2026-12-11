@@ -51,7 +51,7 @@ public sealed record CompanyLicenseView(
 
 public sealed record ActivationResult(CompanyLicenseView Company, string CompanyKey);
 
-public sealed record DeviceStatusRequest(Guid DeviceId, string? Fingerprint);
+public sealed record DeviceStatusRequest(Guid DeviceId, string? Fingerprint, Guid? BusinessId = null);
 
 public sealed record DeviceLicenseView(Guid CompanyId, string CompanyName, string Status, DateOnly? ExpiresAt, SignedLicenseStatus? Signed);
 
@@ -374,9 +374,15 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
     /// حاسوب بلا مفتاح شركة (جهاز كان يعمل قبل الترخيص، أو انضم لمركز شركة مفعّلة): يُعرف من سجل أجهزة الشركة.
     /// جهاز غير مسجّل ← 404 (ويُحسب في حد المحاولات). أول فحص يربط البصمة، وبعدها لا تُقبل بصمة أخرى.
     /// </summary>
-    public async Task<DeviceLicenseView> DeviceAsync(DeviceStatusRequest request, string? address, CancellationToken cancellationToken)
+    public async Task<DeviceLicenseView> DeviceAsync(DeviceStatusRequest request, string? address, CancellationToken cancellationToken, CompanyCentralResolver? centrals = null)
     {
         if (request.DeviceId == Guid.Empty) throw UnknownDevice();
+        if (centrals is not null && request.BusinessId is Guid businessId && !await DeviceKnownAsync(request.DeviceId, cancellationToken))
+        {
+            // نقطة فعّالة في مركز شركة مفعّلة لم تُسجَّل بعد: تُسجَّل الآن ضمن الحد.
+            await centrals.RegisterComputerFromCentralAsync(businessId, request.DeviceId, address, cancellationToken);
+        }
+
         await using var connection = await platform.OpenAsync(cancellationToken);
         Guid companyId;
         string companyName;
@@ -406,6 +412,14 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         var deviceStatus = await TouchDeviceAsync(connection, companyId, request.DeviceId, request.Fingerprint, address, cancellationToken);
         if (status == PlatformRules.StatusActive && deviceStatus is not null) status = deviceStatus;
         return new DeviceLicenseView(companyId, companyName, status, expires, SignFor(companyId, request.DeviceId, request.Fingerprint, status, expires));
+    }
+
+    private async Task<bool> DeviceKnownAsync(Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM dbo.CompanyDevices WHERE DeviceID = @device;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
     private static PlatformException UnknownDevice() =>
