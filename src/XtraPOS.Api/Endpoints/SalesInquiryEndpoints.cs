@@ -227,7 +227,7 @@ public static class SalesInquiryEndpoints
         if (seeEarns) headers.Add("ربح الوحدة");
         headers.Add("الإجمالي");
         if (seeEarns) headers.AddRange(["تكلفة الكمية", "ربح الكمية"]);
-        headers.AddRange(["التاريخ", "الوقت", "رقم الزبون", "اسم الزبون", "النقطة", "الموظف", "ملاحظات", "تم التعديل"]);
+        headers.AddRange(["التاريخ", "الوقت", "رقم الزبون", "اسم الزبون", "النقطة", "الموظف", "تم التعديل"]);
         var rows = lines.Select(line =>
         {
             var cells = new List<string>
@@ -256,7 +256,6 @@ public static class SalesInquiryEndpoints
             cells.Add(line.customerName ?? "");
             cells.Add(line.stationNumber.ToString(CultureInfo.InvariantCulture));
             cells.Add(line.cashier);
-            cells.Add("—");
             cells.Add(line.modified ? "نعم" : "لا");
             return (IReadOnlyList<string>)cells;
         }).ToList();
