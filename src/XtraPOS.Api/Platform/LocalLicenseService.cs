@@ -55,6 +55,9 @@ public sealed class LocalLicenseFile
 
     /// <summary>آخر فحص ناجح على الموقع (UTC). بعد 7 أيام بلا فحص يتوقف البرنامج حتى يتصل.</summary>
     public DateTime? LastVerifiedAt { get; set; }
+
+    /// <summary>الحاسوب الذي فُعِّل منه الترخيص (يُرسل مع بصمته ليوقّع الموقع حالته).</summary>
+    public Guid? DeviceId { get; set; }
 }
 
 /// <summary>
@@ -69,6 +72,7 @@ public sealed class LocalLicenseService(
     IDataProtectionProvider protection,
     LocalLicenseFileStore files,
     LicenseGateMonitor gate,
+    LocalPosSessionStore sessions,
     ILogger<LocalLicenseService> logger)
 {
     public const string HttpClientName = "XtraPOSPlatform";
@@ -105,7 +109,7 @@ public sealed class LocalLicenseService(
     public async Task<LicenseRefreshOutcome> RefreshAsync(CancellationToken cancellationToken)
     {
         var file = await ReadFileAsync(cancellationToken);
-        if (file is null) return LicenseRefreshOutcome.NoLicense;
+        if (file is null) return await RefreshDeviceAsync(cancellationToken);
         CompanyAuthRequest auth;
         try
         {
@@ -135,8 +139,44 @@ public sealed class LocalLicenseService(
         }
     }
 
+    /// <summary>
+    /// حاسوب بلا ملف ترخيص (جهاز قديم أو منضم لمركز شركة مفعّلة): الموقع يعرفه من سجل أجهزة الشركة ويوقّع حالته.
+    /// </summary>
+    private async Task<LicenseRefreshOutcome> RefreshDeviceAsync(CancellationToken cancellationToken)
+    {
+        if (!gate.SigningEnabled || sessions.Read() is not { } device || device.DeviceId == Guid.Empty)
+        {
+            return LicenseRefreshOutcome.NoLicense;
+        }
+
+        try
+        {
+            var view = await PostAsync<DeviceLicenseView>(site.Origin, "api/license/device", new DeviceStatusRequest(device.DeviceId, MachineFingerprint.Current, device.BusinessId), cancellationToken);
+            await RecordSignedAsync(view.Signed, view.CompanyName, cancellationToken);
+            return LicenseRefreshOutcome.Updated;
+        }
+        catch (PlatformException exception) when (exception.Status is StatusCodes.Status404NotFound or StatusCodes.Status409Conflict)
+        {
+            // غير مسجّل أو حد الأجهزة ممتلئ: لا حالة موقّعة، فتبقى البوابة مغلقة.
+            return LicenseRefreshOutcome.Updated;
+        }
+        catch (PlatformException exception)
+        {
+            logger.LogWarning("Device license check failed: {Message}", exception.Message);
+            return LicenseRefreshOutcome.Offline;
+        }
+    }
+
+    private async Task RecordSignedAsync(SignedLicenseStatus? signed, string? companyName, CancellationToken cancellationToken)
+    {
+        if (signed is null) return;
+        await files.WriteStatusAsync(new LicenseStatusFile { Payload = signed.Payload, Signature = signed.Signature, CompanyName = companyName }, cancellationToken);
+        await gate.ReloadAsync(cancellationToken);
+    }
+
     private async Task RecordAsync(LocalLicenseFile file, CompanyLicenseView company, CancellationToken cancellationToken)
     {
+        await RecordSignedAsync(company.Signed, company.CompanyName, cancellationToken);
         file.LastStatus = company.Status;
         file.ExpiresAt = company.ExpiresAt;
         file.LastVerifiedAt = DateTime.UtcNow;
@@ -184,13 +224,15 @@ public sealed class LocalLicenseService(
             CompanyName = result.Company.CompanyName,
             Kind = result.Company.Kind,
             SiteOrigin = site.Origin,
-            CompanyKeyProtected = Protector.Protect(result.CompanyKey),
+            CompanyKeyProtected = ProtectKey(Protector, result.CompanyKey),
+            DeviceId = device.DeviceId,
             ActivatedAt = DateTime.UtcNow,
             LastStatus = result.Company.Status,
             ExpiresAt = result.Company.ExpiresAt,
             LastVerifiedAt = DateTime.UtcNow,
         };
         await WriteFileAsync(file, cancellationToken);
+        await RecordSignedAsync(result.Company.Signed, result.Company.CompanyName, cancellationToken);
         logger.LogInformation("License activated for company {Company}.", result.Company.CompanyId);
         return new LocalLicenseView(true, false, site.Origin, result.Company, null);
     }
@@ -227,7 +269,8 @@ public sealed class LocalLicenseService(
                 null,
                 device.DeviceId,
                 [new ActivationBranch(device.BranchId, device.BranchName)],
-                [new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, device.DeviceName)]);
+                [new ActivationDevice(device.DeviceId, device.BranchId, "Computer", null, device.DeviceName)],
+                MachineFingerprint.Current);
         }
 
         var branches = new List<ActivationBranch>();
@@ -316,7 +359,7 @@ public sealed class LocalLicenseService(
         }
 
         var server = string.IsNullOrWhiteSpace(central.InstanceName) ? central.Server : $"{central.Server}\\{central.InstanceName}";
-        return new ActivationRequest(code, device.BusinessId, businessName, server, central.Port, central.DatabaseName, device.DeviceId, branches, devices);
+        return new ActivationRequest(code, device.BusinessId, businessName, server, central.Port, central.DatabaseName, device.DeviceId, branches, devices, MachineFingerprint.Current);
     }
 
     private async Task<T> PostAsync<T>(string origin, string path, object body, CancellationToken cancellationToken)
@@ -376,17 +419,51 @@ public sealed class LocalLicenseService(
 
     private CompanyAuthRequest Auth(LocalLicenseFile file)
     {
-        string key;
-        try
-        {
-            key = Protector.Unprotect(file.CompanyKeyProtected);
-        }
-        catch (System.Security.Cryptography.CryptographicException)
+        if (!TryUnprotectKey(Protector, file.CompanyKeyProtected, out var key))
         {
             throw new PlatformException("ملف الترخيص على هذا الحاسوب غير صالح.", StatusCodes.Status409Conflict);
         }
 
-        return new CompanyAuthRequest(file.CompanyId, key);
+        var deviceId = file.DeviceId ?? sessions.Read()?.DeviceId;
+        return new CompanyAuthRequest(file.CompanyId, key, deviceId, MachineFingerprint.Current);
+    }
+
+    private const string DpapiPrefix = "dpapi:";
+    private static readonly byte[] DpapiEntropy = System.Text.Encoding.UTF8.GetBytes("VellPOS.License.CompanyKey.v1");
+
+    /// <summary>
+    /// مفتاح الشركة مشفّر مرتين: DataProtection، ثم على ويندوز DPAPI لهذا الحاسوب (LocalMachine).
+    /// نسخ الملف ومجلد المفاتيح إلى حاسوب آخر لا يكفي لفكّه.
+    /// </summary>
+    public static string ProtectKey(IDataProtector protector, string key)
+    {
+        var protectedKey = protector.Protect(key);
+        if (!OperatingSystem.IsWindows()) return protectedKey;
+        var bound = System.Security.Cryptography.ProtectedData.Protect(
+            System.Text.Encoding.UTF8.GetBytes(protectedKey), DpapiEntropy, System.Security.Cryptography.DataProtectionScope.LocalMachine);
+        return DpapiPrefix + Convert.ToBase64String(bound);
+    }
+
+    public static bool TryUnprotectKey(IDataProtector protector, string value, out string key)
+    {
+        key = "";
+        try
+        {
+            var inner = value;
+            if (value.StartsWith(DpapiPrefix, StringComparison.Ordinal))
+            {
+                if (!OperatingSystem.IsWindows()) return false;
+                inner = System.Text.Encoding.UTF8.GetString(System.Security.Cryptography.ProtectedData.Unprotect(
+                    Convert.FromBase64String(value[DpapiPrefix.Length..]), DpapiEntropy, System.Security.Cryptography.DataProtectionScope.LocalMachine));
+            }
+
+            key = protector.Unprotect(inner);
+            return true;
+        }
+        catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or FormatException)
+        {
+            return false;
+        }
     }
 
     private static CompanyLicenseView Cached(LocalLicenseFile file) =>

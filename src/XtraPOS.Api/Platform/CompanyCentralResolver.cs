@@ -153,6 +153,117 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         DeviceCache.TryRemove(device.DeviceId, out _);
     }
 
+    /// <summary>
+    /// حاسوب غير مسجّل في المنصّة يسأل عن ترخيصه: إن كان نقطة بيع فعّالة في مركز شركة مفعّلة (ترخيص مركزي)،
+    /// يُسجَّل تلقائياً ضمن حد الأجهزة والفروع. هكذا تُسجَّل نقاط الشركة التي أُعدّت بعد التفعيل، وكل حاسوب ينضم لاحقاً.
+    /// null = ليس نقطة فعّالة في مركز شركة مفعّلة. الحد ممتلئ ← استثناء 409.
+    /// </summary>
+    public async Task<Guid?> RegisterComputerFromCentralAsync(Guid businessId, Guid deviceId, string? address, CancellationToken cancellationToken)
+    {
+        if (businessId == Guid.Empty || deviceId == Guid.Empty) return null;
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        var (company, problem) = await ReadAsync(
+            connection,
+            """
+            SELECT TOP (1) company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
+                   license.CentralServer, license.CentralPort, license.CentralDatabase, license.CentralUser, license.CentralPasswordProtected,
+                   CAST(1 AS bit)
+            FROM dbo.Companies AS company
+            JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+            WHERE company.BusinessID = @key AND license.Kind = N'Central'
+            ORDER BY company.CreatedAt DESC;
+            """,
+            command => command.Parameters.Add("@key", SqlDbType.UniqueIdentifier).Value = businessId,
+            cancellationToken);
+        if (company is null || problem is not null) return null;
+
+        Guid branchId;
+        int posNumber;
+        string posName, branchName;
+        try
+        {
+            await using var central = new SqlConnection(company.Central.BuildConnectionString(company.Central.DatabaseName));
+            await central.OpenAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                """
+                SELECT TOP (1) pos.BranchID, pos.PosNumber, pos.PosName, branch.BranchName
+                FROM dbo.CentralPosRegistry AS pos
+                JOIN dbo.Branches AS branch ON branch.BranchID = pos.BranchID
+                WHERE pos.DeviceID = @device AND pos.Status = N'Active'
+                  AND branch.BusinessID = @business AND branch.IsActive = 1
+                  AND (OBJECT_ID(N'dbo.CentralMobileDevices', N'U') IS NULL
+                       OR pos.DeviceID NOT IN (SELECT DeviceID FROM dbo.CentralMobileDevices));
+                """,
+                central);
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            branchId = reader.GetGuid(0);
+            posNumber = reader.GetInt32(1);
+            posName = reader.GetString(2);
+            branchName = reader.GetString(3);
+        }
+        catch (SqlException)
+        {
+            throw new PlatformException("تعذر الوصول إلى مركز الشركة للتحقق من هذا الحاسوب. أعد المحاولة لاحقاً.", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        int maxBranches, usedDevices, usedBranches;
+        bool knownBranch;
+        await using (var counts = new SqlCommand(
+            """
+            SELECT license.MaxBranches,
+                   (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND IsActive = 1),
+                   (SELECT COUNT(*) FROM dbo.CompanyBranches WHERE CompanyID = @company),
+                   CASE WHEN EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch) THEN 1 ELSE 0 END
+            FROM dbo.Companies AS company
+            JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+            WHERE company.CompanyID = @company;
+            """,
+            connection))
+        {
+            counts.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
+            counts.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+            await using var reader = await counts.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            maxBranches = reader.GetInt32(0);
+            usedDevices = reader.GetInt32(1);
+            usedBranches = reader.GetInt32(2);
+            knownBranch = reader.GetInt32(3) == 1;
+        }
+
+        if (usedDevices >= company.MaxDevices || (!knownBranch && usedBranches >= maxBranches))
+        {
+            await VendorService.LogAsync(connection, null, company.CompanyId, "LimitReached", $"{posName} — {branchName}", address, cancellationToken);
+            throw new PlatformException(LimitReached, StatusCodes.Status409Conflict);
+        }
+
+        await using (var insert = new SqlCommand(
+            """
+            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
+                INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
+                VALUES (@device, @company, @branch, N'Computer', @pos, @name, SYSUTCDATETIME(), @address);
+            IF NOT EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch)
+                INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @branchName);
+            """,
+            connection))
+        {
+            insert.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+            insert.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
+            insert.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+            insert.Parameters.Add("@pos", SqlDbType.Int).Value = posNumber;
+            insert.Parameters.Add("@name", SqlDbType.NVarChar, 150).Value = Clip(posName, 150) ?? $"نقطة {posNumber}";
+            insert.Parameters.Add("@branchName", SqlDbType.NVarChar, 200).Value = Clip(branchName, 200) ?? "فرع";
+            insert.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await VendorService.LogAsync(connection, null, company.CompanyId, "ComputerRegistered", $"{posName} — {branchName}", address, cancellationToken);
+        DeviceCache.TryRemove(deviceId, out _);
+        return company.CompanyId;
+    }
+
     private async Task<(CompanyCentral? Company, string? Problem)> ReadAsync(
         SqlConnection connection,
         string sql,

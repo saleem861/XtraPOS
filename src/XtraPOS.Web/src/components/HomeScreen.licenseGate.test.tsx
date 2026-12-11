@@ -67,6 +67,20 @@ describe("license gate on the home screen", () => {
     expect(screen.queryByRole("button", { name: "ترخيص VellPOS" })).toBeNull();
   });
 
+  it("re-checks with the site and opens when the device is licensed", async () => {
+    const fetchMock = vi.fn((url: string) =>
+      Promise.resolve(new Response(JSON.stringify(url === "/api/license-gate/refresh" ? { ...blocked, state: "Licensed", blocked: false } : blocked), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<HomeScreen session={session} user={user(false)} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    await screen.findByText("هذا الحاسوب غير مفعّل بترخيص VellPOS.");
+    screen.getByRole("button", { name: "إعادة الفحص" }).click();
+    await vi.waitFor(() => expect(screen.queryByText("هذا الحاسوب غير مفعّل بترخيص VellPOS.")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith("/api/license-gate/refresh", expect.objectContaining({ method: "POST" }));
+  });
+
   it("keeps working when the gate allows it or does not exist", async () => {
     stubGate({ ...blocked, state: "Legacy", blocked: false, legacy: true });
     render(<HomeScreen session={session} user={user(true)} pending={false} onLogout={() => {}} onReset={() => {}} />);

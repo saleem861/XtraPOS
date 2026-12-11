@@ -10,6 +10,7 @@
 #   sudo bash app-site.sh central          # enter the central database address and name again
 #   sudo bash app-site.sh platform         # the vendor platform database (licenses): XtraPOS_Platform
 #   sudo bash app-site.sh vendor <name>    # create the vendor account (or reset its password)
+#   sudo bash app-site.sh license-key      # license signing key (created once), prints the public key
 #   sudo bash app-site.sh status
 #
 # It asks for the SQL server, the account, and the database names. Passwords are typed by the owner,
@@ -152,7 +153,7 @@ write_platform() {
   password="$(ask_secret "Platform SQL password (not shown)")"
   [[ -f "$ENV_FILE" ]] || die "settings file not found: $ENV_FILE"
   umask 077
-  grep -v '^Platform__' "$ENV_FILE" >"$ENV_FILE.new" || true
+  grep -v -E '^Platform__(Server|Database|User|Password)=' "$ENV_FILE" >"$ENV_FILE.new" || true
   {
     printf "Platform__Server='%s,%s'\n" "$server" "$port"
     printf "Platform__Database='%s'\n" "$database"
@@ -164,6 +165,36 @@ write_platform() {
   umask 022
   password=""
   echo "platform: saved in $ENV_FILE"
+}
+
+# The site signs each computer's license status with this private key (ECDSA P-256). It is created once,
+# never leaves the server, and is never replaced: the computers carry the matching public key, so a new
+# key would stop every computer. The public key is printed to paste into the program (LicenseSignature.cs).
+license_key() {
+  local key="$KEYS/license-signing.pem"
+  command -v openssl >/dev/null 2>&1 || die "openssl is not installed"
+  mkdir -p "$KEYS"
+  if [[ -f "$key" ]]; then
+    echo "license key: already exists, kept ($key)"
+  else
+    umask 077
+    openssl ecparam -name prime256v1 -genkey -noout -out "$key"
+    umask 022
+    echo "license key: created ($key)"
+  fi
+  chown "$USER_NAME":"$USER_NAME" "$KEYS" "$key"
+  chmod 700 "$KEYS"
+  chmod 600 "$key"
+  [[ -f "$ENV_FILE" ]] || die "settings file not found: $ENV_FILE"
+  umask 077
+  grep -v '^Platform__LicenseSigningKeyPath=' "$ENV_FILE" >"$ENV_FILE.new" || true
+  printf "Platform__LicenseSigningKeyPath='%s'\n" "$key" >>"$ENV_FILE.new"
+  chmod 600 "$ENV_FILE.new"
+  mv -f "$ENV_FILE.new" "$ENV_FILE"
+  umask 022
+  echo
+  echo "PUBLIC KEY (safe to share; send it to be built into the program):"
+  openssl ec -in "$key" -pubout 2>/dev/null
 }
 
 create_vendor() {
@@ -388,6 +419,12 @@ case "${1:-}" in
     systemctl restart "$SERVICE"
     health || true
     ;;
+  license-key)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    license_key
+    systemctl restart "$SERVICE"
+    health || true
+    ;;
   vendor)
     [[ -f "$UNIT" ]] || die "not installed yet; run install first"
     create_vendor "${2:-}"
@@ -397,8 +434,9 @@ case "${1:-}" in
     readlink -f "$ROOT/current" || true
     [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: saved" || echo "central: not saved"
     grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null && echo "platform: configured" || echo "platform: not configured"
+    grep -q '^Platform__LicenseSigningKeyPath=' "$ENV_FILE" 2>/dev/null && echo "license key: configured" || echo "license key: not configured"
     ;;
   *)
-    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | status"
+    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | license-key | status"
     ;;
 esac

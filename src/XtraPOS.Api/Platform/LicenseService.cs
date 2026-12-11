@@ -29,9 +29,11 @@ public sealed record ActivationRequest(
     string? CentralDatabase,
     Guid DeviceId,
     IReadOnlyList<ActivationBranch>? Branches,
-    IReadOnlyList<ActivationDevice>? Devices);
+    IReadOnlyList<ActivationDevice>? Devices,
+    string? Fingerprint = null);
 
-public sealed record CompanyAuthRequest(Guid CompanyId, string? CompanyKey);
+/// <summary>مفتاح الشركة، ومعه (من الخطوة ج) معرّف هذا الحاسوب وبصمته ليوقّع الموقع حالته.</summary>
+public sealed record CompanyAuthRequest(Guid CompanyId, string? CompanyKey, Guid? DeviceId = null, string? Fingerprint = null);
 
 public sealed record CompanyLicenseView(
     Guid CompanyId,
@@ -44,9 +46,14 @@ public sealed record CompanyLicenseView(
     int UsedDevices,
     DateOnly? ExpiresAt,
     DateTime? ActivatedAt,
-    string? JoinCode);
+    string? JoinCode,
+    SignedLicenseStatus? Signed = null);
 
 public sealed record ActivationResult(CompanyLicenseView Company, string CompanyKey);
+
+public sealed record DeviceStatusRequest(Guid DeviceId, string? Fingerprint, Guid? BusinessId = null);
+
+public sealed record DeviceLicenseView(Guid CompanyId, string CompanyName, string Status, DateOnly? ExpiresAt, SignedLicenseStatus? Signed);
 
 /// <summary>ما يحتاجه إعداد شركة جديدة من ترخيصها. كلمة مرور المركز تبقى على الموقع ولا تظهر في المتصفح.</summary>
 public sealed record SetupLicense(
@@ -62,7 +69,7 @@ public sealed record SetupLicense(
 /// المسار 2 على الموقع: معاينة رمز الترخيص، وتفعيله لشركة قائمة (فروعها وأجهزتها من مركزها)،
 /// وحالة الشركة ورمز انضمامها لحاسوبها (بمفتاح الشركة).
 /// </summary>
-public sealed class LicenseService(PlatformDatabase platform, IDataProtectionProvider protection)
+public sealed class LicenseService(PlatformDatabase platform, IDataProtectionProvider protection, LicenseSigner signer)
 {
     private const string JoinCodePurpose = "XtraPOS.Platform.JoinCode.v1";
     private const int MaxListed = 10000;
@@ -308,10 +315,11 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             await using var command = new SqlCommand(
                 """
                 IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
-                    INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
+                    INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp, FingerprintHash)
                     VALUES (@device, @company, @branch, @kind, @pos, @name,
                             CASE WHEN @device = @activating THEN SYSUTCDATETIME() END,
-                            CASE WHEN @device = @activating THEN @address END);
+                            CASE WHEN @device = @activating THEN @address END,
+                            CASE WHEN @device = @activating THEN @fingerprint END);
                 """,
                 connection,
                 transaction);
@@ -323,6 +331,9 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             command.Parameters.Add("@name", SqlDbType.NVarChar, 150).Value = Clip(device.Name, 150) ?? (device.PosNumber is int number ? $"نقطة {number}" : "جهاز");
             command.Parameters.Add("@activating", SqlDbType.UniqueIdentifier).Value = request.DeviceId;
             command.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+            command.Parameters.Add("@fingerprint", SqlDbType.VarBinary, 32).Value = PlatformRules.NormalizeFingerprint(request.Fingerprint) is { } activatingFingerprint
+                ? PlatformRules.HashSecret(activatingFingerprint)
+                : DBNull.Value;
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
@@ -341,13 +352,131 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             expires,
             DateTime.UtcNow,
             joinCode);
+        view = view with { Signed = SignFor(companyId, request.DeviceId, request.Fingerprint, PlatformRules.StatusActive, expires) };
         return new ActivationResult(view, companyKey);
     }
 
-    public async Task<CompanyLicenseView> CompanyAsync(CompanyAuthRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// حالة الشركة لحاسوبها (بمفتاح الشركة). مع معرّف الجهاز وبصمته: يتحقق الموقع من الجهاز ويوقّع حالته.
+    /// </summary>
+    public async Task<CompanyLicenseView> CompanyAsync(CompanyAuthRequest request, CancellationToken cancellationToken, string? address = null)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
-        return await ReadCompanyAsync(connection, null, request, cancellationToken);
+        var view = await ReadCompanyAsync(connection, null, request, cancellationToken);
+        if (request.DeviceId is not Guid deviceId || deviceId == Guid.Empty) return view;
+
+        var deviceStatus = await TouchDeviceAsync(connection, request.CompanyId, deviceId, request.Fingerprint, address, cancellationToken);
+        var status = view.Status == PlatformRules.StatusActive ? deviceStatus ?? view.Status : view.Status;
+        return view with { Signed = SignFor(request.CompanyId, deviceId, request.Fingerprint, status, view.ExpiresAt) };
+    }
+
+    /// <summary>
+    /// حاسوب بلا مفتاح شركة (جهاز كان يعمل قبل الترخيص، أو انضم لمركز شركة مفعّلة): يُعرف من سجل أجهزة الشركة.
+    /// جهاز غير مسجّل ← 404 (ويُحسب في حد المحاولات). أول فحص يربط البصمة، وبعدها لا تُقبل بصمة أخرى.
+    /// </summary>
+    public async Task<DeviceLicenseView> DeviceAsync(DeviceStatusRequest request, string? address, CancellationToken cancellationToken, CompanyCentralResolver? centrals = null)
+    {
+        if (request.DeviceId == Guid.Empty) throw UnknownDevice();
+        if (centrals is not null && request.BusinessId is Guid businessId && !await DeviceKnownAsync(request.DeviceId, cancellationToken))
+        {
+            // نقطة فعّالة في مركز شركة مفعّلة لم تُسجَّل بعد: تُسجَّل الآن ضمن الحد.
+            await centrals.RegisterComputerFromCentralAsync(businessId, request.DeviceId, address, cancellationToken);
+        }
+
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        Guid companyId;
+        string companyName;
+        DateOnly? expires;
+        string status;
+        await using (var command = new SqlCommand(
+            """
+            SELECT company.CompanyID, company.Name, license.ExpiresAt, license.ActivatedAt, license.SuspendedAt
+            FROM dbo.CompanyDevices AS device
+            JOIN dbo.Companies AS company ON company.CompanyID = device.CompanyID
+            JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+            WHERE device.DeviceID = @device;
+            """,
+            connection))
+        {
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = request.DeviceId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) throw UnknownDevice();
+            companyId = reader.GetGuid(0);
+            companyName = reader.GetString(1);
+            expires = reader.IsDBNull(2) ? null : DateOnly.FromDateTime(reader.GetDateTime(2));
+            DateTime? activated = reader.IsDBNull(3) ? null : reader.GetDateTime(3);
+            DateTime? suspended = reader.IsDBNull(4) ? null : reader.GetDateTime(4);
+            status = PlatformRules.StatusOf(activated, suspended, expires, Today);
+        }
+
+        var deviceStatus = await TouchDeviceAsync(connection, companyId, request.DeviceId, request.Fingerprint, address, cancellationToken);
+        if (status == PlatformRules.StatusActive && deviceStatus is not null) status = deviceStatus;
+        return new DeviceLicenseView(companyId, companyName, status, expires, SignFor(companyId, request.DeviceId, request.Fingerprint, status, expires));
+    }
+
+    private async Task<bool> DeviceKnownAsync(Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM dbo.CompanyDevices WHERE DeviceID = @device;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
+    }
+
+    private static PlatformException UnknownDevice() =>
+        new("هذا الجهاز غير مسجّل في شركة مفعّلة. تواصل مع مزوّد الخدمة.", StatusCodes.Status404NotFound);
+
+    private SignedLicenseStatus? SignFor(Guid companyId, Guid deviceId, string? fingerprint, string status, DateOnly? expires) =>
+        signer.Sign(new LicenseStatusClaims(companyId, deviceId, PlatformRules.NormalizeFingerprint(fingerprint) ?? "", status, expires, DateTime.UtcNow));
+
+    /// <summary>
+    /// الجهاز في سجل الشركة: موقوف ← DeviceStopped؛ غير موجود ← DeviceUnknown؛ بصمة مختلفة عن المسجلة ← DeviceMismatch
+    /// (مع تنبيه «نسخة مكررة» في صفحة البائع). أول بصمة تُسجَّل. null = الجهاز سليم.
+    /// </summary>
+    private static async Task<string?> TouchDeviceAsync(SqlConnection connection, Guid companyId, Guid deviceId, string? fingerprint, string? address, CancellationToken cancellationToken)
+    {
+        var normalized = PlatformRules.NormalizeFingerprint(fingerprint);
+        bool active;
+        byte[]? stored;
+        await using (var read = new SqlCommand(
+            "SELECT IsActive, FingerprintHash FROM dbo.CompanyDevices WHERE DeviceID = @device AND CompanyID = @company;",
+            connection))
+        {
+            read.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+            read.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken)) return LicenseSignature.DeviceUnknown;
+            active = reader.GetBoolean(0);
+            stored = reader.IsDBNull(1) ? null : (byte[])reader.GetValue(1);
+        }
+
+        var hash = normalized is null ? null : PlatformRules.HashSecret(normalized);
+        var mismatch = hash is null || (stored is not null && !stored.AsSpan().SequenceEqual(hash));
+        await using (var update = new SqlCommand(
+            """
+            UPDATE dbo.CompanyDevices
+            SET LastSeenAt = SYSUTCDATETIME(),
+                LastSeenIp = @address,
+                FingerprintHash = CASE WHEN FingerprintHash IS NULL THEN @hash ELSE FingerprintHash END,
+                DuplicateFlaggedAt = CASE WHEN @mismatch = 1 THEN SYSUTCDATETIME() ELSE DuplicateFlaggedAt END
+            WHERE DeviceID = @device AND CompanyID = @company;
+            """,
+            connection))
+        {
+            update.Parameters.Add("@address", SqlDbType.NVarChar, 64).Value = (object?)Clip(address, 64) ?? DBNull.Value;
+            update.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = (object?)hash ?? DBNull.Value;
+            update.Parameters.Add("@mismatch", SqlDbType.Bit).Value = mismatch;
+            update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+            update.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (mismatch)
+        {
+            await VendorService.LogAsync(connection, null, companyId, "FingerprintMismatch", deviceId.ToString(), address, cancellationToken);
+            return LicenseSignature.DeviceMismatch;
+        }
+
+        return active ? null : LicenseSignature.DeviceStopped;
     }
 
     /// <summary>
