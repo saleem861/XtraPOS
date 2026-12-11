@@ -1479,6 +1479,7 @@ app.MapCreditHistoryEndpoints();
 app.MapOperationLogEndpoints();
 app.MapCentralEndpoints();
 app.MapDeviceSettingsEndpoints();
+app.MapLocalPrinterEndpoints();
 app.MapCustomerWifiEndpoints();
 app.MapTransferEndpoints();
 

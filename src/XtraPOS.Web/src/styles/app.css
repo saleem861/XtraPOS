@@ -7521,3 +7521,17 @@ html.pos-fit .app:has(.pos-workspace) {
   min-width: 160px;
   min-height: 48px;
 }
+
+.device-settings .iv-select {
+  display: grid;
+  gap: 6px;
+}
+
+.device-settings .iv-select select {
+  min-height: 44px;
+  padding: 0 0.75rem;
+  border: 1px solid #c9d7e8;
+  border-radius: 8px;
+  font: inherit;
+  background: #fff;
+}
