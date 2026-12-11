@@ -609,6 +609,69 @@ public static class SaleCentralRelay
         await insert.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    private static readonly (string Table, string Key, string Columns)[] ReferenceTables =
+    [
+        ("Branches", "BranchID", "BranchID, BusinessID, BranchCode, BranchName, BranchType, IsActive, CreatedAt"),
+        ("POSStations", "StationID", "StationID, BranchID, StationNumber, StationName, IsActive, CreatedAt"),
+        ("Devices", "DeviceID", "DeviceID, BranchID, StationID, DeviceName, DeviceType, IsActive, RegisteredAt, CreatedAt"),
+        ("Users", "UserID", "UserID, Username, NormalizedUsername, DisplayName, PasswordHash, IsActive, MustChangePassword, CreatedAt"),
+    ];
+
+    /// <summary>ينسخ إلى المركز الفرع والنقطة والجهاز والموظف إن لم تكن موجودة (لعمليات غير البيع، مثل جرد الدرج).</summary>
+    public static async Task EnsureReferencesAsync(
+        SqlConnection branch,
+        SqlConnection central,
+        Guid? branchId,
+        Guid? stationId,
+        Guid? deviceId,
+        Guid? userId,
+        CancellationToken cancellationToken)
+    {
+        Guid?[] ids = [branchId, stationId, deviceId, userId];
+        for (var index = 0; index < ReferenceTables.Length; index++)
+        {
+            if (ids[index] is not Guid id)
+            {
+                continue;
+            }
+
+            var (table, key, columns) = ReferenceTables[index];
+            await using (var exists = new SqlCommand($"SELECT 1 FROM dbo.{table} WHERE {key} = @id;", central))
+            {
+                exists.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+                if (await exists.ExecuteScalarAsync(cancellationToken) is not null)
+                {
+                    continue;
+                }
+            }
+
+            object[] values;
+            await using (var read = new SqlCommand($"SELECT {columns} FROM dbo.{table} WHERE {key} = @id;", branch))
+            {
+                read.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken))
+                {
+                    continue;
+                }
+
+                values = new object[reader.FieldCount];
+                ReadRow(reader, values);
+            }
+
+            var names = columns.Split(',', StringSplitOptions.TrimEntries);
+            await using var insert = new SqlCommand(
+                $"IF NOT EXISTS (SELECT 1 FROM dbo.{table} WHERE {key} = @p0) INSERT INTO dbo.{table} ({columns}) VALUES ({string.Join(", ", names.Select((_, i) => "@p" + i.ToString(CultureInfo.InvariantCulture)))});",
+                central);
+            for (var i = 0; i < values.Length; i++)
+            {
+                insert.Parameters.AddWithValue("@p" + i.ToString(CultureInfo.InvariantCulture), values[i]);
+            }
+
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     /// <summary>
     /// مثل GetValues لكن أعمدة decimal تُقرأ SqlDecimal كما هي. أعمدة decimal(38, 28) مثل StockOwnerQuantity
     /// تفيض عند تحويلها إلى System.Decimal إذا كانت القيمة 8 أو أكثر (Conversion overflows)، فتعلق البيعة.

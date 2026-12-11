@@ -234,7 +234,7 @@ public static class BranchOperationLog
                 reader.GetString(7),
                 reader.IsDBNull(8) ? "" : reader.GetString(8),
                 reader.GetInt32(9),
-                reader.GetDateTime(10)));
+                DateTime.SpecifyKind(reader.GetDateTime(10), DateTimeKind.Utc)));
         }
 
         if (await reader.NextResultAsync(cancellationToken) && await reader.ReadAsync(cancellationToken) && !reader.IsDBNull(0))
