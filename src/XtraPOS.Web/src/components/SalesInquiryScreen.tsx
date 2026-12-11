@@ -9,7 +9,7 @@ import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { DateInput } from "./DateInput";
-import { formatDate } from "../dateFormat";
+import { formatDate, formatTime } from "../dateFormat";
 
 interface SalesLine {
   saleId: string;
@@ -447,7 +447,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                 <tr>
                   <th>عرض</th><th>رقم الطلبية</th><th>رقم الصنف</th><th className="is-name">اسم الصنف</th><th>الكمية</th><th>السعر الأصلي</th><th>سعر الزبون</th><th>السعر المنفذ</th><th>الإجمالي</th>
                   {seeEarns ? <><th>تكلفة الوحدة</th><th>ربح الوحدة</th><th>تكلفة الكمية</th><th>ربح الكمية</th></> : null}
-                  <th>التاريخ</th><th>اسم الزبون</th><th>رقم الزبون</th><th>النقطة</th><th>تم التعديل</th>
+                  <th>التاريخ والوقت</th><th>اسم الزبون</th><th>رقم الزبون</th><th>النقطة</th><th>تم التعديل</th>
                 </tr>
               </thead>
               <tbody>
@@ -463,7 +463,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                     <td>{money(line.executedPrice)}</td>
                     <td>{money(line.total)}</td>
                     {seeEarns ? <><td>{money(line.unitCost)}</td><td className="is-earn">{money(line.unitProfit)}</td><td>{money(line.cost)}</td><td className="is-earn">{money(line.earn)}</td></> : null}
-                    <td>{line.completedAt ? formatDate(line.completedAt) : "—"}</td>
+                    <td className="sales-review-datetime">{line.completedAt ? <><span>{formatDate(line.completedAt)}</span><span>{formatTime(line.completedAt)}</span></> : "—"}</td>
                     <td>{line.customerName || "—"}</td>
                     <td>{line.customerNumber || "—"}</td>
                     <td>{line.stationNumber}</td>

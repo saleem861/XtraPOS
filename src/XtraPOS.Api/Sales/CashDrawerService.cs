@@ -236,8 +236,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             actor.UserId,
             actor.StationId), cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        await RelayCountAsync(connection, countId, cancellationToken);
-        await FinishDrawerLogAsync(connection, countId, countId, false, cancellationToken);
+        var relayError = await RelayCountAsync(connection, countId, cancellationToken);
+        await FinishDrawerLogAsync(connection, countId, countId, false, cancellationToken, relayError);
         return new
         {
             outcome = finalAttempt ? "Saved" : "Retry",
@@ -619,12 +619,12 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         var countId = reader.GetGuid(1);
         var decision = reader.GetString(2) == "CashDrawerDecision";
         await reader.CloseAsync();
-        await RelayCountAsync(local, countId, cancellationToken);
-        await FinishDrawerLogAsync(local, operationId, countId, decision, cancellationToken);
+        var relayError = await RelayCountAsync(local, countId, cancellationToken);
+        await FinishDrawerLogAsync(local, operationId, countId, decision, cancellationToken, relayError);
         return decision ? "CashDrawerDecision" : "CashDrawerCount";
     }
 
-    private async Task FinishDrawerLogAsync(SqlConnection local, Guid operationId, Guid countId, bool decision, CancellationToken cancellationToken)
+    private async Task FinishDrawerLogAsync(SqlConnection local, Guid operationId, Guid countId, bool decision, CancellationToken cancellationToken, string? relayError = null)
     {
         await using var read = new SqlCommand(
             decision
@@ -638,7 +638,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             null,
             operationId,
             relayed ? "Completed" : "Blocked",
-            relayed ? "تم ترحيل الجرد إلى المركز." : "المركز غير متاح. سيُعاد الترحيل.",
+            relayed ? "تم ترحيل الجرد إلى المركز." : relayError ?? "المركز غير متاح. سيُعاد الترحيل.",
             cancellationToken);
     }
 
@@ -811,17 +811,20 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         return lines;
     }
 
-    private async Task RelayCountAsync(SqlConnection local, Guid countId, CancellationToken cancellationToken)
+    /// <returns>null عند النجاح أو عند عدم توفر المركز؛ وإلا نص خطأ SQL ليظهر في سجل العمليات.</returns>
+    private async Task<string?> RelayCountAsync(SqlConnection local, Guid countId, CancellationToken cancellationToken)
     {
         var central = await OpenCentralAsync(cancellationToken);
         if (central is null)
         {
-            return;
+            return null;
         }
 
         await using var _ = central;
         try
         {
+            // أول جرد في نقطة لم تُرحَّل منها بيعة بعد: الفرع/النقطة/الجهاز/الموظف غير موجودة في المركز (FK 547).
+            await EnsureCountReferencesAsync(local, central, countId, cancellationToken);
             await CopyRowAsync(
                 local,
                 central,
@@ -855,11 +858,36 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 local);
             mark.Parameters.AddWithValue("@id", countId);
             await mark.ExecuteNonQueryAsync(cancellationToken);
+            return null;
         }
-        catch (SqlException)
+        catch (SqlException exception)
         {
             // Leave RelayedAt empty so the next sync retries.
+            return "تعذر ترحيل الجرد: " + SalesInquiryLocal.SqlFailure(exception.Number, exception.Message);
         }
+    }
+
+    private static async Task EnsureCountReferencesAsync(SqlConnection local, SqlConnection central, Guid countId, CancellationToken cancellationToken)
+    {
+        Guid? branchId = null, stationId = null, deviceId = null, userId = null;
+        await using (var read = new SqlCommand(
+            "SELECT BranchID, POSStationID, DeviceID, CountedByUserID FROM dbo.CashDrawerCounts WHERE CountID = @id;",
+            local))
+        {
+            read.Parameters.AddWithValue("@id", countId);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return;
+            }
+
+            branchId = reader.IsDBNull(0) ? null : reader.GetGuid(0);
+            stationId = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+            deviceId = reader.IsDBNull(2) ? null : reader.GetGuid(2);
+            userId = reader.IsDBNull(3) ? null : reader.GetGuid(3);
+        }
+
+        await SaleCentralRelay.EnsureReferencesAsync(local, central, branchId, stationId, deviceId, userId, cancellationToken);
     }
 
     private static async Task CopyChildrenAsync(SqlConnection local, SqlConnection central, Guid countId, CancellationToken cancellationToken)
