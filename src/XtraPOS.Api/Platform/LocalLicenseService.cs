@@ -47,6 +47,14 @@ public sealed class LocalLicenseFile
     public string SiteOrigin { get; set; } = "";
     public string CompanyKeyProtected { get; set; } = "";
     public DateTime ActivatedAt { get; set; }
+
+    /// <summary>آخر حالة ردّها الموقع (Active/Suspended/Expired/Revoked).</summary>
+    public string? LastStatus { get; set; }
+
+    public DateOnly? ExpiresAt { get; set; }
+
+    /// <summary>آخر فحص ناجح على الموقع (UTC). بعد 7 أيام بلا فحص يتوقف البرنامج حتى يتصل.</summary>
+    public DateTime? LastVerifiedAt { get; set; }
 }
 
 /// <summary>
@@ -59,15 +67,13 @@ public sealed class LocalLicenseService(
     SyncEndpointStore endpoints,
     IHttpClientFactory httpClients,
     IDataProtectionProvider protection,
-    IHostEnvironment environment,
+    LocalLicenseFileStore files,
+    LicenseGateMonitor gate,
     ILogger<LocalLicenseService> logger)
 {
     public const string HttpClientName = "XtraPOSPlatform";
-    private const string KeyPurpose = "XtraPOS.License.CompanyKey.v1";
+    public const string KeyPurpose = "XtraPOS.License.CompanyKey.v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly SemaphoreSlim FileGate = new(1, 1);
-
-    private string FilePath => Path.Combine(environment.ContentRootPath, "App_Data", "license.json");
 
     private IDataProtector Protector => protection.CreateProtector(KeyPurpose);
 
@@ -78,12 +84,70 @@ public sealed class LocalLicenseService(
         try
         {
             var company = await PostAsync<CompanyLicenseView>(LicenseSite.Upgrade(file.SiteOrigin), "api/license/company", Auth(file), cancellationToken);
+            await RecordAsync(file, company, cancellationToken);
             return new LocalLicenseView(true, false, LicenseSite.Upgrade(file.SiteOrigin), company, null);
         }
         catch (PlatformException exception) when (exception.Status == StatusCodes.Status503ServiceUnavailable)
         {
             return new LocalLicenseView(true, true, LicenseSite.Upgrade(file.SiteOrigin), Cached(file), exception.Message);
         }
+        catch (PlatformException exception) when (exception.Status == StatusCodes.Status401Unauthorized)
+        {
+            await RecordRevokedAsync(file, cancellationToken);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// فحص البوابة الدوري: يسأل الموقع عن حالة الترخيص ويحفظها في ملف الترخيص.
+    /// تعذر الاتصال لا يغيّر شيئاً (تبدأ مهلة الأيام السبعة من آخر فحص ناجح).
+    /// </summary>
+    public async Task<LicenseRefreshOutcome> RefreshAsync(CancellationToken cancellationToken)
+    {
+        var file = await ReadFileAsync(cancellationToken);
+        if (file is null) return LicenseRefreshOutcome.NoLicense;
+        CompanyAuthRequest auth;
+        try
+        {
+            auth = Auth(file);
+        }
+        catch (PlatformException)
+        {
+            // مفتاح لا يُفك على هذا الحاسوب: البوابة ترفضه، ولا معنى لسؤال الموقع.
+            return LicenseRefreshOutcome.Updated;
+        }
+
+        try
+        {
+            var company = await PostAsync<CompanyLicenseView>(LicenseSite.Upgrade(file.SiteOrigin), "api/license/company", auth, cancellationToken);
+            await RecordAsync(file, company, cancellationToken);
+            return LicenseRefreshOutcome.Updated;
+        }
+        catch (PlatformException exception) when (exception.Status == StatusCodes.Status401Unauthorized)
+        {
+            await RecordRevokedAsync(file, cancellationToken);
+            return LicenseRefreshOutcome.Updated;
+        }
+        catch (PlatformException exception)
+        {
+            logger.LogWarning("License status check failed: {Message}", exception.Message);
+            return LicenseRefreshOutcome.Offline;
+        }
+    }
+
+    private async Task RecordAsync(LocalLicenseFile file, CompanyLicenseView company, CancellationToken cancellationToken)
+    {
+        file.LastStatus = company.Status;
+        file.ExpiresAt = company.ExpiresAt;
+        file.LastVerifiedAt = DateTime.UtcNow;
+        if (!string.IsNullOrWhiteSpace(company.CompanyName)) file.CompanyName = company.CompanyName;
+        await WriteFileAsync(file, cancellationToken);
+    }
+
+    private async Task RecordRevokedAsync(LocalLicenseFile file, CancellationToken cancellationToken)
+    {
+        file.LastStatus = LicenseGateRules.SiteStatusRevoked;
+        await WriteFileAsync(file, cancellationToken);
     }
 
     public async Task<LicensePreview> PreviewAsync(string? code, CancellationToken cancellationToken) =>
@@ -122,6 +186,9 @@ public sealed class LocalLicenseService(
             SiteOrigin = site.Origin,
             CompanyKeyProtected = Protector.Protect(result.CompanyKey),
             ActivatedAt = DateTime.UtcNow,
+            LastStatus = result.Company.Status,
+            ExpiresAt = result.Company.ExpiresAt,
+            LastVerifiedAt = DateTime.UtcNow,
         };
         await WriteFileAsync(file, cancellationToken);
         logger.LogInformation("License activated for company {Company}.", result.Company.CompanyId);
@@ -325,39 +392,11 @@ public sealed class LocalLicenseService(
     private static CompanyLicenseView Cached(LocalLicenseFile file) =>
         new(file.CompanyId, file.CompanyName, file.Kind, "", 0, 0, 0, 0, null, file.ActivatedAt, null);
 
-    private async Task<LocalLicenseFile?> ReadFileAsync(CancellationToken cancellationToken)
-    {
-        if (!File.Exists(FilePath)) return null;
-        await FileGate.WaitAsync(cancellationToken);
-        try
-        {
-            await using var stream = File.OpenRead(FilePath);
-            var file = await JsonSerializer.DeserializeAsync<LocalLicenseFile>(stream, Json, cancellationToken);
-            return file is { CompanyId: var id } && id != Guid.Empty && !string.IsNullOrEmpty(file.CompanyKeyProtected) ? file : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-        finally
-        {
-            FileGate.Release();
-        }
-    }
+    private Task<LocalLicenseFile?> ReadFileAsync(CancellationToken cancellationToken) => files.ReadAsync(cancellationToken);
 
     private async Task WriteFileAsync(LocalLicenseFile file, CancellationToken cancellationToken)
     {
-        await FileGate.WaitAsync(cancellationToken);
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            var temporary = FilePath + ".tmp";
-            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(file, Json), cancellationToken);
-            File.Move(temporary, FilePath, overwrite: true);
-        }
-        finally
-        {
-            FileGate.Release();
-        }
+        await files.WriteAsync(file, cancellationToken);
+        await gate.ReloadAsync(cancellationToken);
     }
 }
