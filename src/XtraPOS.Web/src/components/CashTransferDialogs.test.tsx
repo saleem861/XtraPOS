@@ -1,0 +1,168 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DeviceSession } from "../types/setup";
+import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cleanAmount, drawerSign, newRequestId } from "./CashTransferDialogs";
+import { CashDrawerScreen } from "./CashDrawerScreen";
+
+const session = {
+  deviceId: "device",
+  businessId: "business",
+  branchId: "branch",
+  stationId: "station",
+  deviceName: "صندوق",
+  deviceType: "POS",
+  deviceToken: "token",
+  registeredAt: "2026-11-20T00:00:00Z",
+  businessName: "المحل",
+  branchName: "الفرع",
+  branchType: "Retail",
+  stationName: "الصندوق",
+  stationNumber: 1,
+} as DeviceSession;
+
+const incoming = {
+  transferId: "t1",
+  reference: "MT-02-1-261211",
+  kind: "Transfer",
+  direction: "in",
+  amount: 150,
+  note: "تغذية",
+  fromBranch: "الفرع ب",
+  fromStation: 2,
+  fromStationName: "صندوق ب",
+  toBranch: "الفرع",
+  toStation: 1,
+  toStationName: "الصندوق",
+  sentBy: "أحمد",
+  sentAt: "2026-12-11T20:00:00Z",
+  status: "Pending",
+  statusText: "بانتظار الاستلام",
+  receivedBy: null,
+  receivedAt: null,
+  rejectReason: null,
+  relayed: true,
+  canReject: true,
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("cash transfer helpers", () => {
+  it("cleans typed amounts and checks the two entries", () => {
+    expect(cleanAmount("١٢٣٫٥٦٧")).toBe("123.56");
+    expect(cleanAmount("12a.5.7")).toBe("12.57");
+    expect(amountProblem("", "")).toBe("أدخل المبلغ مرتين.");
+    expect(amountProblem("10", "11")).toBe("المبلغ الأول لا يطابق المبلغ الثاني.");
+    expect(amountProblem("0", "0")).toBe("المبلغ يجب أن يكون أكبر من صفر.");
+    expect(amountProblem("10.5", "10.50")).toBeNull();
+  });
+
+  it("shows the drawer effect only where money moved", () => {
+    expect(drawerSign({ direction: "out", kind: "Transfer", status: "Pending" })).toBe("−");
+    expect(drawerSign({ direction: "out", kind: "Return", status: "Pending" })).toBe("");
+    expect(drawerSign({ direction: "in", kind: "Transfer", status: "Accepted" })).toBe("+");
+    expect(drawerSign({ direction: "in", kind: "Transfer", status: "Rejected" })).toBe("");
+  });
+
+  it("makes request keys that look like GUIDs", () => {
+    expect(newRequestId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});
+
+describe("cash drawer quick actions", () => {
+  it("puts transfer and receive above the first count with the waiting count", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
+      ok: true,
+      json: async () => ({ shiftOpen: true, denominations: [], transfers: { enabled: true, incoming: 2 } }),
+    })));
+    const view = render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    const send = await screen.findByRole("button", { name: /تحويل/ });
+    const receive = screen.getByRole("button", { name: /استقبال/ });
+    expect(receive.textContent).toContain("2");
+    const side = view.container.querySelector(".drawer-side") as HTMLElement;
+    expect(side.firstElementChild?.classList.contains("drawer-quick")).toBe(true);
+    const order = [...side.querySelectorAll("button, span")].map((node) => node.textContent);
+    expect(order.indexOf("تحويل")).toBeLessThan(order.indexOf("العد الأول"));
+    expect(send).toBeTruthy();
+  });
+
+  it("hides the buttons without the transfer permission", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [] }) })));
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await screen.findByText("العد الأول");
+    expect(screen.queryByRole("button", { name: /استقبال/ })).toBeNull();
+  });
+});
+
+describe("send dialog", () => {
+  it("sends once with one request key and the amount entered twice", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/destinations")) {
+        return Promise.resolve({ ok: true, json: async () => ([
+          { stationId: "s2", stationNumber: 2, stationName: "صندوق ب", branchId: "b2", branchName: "الفرع ب", sameBranch: false },
+        ]) });
+      }
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, direction: "out", toBranch: "الفرع ب", toStation: 2 } }) });
+    }));
+    const sent = vi.fn();
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={sent} />);
+    await screen.findByRole("option", { name: /نقطة 2/ });
+    fireEvent.change(screen.getByLabelText("وجهة التحويل"), { target: { value: "s2" } });
+    fireEvent.change(screen.getByLabelText("المبلغ"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("كرر المبلغ"), { target: { value: "15" } });
+    expect(screen.getByText("المبلغان غير متطابقين.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "تحويل" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("كرر المبلغ"), { target: { value: "150" } });
+    fireEvent.click(screen.getByRole("button", { name: "تحويل" }));
+    expect(await screen.findByText("تم التحويل")).toBeTruthy();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ toStationId: "s2", amount: 150, confirmAmount: 150 });
+    expect(String(bodies[0].requestId)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("receive dialog", () => {
+  it("asks to confirm before adding the money, and needs a reason to reject", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url} ${init?.body ?? ""}`);
+      if (init?.method === "POST") {
+        return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, status: "Rejected" }, message: "تم الرفض وأُعيد المبلغ إلى المرسل." }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ incoming: [incoming], recent: [] }) });
+    }));
+    const changed = vi.fn();
+    render(<CashTransferReceiveDialog session={session} onClose={() => undefined} onChanged={changed} />);
+    expect(await screen.findByText("₪ 150.00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "استلام" }));
+    expect(screen.getByRole("button", { name: "تأكيد استلام ₪ 150.00" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "تراجع" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "رفض" }));
+    const confirm = screen.getByRole("button", { name: "تأكيد الرفض" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("سبب الرفض"), { target: { value: "المبلغ ناقص" } });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    expect(calls.some((call) => call.startsWith("POST /api/cash-transfers/t1/reject") && call.includes("المبلغ ناقص"))).toBe(true);
+    expect(await screen.findByText("تم الرفض وأُعيد المبلغ إلى المرسل.")).toBeTruthy();
+  });
+
+  it("does not offer reject on returned money", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
+      ok: true,
+      json: async () => ({ incoming: [{ ...incoming, kind: "Return", canReject: false }], recent: [] }),
+    })));
+    render(<CashTransferReceiveDialog session={session} onClose={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("مبلغ مُرجَع")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "رفض" })).toBeNull();
+    expect(screen.getByRole("button", { name: "استلام" })).toBeTruthy();
+  });
+});

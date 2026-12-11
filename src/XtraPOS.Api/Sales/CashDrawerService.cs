@@ -20,7 +20,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         await RelayPendingAsync(cancellationToken);
     }
 
-    public async Task<object> ContextAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    public async Task<object> ContextAsync(PosDeviceContext actor, CancellationToken cancellationToken, object? transfers = null)
     {
         await PullDenominationsAsync(cancellationToken);
         await using var connection = await OpenLocalAsync(cancellationToken);
@@ -33,6 +33,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             attempt = 1,
             parentCountId = (Guid?)null,
             denominations,
+            transfers,
         };
     }
 

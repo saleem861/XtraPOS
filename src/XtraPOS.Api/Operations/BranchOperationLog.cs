@@ -43,6 +43,9 @@ public static class BranchOperationLog
     /// </summary>
     public const string StockMovementType = "StockMovement";
 
+    // تحويلات المال (CashTransferSend/Accept/Reject) مستقلة أيضاً عن رأس الطابور: يرسلها CashTransferRelayWorker،
+    // فلا يوقف تحويل عالق المبيعات ولا تؤخر المبيعات استلام المال.
+
     public static async Task EnqueueAsync(
         SqlConnection branch,
         SqlTransaction transaction,
@@ -113,7 +116,7 @@ public static class BranchOperationLog
                 SELECT 1
                 FROM dbo.BranchOperationLog AS earlier
                 WHERE earlier.Status NOT IN (N'Completed', N'Cancelled')
-                  AND earlier.OperationType <> N'StockMovement'
+                  AND earlier.OperationType NOT IN (N'StockMovement', N'CashTransferSend', N'CashTransferAccept', N'CashTransferReject')
                   AND earlier.Serial < ISNULL((SELECT currentRow.Serial FROM dbo.BranchOperationLog AS currentRow WHERE currentRow.OperationID = @operation), 2147483647)
             ) THEN 1 ELSE 0 END;
             """,
@@ -133,7 +136,7 @@ public static class BranchOperationLog
             """
             SELECT TOP (1) OperationType
             FROM dbo.BranchOperationLog
-            WHERE Status NOT IN (N'Completed', N'Cancelled') AND OperationType <> N'StockMovement'
+            WHERE Status NOT IN (N'Completed', N'Cancelled') AND OperationType NOT IN (N'StockMovement', N'CashTransferSend', N'CashTransferAccept', N'CashTransferReject')
             ORDER BY Serial;
             """,
             branch);
@@ -151,7 +154,7 @@ public static class BranchOperationLog
             """
             SELECT TOP (1) OperationID
             FROM dbo.BranchOperationLog
-            WHERE Status NOT IN (N'Completed', N'Cancelled') AND OperationType <> N'StockMovement'
+            WHERE Status NOT IN (N'Completed', N'Cancelled') AND OperationType NOT IN (N'StockMovement', N'CashTransferSend', N'CashTransferAccept', N'CashTransferReject')
             ORDER BY Serial;
             """,
             branch);
@@ -213,7 +216,7 @@ public static class BranchOperationLog
               AND (@to IS NULL OR CreatedAt < @to)
               AND (@destination IS NULL OR DestinationName = @destination)
             ORDER BY Serial;
-            SELECT MIN(Serial) FROM dbo.BranchOperationLog WHERE Status IN (N'Pending', N'Executing', N'Blocked') AND OperationType <> N'StockMovement';
+            SELECT MIN(Serial) FROM dbo.BranchOperationLog WHERE Status IN (N'Pending', N'Executing', N'Blocked') AND OperationType NOT IN (N'StockMovement', N'CashTransferSend', N'CashTransferAccept', N'CashTransferReject');
             SELECT DISTINCT DestinationName FROM dbo.BranchOperationLog ORDER BY DestinationName;
             """,
             branch);

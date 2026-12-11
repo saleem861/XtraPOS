@@ -5,6 +5,7 @@ import type { DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon } from "./CashTransferDialogs";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 
 interface Denomination {
@@ -12,6 +13,11 @@ interface Denomination {
   unitValue: number;
   displayName: string;
   sortOrder: number;
+}
+
+interface TransferSummary {
+  enabled: boolean;
+  incoming: number;
 }
 
 interface SubmitResult {
@@ -38,6 +44,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [shiftOpen, setShiftOpen] = useState(true);
   const [pending, setPending] = useState(false);
   const [focus, setFocus] = useState(0);
+  const [transfers, setTransfers] = useState<TransferSummary | null>(null);
+  const [transferDialog, setTransferDialog] = useState<"send" | "receive" | null>(null);
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
@@ -51,9 +59,10 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     void fetch("/api/cash-drawer/context", { headers: deviceHeaders(session) })
       .then(async (response) => {
         if (!response.ok) throw new Error("تعذر فتح جرد الجرار.");
-        return response.json() as Promise<{ shiftOpen: boolean; denominations: Denomination[] }>;
+        return response.json() as Promise<{ shiftOpen: boolean; denominations: Denomination[]; transfers?: TransferSummary | null }>;
       })
       .then((payload) => {
+        setTransfers(payload.transfers?.enabled ? payload.transfers : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
         setAttempt(1);
@@ -62,6 +71,17 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       })
       .catch((error: Error) => setMessage(error.message));
   }, [session]);
+
+  async function refreshTransfers() {
+    try {
+      const response = await fetch("/api/cash-transfers", { headers: deviceHeaders(session) });
+      if (!response.ok) return;
+      const payload = await response.json() as { incoming?: unknown[] };
+      setTransfers((current) => current ? { ...current, incoming: Array.isArray(payload.incoming) ? payload.incoming.length : current.incoming } : current);
+    } catch {
+      // العدد يبقى كما هو.
+    }
+  }
 
   function fieldOrder() {
     return [...document.querySelectorAll<HTMLElement>("[data-drawer-field='qty'], [data-drawer-field='justification']")]
@@ -141,6 +161,19 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       ) : (
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
+            {transfers ? (
+              <div className="drawer-quick" role="group" aria-label="إجراءات سريعة">
+                <button className="drawer-quick-button is-send" type="button" onClick={() => setTransferDialog("send")}>
+                  <SendIcon />
+                  <span>تحويل</span>
+                </button>
+                <button className="drawer-quick-button is-receive" type="button" onClick={() => setTransferDialog("receive")}>
+                  <ReceiveIcon />
+                  <span>استقبال</span>
+                  {transfers.incoming > 0 ? <b className="drawer-quick-badge" aria-label={`${transfers.incoming} بانتظار الاستلام`}>{transfers.incoming}</b> : null}
+                </button>
+              </div>
+            ) : null}
             {attempt === 2 ? (
               <div className="drawer-counts">
                 <article><span>العد الأول</span><strong>₪ {money(firstCounted ?? 0)}</strong></article>
@@ -182,6 +215,12 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         <KeyboardToggle />
       ) : null}
       {desktop && keyboardOpen && !done ? <FullKeyboard onEnter={moveFromPad} /> : null}
+      {transferDialog === "send" ? (
+        <CashTransferSendDialog session={session} onClose={() => setTransferDialog(null)} onSent={() => undefined} />
+      ) : null}
+      {transferDialog === "receive" ? (
+        <CashTransferReceiveDialog session={session} onClose={() => { setTransferDialog(null); void refreshTransfers(); }} onChanged={() => void refreshTransfers()} />
+      ) : null}
       {pending ? (
         <div className="drawer-wait">
           <Waiting compact label="جاري حفظ العد" />

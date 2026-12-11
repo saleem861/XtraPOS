@@ -143,6 +143,9 @@ public sealed class CentralMigrationRunner
     // Negative sale quantity returns the item inside the sale. Same SQL file as branch 068.
     public const string SaleReturnLinesMigrationId = "057_CentralSaleReturnLines";
     public const string SaleReturnLinesMigrationName = "Sale lines may have a negative quantity (return inside the sale)";
+    // Cash transfers between POS points. New tables and one permission. Same SQL file as branch 069. Back up first.
+    public const string CashTransfersMigrationId = "058_CentralCashTransfers";
+    public const string CashTransfersMigrationName = "Cash transfers between POS points (send, receive, reject with return)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -203,6 +206,7 @@ public sealed class CentralMigrationRunner
         (QuantityAlwaysKnownMigrationId, QuantityAlwaysKnownMigrationName, "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
         (StockTransfersMigrationId, StockTransfersMigrationName, "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
         (SaleReturnLinesMigrationId, SaleReturnLinesMigrationName, "XtraPOS.Api.Data.Shared.SaleReturnLines.sql"),
+        (CashTransfersMigrationId, CashTransfersMigrationName, "XtraPOS.Api.Data.Shared.CashTransfers.sql"),
     ];
 
     private static readonly string ApplicationVersion =
