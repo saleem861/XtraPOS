@@ -352,7 +352,7 @@ public static class SaleCentralRelay
         await using var reader = await read.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return;
         var values = new object[15];
-        reader.GetValues(values);
+        ReadRow(reader, values);
         await reader.CloseAsync();
         await using var insert = new SqlCommand(
             """
@@ -388,7 +388,7 @@ public static class SaleCentralRelay
         await using var reader = await read.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return;
         var values = new object[18];
-        reader.GetValues(values);
+        ReadRow(reader, values);
         await reader.CloseAsync();
         await using var insert = new SqlCommand(
             """
@@ -429,7 +429,7 @@ public static class SaleCentralRelay
             while (await reader.ReadAsync(cancellationToken))
             {
                 var values = new object[reader.FieldCount];
-                reader.GetValues(values);
+                ReadRow(reader, values);
                 rows.Add(values);
             }
         }
@@ -480,7 +480,7 @@ public static class SaleCentralRelay
             while (await reader.ReadAsync(cancellationToken))
             {
                 var values = new object[reader.FieldCount];
-                reader.GetValues(values);
+                ReadRow(reader, values);
                 rows.Add(values);
             }
         }
@@ -607,6 +607,29 @@ public static class SaleCentralRelay
         insert.Parameters.Add("@mustChange", SqlDbType.Bit).Value = mustChange;
         insert.Parameters.Add("@created", SqlDbType.DateTime2).Value = created;
         await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// مثل GetValues لكن أعمدة decimal تُقرأ SqlDecimal كما هي. أعمدة decimal(38, 28) مثل StockOwnerQuantity
+    /// تفيض عند تحويلها إلى System.Decimal إذا كانت القيمة 8 أو أكثر (Conversion overflows)، فتعلق البيعة.
+    /// </summary>
+    internal static void ReadRow(SqlDataReader reader, object[] values)
+    {
+        for (var index = 0; index < values.Length; index++)
+        {
+            if (reader.IsDBNull(index))
+            {
+                values[index] = DBNull.Value;
+            }
+            else if (reader.GetFieldType(index) == typeof(decimal))
+            {
+                values[index] = reader.GetSqlDecimal(index);
+            }
+            else
+            {
+                values[index] = reader.GetValue(index);
+            }
+        }
     }
 
     private static async Task<bool> ExistsAsync(SqlConnection connection, string sql, Guid id, CancellationToken cancellationToken)
