@@ -25,9 +25,24 @@ public sealed class CreditOutboxWorker(
             catch (Exception exception)
             {
                 logger.LogWarning(exception, "Credit outbox recovery paused.");
+                WriteDiagnostic(exception);
             }
 
             await Task.Delay(delay, stoppingToken);
+        }
+    }
+
+    private void WriteDiagnostic(Exception exception)
+    {
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var environment = scope.ServiceProvider.GetRequiredService<IHostEnvironment>();
+            XtraPOS.Api.Diagnostics.DiagnosticLog.Write(environment, "outbox-error", exception.GetType().Name + " " + exception.Message + " @ " + exception.TargetSite?.DeclaringType?.Name + "." + exception.TargetSite?.Name);
+        }
+        catch
+        {
+            // السجل التشخيصي لا يوقف العامل.
         }
     }
 
