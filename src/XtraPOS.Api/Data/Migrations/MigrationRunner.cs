@@ -147,6 +147,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Stock transfers between branches (quantity only). Same SQL file as central 056.
     public const string StockTransfersMigrationId = "067_StockTransfers";
     public const string StockTransfersMigrationName = "Stock transfers between branches";
+    // Negative sale quantity returns the item inside the sale. Same SQL file as central 057.
+    public const string SaleReturnLinesMigrationId = "068_SaleReturnLines";
+    public const string SaleReturnLinesMigrationName = "Sale lines may have a negative quantity (return inside the sale)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -425,6 +428,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             StockTransfersMigrationId,
             StockTransfersMigrationName,
             "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
+        new(
+            SaleReturnLinesMigrationId,
+            SaleReturnLinesMigrationName,
+            "XtraPOS.Api.Data.Shared.SaleReturnLines.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

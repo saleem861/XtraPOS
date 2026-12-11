@@ -129,7 +129,8 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
             price.Value.Price,
             tierSource,
             special?.MinimumQuantity ?? 1m,
-            quantity);
+            // A returned line (negative quantity) gets the price it would have been sold at.
+            Math.Abs(quantity));
         var applied = selected.Source == PriceSources.CustomerItemSpecial;
         return new FixedPriceResolution(
             itemId,

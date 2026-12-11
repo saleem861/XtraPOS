@@ -462,7 +462,7 @@ public sealed class HeldSaleService(SqlConnectionFactory connections, CustomerMa
         var snapshots = new List<Snapshot>();
         foreach (var line in lines)
         {
-            if (line.Quantity <= 0 || line.ItemId is not Guid itemId || line.UnitPrice is not decimal price)
+            if (line.Quantity == 0 || line.ItemId is not Guid itemId || line.UnitPrice is not decimal price)
             {
                 throw new HeldSaleException(SaleCodes.InvalidQuantity, "سطر الصنف غير صالح.", StatusCodes.Status400BadRequest);
             }
@@ -473,7 +473,7 @@ public sealed class HeldSaleService(SqlConnectionFactory connections, CustomerMa
             var mode = line.LineType == "VariableValueByWeight" ? "VariableValueByWeight" : "Fixed";
             var total = line.LineTotal ?? decimal.Round(price * line.Quantity, 4, MidpointRounding.AwayFromZero);
             var factor = line.ConversionFactor is > 0 ? line.ConversionFactor.Value : 1m;
-            var ownerQuantity = line.StockOwnerQuantity is > 0 ? line.StockOwnerQuantity.Value : line.Quantity;
+            var ownerQuantity = line.StockOwnerQuantity is decimal held && held != 0 ? held : line.Quantity;
             snapshots.Add(new Snapshot(mode, itemId, item.Number, item.Name, line.Quantity, price, total, line.PriceOverrideMode ?? "None", price, line.PriceSource ?? mode, ownerId, owner.Number, factor, ownerQuantity, line.EnteredScaleValue, line.ReferenceBasePrice, line.WeightKg, line.WeightGrams, line.DiscountPercent, line.FinalSellingPrice));
         }
 

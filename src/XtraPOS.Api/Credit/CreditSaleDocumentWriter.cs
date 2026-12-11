@@ -68,6 +68,11 @@ public sealed class CreditSaleDocumentWriter(CheckoutService checkout)
             throw new CreditConflictException(exception.Message);
         }
 
+        if (prepared.Total <= 0m)
+        {
+            throw new CreditConflictException("البيع الآجل يحتاج إجمالياً أكبر من صفر. أتمم المرتجع بيعاً نقدياً.");
+        }
+
         if (request.InvoiceTotal != prepared.Total || request.ImmediatePayment < 0m || request.ImmediatePayment > prepared.Total)
         {
             throw new CreditConflictException("The submitted total does not match the server price.");

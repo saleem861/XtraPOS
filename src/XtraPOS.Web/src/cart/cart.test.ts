@@ -9,6 +9,7 @@ import {
   originalCartTotal,
   clearCart,
   createCart,
+  isReturnLine,
   removeLine,
   backfillOriginalPrices,
   repriceCart,
@@ -319,10 +320,25 @@ describe("pos cart draft", () => {
     expect(backToOne.lines[0]?.lineType === "VariableValueByWeight" && backToOne.lines[0].quantity).toBe("1");
     expect(() => updateVariableQuantity(three, "weight-1", "0")).toThrow(/صفر/);
     expect(() => updateVariableQuantity(three, "weight-1", "1.5")).toThrow(/صفر/);
-    expect(() => updateVariableQuantity(three, "weight-1", "-2")).toThrow(/صفر/);
+    const returned = updateVariableQuantity(three, "weight-1", "-2");
+    expect(returned.lines[0]?.lineTotal).toBe("-40");
+    expect(cartTotals(returned).total).toBe("-40");
     const fixedUpdated = updateFixedQuantity(addFixedLine(three, fixed(), "2", "line-fixed"), "line-fixed", "4");
     expect(fixedUpdated.lines[1]?.lineType === "Fixed" && fixedUpdated.lines[1].lineTotal).toBe("40");
     expect(cartTotals(three).total).toBe("60");
+  });
+
+  it("returns a fixed item with a negative quantity and keeps a manual total on the quantity's sign", () => {
+    const cart = addFixedLine(createCart(scope), fixed(), "1", "line-r");
+    const returned = updateFixedQuantity(cart, "line-r", "-2");
+    expect(returned.lines[0]?.lineTotal).toBe("-20");
+    expect(isReturnLine(returned.lines[0]!)).toBe(true);
+    expect(cartTotals(returned).total).toBe("-20");
+    expect(() => updateFixedQuantity(cart, "line-r", "0")).toThrow(/صفر/);
+    const manual = overrideLineTotal(returned, "line-r", "15");
+    expect(manual.lines[0]).toMatchObject({ lineTotal: "-15", manualLineTotal: "-15", unitPrice: "7.5" });
+    const sold = updateFixedQuantity(manual, "line-r", "3");
+    expect(sold.lines[0]).toMatchObject({ lineTotal: "15", manualLineTotal: "15" });
   });
 
   it("restores an old variable draft without quantity as one portion", async () => {

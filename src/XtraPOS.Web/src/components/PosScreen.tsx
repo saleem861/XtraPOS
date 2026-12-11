@@ -78,7 +78,7 @@ import { createDeviceSettingsClient, CUSTOMER_DISPLAY_ENABLED, settingValue } fr
 import { createPricingClient, PricingClientError } from "../api/pricing";
 import { cartAfterSuccessfulHold, cartFromHeldSale, claimSingleHold, currentInvoiceNeedsGuard, holdSaveRequest } from "../cart/heldInvoice";
 import { createIndexedDbDraftDatabase, loadDraft, publishCartRestoreView, recordCartStorageEvent, saveDraft } from "../cart/draftStore";
-import { addDecimals, compareDecimals, formatPosMoney, isPositiveDecimal, isPositiveInteger, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
+import { addDecimals, compareDecimals, formatPosMoney, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
 import { hebronToday } from "../cart/heldDraftFilters";
 import { interpretFastEntry, sameItemNumber } from "../cart/fastEntry";
 import { POS_SEARCH_PAGE_SIZE, sortSearchResults, type SearchSortColumn } from "../cart/itemSearch";
@@ -92,6 +92,7 @@ import {
   clearCart,
   clearPriceOverride,
   createCart,
+  isReturnLine,
   overrideLineTotal,
   overrideUnitPrice,
   removeLine,
@@ -995,11 +996,15 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   async function submitCheckout() {
     if (!cart || cart.lines.length === 0 || checkoutPending) return;
     const total = cartTotals(cart).total;
-    if (!checkoutAmountsValid(total)) {
+    const refundSale = compareDecimals(total, "0") <= 0;
+    if (!refundSale && !checkoutAmountsValid(total)) {
       setMessage(payMethod === "Split" ? "راجع المبلغ النقدي والمبلغ المستلم." : "المبلغ المستلم أقل من الإجمالي.");
       return;
     }
-    const payments = payMethod === "Card"
+    // المرتجع أكبر من المبيع: يُرد الفرق للزبون نقداً بدفعة واحدة سالبة. إجمالي صفر (تبديل) بلا دفعة.
+    const payments = refundSale
+      ? compareDecimals(total, "0") === 0 ? [] : [{ method: "Cash", amount: total, tenderedAmount: total, clientPaymentKey: crypto.randomUUID() }]
+      : payMethod === "Card"
       ? [{ method: "Card", amount: total, tenderedAmount: null, clientPaymentKey: crypto.randomUUID() }]
       : payMethod === "Cash"
         ? [{ method: "Cash", amount: total, tenderedAmount: tendered, clientPaymentKey: crypto.randomUUID() }]
@@ -1131,7 +1136,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   }
 
   function openPrice(lineId: string, kind: "unit" | "total", value: string) {
-    setPriceEdit({ lineId, kind, value });
+    // إجمالي سطر المرتجع سالب؛ يُعدَّل بقيمته الموجبة ويأخذ إشارة الكمية تلقائياً.
+    setPriceEdit({ lineId, kind, value: value.replace(/^-/, "") });
     setPriceError("");
   }
 
@@ -1154,8 +1160,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   }
 
   function confirmQuantity(value: string) {
-    if (!cart || !quantityTarget || !isPositiveInteger(value)) {
-      setQuantityError("أدخل كمية صحيحة أكبر من صفر");
+    // الكمية السالبة = إرجاع الصنف داخل الفاتورة (مثل النظام القديم). الصفر غير مقبول.
+    if (!cart || !quantityTarget || !isNonZeroInteger(value)) {
+      setQuantityError("أدخل كمية صحيحة غير الصفر (السالب مرتجع)");
       return;
     }
     const target = cart.lines.find((line) => line.cartLineId === quantityTarget);
@@ -1594,10 +1601,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         <div className="pos-cart-rows" ref={cartRegionRef} onScroll={onCartScroll}>
         {cart.lines.length === 0 ? <p className="pos-empty pos-pro">لا توجد أصناف في السلة<small>أدخل رقم الصنف أو امسح الباركود للبدء</small></p> : null}
         {cart.lines.map((line) => (
-          <div key={line.cartLineId} className={cart.failedLineIds.includes(line.cartLineId) ? "pos-line failed" : "pos-line"} role="row">
+          <div key={line.cartLineId} className={`pos-line${cart.failedLineIds.includes(line.cartLineId) ? " failed" : ""}${isReturnLine(line) ? " is-return" : ""}`} role="row">
             {line.lineType === "Fixed" ? (
               <>
-                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{line.priceSource === "CustomerItemSpecial" && line.priceOverrideMode === "None" ? <small>سعر استثنائي</small> : null}</div>
+                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}{line.priceSource === "CustomerItemSpecial" && line.priceOverrideMode === "None" ? <small>سعر استثنائي</small> : null}</div>
                 <div className="pos-col-type" role="cell">عادي</div>
                 <div className="pos-col-qty" role="cell"><QuantityStepper
                   label={line.itemName}
@@ -1605,7 +1612,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                   onOpen={() => openQuantity(line.cartLineId, line.quantity)}
                   onStep={(direction) => {
                     const next = direction === "up" ? addDecimals(line.quantity, "1") : subtractDecimals(line.quantity, "1");
-                    if (isPositiveInteger(next)) void commitRepriced(updateFixedQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
+                    if (isNonZeroInteger(next)) void commitRepriced(updateFixedQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
                   }}
                 /></div>
                 <div className="pos-col-base" role="cell"><ReadonlyPriceBox value={line.originalUnitPrice == null ? "—" : formatPosMoney(line.originalUnitPrice)} /></div>
@@ -1618,6 +1625,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                   <strong className="pos-item-title">{line.referenceItemName}</strong>
                   <span className="pos-item-number">{line.referenceItemNumber}</span>
                   <span className="pos-inline-type">وزن</span>
+                  {isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}
                   <p className="pos-weight">{roundDecimal(line.weightGrams, 2)} غ للوحدة</p>
                   {line.quantity !== "1" ? <p className="pos-weight">إجمالي الوزن: {roundDecimal(multiplyDecimals(line.weightGrams, line.quantity), 2)} غ</p> : null}
                 </div>
@@ -1628,7 +1636,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                   onOpen={() => openQuantity(line.cartLineId, line.quantity)}
                   onStep={(direction) => {
                     const next = direction === "up" ? addDecimals(line.quantity, "1") : subtractDecimals(line.quantity, "1");
-                    if (isPositiveInteger(next)) void persist(updateVariableQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
+                    if (isNonZeroInteger(next)) void persist(updateVariableQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
                   }}
                 /></div>
                 <div className="pos-col-base" role="cell" title="قيمة التوزين الأصلية"><ReadonlyPriceBox value={line.enteredScaleValue == null ? "—" : formatPosMoney(line.enteredScaleValue)} /></div>
@@ -2020,6 +2028,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           inputLabel="الكمية"
           initialValue={quantityDraft}
           allowDecimal={false}
+          allowNegative
           error={quantityError}
           onConfirm={confirmQuantity}
           onCancel={() => setQuantityTarget(null)}
@@ -2037,6 +2046,16 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                 <strong>{formatPosMoney(totals.total)} <span className="pos-checkout-currency">₪</span></strong>
               </div>
             </header>
+            {compareDecimals(totals.total, "0") <= 0 ? (
+              <div className="pos-checkout-body">
+                <section className="pos-checkout-entry">
+                  {compareDecimals(totals.total, "0") < 0
+                    ? <p className="pos-checkout-change pos-checkout-refund">المبلغ المسترجع للزبون نقداً: <strong className="pos-checkout-amount">{formatPosMoney(totals.total.replace(/^-/, ""))} <span className="pos-checkout-currency">₪</span></strong></p>
+                    : <p className="pos-checkout-note">الإجمالي صفر: تبديل أصناف بلا دفع.</p>}
+                  {message ? <p className="status-error">{message}</p> : null}
+                </section>
+              </div>
+            ) : (<>
             <div className="pos-segment pos-checkout-methods" role="group" aria-label="طريقة الدفع">
               {(["Cash", "Card", "Split"] as const).map((method) => (
                 <button key={method} type="button" className={payMethod === method ? "is-selected" : ""} onClick={() => setPayMethod(method)}>
@@ -2081,9 +2100,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                 </div>
               ) : null}
             </div>
+            </>)}
             <div className="pos-modal-actions pos-checkout-actions">
               <button className="nav-button" type="button" onClick={() => { setPaying(false); setMessage(""); }}>إلغاء</button>
-              <button className="primary-button" type="submit" autoFocus={payMethod === "Card"} disabled={checkoutPending}>تأكيد الدفع</button>
+              <button className="primary-button" type="submit" autoFocus={payMethod === "Card" || compareDecimals(totals.total, "0") <= 0} disabled={checkoutPending}>{compareDecimals(totals.total, "0") < 0 ? "تأكيد الإرجاع" : "تأكيد الدفع"}</button>
             </div>
           </form>
         </div>

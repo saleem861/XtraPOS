@@ -8,6 +8,30 @@ public sealed class SalePaymentService(SqlConnectionFactory connections)
 {
     public const int ExternalReferenceMaxLength = 100;
 
+    /// <summary>
+    /// A sale whose returned lines outweigh its sold lines pays cash back to the customer:
+    /// one cash payment equal to the negative total, with no change.
+    /// </summary>
+    public SalePaymentDraft NormalizeRefund(CheckoutPaymentInput? input, decimal total)
+    {
+        if (input?.ClientPaymentKey is not Guid key || key == Guid.Empty)
+        {
+            throw new SalePaymentException(SalePaymentCodes.InvalidKey, "مفتاح الدفعة غير صالح.", StatusCodes.Status400BadRequest);
+        }
+
+        if (!string.Equals(input.Method?.Trim(), PaymentMethodCodes.Cash, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new SalePaymentException(SalePaymentCodes.InvalidMethod, "المبلغ المسترجع يُدفع نقداً فقط.", StatusCodes.Status400BadRequest);
+        }
+
+        if (total >= 0m || input.Amount is not decimal amount || amount != total || !MoneyAmount.Fits(amount))
+        {
+            throw new SalePaymentException(SalePaymentCodes.InvalidAmount, "المبلغ المسترجع لا يطابق إجمالي البيع.", StatusCodes.Status400BadRequest);
+        }
+
+        return new SalePaymentDraft(key, PaymentMethodCodes.Cash, amount, amount, 0m, null);
+    }
+
     public SalePaymentDraft Normalize(CheckoutPaymentInput? input)
     {
         if (input?.ClientPaymentKey is not Guid key || key == Guid.Empty)

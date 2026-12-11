@@ -43,3 +43,24 @@ it("hides the internal keypad for a coarse pointer and requests a native numeric
   expect((screen.getByLabelText("السعر") as HTMLInputElement).inputMode).toBe("decimal");
   expect(document.querySelector(".pos-overlay-top")).toBeTruthy();
 });
+
+it("makes the quantity negative with the ± key or the minus key when allowed", async () => {
+  stubPointer(true);
+  const cashier = userEvent.setup();
+  const onConfirm = vi.fn();
+  render(<NumericEditModal title="الكمية" ariaLabel="تعديل الكمية" inputLabel="الكمية" initialValue="3" allowDecimal={false} allowNegative error="" onConfirm={onConfirm} onCancel={() => undefined} />);
+  await cashier.click(screen.getByRole("button", { name: "سالب / موجب" }));
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-3");
+  await cashier.click(screen.getByRole("button", { name: "2" }));
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-32");
+  await cashier.keyboard("-");
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("32");
+  await cashier.keyboard("-{Enter}");
+  expect(onConfirm).toHaveBeenCalledWith("-32");
+});
+
+it("has no ± key when negative values are not allowed", () => {
+  stubPointer(true);
+  render(<NumericEditModal title="الكمية" ariaLabel="تعديل الكمية" inputLabel="الكمية" initialValue="3" allowDecimal={false} error="" onConfirm={() => undefined} onCancel={() => undefined} />);
+  expect(screen.queryByRole("button", { name: "سالب / موجب" })).toBeNull();
+});

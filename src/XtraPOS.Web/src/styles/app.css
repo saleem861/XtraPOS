@@ -2292,6 +2292,19 @@ html.pos-pro-shell .topbar {
   grid-column: span 1;
 }
 
+/* زر «±» في لوحة الكمية: الكمية السالبة = مرتجع داخل الفاتورة. */
+.numeric-keypad.has-sign .pos-num-clear {
+  grid-column: span 1;
+}
+
+.numeric-keypad .pos-num-sign {
+  color: #b42318;
+}
+
+.pos-num-sign-touch {
+  align-self: stretch;
+}
+
   .pos-num-modal .pos-qty-actions {
     width: 100%;
     gap: 14px;
@@ -7772,4 +7785,25 @@ html.pos-fit .app:has(.pos-workspace) {
 .login-employee-name {
   color: #1f6f43;
   font-weight: 600;
+}
+
+/* سطر مرتجع (كمية سالبة) في سلة البيع. */
+.pos-line.is-return .pos-qty-value,
+.pos-line.is-return .pos-col-total .pos-money-value {
+  color: #b42318;
+}
+
+.pos-return-badge {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fde8e7;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pos-checkout-refund strong {
+  color: #b42318;
 }
