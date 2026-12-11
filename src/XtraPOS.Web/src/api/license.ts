@@ -138,3 +138,14 @@ export async function getLicenseGate(): Promise<LicenseGate | null> {
     return null;
   }
 }
+
+/** «إعادة الفحص»: يسأل الموقع الآن عن حالة هذا الحاسوب. */
+export async function refreshLicenseGate(): Promise<LicenseGate | null> {
+  try {
+    const response = await fetch("/api/license-gate/refresh", { method: "POST", headers: { Accept: "application/json" } });
+    if (!response.ok) return null;
+    return (await response.json()) as LicenseGate;
+  } catch {
+    return null;
+  }
+}

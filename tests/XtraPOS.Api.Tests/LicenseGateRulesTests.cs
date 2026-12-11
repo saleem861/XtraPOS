@@ -136,3 +136,86 @@ public sealed class UnlicensedSetupRulesTests
     public void NewCompanyNeedsALicenseCode(string? code, string? mode, string? action, bool allowed) =>
         Assert.Equal(allowed, XtraPOS.Api.Platform.PlatformRules.UnlicensedSetupProblem(code, mode, action) is null);
 }
+
+public sealed class SignedLicenseGateTests
+{
+    private static readonly DateTime Now = new(2026, 12, 11, 10, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly Today = new(2026, 12, 11);
+    private static readonly string Print = new('A', 64);
+    private static readonly Guid Company = Guid.NewGuid();
+
+    private static LicenseStatusClaims Claims(string status = "Active", string? print = null, DateOnly? expires = null, DateTime? issued = null, Guid? company = null) =>
+        new(company ?? Company, Guid.NewGuid(), print ?? Print, status, expires, issued ?? Now.AddHours(-1));
+
+    private static LocalLicenseFile File() => new() { CompanyId = Company, CompanyName = "شركة", CompanyKeyProtected = "x", LastStatus = "Active", LastVerifiedAt = Now };
+
+    private static LicenseGateStatus Evaluate(LicenseStatusClaims? claims, LocalLicenseFile? file = null, string mode = LicenseGateRules.ModeEnforced) =>
+        LicenseGateRules.Evaluate(new LicenseGateInput(true, mode, file, true, Now, Today, SigningEnabled: true, Claims: claims, Fingerprint: Print));
+
+    [Fact]
+    public void SignedActiveStatusForThisComputerRuns()
+    {
+        Assert.False(Evaluate(Claims(), File()).Blocked);
+        Assert.False(Evaluate(Claims(), null, LicenseGateRules.ModeLegacy).Blocked);
+    }
+
+    [Fact]
+    public void UnsignedFilesAreNotEnough()
+    {
+        Assert.Equal(LicenseGateRules.StateOffline, Evaluate(null, File()).State);
+        Assert.Equal(LicenseGateRules.StateNotRegistered, Evaluate(null, null, LicenseGateRules.ModeLegacy).State);
+        Assert.Equal(LicenseGateRules.StateNotActivated, Evaluate(null).State);
+    }
+
+    [Fact]
+    public void StatusCopiedFromAnotherComputerIsRefused() =>
+        Assert.Equal(LicenseGateRules.StateDevice, Evaluate(Claims(print: new string('B', 64)), File()).State);
+
+    [Fact]
+    public void StatusOfAnotherCompanyIsRefused() =>
+        Assert.Equal(LicenseGateRules.StateInvalid, Evaluate(Claims(company: Guid.NewGuid()), File()).State);
+
+    [Theory]
+    [InlineData("Suspended", LicenseGateRules.StateSuspended)]
+    [InlineData("Expired", LicenseGateRules.StateExpired)]
+    [InlineData("DeviceStopped", LicenseGateRules.StateDeviceStopped)]
+    [InlineData("DeviceMismatch", LicenseGateRules.StateDevice)]
+    [InlineData("DeviceUnknown", LicenseGateRules.StateDevice)]
+    [InlineData("Whatever", LicenseGateRules.StateRevoked)]
+    public void SignedStatusDecides(string status, string state) =>
+        Assert.Equal(state, Evaluate(Claims(status), File()).State);
+
+    [Fact]
+    public void SignedTimeDrivesOfflineAndClockRules()
+    {
+        Assert.Equal(LicenseGateRules.StateOffline, Evaluate(Claims(issued: Now.AddDays(-8)), File()).State);
+        Assert.Equal(LicenseGateRules.StateClock, Evaluate(Claims(issued: Now.AddDays(1)), File()).State);
+        Assert.Equal(LicenseGateRules.StateExpired, Evaluate(Claims(expires: Today.AddDays(-1)), File()).State);
+    }
+
+    [Fact]
+    public void SignatureRoundTripAndTamperDetection()
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var publicPem = key.ExportSubjectPublicKeyInfoPem();
+        var claims = Claims("Suspended");
+        var signed = LicenseSignature.Sign(claims, key);
+        Assert.Equal(claims, LicenseSignature.Verify(signed, publicPem));
+
+        var forged = LicenseSignature.Sign(claims with { Status = "Active", ExpiresAt = null }, System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256));
+        Assert.Null(LicenseSignature.Verify(forged, publicPem));
+        Assert.Null(LicenseSignature.Verify(signed with { Payload = forged.Payload }, publicPem));
+        Assert.Null(LicenseSignature.Verify(new SignedLicenseStatus("###", "###"), publicPem));
+        Assert.Null(LicenseSignature.Verify(signed, ""));
+    }
+
+    [Fact]
+    public void FingerprintIsStableHex()
+    {
+        Assert.Equal(MachineFingerprint.Current, MachineFingerprint.Current);
+        Assert.NotNull(PlatformRules.NormalizeFingerprint(MachineFingerprint.Current));
+        Assert.NotEqual(MachineFingerprint.Hash(["a", "b"]), MachineFingerprint.Hash(["a", "c"]));
+        Assert.Null(PlatformRules.NormalizeFingerprint("xyz"));
+        Assert.Equal(Print, PlatformRules.NormalizeFingerprint(Print.ToLowerInvariant()));
+    }
+}

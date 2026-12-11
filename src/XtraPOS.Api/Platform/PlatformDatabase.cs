@@ -20,6 +20,9 @@ public sealed class PlatformOptions
     public bool Encrypt { get; set; } = true;
     public bool TrustServerCertificate { get; set; } = true;
 
+    /// <summary>مفتاح توقيع حالة الترخيص (ECDSA P-256 بصيغة PEM) على خادم الموقع، خارج المستودع.</summary>
+    public string? LicenseSigningKeyPath { get; set; }
+
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(Server)
         && !string.IsNullOrWhiteSpace(User)

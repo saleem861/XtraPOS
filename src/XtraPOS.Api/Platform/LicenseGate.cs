@@ -21,6 +21,9 @@ public static class LicenseGateRules
     public const string StateOffline = "OfflineTooLong";
     public const string StateClock = "ClockMovedBack";
     public const string StateInvalid = "Invalid";
+    public const string StateNotRegistered = "NotRegistered";
+    public const string StateDevice = "DeviceNotRegistered";
+    public const string StateDeviceStopped = "DeviceStopped";
 
     /// <summary>الموقع رفض مفتاح هذا الحاسوب (ترخيص محذوف أو مفتاح غير معروف).</summary>
     public const string SiteStatusRevoked = "Revoked";
@@ -35,6 +38,11 @@ public static class LicenseGateRules
         if (!input.Enforced)
         {
             return new LicenseGateStatus(StateLicensed, false, null, null, null, null);
+        }
+
+        if (input.SigningEnabled)
+        {
+            return EvaluateSigned(input);
         }
 
         var file = input.File;
@@ -82,6 +90,80 @@ public static class LicenseGateRules
         }
 
         return new LicenseGateStatus(StateLicensed, false, null, file.CompanyName, file.ExpiresAt, file.LastVerifiedAt);
+    }
+
+    /// <summary>
+    /// الخطوة (ج): لا يُوثق إلا بحالة وقّعها الموقع لهذا الجهاز وبصمته. ملفات الحاسوب وحدها لا تكفي،
+    /// فلا يفيد تعديلها ولا نسخها. الجهاز القديم بلا ترخيص يعمل فقط إن كان مسجّلاً في شركة مفعّلة على الموقع.
+    /// </summary>
+    private static LicenseGateStatus EvaluateSigned(LicenseGateInput input)
+    {
+        var file = input.File;
+        if (file is not null && !input.FileReadable)
+        {
+            return Blocked(StateInvalid, "ملف الترخيص على هذا الحاسوب غير صالح (قد يكون منسوخاً من حاسوب آخر). فعّل الترخيص من جديد.", file);
+        }
+
+        var claims = input.Claims;
+        if (claims is null)
+        {
+            if (file is not null)
+            {
+                return Blocked(StateOffline, "لم يتحقق هذا الحاسوب من الترخيص بعد. صِل الإنترنت ثم اضغط «إعادة الفحص».", file);
+            }
+
+            return input.Mode == ModeLegacy
+                ? Blocked(StateNotRegistered, "هذا الجهاز غير مسجّل في ترخيص شركة مفعّل. صِل الإنترنت واضغط «إعادة الفحص»، أو تواصل مع مزوّد الخدمة.", null)
+                : Blocked(StateNotActivated, "هذا الحاسوب غير مفعّل بترخيص VellPOS. ادخل بحساب المدير وفعّل الترخيص من «ترخيص VellPOS».", null);
+        }
+
+        if (file is not null && claims.CompanyId != file.CompanyId)
+        {
+            return Blocked(StateInvalid, "ملف الترخيص على هذا الحاسوب غير صالح. فعّل الترخيص من جديد.", file);
+        }
+
+        var company = file?.CompanyName ?? input.CompanyName;
+        LicenseGateStatus Stop(string state, string message) => new(state, true, message, company, claims.ExpiresAt, claims.IssuedAt);
+
+        if (!string.Equals(claims.Fingerprint, input.Fingerprint, StringComparison.OrdinalIgnoreCase))
+        {
+            return Stop(StateDevice, "هذا الجهاز غير مسجّل (البرنامج منقول من حاسوب آخر). أعد الإعداد من الموقع.");
+        }
+
+        switch (claims.Status)
+        {
+            case PlatformRules.StatusSuspended:
+                return Stop(StateSuspended, "أوقف مزوّد الخدمة هذا الترخيص. تواصل مع مزوّد الخدمة.");
+            case PlatformRules.StatusExpired:
+                return Stop(StateExpired, "انتهى الترخيص. تواصل مع مزوّد الخدمة.");
+            case LicenseSignature.DeviceStopped:
+                return Stop(StateDeviceStopped, "أوقف مزوّد الخدمة هذا الجهاز. تواصل مع مزوّد الخدمة.");
+            case LicenseSignature.DeviceMismatch:
+                return Stop(StateDevice, "هذا الجهاز مسجّل ببصمة حاسوب آخر. تواصل مع مزوّد الخدمة.");
+            case LicenseSignature.DeviceUnknown:
+                return Stop(StateDevice, "هذا الجهاز غير مسجّل في ترخيص الشركة. تواصل مع مزوّد الخدمة.");
+            case PlatformRules.StatusActive:
+                break;
+            default:
+                return Stop(StateRevoked, "حالة الترخيص غير معروفة. تواصل مع مزوّد الخدمة.");
+        }
+
+        if (claims.ExpiresAt is DateOnly expires && expires < input.Today)
+        {
+            return Stop(StateExpired, "انتهى الترخيص. تواصل مع مزوّد الخدمة.");
+        }
+
+        if (claims.IssuedAt - input.UtcNow > ClockTolerance)
+        {
+            return Stop(StateClock, "تاريخ هذا الحاسوب أقدم من آخر فحص للترخيص. صحّح التاريخ والوقت ثم أعد المحاولة.");
+        }
+
+        if (input.UtcNow - claims.IssuedAt > OfflineAllowance)
+        {
+            return Stop(StateOffline, "لم يتصل هذا الحاسوب بموقع الترخيص منذ أكثر من 7 أيام. صِل الإنترنت ثم اضغط «إعادة الفحص».");
+        }
+
+        return new LicenseGateStatus(StateLicensed, false, null, company, claims.ExpiresAt, claims.IssuedAt);
     }
 
     private static LicenseGateStatus Blocked(string state, string message, LocalLicenseFile? file) =>
@@ -143,7 +225,19 @@ public sealed record LicenseGateInput(
     LocalLicenseFile? File,
     bool FileReadable,
     DateTime UtcNow,
-    DateOnly Today);
+    DateOnly Today,
+    bool SigningEnabled = false,
+    LicenseStatusClaims? Claims = null,
+    string Fingerprint = "",
+    string? CompanyName = null);
+
+/// <summary>آخر حالة موقّعة من الموقع لهذا الحاسوب: App_Data/license-status.json.</summary>
+public sealed class LicenseStatusFile
+{
+    public string Payload { get; set; } = "";
+    public string Signature { get; set; } = "";
+    public string? CompanyName { get; set; }
+}
 
 public sealed record LicenseGateStatus(
     string State,
@@ -227,6 +321,43 @@ public sealed class LocalLicenseFileStore(IHostEnvironment environment)
         }
     }
 
+    public string StatusPath => Path.Combine(environment.ContentRootPath, "App_Data", "license-status.json");
+
+    public async Task<LicenseStatusFile?> ReadStatusAsync(CancellationToken cancellationToken)
+    {
+        if (!File.Exists(StatusPath)) return null;
+        await FileGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using var stream = File.OpenRead(StatusPath);
+            return await JsonSerializer.DeserializeAsync<LicenseStatusFile>(stream, Json, cancellationToken);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        finally
+        {
+            FileGate.Release();
+        }
+    }
+
+    public async Task WriteStatusAsync(LicenseStatusFile status, CancellationToken cancellationToken)
+    {
+        await FileGate.WaitAsync(cancellationToken);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(StatusPath)!);
+            var temporary = StatusPath + ".tmp";
+            await File.WriteAllTextAsync(temporary, JsonSerializer.Serialize(status, Json), cancellationToken);
+            File.Move(temporary, StatusPath, overwrite: true);
+        }
+        finally
+        {
+            FileGate.Release();
+        }
+    }
+
     public async Task WriteAsync(LocalLicenseFile file, CancellationToken cancellationToken)
     {
         await FileGate.WaitAsync(cancellationToken);
@@ -252,8 +383,17 @@ public sealed class LicenseGateMonitor(
     LocalLicenseFileStore files,
     IDataProtectionProvider protection,
     bool enforced,
-    string mode)
+    string mode,
+    string? publicKeyPem = null,
+    string? fingerprint = null)
 {
+    private readonly string _publicKey = publicKeyPem ?? LicenseSignature.PublicKeyPem;
+    private readonly string _fingerprint = fingerprint ?? (enforced ? MachineFingerprint.Current : "");
+    private LicenseStatusClaims? _claims;
+    private string? _statusCompany;
+
+    public bool SigningEnabled => !string.IsNullOrWhiteSpace(_publicKey);
+
     private static readonly TimeSpan ReloadEvery = TimeSpan.FromMinutes(1);
     private readonly object _sync = new();
     private LocalLicenseFile? _file;
@@ -273,20 +413,28 @@ public sealed class LicenseGateMonitor(
 
         LocalLicenseFile? file;
         bool readable;
+        LicenseStatusClaims? claims;
+        string? statusCompany;
         lock (_sync)
         {
             file = _file;
             readable = _readable;
+            claims = _claims;
+            statusCompany = _statusCompany;
         }
 
-        return LicenseGateRules.Evaluate(new LicenseGateInput(true, mode, file, readable, DateTime.UtcNow, DateOnly.FromDateTime(DateTime.Now)));
+        return LicenseGateRules.Evaluate(new LicenseGateInput(
+            true, mode, file, readable, DateTime.UtcNow, DateOnly.FromDateTime(DateTime.Now),
+            SigningEnabled, claims, _fingerprint, statusCompany));
     }
 
     public async Task ReloadAsync(CancellationToken cancellationToken)
     {
         var file = await files.ReadAsync(cancellationToken);
         var readable = file is not null && CanUnprotect(file.CompanyKeyProtected);
-        if (file is not null && readable && file.LastVerifiedAt is null)
+        var status = SigningEnabled ? await files.ReadStatusAsync(cancellationToken) : null;
+        var claims = status is null ? null : LicenseSignature.Verify(new SignedLicenseStatus(status.Payload, status.Signature), _publicKey);
+        if (!SigningEnabled && file is not null && readable && file.LastVerifiedAt is null)
         {
             // ملف من نسخة قبل البوابة: مهلة 7 أيام من الآن حتى أول فحص ناجح على الموقع.
             file.LastVerifiedAt = DateTime.UtcNow;
@@ -297,22 +445,14 @@ public sealed class LicenseGateMonitor(
         {
             _file = file;
             _readable = readable;
+            _claims = claims;
+            _statusCompany = status?.CompanyName;
             _loadedAt = DateTime.UtcNow;
         }
     }
 
-    private bool CanUnprotect(string value)
-    {
-        try
-        {
-            protection.CreateProtector(LocalLicenseService.KeyPurpose).Unprotect(value);
-            return true;
-        }
-        catch (System.Security.Cryptography.CryptographicException)
-        {
-            return false;
-        }
-    }
+    private bool CanUnprotect(string value) =>
+        LocalLicenseService.TryUnprotectKey(protection.CreateProtector(LocalLicenseService.KeyPurpose), value, out _);
 }
 
 /// <summary>فحص دوري لحالة الترخيص على الموقع: عند التشغيل ثم كل 6 ساعات (وكل 15 دقيقة إن تعذر الاتصال).</summary>
@@ -340,7 +480,7 @@ public sealed class LicenseGateWorker(IServiceScopeFactory scopes, LicenseGateMo
             {
                 await using var scope = scopes.CreateAsyncScope();
                 var outcome = await scope.ServiceProvider.GetRequiredService<LocalLicenseService>().RefreshAsync(stoppingToken);
-                if (outcome == LicenseRefreshOutcome.Offline) next = Retry;
+                if (outcome == LicenseRefreshOutcome.Offline || (await monitor.CurrentAsync(stoppingToken)).Blocked) next = Retry;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -382,6 +522,22 @@ public static class LicenseGateEndpoints
         var monitor = app.Services.GetRequiredService<LicenseGateMonitor>();
         app.MapGet("/api/license-gate", async (CancellationToken cancellationToken) =>
         {
+            var status = await monitor.CurrentAsync(cancellationToken);
+            return Results.Ok(new
+            {
+                status.State,
+                status.Blocked,
+                status.Message,
+                status.CompanyName,
+                status.ExpiresAt,
+                legacy = status.State == LicenseGateRules.StateLegacy,
+            });
+        });
+
+        // «إعادة الفحص» من شاشة الترخيص: يسأل الموقع الآن (الموقع نفسه يحد المحاولات).
+        app.MapPost("/api/license-gate/refresh", async (LocalLicenseService licenses, CancellationToken cancellationToken) =>
+        {
+            if (monitor.Enforced) await licenses.RefreshAsync(cancellationToken);
             var status = await monitor.CurrentAsync(cancellationToken);
             return Results.Ok(new
             {

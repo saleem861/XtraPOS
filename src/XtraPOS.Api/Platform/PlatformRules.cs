@@ -71,6 +71,12 @@ public static partial class PlatformRules
             ? null
             : "تسجيل شركة جديدة يحتاج رمز ترخيص VellPOS. أدخل الرمز الذي وصلك من مزوّد الخدمة، أو اختر الانضمام إلى مركز شركتك.";
     }
+    /// <summary>بصمة الحاسوب: SHA-256 بصيغة hex (64 حرفاً). غير ذلك ← null.</summary>
+    public static string? NormalizeFingerprint(string? value)
+    {
+        var text = (value ?? "").Trim().ToUpperInvariant();
+        return text.Length == 64 && text.All(Uri.IsHexDigit) ? text : null;
+    }
 
     public static string? NormalizeKind(string? value) => (value ?? "").Trim() switch
     {

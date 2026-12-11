@@ -211,13 +211,18 @@ if (!builder.Environment.IsStaging() && Directory.Exists(userKeyRing))
 }
 
 var applicationName = builder.Configuration["DataProtection:ApplicationName"];
-builder.Services.AddDataProtection()
+var dataProtection = builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(dataProtectionKeys)
     .SetApplicationName(string.IsNullOrWhiteSpace(applicationName)
         ? builder.Environment.IsStaging()
             ? "XtraPOS.Staging"
             : @"C:\Users\Saleem Jayousi\OneDrive\Projects\XtraPOS\src\XtraPOS.Api"
         : applicationName);
+if (OperatingSystem.IsWindows() && !builder.Environment.IsHostedSite())
+{
+    // المفاتيح الجديدة مشفّرة بـ DPAPI لهذا الحاسوب: نسخ مجلد المفاتيح لحاسوب آخر لا يفكّها. المفاتيح القديمة تبقى مقروءة.
+    dataProtection.ProtectKeysWithDpapi(protectToLocalMachine: true);
+}
 builder.Services.AddSingleton<CentralMigrationRunner>();
 builder.Services.AddScoped<CentralDatabaseService>();
 builder.Services.AddScoped<CentralSetupExecutor>();
@@ -253,6 +258,7 @@ var licenseGateMode = licenseGateEnforced
         LicenseGateRules.LooksConfigured(builder.Environment.ContentRootPath),
         File.Exists(Path.Combine(builder.Environment.ContentRootPath, "App_Data", "license.json")))
     : LicenseGateRules.ModeEnforced;
+builder.Services.AddSingleton<LicenseSigner>();
 builder.Services.AddSingleton<LocalLicenseFileStore>();
 builder.Services.AddSingleton(services => new LicenseGateMonitor(
     services.GetRequiredService<LocalLicenseFileStore>(),

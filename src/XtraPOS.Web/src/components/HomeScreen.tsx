@@ -4,7 +4,7 @@ import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
-import { getLicenseGate, type LicenseGate } from "../api/license";
+import { getLicenseGate, refreshLicenseGate, type LicenseGate } from "../api/license";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CustomersMenuScreen } from "./CustomersMenuScreen";
@@ -58,6 +58,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [showTransfers, setShowTransfers] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [licenseGate, setLicenseGate] = useState<LicenseGate | null>(null);
+  const [licenseChecking, setLicenseChecking] = useState(false);
   const [deleteDatabase, setDeleteDatabase] = useState(false);
   const [resetError, setResetError] = useState("");
   const client = useMemo(() => createItemClient(session), [session]);
@@ -149,6 +150,20 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
       <section className="card settings-screen license-blocked" role="alert">
         <ScreenHeader title="ترخيص VellPOS" context={licenseGate.companyName ?? session.businessName} />
         <p className="form-error">{licenseGate.message || "هذا الحاسوب غير مفعّل بترخيص VellPOS."}</p>
+        <button
+          className="ghost-button"
+          type="button"
+          disabled={pending || licenseChecking}
+          onClick={() => {
+            setLicenseChecking(true);
+            void refreshLicenseGate().then((gate) => {
+              setLicenseChecking(false);
+              if (gate) setLicenseGate(gate);
+            });
+          }}
+        >
+          {licenseChecking ? "جاري الفحص…" : "إعادة الفحص"}
+        </button>
         {isAdmin ? (
           <button className="primary-button" type="button" disabled={pending} onClick={() => setShowLicense(true)}>
             ترخيص VellPOS
