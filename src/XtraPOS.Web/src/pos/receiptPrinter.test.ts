@@ -15,7 +15,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("receipt printer algorithm", () => {
   it("reads saved values and falls back to safe defaults", () => {
-    expect(readReceiptConfig(undefined)).toEqual({ enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" });
+    expect(readReceiptConfig(undefined)).toEqual({ enabled: false, printAlways: false, paperWidth: "80", drawerMode: "rawKick", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" });
     expect(readReceiptConfig([
       setting(RECEIPT_PRINTER_ENABLED, true),
       setting(RECEIPT_PRINT_ALWAYS, true),
@@ -23,7 +23,7 @@ describe("receipt printer algorithm", () => {
       setting(CASH_DRAWER_MODE, "serial"),
     ])).toEqual(expect.objectContaining({ enabled: true, printAlways: true, paperWidth: "58", drawerMode: "serial" }));
     expect(readReceiptConfig([setting(RECEIPT_PAPER_WIDTH, "110"), setting(CASH_DRAWER_MODE, "x")]))
-      .toEqual(expect.objectContaining({ paperWidth: "80", drawerMode: "emptyPrint" }));
+      .toEqual(expect.objectContaining({ paperWidth: "80", drawerMode: "rawKick" }));
   });
 
   it("does nothing at sale time without a printer", () => {
@@ -107,7 +107,19 @@ describe("cash drawer kick", () => {
     }));
     const result = await kickCashDrawer(session, config({ drawerMode: "emptyPrint", drawerPrinter: "POS-80", drawerPaperSource: "Document[No Feed, No Cut]" }));
     expect(result.ok).toBe(true);
-    expect(calls).toEqual([{ url: "/api/local-printer/open-drawer", body: { printerName: "POS-80", paperSource: "Document[No Feed, No Cut]" } }]);
+    expect(calls).toEqual([{ url: "/api/local-printer/open-drawer", body: { printerName: "POS-80", paperSource: "Document[No Feed, No Cut]", method: "emptyPrint" } }]);
+  });
+
+  it("sends the direct ESC/POS drawer command through the configured printer by default", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: "تم." }) };
+    }));
+    expect(saleAction(config({ drawerMode: "rawKick" }))).toEqual({ print: false, kickDrawer: true });
+    expect(saleAction(config({ drawerMode: "rawKick", printAlways: true }))).toEqual({ print: true, kickDrawer: true });
+    expect((await kickCashDrawer(session, config({ drawerMode: "rawKick", drawerPrinter: "GP-U80300 Series" }))).ok).toBe(true);
+    expect(bodies).toEqual([expect.objectContaining({ printerName: "GP-U80300 Series", method: "raw" })]);
   });
 
   it("reports when the branch agent is not reachable", async () => {

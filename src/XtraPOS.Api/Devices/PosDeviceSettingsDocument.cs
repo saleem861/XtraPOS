@@ -46,9 +46,11 @@ public static class PosDeviceSettingsCatalog
             new("80", "80 ملم"),
             new("58", "58 ملم"),
         ]),
-        // الافتراضي كالنظام القديم: أمر طباعة فارغ على مصدر «No Cut No Feed».
-        new(CashDrawerMode, "طريقة فتح درج النقود", ChoiceKind, JsonValue.Create("emptyPrint")!,
+        // الافتراضي: أمر ESC/POS مباشر عبر الطابعة. لا يعتمد على إعدادات التعريف، لأن برنامج الفرع خدمة ويندوز
+        // لا ترى «تفضيلات الطباعة» الخاصة بالمستخدم التي يُضبط فيها فتح الدرج عادة.
+        new(CashDrawerMode, "طريقة فتح درج النقود", ChoiceKind, JsonValue.Create("rawKick")!,
         [
+            new("rawKick", "أمر فتح مباشر عبر الطابعة (ESC/POS)"),
             new("emptyPrint", "أمر طباعة فارغ (كالنظام القديم)"),
             new("printer", "مع الطباعة عبر تعريف الطابعة"),
             new("serial", "أمر فتح مباشر عبر منفذ الطابعة"),

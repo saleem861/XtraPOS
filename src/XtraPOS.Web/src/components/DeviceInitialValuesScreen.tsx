@@ -66,6 +66,7 @@ const PAPER_OPTIONS: { value: PaperWidth; label: string }[] = [
 ];
 
 const DRAWER_OPTIONS: { value: DrawerMode; label: string; hint: string }[] = [
+  { value: "rawKick", label: "أمر فتح مباشر عبر الطابعة (ESC/POS)", hint: "يُرسل أمر فتح الدرج إلى الطابعة المختارة دون ورق، ولا يعتمد على إعدادات تعريفها. الأنسب لطابعات الوصولات الحرارية." },
   { value: "emptyPrint", label: "أمر طباعة فارغ (كالنظام القديم)", hint: "يُرسل مستند فارغ إلى مصدر الورق «No Cut No Feed» فيُفتح الدرج دون أن يخرج ورق. يعمل على جهاز الكاشير الذي عليه برنامج الفرع." },
   { value: "printer", label: "مع الطباعة عبر تعريف الطابعة", hint: "الدرج موصول بالطابعة ويفتح مع كل وصل إذا فُعّل ذلك في تعريفها على ويندوز." },
   { value: "serial", label: "أمر فتح مباشر عبر منفذ الطابعة", hint: "يفتح الدرج عند إتمام البيع حتى دون طباعة، وزر «الجرار» يفتحه. يحتاج ربط المنفذ مرة واحدة على الجهاز." },
@@ -469,7 +470,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
                 {config.drawerMode === "serial" ? (
                   <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void linkPort()}>ربط منفذ الطابعة</button>
                 ) : null}
-                {config.drawerMode === "serial" || config.drawerMode === "emptyPrint" ? (
+                {config.drawerMode === "serial" || config.drawerMode === "emptyPrint" || config.drawerMode === "rawKick" ? (
                   <button type="button" className="ghost-button" disabled={pending || (config.drawerMode === "serial" && !isSerialSupported())} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
                 ) : null}
               </div>

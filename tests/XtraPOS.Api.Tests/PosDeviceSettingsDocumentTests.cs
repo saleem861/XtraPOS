@@ -124,7 +124,7 @@ public sealed class PosDeviceSettingsDocumentTests
         var width = effective.Single(value => value.Key == PosDeviceSettingsCatalog.ReceiptPaperWidth);
         Assert.Equal("80", width.Value.GetValue<string>());
         Assert.Contains(width.Options!, option => option.Value == "58");
-        Assert.Equal("emptyPrint", effective.Single(value => value.Key == PosDeviceSettingsCatalog.CashDrawerMode).Value.GetValue<string>());
+        Assert.Equal("rawKick", effective.Single(value => value.Key == PosDeviceSettingsCatalog.CashDrawerMode).Value.GetValue<string>());
         Assert.Equal("", effective.Single(value => value.Key == PosDeviceSettingsCatalog.CashDrawerPrinter).Value.GetValue<string>());
     }
 
