@@ -10,6 +10,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $ServiceName = 'XtraPOSBranchAgent'
 $Repository = 'saleem861/XtraPOS'
+# Devices update from the VellPOS site (step D, 11 Dec 2026), so the code repository can become private.
+# GitHub is only a fallback for a site that has no serial in branch-agent.json yet (an older site build).
+$Site = 'https://app.vellpos.com'
 $AssetName = 'XtraPOS-BranchAgent.zip'
 $HealthUrl = 'http://127.0.0.1:47335/health'
 $Base = Join-Path $env:ProgramData 'XtraPOS\Updater'
@@ -111,6 +114,38 @@ function Copy-Tree([string]$from, [string]$to, [switch]$KeepLocal) {
   return $count
 }
 
+# The latest package: serial, tag, url, size and sha256. The site first; GitHub only if the site has no serial.
+function Get-LatestRelease {
+  $headers = @{ 'User-Agent' = 'XtraPOS-Updater' }
+  try {
+    $manifest = Invoke-RestMethod -Uri "$Site/downloads/branch-agent.json" -Headers $headers -TimeoutSec 30
+    if ($manifest.serial -and $manifest.sha256) {
+      return @{
+        serial = [string]$manifest.serial
+        tag = 'branch-agent-' + [string]$manifest.serial
+        url = "$Site/downloads/branch-agent.zip"
+        size = [long]$manifest.size
+        sha256 = [string]$manifest.sha256
+      }
+    }
+    Write-Log 'site manifest has no serial; using GitHub'
+  } catch {
+    Write-Log ('site manifest failed; using GitHub: ' + $_.Exception.Message)
+  }
+
+  $headers['Accept'] = 'application/vnd.github+json'
+  $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers $headers -TimeoutSec 30
+  $asset = $latest.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
+  if (-not $asset) { throw "release $($latest.tag_name) has no $AssetName" }
+  return @{
+    serial = ([string]$latest.tag_name) -replace '^branch-agent-', ''
+    tag = [string]$latest.tag_name
+    url = [string]$asset.browser_download_url
+    size = [long]$asset.size
+    sha256 = ''
+  }
+}
+
 function Invoke-Update([string]$requestId) {
   $script:Status = @{ requestId = $requestId; from = ''; to = '' }
   Set-Status 'Running' 'Checking' ''
@@ -119,11 +154,8 @@ function Invoke-Update([string]$requestId) {
   $installed = Get-InstalledSerial $dest
   $script:Status.from = $installed
 
-  $headers = @{ 'User-Agent' = 'XtraPOS-Updater'; 'Accept' = 'application/vnd.github+json' }
-  $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers $headers -TimeoutSec 30
-  $asset = $release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
-  if (-not $asset) { throw "release $($release.tag_name) has no $AssetName" }
-  $serial = ([string]$release.tag_name) -replace '^branch-agent-', ''
+  $release = Get-LatestRelease
+  $serial = $release.serial
   $script:Status.to = $serial
   if ($installed -and ($installed -eq $serial)) {
     Set-Status 'UpToDate' 'Done' ''
@@ -137,8 +169,12 @@ function Invoke-Update([string]$requestId) {
   $backup = Join-Path $Work 'backup'
 
   Set-Status 'Running' 'Downloading' ''
-  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing -TimeoutSec 600
-  if ((Get-Item $zip).Length -ne [long]$asset.size) { throw 'downloaded package size does not match the release' }
+  Invoke-WebRequest -Uri $release.url -OutFile $zip -UseBasicParsing -TimeoutSec 600
+  if ($release.size -gt 0 -and (Get-Item $zip).Length -ne [long]$release.size) { throw 'downloaded package size does not match the release' }
+  if ($release.sha256) {
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -ne ([string]$release.sha256).ToLowerInvariant()) { throw 'downloaded package SHA-256 does not match the release' }
+  }
   Expand-Archive -Path $zip -DestinationPath $stage -Force
   foreach ($required in @('XtraPOS.Api.dll', 'XtraPOS.Api.exe', 'wwwroot\index.html')) {
     if (-not (Test-Path (Join-Path $stage $required))) { throw "package is missing $required" }
@@ -155,7 +191,7 @@ function Invoke-Update([string]$requestId) {
     Set-Status 'Running' 'Copying' ''
     $copied = Copy-Tree $stage $dest -KeepLocal
     if ($copied -lt 1) { throw 'no files copied' }
-    $marker = @{ serial = $serial; tag = [string]$release.tag_name; installedAt = (Get-Date).ToUniversalTime().ToString('o') }
+    $marker = @{ serial = $serial; tag = [string]$release.tag; installedAt = (Get-Date).ToUniversalTime().ToString('o') }
     Write-JsonFile (Join-Path $dest 'release.json') $marker
     Set-Status 'Running' 'Starting' ''
     Start-Branch
