@@ -37,11 +37,11 @@ import {
 import { InvoicePreview } from "./SaleA4Sheet";
 import { buildA4Document, publicHttpsBase, whatsAppShareUrl } from "../cart/saleA4";
 import {
-  buildReceiptHtml,
   drawerButtonAction,
   kickCashDrawer,
+  listLocalPrinters,
   NO_PRINTER,
-  printReceiptHtml,
+  printReceipt,
   readReceiptConfig,
   saleAction,
   type ReceiptData,
@@ -1064,8 +1064,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
 
   /** طباعة الوصل و/أو فتح الدرج بحسب إعدادات النقطة. الفشل لا يمس البيع المحفوظ، ويظهر كرسالة فقط. */
   function runPrinterAction(action: { print: boolean; kickDrawer: boolean }, data: ReceiptData | null) {
-    if (action.print && data && !printReceiptHtml(buildReceiptHtml(data, printerConfig.paperWidth))) {
-      setMessage("تم البيع، وتعذرت طباعة الوصل.");
+    if (action.print && data) {
+      void printReceipt(session, printerConfig, data).then((result) => { if (!result.ok) setMessage(`تعذرت طباعة الوصل. ${result.message}`); });
     }
     if (action.kickDrawer) {
       void kickCashDrawer(session, printerConfig).then((result) => { if (!result.ok) setMessage(`تم البيع. ${result.message}`); });
@@ -1207,7 +1207,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       .then((current) => {
         if (stop) return;
         setDisplayEnabled(settingValue(current.settings, CUSTOMER_DISPLAY_ENABLED));
-        setPrinterConfig(readReceiptConfig(current.settings));
+        const config = readReceiptConfig(current.settings);
+        setPrinterConfig(config);
+        // يجهّز برنامج الفرع قائمة الطابعات مسبقاً، فلا يتأخر أول فتح للدرج أو أول وصل.
+        if (config.enabled) void listLocalPrinters(session);
       })
       .catch(() => { if (!stop) { setDisplayEnabled(false); setPrinterConfig(NO_PRINTER); } });
     return () => { stop = true; };

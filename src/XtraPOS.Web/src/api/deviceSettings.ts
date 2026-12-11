@@ -8,6 +8,7 @@ export const RECEIPT_PAPER_WIDTH = "receiptPrinter.paperWidth";
 export const CASH_DRAWER_MODE = "cashDrawer.mode";
 export const CASH_DRAWER_PRINTER = "cashDrawer.printerName";
 export const CASH_DRAWER_PAPER_SOURCE = "cashDrawer.paperSource";
+export const RECEIPT_PAPER_SOURCE = "receiptPrinter.paperSource";
 export const ALL_POINTS = "all";
 
 export type DeviceSettingSource = "Branch" | "Central";

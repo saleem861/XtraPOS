@@ -8,6 +8,7 @@ namespace XtraPOS.Api.Endpoints;
 /// طابعة جهاز الكاشير عبر برنامج الفرع (الطلب من المتصفح على الجهاز نفسه فقط).
 /// GET  /api/local-printer/printers     الطابعات المعرّفة على الجهاز ومصادر الورق لكل منها
 /// POST /api/local-printer/open-drawer  أمر طباعة فارغ على مصدر «No Cut No Feed» لفتح درج النقود
+/// POST /api/local-printer/print-receipt طباعة الوصل مباشرة على مصدر «Cut/Feed» دون نافذة طباعة
 /// </summary>
 public static class LocalPrinterEndpoints
 {
@@ -16,6 +17,7 @@ public static class LocalPrinterEndpoints
         var group = app.MapGroup("/api/local-printer");
         group.MapGet("/printers", PrintersAsync);
         group.MapPost("/open-drawer", OpenDrawerAsync);
+        group.MapPost("/print-receipt", PrintReceiptAsync);
     }
 
     private static async Task<IResult> PrintersAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
@@ -38,7 +40,7 @@ public static class LocalPrinterEndpoints
     {
         if (!IsLocal(http))
         {
-            return Results.Ok(new OpenDrawerResult(false, LocalPrinterService.NotSupportedMessage));
+            return Results.Ok(new OpenDrawerResult(false, LocalPrinterService.NotSupportedMessage, Unsupported: true));
         }
 
         if (await auth.GetPosDeviceContextAsync(http, cancellationToken) is null)
@@ -48,6 +50,26 @@ public static class LocalPrinterEndpoints
 
         // الطباعة متزامنة في ويندوز؛ تُنفَّذ خارج خيط الطلب.
         var result = await Task.Run(() => LocalPrinterService.OpenDrawer(request ?? new OpenDrawerRequest(null, null)), cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> PrintReceiptAsync(
+        HttpContext http,
+        AuthService auth,
+        ReceiptPrintRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!IsLocal(http))
+        {
+            return Results.Ok(new OpenDrawerResult(false, LocalPrinterService.NotSupportedMessage, Unsupported: true));
+        }
+
+        if (await auth.GetPosDeviceContextAsync(http, cancellationToken) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var result = await Task.Run(() => LocalPrinterService.PrintReceipt(request), cancellationToken);
         return Results.Ok(result);
     }
 
