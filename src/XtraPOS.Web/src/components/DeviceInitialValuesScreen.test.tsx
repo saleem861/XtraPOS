@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CASH_DRAWER_MODE, CASH_DRAWER_PAPER_SOURCE, CASH_DRAWER_PRINTER, CUSTOMER_DISPLAY_ENABLED, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue, type PointSettings, type PointsList } from "../api/deviceSettings";
+import { CASH_DRAWER_MODE, CASH_DRAWER_PAPER_SOURCE, CASH_DRAWER_PRINTER, CUSTOMER_DISPLAY_ENABLED, RECEIPT_PAPER_SOURCE, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue, type PointSettings, type PointsList } from "../api/deviceSettings";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { HomeScreen } from "./HomeScreen";
@@ -225,12 +225,19 @@ describe("DeviceInitialValuesScreen", () => {
     await openSection(/^طابعة الوصولات ودرج النقود/);
 
     expect((await screen.findByRole("radio", { name: /أمر طباعة فارغ/ }) as HTMLInputElement).checked).toBe(true);
-    const printer = await screen.findByRole("combobox", { name: "الطابعة التي تفتح الدرج" }) as HTMLSelectElement;
+    const printer = await screen.findByRole("combobox", { name: "طابعة الوصولات" }) as HTMLSelectElement;
+    // «تلقائي» يعرض مصادر الطابعة التي سيختارها برنامج الفرع (التي فيها No Cut No Feed).
+    expect(screen.getAllByRole("option", { name: "Document[No Feed, No Cut]" })).toHaveLength(2);
     fireEvent.change(printer, { target: { value: "POS-80" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "مصدر الورق لطباعة الوصل وقصه" }), { target: { value: "Document[Feed, Cut]" } });
     fireEvent.change(screen.getByRole("combobox", { name: "مصدر الورق لفتح الدرج" }), { target: { value: "Document[No Feed, No Cut]" } });
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(saved).toHaveLength(1));
-    expect(saved[0]).toEqual(expect.objectContaining({ values: { [CASH_DRAWER_PRINTER]: "POS-80", [CASH_DRAWER_PAPER_SOURCE]: "Document[No Feed, No Cut]" } }));
+    expect(saved[0]).toEqual(expect.objectContaining({ values: {
+      [CASH_DRAWER_PRINTER]: "POS-80",
+      [RECEIPT_PAPER_SOURCE]: "Document[Feed, Cut]",
+      [CASH_DRAWER_PAPER_SOURCE]: "Document[No Feed, No Cut]",
+    } }));
   });
 
   it("fills the point picker with distinct entries", async () => {

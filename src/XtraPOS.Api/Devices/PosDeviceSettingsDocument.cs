@@ -34,6 +34,7 @@ public static class PosDeviceSettingsCatalog
     public const string CashDrawerMode = "cashDrawer.mode";
     public const string CashDrawerPrinter = "cashDrawer.printerName";
     public const string CashDrawerPaperSource = "cashDrawer.paperSource";
+    public const string ReceiptPaperSource = "receiptPrinter.paperSource";
 
     public static readonly IReadOnlyList<PosDeviceSettingDefinition> All =
     [
@@ -53,8 +54,9 @@ public static class PosDeviceSettingsCatalog
             new("serial", "أمر فتح مباشر عبر منفذ الطابعة"),
             new("none", "لا يوجد درج"),
         ]),
-        new(CashDrawerPrinter, "طابعة فتح الدرج", TextKind, JsonValue.Create("")!),
+        new(CashDrawerPrinter, "طابعة الوصولات والدرج", TextKind, JsonValue.Create("")!),
         new(CashDrawerPaperSource, "مصدر الورق لفتح الدرج", TextKind, JsonValue.Create("")!),
+        new(ReceiptPaperSource, "مصدر الورق لطباعة الوصل", TextKind, JsonValue.Create("")!),
     ];
 
     public static PosDeviceSettingDefinition? Find(string key) =>

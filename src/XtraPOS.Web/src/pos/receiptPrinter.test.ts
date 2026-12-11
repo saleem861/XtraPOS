@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CASH_DRAWER_MODE, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue } from "../api/deviceSettings";
 import type { DeviceSession } from "../types/setup";
-import { buildReceiptHtml, describeBehavior, drawerButtonAction, DRAWER_KICK, kickCashDrawer, kickSerialDrawer, listLocalPrinters, readReceiptConfig, saleAction, type ReceiptPrinterConfig } from "./receiptPrinter";
+import { buildReceiptHtml, describeBehavior, drawerButtonAction, DRAWER_KICK, isNoCutNoFeed, kickCashDrawer, kickSerialDrawer, listLocalPrinters, pickLocalPrinter, printReceipt, readReceiptConfig, saleAction, type ReceiptData, type ReceiptPrinterConfig } from "./receiptPrinter";
 
 const session = { deviceId: "d1", deviceToken: "t" } as DeviceSession;
 
@@ -9,13 +9,13 @@ function setting(key: string, value: boolean | string): DeviceSettingValue {
   return { key, label: key, kind: typeof value === "boolean" ? "boolean" : "choice", value, isDefault: false, updatedAtUtc: null, updatedByName: null, source: null };
 }
 
-const config = (overrides: Partial<ReceiptPrinterConfig>): ReceiptPrinterConfig => ({ enabled: true, printAlways: false, paperWidth: "80", drawerMode: "printer", drawerPrinter: "", drawerPaperSource: "", ...overrides });
+const config = (overrides: Partial<ReceiptPrinterConfig>): ReceiptPrinterConfig => ({ enabled: true, printAlways: false, paperWidth: "80", drawerMode: "printer", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "", ...overrides });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("receipt printer algorithm", () => {
   it("reads saved values and falls back to safe defaults", () => {
-    expect(readReceiptConfig(undefined)).toEqual({ enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "" });
+    expect(readReceiptConfig(undefined)).toEqual({ enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" });
     expect(readReceiptConfig([
       setting(RECEIPT_PRINTER_ENABLED, true),
       setting(RECEIPT_PRINT_ALWAYS, true),
@@ -114,5 +114,46 @@ describe("cash drawer kick", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
     expect((await kickCashDrawer(session, config({ drawerMode: "emptyPrint" }))).ok).toBe(false);
     expect((await listLocalPrinters(session)).supported).toBe(false);
+  });
+});
+
+const receipt: ReceiptData = {
+  businessName: "متجر", branchName: "فرع", cashierName: "كاشير", saleNumber: 7, when: new Date("2026-12-11T10:00:00Z"),
+  customerName: null, lines: [{ name: "خبز", quantity: "1", unitPrice: "3.00", total: "3.00" }], discountTotal: "0", total: "3.00", payments: [],
+};
+
+describe("direct receipt printing", () => {
+  it("sends the receipt to the configured printer and paper source through the branch agent", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init?.body)) });
+      return { ok: true, status: 200, json: async () => ({ ok: true, message: "أُرسل الوصل إلى الطابعة." }) };
+    }));
+    const result = await printReceipt(session, config({ drawerPrinter: "POS-80", receiptPaperSource: "Document[Cut]", paperWidth: "58" }), receipt);
+    expect(result.ok).toBe(true);
+    expect(calls[0].url).toBe("/api/local-printer/print-receipt");
+    expect(calls[0].body).toEqual(expect.objectContaining({ printerName: "POS-80", paperSource: "Document[Cut]", paperWidth: "58", saleNumber: 7 }));
+  });
+
+  it("falls back to the browser when this computer has no branch agent", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: false, message: "x", unsupported: true }) })));
+    const print = vi.fn();
+    const append = vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
+      Object.defineProperty(node, "contentWindow", { value: { document: { open() {}, write() {}, close() {} }, focus() {}, print } });
+      return node;
+    });
+    const result = await printReceipt(session, config({}), receipt);
+    append.mockRestore();
+    expect(result.ok).toBe(true);
+    expect(print).toHaveBeenCalled();
+  });
+
+  it("picks the same printer as the branch agent when set to automatic", () => {
+    const office = { name: "PDF", isDefault: true, paperSources: ["Auto"] };
+    const pos = { name: "POS-80", isDefault: false, paperSources: ["Document[Cut]", "Document[NoFeed, NoCut]"] };
+    expect(isNoCutNoFeed("Document[NoFeed, NoCut]")).toBe(true);
+    expect(pickLocalPrinter([office, pos], "")?.name).toBe("POS-80");
+    expect(pickLocalPrinter([office, pos], "pdf")?.name).toBe("PDF");
+    expect(pickLocalPrinter([office], "")?.name).toBe("PDF");
   });
 });

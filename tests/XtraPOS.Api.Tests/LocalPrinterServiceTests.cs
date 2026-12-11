@@ -28,6 +28,35 @@ public sealed class LocalPrinterServiceTests
     }
 
     [Fact]
+    public void Matches_paper_sources_written_with_or_without_spaces()
+    {
+        Assert.True(LocalPrinterService.IsNoCutNoFeed("Document[NoFeed, NoCut]"));
+        Assert.True(LocalPrinterService.IsNoCutNoFeed("No Cut No Feed"));
+        Assert.False(LocalPrinterService.IsNoCutNoFeed("Document[Feed, Cut]"));
+        Assert.True(LocalPrinterService.IsCutFeed("Document[Cut]"));
+        Assert.True(LocalPrinterService.IsCutFeed("Document[Feed, Cut]"));
+        Assert.False(LocalPrinterService.IsCutFeed("Document[NoFeed, NoCut]"));
+        Assert.Equal("Document[Feed, Cut]", LocalPrinterService.PickCutFeedSource(Receipt.PaperSources, null));
+        Assert.Equal("Page[Feed, Cut]", LocalPrinterService.PickCutFeedSource(Receipt.PaperSources, "Page[Feed, Cut]"));
+    }
+
+    [Fact]
+    public void Receipt_layout_lists_header_items_totals_and_change()
+    {
+        var rows = ReceiptLayout.Build(new ReceiptPrintRequest(
+            "POS-80", null, "80", "متجر", "فرع نابلس", "كاشير", 12, "11/12/2026", null,
+            [new ReceiptPrintLine("خبز", "2", "3.00", "6.00")],
+            "0", "6.00",
+            [new ReceiptPrintPayment("Cash", "6.00", "10.00", "4.00")]));
+        Assert.Equal("متجر", rows[0].Right);
+        Assert.Contains(rows, row => row.Right == "رقم الفاتورة" && row.Left == "12");
+        Assert.Contains(rows, row => row.Right == "2 × 3.00" && row.Left == "6.00");
+        Assert.Contains(rows, row => row.Right == "المجموع" && row.Left == "6.00 ₪");
+        Assert.Contains(rows, row => row.Right == "الباقي" && row.Left == "4.00");
+        Assert.DoesNotContain(rows, row => row.Right == "الخصم");
+    }
+
+    [Fact]
     public void Reports_unsupported_off_windows()
     {
         if (OperatingSystem.IsWindows())
@@ -37,5 +66,6 @@ public sealed class LocalPrinterServiceTests
 
         Assert.False(LocalPrinterService.List().Supported);
         Assert.False(LocalPrinterService.OpenDrawer(new OpenDrawerRequest(null, null)).Ok);
+        Assert.False(LocalPrinterService.PrintReceipt(new ReceiptPrintRequest(null, null, "80", "a", "b", "c", null, "", null, [], "0", "0", [])).Ok);
     }
 }

@@ -4,6 +4,7 @@ import {
   CASH_DRAWER_MODE,
   CASH_DRAWER_PAPER_SOURCE,
   CASH_DRAWER_PRINTER,
+  RECEIPT_PAPER_SOURCE,
   RECEIPT_PAPER_WIDTH,
   RECEIPT_PRINT_ALWAYS,
   RECEIPT_PRINTER_ENABLED,
@@ -22,8 +23,8 @@ import {
  * - طابعة دون «طباعة دائماً»: عند إتمام البيع يُفتح الدرج فقط (يقابل مصدر No Cut No Feed).
  * - زر «طباعة وصل» يطبع دائماً، وزر «الجرار» يفتح الدرج.
  *
- * - الوصل يُطبع على الطابعة الافتراضية بصفحة بعرض الورق (80 أو 58 ملم). مع تشغيل Chrome بالخيار
- *   --kiosk-printing تخرج الطباعة مباشرة دون نافذة، كما في النظام القديم.
+ * - الوصل يُرسل مباشرة إلى الطابعة المضبوطة عبر برنامج الفرع على مصدر «Cut/Feed» دون نافذة طباعة،
+ *   كما في النظام القديم. على جهاز ليس عليه برنامج الفرع يُطبع من المتصفح.
  * - فتح الدرج دون طباعة (الافتراضي، كالقديم): برنامج الفرع على جهاز الكاشير يرسل مستنداً فارغاً
  *   إلى مصدر الورق «No Cut No Feed»، فلا يخرج ورق ويفتح الدرج. المتصفح وحده لا يستطيع ذلك.
  * - بدائل: أمر ESC/POS مباشر عبر منفذ تسلسلي (Web Serial)، أو تركه لتعريف الطابعة مع كل طباعة.
@@ -40,9 +41,11 @@ export interface ReceiptPrinterConfig {
   /** طابعة أمر الطباعة الفارغ ومصدر ورقها بالاسم. الفارغ يعني «تلقائي». */
   drawerPrinter: string;
   drawerPaperSource: string;
+  /** مصدر الورق لطباعة الوصل وقصه (Cut/Feed). الفارغ يعني «تلقائي». */
+  receiptPaperSource: string;
 }
 
-export const NO_PRINTER: ReceiptPrinterConfig = { enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "" };
+export const NO_PRINTER: ReceiptPrinterConfig = { enabled: false, printAlways: false, paperWidth: "80", drawerMode: "emptyPrint", drawerPrinter: "", drawerPaperSource: "", receiptPaperSource: "" };
 
 export function readReceiptConfig(settings: DeviceSettingValue[] | undefined): ReceiptPrinterConfig {
   const width = settingChoice(settings, RECEIPT_PAPER_WIDTH, "80");
@@ -54,6 +57,7 @@ export function readReceiptConfig(settings: DeviceSettingValue[] | undefined): R
     drawerMode: drawer === "serial" || drawer === "none" || drawer === "printer" ? drawer : "emptyPrint",
     drawerPrinter: settingText(settings, CASH_DRAWER_PRINTER),
     drawerPaperSource: settingText(settings, CASH_DRAWER_PAPER_SOURCE),
+    receiptPaperSource: settingText(settings, RECEIPT_PAPER_SOURCE),
   };
 }
 
@@ -291,6 +295,24 @@ export interface LocalPrinterList {
   printers: LocalPrinter[];
 }
 
+function normalizeSource(name: string) {
+  return name.toLowerCase().replace(/[^a-z]/g, "");
+}
+
+/** كبرنامج الفرع: مصدر لا يسحب ولا يقص (No Cut No Feed أو NoCut NoFeed). */
+export function isNoCutNoFeed(name: string) {
+  const text = normalizeSource(name);
+  return text.includes("nocut") && text.includes("nofeed");
+}
+
+/** الطابعة التي يستخدمها برنامج الفرع: المحفوظة، وإلا التي فيها No Cut No Feed، وإلا الافتراضية، وإلا الأولى. */
+export function pickLocalPrinter(printers: LocalPrinter[], wanted: string): LocalPrinter | undefined {
+  return (wanted ? printers.find((item) => item.name.toLowerCase() === wanted.toLowerCase()) : undefined)
+    ?? printers.find((item) => item.paperSources.some(isNoCutNoFeed))
+    ?? printers.find((item) => item.isDefault)
+    ?? printers[0];
+}
+
 /** طابعات جهاز الكاشير ومصادر ورقها، من برنامج الفرع على الجهاز نفسه. */
 export async function listLocalPrinters(session: DeviceSession): Promise<LocalPrinterList> {
   try {
@@ -306,18 +328,8 @@ export async function listLocalPrinters(session: DeviceSession): Promise<LocalPr
 }
 
 async function emptyPrintDrawer(session: DeviceSession, config: ReceiptPrinterConfig): Promise<{ ok: boolean; message: string }> {
-  try {
-    const response = await fetch("/api/local-printer/open-drawer", {
-      method: "POST",
-      headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-      body: JSON.stringify({ printerName: config.drawerPrinter || null, paperSource: config.drawerPaperSource || null }),
-    });
-    const body = await response.json().catch(() => ({})) as { ok?: boolean; message?: string };
-    if (!response.ok) return { ok: false, message: body.message || "تعذر فتح الدرج." };
-    return { ok: body.ok === true, message: body.message || (body.ok ? "تم فتح الدرج." : "تعذر فتح الدرج.") };
-  } catch {
-    return { ok: false, message: "تعذر الوصول إلى برنامج الفرع لفتح الدرج." };
-  }
+  const result = await postLocal(session, "/api/local-printer/open-drawer", { printerName: config.drawerPrinter || null, paperSource: config.drawerPaperSource || null });
+  return { ok: result.ok, message: result.message || (result.ok ? "تم فتح الدرج." : "تعذر فتح الدرج.") };
 }
 
 /** يفتح الدرج دون طباعة بالطريقة المختارة للنقطة. */
@@ -325,4 +337,56 @@ export async function kickCashDrawer(session: DeviceSession, config: ReceiptPrin
   if (config.drawerMode === "emptyPrint") return emptyPrintDrawer(session, config);
   if (config.drawerMode === "serial") return kickSerialDrawer();
   return { ok: false, message: "طريقة فتح الدرج المختارة لا تفتحه دون طباعة." };
+}
+
+export interface DirectPrintResult {
+  ok: boolean;
+  message: string;
+  /** الجهاز ليس عليه برنامج الفرع: تُستخدم طباعة المتصفح بدلاً منه. */
+  unsupported: boolean;
+}
+
+async function postLocal(session: DeviceSession, path: string, payload: unknown): Promise<DirectPrintResult> {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const body = await response.json().catch(() => ({})) as { ok?: boolean; message?: string; unsupported?: boolean };
+    if (response.status === 404 || (response.ok && typeof body.ok !== "boolean")) {
+      return { ok: false, message: "برنامج الفرع على هذا الجهاز لا يدعم الطباعة المباشرة بعد.", unsupported: true };
+    }
+    if (!response.ok) return { ok: false, message: body.message || "تعذرت الطباعة.", unsupported: false };
+    return { ok: body.ok === true, message: body.message || "", unsupported: body.unsupported === true };
+  } catch {
+    return { ok: false, message: "تعذر الوصول إلى برنامج الفرع.", unsupported: true };
+  }
+}
+
+/**
+ * يطبع الوصل كالقديم: مباشرة على الطابعة المضبوطة عبر برنامج الفرع دون نافذة.
+ * إن لم يكن على الجهاز برنامج الفرع، يُطبع من المتصفح.
+ */
+export async function printReceipt(session: DeviceSession, config: ReceiptPrinterConfig, data: ReceiptData): Promise<{ ok: boolean; message: string }> {
+  const direct = await postLocal(session, "/api/local-printer/print-receipt", {
+    printerName: config.drawerPrinter || null,
+    paperSource: config.receiptPaperSource || null,
+    paperWidth: config.paperWidth,
+    businessName: data.businessName,
+    branchName: data.branchName,
+    cashierName: data.cashierName,
+    saleNumber: data.saleNumber,
+    when: data.when.toLocaleString("ar-EG", { timeZone: "Asia/Hebron" }),
+    customerName: data.customerName,
+    lines: data.lines,
+    discountTotal: data.discountTotal,
+    total: data.total,
+    payments: data.payments,
+    test: data.test === true,
+  });
+  if (!direct.unsupported) return direct;
+  return printReceiptHtml(buildReceiptHtml(data, config.paperWidth))
+    ? { ok: true, message: "أُرسل الوصل إلى الطباعة من المتصفح." }
+    : { ok: false, message: "تعذرت طباعة الوصل." };
 }
