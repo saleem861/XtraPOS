@@ -150,6 +150,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Negative sale quantity returns the item inside the sale. Same SQL file as central 057.
     public const string SaleReturnLinesMigrationId = "068_SaleReturnLines";
     public const string SaleReturnLinesMigrationName = "Sale lines may have a negative quantity (return inside the sale)";
+    // Cash transfers between POS points from the cash drawer screen. Same SQL file as central 058.
+    public const string CashTransfersMigrationId = "069_CashTransfers";
+    public const string CashTransfersMigrationName = "Cash transfers between POS points (send, receive, reject with return)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -432,6 +435,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             SaleReturnLinesMigrationId,
             SaleReturnLinesMigrationName,
             "XtraPOS.Api.Data.Shared.SaleReturnLines.sql"),
+        new(
+            CashTransfersMigrationId,
+            CashTransfersMigrationName,
+            "XtraPOS.Api.Data.Shared.CashTransfers.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

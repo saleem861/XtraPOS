@@ -7807,3 +7807,60 @@ html.pos-fit .app:has(.pos-workspace) {
 .pos-checkout-refund strong {
   color: #b42318;
 }
+
+/* تحويل/استقبال المال من شاشة الجرار */
+.drawer-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.drawer-quick-button { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 6px 10px; border-radius: 12px; border: 2px solid transparent; font: inherit; font-weight: 800; cursor: pointer; transition: transform 0.08s ease, box-shadow 0.15s ease, background 0.15s ease; }
+.drawer-quick-button:active { transform: translateY(1px); }
+.drawer-quick-button:focus-visible { outline: 3px solid #0b3f6b; outline-offset: 2px; }
+.drawer-quick-button.is-send { background: linear-gradient(180deg, #fff4ec, #ffe6d5); border-color: #f2b38a; color: #9a3d0b; }
+.drawer-quick-button.is-send:hover { box-shadow: 0 4px 12px rgb(154 61 11 / 18%); }
+.drawer-quick-button.is-receive { background: linear-gradient(180deg, #ebf8f4, #d6f1e8); border-color: #8fd3bd; color: #0b645d; }
+.drawer-quick-button.is-receive:hover { box-shadow: 0 4px 12px rgb(11 100 93 / 18%); }
+.drawer-quick-badge { position: absolute; top: -8px; inset-inline-start: -6px; min-width: 22px; height: 22px; padding: 0 6px; display: grid; place-items: center; border-radius: 999px; background: #b42318; color: #fff; font-size: 13px; line-height: 1; box-shadow: 0 0 0 2px #fff; }
+.sales-review.has-keyboard .drawer-quick-button { min-height: 38px; }
+.cash-transfer-backdrop { z-index: 70; }
+.cash-transfer-dialog { width: min(520px, 100%); display: grid; gap: 12px; padding: 18px; }
+.cash-transfer-dialog.is-wide { width: min(860px, 100%); }
+.cash-transfer-head { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 14px; }
+.cash-transfer-head.is-send { background: #fff4ec; color: #9a3d0b; }
+.cash-transfer-head.is-receive { background: #ebf8f4; color: #0b645d; }
+.cash-transfer-head h2 { margin: 0; font-size: 22px; }
+.cash-transfer-head p { margin: 0; font-size: 14px; color: var(--muted); }
+.cash-transfer-head > div { flex: 1; }
+.cash-transfer-head-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: #fff; }
+.cash-transfer-refresh { min-height: 40px; padding: 4px 14px; }
+.cash-transfer-form { display: grid; gap: 10px; }
+.cash-transfer-form label, .cash-transfer-reject label { display: grid; gap: 4px; font-weight: 700; }
+.cash-transfer-form input, .cash-transfer-form select, .cash-transfer-reject input { width: 100%; box-sizing: border-box; min-height: 48px; border: 2px solid var(--line); border-radius: 12px; padding: 8px 12px; font: inherit; background: #fff; }
+.cash-transfer-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cash-transfer-pair input { text-align: center; font-size: 24px; font-weight: 800; }
+.cash-transfer-form input.is-mismatch { border-color: #b42318; }
+.cash-transfer-summary { margin: 0; padding: 8px 12px; border-radius: 12px; background: #f4f8fc; }
+.cash-transfer-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.cash-transfer-actions .primary-button, .cash-transfer-actions .ghost-button, .cash-transfer-actions .danger-button { min-height: 48px; min-width: 120px; padding: 6px 16px; border-radius: 14px; font-weight: 700; cursor: pointer; }
+.cash-transfer-done { display: grid; justify-items: center; gap: 6px; padding: 8px 0; text-align: center; }
+.cash-transfer-done strong { font-size: 22px; color: #0b645d; }
+.cash-transfer-amount { font-size: 26px; font-weight: 800; color: #14365c; }
+.cash-transfer-muted { color: var(--muted); font-size: 14px; }
+.cash-transfer-notice { margin: 0; padding: 8px 12px; border-radius: 12px; background: #ebf8f4; color: #0b645d; font-weight: 700; }
+.cash-transfer-incoming { display: grid; gap: 8px; }
+.cash-transfer-empty { margin: 0; padding: 18px; text-align: center; color: var(--muted); border: 2px dashed var(--line); border-radius: 14px; }
+.cash-transfer-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #d5e1ee; border-radius: 14px; background: #fff; }
+.cash-transfer-card-main { display: grid; gap: 2px; min-width: 0; }
+.cash-transfer-tag { justify-self: start; padding: 0 8px; border-radius: 999px; background: #fff4ec; color: #9a3d0b; font-size: 13px; font-weight: 700; }
+.cash-transfer-note { font-size: 14px; }
+.cash-transfer-reject { display: grid; gap: 6px; min-width: 260px; }
+.cash-transfer-reject-button { border-color: #e5a29b; color: #b42318; }
+.cash-transfer-history h3 { margin: 4px 0; font-size: 16px; }
+.cash-transfer-history table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.cash-transfer-history th, .cash-transfer-history td { padding: 6px 8px; border-bottom: 1px solid #e3ebf3; text-align: start; }
+.cash-transfer-status { display: inline-block; padding: 0 8px; border-radius: 999px; font-weight: 700; font-size: 13px; }
+.cash-transfer-status.is-pending { background: #fff7db; color: #8a5a00; }
+.cash-transfer-status.is-accepted { background: #e3f6ee; color: #0b645d; }
+.cash-transfer-status.is-rejected { background: #fdecea; color: #b42318; }
+.cash-transfer-footer { border-top: 1px solid #e3ebf3; padding-top: 10px; }
+@media (max-width: 640px) {
+  .cash-transfer-card { grid-template-columns: 1fr; }
+  .cash-transfer-pair { grid-template-columns: 1fr; }
+}

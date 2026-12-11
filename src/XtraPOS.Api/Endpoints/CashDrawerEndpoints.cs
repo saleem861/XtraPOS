@@ -14,13 +14,86 @@ public static class CashDrawerEndpoints
         app.MapGet("/api/cash-drawer/reviews", ReviewAsync);
         app.MapGet("/api/cash-drawer/reviews/{countId:guid}", DetailAsync);
         app.MapPost("/api/cash-drawer/reviews/{countId:guid}/decision", DecideAsync);
+        app.MapGet("/api/cash-transfers", TransfersAsync);
+        app.MapGet("/api/cash-transfers/destinations", DestinationsAsync);
+        app.MapPost("/api/cash-transfers", SendTransferAsync);
+        app.MapPost("/api/cash-transfers/{transferId:guid}/accept", AcceptTransferAsync);
+        app.MapPost("/api/cash-transfers/{transferId:guid}/reject", RejectTransferAsync);
+    }
+
+    private static async Task<IResult> TransfersAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.ListAsync(actor.Context!, cancellationToken));
+    }
+
+    private static async Task<IResult> DestinationsAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return Results.Ok(await transfers.DestinationsAsync(actor.Context!, cancellationToken));
+    }
+
+    private static async Task<IResult> SendTransferAsync(TransferBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.SendAsync(
+            actor.Context!,
+            body?.RequestId ?? Guid.Empty,
+            body?.ToStationId ?? Guid.Empty,
+            body?.Amount,
+            body?.ConfirmAmount,
+            body?.Note,
+            cancellationToken));
+    }
+
+    private static async Task<IResult> AcceptTransferAsync(Guid transferId, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.AcceptAsync(actor.Context!, transferId, cancellationToken));
+    }
+
+    private static async Task<IResult> RejectTransferAsync(Guid transferId, RejectBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.RejectAsync(actor.Context!, transferId, body?.Reason, cancellationToken));
+    }
+
+    private static async Task<IResult> TransferResultAsync(Func<Task<object>> action)
+    {
+        try
+        {
+            return Results.Ok(await action());
+        }
+        catch (CashTransferException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
     }
 
     private static async Task<IResult> ContextAsync(HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerCount, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken));
+        object? transferSummary = null;
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerTransfer, cancellationToken))
+        {
+            try
+            {
+                transferSummary = await http.RequestServices.GetRequiredService<CashTransferService>().SummaryAsync(actor.Context!, cancellationToken);
+            }
+            catch (Microsoft.Data.SqlClient.SqlException)
+            {
+                // شاشة الجرد تعمل حتى لو تعذر ملخص التحويلات.
+            }
+        }
+
+        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken, transferSummary));
     }
 
     private static async Task<IResult> SubmitAsync(CountBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
@@ -152,6 +225,20 @@ public static class CashDrawerEndpoints
         public string DisplayName { get; set; } = "";
         public int SortOrder { get; set; }
         public bool IsActive { get; set; } = true;
+    }
+
+    private sealed class TransferBody
+    {
+        public Guid RequestId { get; set; }
+        public Guid ToStationId { get; set; }
+        public decimal? Amount { get; set; }
+        public decimal? ConfirmAmount { get; set; }
+        public string? Note { get; set; }
+    }
+
+    private sealed class RejectBody
+    {
+        public string? Reason { get; set; }
     }
 
     private sealed class DecisionBody
