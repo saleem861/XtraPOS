@@ -263,7 +263,7 @@ describe("setup preview route gate", () => {
     render(<ApplicationRoot development pathname="/" />);
 
     expect(await screen.findByRole("button", { name: "تسجيل الدخول" })).toBeTruthy();
-    await user.type(screen.getByLabelText("اسم المستخدم"), "admin");
+    await user.type(screen.getByLabelText("رقم الموظف"), "admin");
     await user.type(screen.getByLabelText("كلمة المرور"), "secret");
     await user.click(screen.getByRole("button", { name: "تسجيل الدخول" }));
     expect(await screen.findByRole("button", { name: "نقطة البيع" })).toBeTruthy();

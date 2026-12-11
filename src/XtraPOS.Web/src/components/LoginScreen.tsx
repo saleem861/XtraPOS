@@ -1,4 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { fetchLoginEmployees } from "../api/client";
+import { exactEmployee, suggestEmployees, type LoginEmployee } from "../login/employeeSuggestions";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
 
@@ -12,6 +14,53 @@ interface LoginScreenProps {
 export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [employees, setEmployees] = useState<LoginEmployee[]>([]);
+  const [listOpen, setListOpen] = useState(false);
+  const [highlight, setHighlight] = useState(-1);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const suggestions = listOpen ? suggestEmployees(employees, username) : [];
+  const matched = exactEmployee(employees, username);
+
+  // قائمة أرقام الموظفين كقائمة النظام القديم: تُجلب مرة عند فتح الشاشة.
+  useEffect(() => {
+    let alive = true;
+    void fetchLoginEmployees(session).then((list) => {
+      if (alive) setEmployees(list);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+
+  function pickEmployee(employee: LoginEmployee) {
+    setUsername(employee.number);
+    setListOpen(false);
+    setHighlight(-1);
+    passwordRef.current?.focus();
+  }
+
+  function handleUsernameKey(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const list = suggestEmployees(employees, username);
+      if (list.length === 0) return;
+      setListOpen(true);
+      setHighlight((current) => {
+        if (event.key === "ArrowDown") return current + 1 >= list.length ? 0 : current + 1;
+        return current <= 0 ? list.length - 1 : current - 1;
+      });
+      return;
+    }
+    if (event.key === "Escape") {
+      setListOpen(false);
+      setHighlight(-1);
+      return;
+    }
+    if (event.key === "Enter" && listOpen && highlight >= 0 && suggestions[highlight]) {
+      event.preventDefault();
+      pickEmployee(suggestions[highlight]);
+    }
+  }
   const [updateMessage, setUpdateMessageState] = useState<{ text: string; ok: boolean } | null>(null);
   const setUpdateMessage = (text: string, ok = false) => setUpdateMessageState(text ? { text, ok } : null);
   const [updating, setUpdating] = useState(false);
@@ -141,24 +190,57 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
       ) : null}
       {/* id/name + autocomplete let the browser and password managers remember and suggest the employee number. */}
       <form className="form" name="login" method="post" onSubmit={handleSubmit}>
-        <label className="field" htmlFor="login-username">
-          <span>اسم المستخدم</span>
+        <label className="field login-employee-field" htmlFor="login-username">
+          <span>رقم الموظف</span>
           <input
             id="login-username"
             name="username"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestions.length > 0}
+            aria-controls="login-employee-list"
+            aria-activedescendant={highlight >= 0 && suggestions[highlight] ? `login-employee-${highlight}` : undefined}
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
             value={username}
-            onChange={(event) => setUsername(event.target.value)}
+            onChange={(event) => {
+              setUsername(event.target.value);
+              setListOpen(true);
+              setHighlight(-1);
+            }}
+            onFocus={() => setListOpen(true)}
+            onBlur={() => setListOpen(false)}
+            onKeyDown={handleUsernameKey}
             autoComplete="username"
             disabled={pending}
           />
+          {suggestions.length > 0 ? (
+            <ul className="login-employee-list" id="login-employee-list" role="listbox" aria-label="الموظفون">
+              {suggestions.map((employee, index) => (
+                <li
+                  key={employee.number}
+                  id={`login-employee-${index}`}
+                  role="option"
+                  aria-selected={index === highlight}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    pickEmployee(employee);
+                  }}
+                >
+                  <strong>{employee.number}</strong>
+                  <span>{employee.name}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {matched?.name ? <small className="login-employee-name">{matched.name}</small> : null}
         </label>
         <label className="field" htmlFor="login-password">
           <span>كلمة المرور</span>
           <input
             id="login-password"
+            ref={passwordRef}
             name="password"
             type="password"
             value={password}

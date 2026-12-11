@@ -652,6 +652,7 @@ public sealed class SharedDataSync(
             }
 
             await SaveCheckpointAsync(connection, endpointId, checkpoint, cancellationToken);
+            await MirrorUsersAsync(connection, centralConnection, centralName, cancellationToken);
             await RepairNullSaleCostsAsync(connection, centralConnection, cancellationToken);
             await SetEndpointStateAsync(connection, endpointId, null, cancellationToken);
             LastErrorDiagnostic = null;
@@ -718,6 +719,46 @@ public sealed class SharedDataSync(
             update.Parameters.AddWithValue("@priceType", localPriceType);
             update.Parameters.AddWithValue("@id", customerId);
             await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>ينسخ الموظفين من المركز إلى الفرع. فشله لا يوقف السحب، ويُعاد في السحب التالي.</summary>
+    private async Task MirrorUsersAsync(
+        SqlConnection branch,
+        SqlConnection? central,
+        string centralName,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (central is null)
+            {
+                await using var name = new SqlCommand("SELECT DB_NAME();", branch);
+                if (string.Equals(await name.ExecuteScalarAsync(cancellationToken) as string, centralName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+            }
+
+            var plan = await BranchUserMirror.MirrorAsync(
+                central ?? branch,
+                central is null ? $"[{centralName}].dbo." : "dbo.",
+                branch,
+                cancellationToken);
+            if (!plan.IsEmpty || plan.Conflicts.Count > 0)
+            {
+                logger?.LogInformation(
+                    "Central users mirrored: {Inserted} added, {Updated} updated, {Roles} roles, {Access} branch access, {Conflicts} skipped for a clashing username or employee number.",
+                    plan.Insert.Count,
+                    plan.Update.Count,
+                    plan.Roles.Count,
+                    plan.AccessInsert.Count + plan.AccessUpdate.Count,
+                    plan.Conflicts.Count);
+            }
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or InvalidCastException)
+        {
+            logger?.LogWarning(exception, "Central users mirror failed; the next pull retries it.");
         }
     }
 

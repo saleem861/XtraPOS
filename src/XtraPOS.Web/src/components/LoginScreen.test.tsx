@@ -148,3 +148,39 @@ describe("login autofill", () => {
     expect(username.form).toBe(password.form);
   });
 });
+
+describe("login employee number list", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("suggests employee numbers with names and fills the chosen number", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/auth/login-employees") {
+        return Promise.resolve({
+          ok: true,
+          json: async () => [
+            { number: "12", name: "طارق دعاس" },
+            { number: "120", name: "أحمد" },
+            { number: "3", name: "عبدالله ريان" },
+          ],
+        });
+      }
+      return Promise.resolve({ ok: false, json: async () => ({}) });
+    }));
+
+    render(<LoginScreen session={session} pending={false} error="" onSubmit={() => undefined} />);
+    const field = screen.getByLabelText("رقم الموظف") as HTMLInputElement;
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.change(field, { target: { value: "12" } });
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual(["12طارق دعاس", "120أحمد"]);
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field.value).toBe("120");
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    expect(screen.getByText("أحمد")).toBeTruthy();
+  });
+});
