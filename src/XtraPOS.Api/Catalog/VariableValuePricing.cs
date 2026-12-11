@@ -128,7 +128,7 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
         var quantity = weightKg * owner.Factor;
         var raw = enteredScaleValue * (1m - (discountPercent / 100m));
         var finalPrice = VariableValuePricing.ApplyLegacyVariableValueRounding(raw);
-        var unitCost = await ItemUnitCost.ReadAsync(connection, branchId, reference.Value.ItemId, owner.ItemId, cancellationToken);
+        var unitCost = await ItemUnitCost.ReadAsync(connection, branchId, reference.Value.ItemId, owner.ItemId, owner.Factor, cancellationToken);
         return new VariableValueResolution(
             VariableValuePricing.Mode,
             reference.Value.ItemId,

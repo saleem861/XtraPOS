@@ -10,14 +10,17 @@ public static class ItemUnitCost
         Guid branchId,
         Guid itemId,
         Guid ownerItemId,
+        decimal ownerFactor,
         CancellationToken cancellationToken)
     {
+        // النتيجة دائماً تكلفة وحدة مالك المخزون (الحبة)، لأن البيع يضربها في كمية الحبات.
+        // بطاقة الكرتونة تحمل تكلفة الكرتونة نفسها (إضافة الصنف)، فتُقسم على العدد ولا تُستعمل كما هي.
         await using var command = new SqlCommand(
             """
             SELECT
-                (SELECT TOP (1) UnitCost FROM dbo.ItemBranchInventory WHERE BranchID = @branch AND ItemID = @item AND UnitCost IS NOT NULL),
-                (SELECT TOP (1) UnitCost FROM dbo.ItemBranchInventory WHERE BranchID = @branch AND ItemID = @owner AND UnitCost IS NOT NULL),
-                (SELECT TOP (1) UnitCost FROM dbo.BranchStockBalances WHERE BranchID = @branch AND ItemID = @owner AND UnitCost IS NOT NULL);
+                (SELECT TOP (1) UnitCost FROM dbo.ItemBranchInventory WHERE BranchID = @branch AND ItemID = @owner AND UnitCost > 0),
+                (SELECT TOP (1) UnitCost FROM dbo.BranchStockBalances WHERE BranchID = @branch AND ItemID = @owner AND UnitCost > 0),
+                (SELECT TOP (1) UnitCost FROM dbo.ItemBranchInventory WHERE BranchID = @branch AND ItemID = @item AND UnitCost > 0);
             """,
             connection);
         command.Parameters.AddWithValue("@branch", branchId);
@@ -36,12 +39,12 @@ public static class ItemUnitCost
 
         if (!reader.IsDBNull(1))
         {
-            return (reader.GetDecimal(1), VariableValuePricing.CostFromItemCard);
+            return (reader.GetDecimal(1), VariableValuePricing.CostFromOwner);
         }
 
-        if (!reader.IsDBNull(2))
+        if (!reader.IsDBNull(2) && ownerFactor > 0m)
         {
-            return (reader.GetDecimal(2), VariableValuePricing.CostFromOwner);
+            return (decimal.Round(reader.GetDecimal(2) / ownerFactor, 4, MidpointRounding.AwayFromZero), VariableValuePricing.CostFromItemCard);
         }
 
         return (null, VariableValuePricing.CostUnavailable);

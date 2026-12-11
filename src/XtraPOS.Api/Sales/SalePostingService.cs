@@ -83,7 +83,7 @@ public sealed class SalePostingService(
         var lineTotal = decimal.Round(price.ResolvedPrice * line.Quantity, 4, MidpointRounding.AwayFromZero);
         Compare(changes, lineNumber, "UnitPrice", line.ExpectedUnitPrice, price.ResolvedPrice);
         Compare(changes, lineNumber, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, ownerQuantity);
-        var cost = await ReadOwnerCostAsync(connection, branchId, line.ItemId, owner.StockOwnerItemId, ownerQuantity, cancellationToken);
+        var cost = await ReadOwnerCostAsync(connection, branchId, line.ItemId, owner.StockOwnerItemId, owner.BaseQuantityFactor, ownerQuantity, cancellationToken);
         var money = SaleLineEconomics.FromOwnerUnit(price.ResolvedPrice, line.Quantity, lineTotal, cost.UnitCost, ownerQuantity);
         return new LineSnapshot(
             lineNumber,
@@ -491,10 +491,11 @@ public sealed class SalePostingService(
         Guid branchId,
         Guid itemId,
         Guid ownerItemId,
+        decimal ownerFactor,
         decimal ownerQuantity,
         CancellationToken cancellationToken)
     {
-        var cost = await ItemUnitCost.ReadAsync(connection, branchId, itemId, ownerItemId, cancellationToken);
+        var cost = await ItemUnitCost.ReadAsync(connection, branchId, itemId, ownerItemId, ownerFactor, cancellationToken);
         if (cost.UnitCost is null)
         {
             return (null, null, null, null);
