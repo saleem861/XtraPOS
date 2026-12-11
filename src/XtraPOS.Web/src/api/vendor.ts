@@ -145,6 +145,24 @@ export const companyJoinCode = (licenseId: string) =>
 export const renewCompanyJoinCode = (licenseId: string) =>
   send<VendorJoinCode>(`/api/vendor/licenses/${licenseId}/join-code/renew`, { method: "POST" }, "تعذر تجديد رمز الشركة.");
 
+/** أجهزة شركة الترخيص كما يعرفها الموقع (للتأكد أن كل نقطة حية مسجّلة وتتصل). */
+export interface VendorDevice {
+  deviceId: string;
+  kind: "Computer" | "Phone" | string;
+  name: string;
+  posNumber: number | null;
+  branchName: string | null;
+  isActive: boolean;
+  registeredAt: string;
+  lastSeenAt: string | null;
+  lastSeenIp: string | null;
+  fingerprintBound: boolean;
+  duplicateFlaggedAt: string | null;
+}
+
+export const listDevices = (licenseId: string) =>
+  send<VendorDevice[]>(`/api/vendor/licenses/${licenseId}/devices`, { headers: accept }, "تعذر قراءة الأجهزة.");
+
 export const setSuspended = (licenseId: string, suspended: boolean) =>
   send<void>(`/api/vendor/licenses/${licenseId}/${suspended ? "suspend" : "resume"}`, { method: "POST" }, "تعذر تنفيذ الطلب.");
 
@@ -195,4 +213,7 @@ export const eventLabel: Record<string, string> = {
   JoinCodeRenewed: "تجديد رمز الشركة",
   JoinCodeViewedByVendor: "عرض رمز الشركة (البائع)",
   JoinCodeRenewedByVendor: "تجديد رمز الشركة (البائع)",
+  ComputerRegistered: "تسجيل حاسوب تلقائياً",
+  FingerprintMismatch: "بصمة جهاز مختلفة",
+  LimitReached: "رفض: حد الترخيص",
 };

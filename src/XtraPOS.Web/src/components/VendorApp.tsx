@@ -4,6 +4,7 @@ import {
   eventLabel,
   issueLicense,
   kindLabel,
+  listDevices,
   listEvents,
   listLicenses,
   renewCompanyJoinCode,
@@ -19,6 +20,7 @@ import {
   type IssuedLicense,
   type LicenseKind,
   type NewLicense,
+  type VendorDevice,
   type VendorEvent,
   type VendorJoinCode,
   type VendorLicense,
@@ -236,6 +238,23 @@ function LicenseList({
     }
   };
 
+  const [devices, setDevices] = useState<{ licenseId: string; rows: VendorDevice[] } | null>(null);
+
+  const showDevices = async (license: VendorLicense) => {
+    if (devices?.licenseId === license.licenseId) {
+      setDevices(null);
+      return;
+    }
+    setBusyId(license.licenseId);
+    try {
+      setDevices({ licenseId: license.licenseId, rows: await listDevices(license.licenseId) });
+    } catch (caught) {
+      onError(caught, "تعذر قراءة الأجهزة.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const toggle = async (license: VendorLicense) => {
     const suspend = license.status !== "Suspended";
     if (suspend && !window.confirm(`إيقاف ترخيص «${license.companyName}»؟ يتوقف البيع في كل أجهزتها.`)) return;
@@ -294,6 +313,9 @@ function LicenseList({
                     {license.activatedAt ? (
                       <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showCode(license, false)}>رمز الشركة</button>
                     ) : null}
+                    {license.activatedAt ? (
+                      <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showDevices(license)}>الأجهزة</button>
+                    ) : null}
                     <button
                       type="button"
                       className={license.status === "Suspended" ? "primary-button" : "danger-button"}
@@ -317,6 +339,13 @@ function LicenseList({
                     </td>
                   </tr>
                 ) : null}
+                {devices?.licenseId === license.licenseId ? (
+                  <tr className="vendor-devices-row">
+                    <td colSpan={9}>
+                      <DeviceList rows={devices.rows} companyName={license.companyName} />
+                    </td>
+                  </tr>
+                ) : null}
                 </Fragment>
               ))}
             </tbody>
@@ -324,6 +353,41 @@ function LicenseList({
         </div>
       ) : null}
     </section>
+  );
+}
+
+function DeviceList({ rows, companyName }: { rows: VendorDevice[]; companyName: string }) {
+  if (rows.length === 0) return <p className="form-notice">لا أجهزة مسجّلة لشركة «{companyName}» بعد.</p>;
+  return (
+    <table className="vendor-table" aria-label={`أجهزة ${companyName}`}>
+      <thead>
+        <tr>
+          <th>الجهاز</th>
+          <th>النوع</th>
+          <th>الفرع</th>
+          <th>النقطة</th>
+          <th>الحالة</th>
+          <th>آخر اتصال</th>
+          <th>البصمة</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((device) => (
+          <tr key={device.deviceId}>
+            <td>{device.name}</td>
+            <td>{device.kind === "Phone" ? "موبايل" : "حاسوب"}</td>
+            <td>{device.branchName ?? "—"}</td>
+            <td>{device.posNumber ?? "—"}</td>
+            <td>{device.isActive ? "فعّال" : "موقوف"}</td>
+            <td>{device.lastSeenAt ? `${formatDateTime(device.lastSeenAt)}${device.lastSeenIp ? ` (${device.lastSeenIp})` : ""}` : "لم يتصل"}</td>
+            <td>
+              {device.kind === "Phone" ? "—" : device.fingerprintBound ? "مربوطة" : "غير مربوطة"}
+              {device.duplicateFlaggedAt ? <div className="vendor-muted">نسخة مشبوهة: {formatDateTime(device.duplicateFlaggedAt)}</div> : null}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

@@ -219,3 +219,54 @@ public sealed class SignedLicenseGateTests
         Assert.Equal(Print, PlatformRules.NormalizeFingerprint(Print.ToLowerInvariant()));
     }
 }
+
+/// <summary>
+/// المرحلة الأولى من الخطوة C: المفتاح العام في البرنامج فيطلب كل حاسوب حالته الموقّعة ويُسجَّل وتُربط بصمته،
+/// لكن البوابة تبقى على قواعد الخطوة A حتى يوافق المالك على المرحلة الثانية (EnforceSigned).
+/// </summary>
+public sealed class SignedPhaseOneTests
+{
+    [Fact]
+    public void PublicKeyIsSetButSignedEnforcementIsOff()
+    {
+        Assert.False(string.IsNullOrWhiteSpace(LicenseSignature.PublicKeyPem));
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        key.ImportFromPem(LicenseSignature.PublicKeyPem);
+        Assert.Equal(256, key.KeySize);
+        Assert.False(LicenseSignature.EnforceSigned);
+    }
+
+    [Fact]
+    public async Task LicensedComputerKeepsWorkingWithoutSignedStatusInPhaseOne()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "xtrapos-gate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { ContentRootPath = root };
+            var store = new LocalLicenseFileStore(environment);
+            var protection = new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider();
+            await store.WriteAsync(new LocalLicenseFile
+            {
+                CompanyId = Guid.NewGuid(),
+                CompanyName = "شركة",
+                CompanyKeyProtected = LocalLicenseService.ProtectKey(protection.CreateProtector(LocalLicenseService.KeyPurpose), "key"),
+                LastStatus = "Active",
+                LastVerifiedAt = DateTime.UtcNow,
+            }, CancellationToken.None);
+
+            var phaseOne = new LicenseGateMonitor(store, protection, true, LicenseGateRules.ModeEnforced, fingerprint: new string('A', 64), enforceSigned: false);
+            Assert.True(phaseOne.SigningEnabled);
+            Assert.False(phaseOne.SignedEnforced);
+            Assert.False((await phaseOne.CurrentAsync(CancellationToken.None)).Blocked);
+
+            var phaseTwo = new LicenseGateMonitor(store, protection, true, LicenseGateRules.ModeEnforced, fingerprint: new string('A', 64), enforceSigned: true);
+            Assert.True(phaseTwo.SignedEnforced);
+            Assert.True((await phaseTwo.CurrentAsync(CancellationToken.None)).Blocked);
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

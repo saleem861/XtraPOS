@@ -73,6 +73,7 @@ public sealed class LocalLicenseService(
     LocalLicenseFileStore files,
     LicenseGateMonitor gate,
     LocalPosSessionStore sessions,
+    XtraPOS.Api.Devices.LocalDeviceRecovery recovery,
     ILogger<LocalLicenseService> logger)
 {
     public const string HttpClientName = "XtraPOSPlatform";
@@ -144,10 +145,16 @@ public sealed class LocalLicenseService(
     /// </summary>
     private async Task<LicenseRefreshOutcome> RefreshDeviceAsync(CancellationToken cancellationToken)
     {
-        if (!gate.SigningEnabled || sessions.Read() is not { } device || device.DeviceId == Guid.Empty)
+        if (!gate.SigningEnabled) return LicenseRefreshOutcome.NoLicense;
+        var device = sessions.Read();
+        if (device is null || device.DeviceId == Guid.Empty)
         {
-            return LicenseRefreshOutcome.NoLicense;
+            // بلا جلسة محفوظة: نفس طريق «فتح البرنامج على هذا الحاسوب» يعرف الجهاز من قاعدة الفرع.
+            device = await recovery.TryIssueLocalBrowserSessionAsync(cancellationToken);
+            if (device is not null) sessions.Save(device);
         }
+
+        if (device is null || device.DeviceId == Guid.Empty) return LicenseRefreshOutcome.NoLicense;
 
         try
         {

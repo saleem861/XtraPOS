@@ -93,6 +93,9 @@ public static class VendorEndpoints
                 return Results.NoContent();
             }));
 
+        group.MapGet("/licenses/{licenseId:guid}/devices", (Guid licenseId, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
+            Authorized(http, async _ => Results.Ok(await vendors.DevicesAsync(licenseId, cancellationToken))));
+
         group.MapGet("/licenses/{licenseId:guid}/join-code", (Guid licenseId, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
             Authorized(http, async _ => Results.Ok(await licenses.VendorJoinCodeAsync(licenseId, false, Address(http), cancellationToken))));
 
