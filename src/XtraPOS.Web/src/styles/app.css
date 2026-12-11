@@ -7310,6 +7310,15 @@ html.pos-fit .app:has(.pos-workspace) {
   margin-top: 16px;
 }
 
+/* كل بطاقة من بطاقات القيم الأولية تفتح شاشة مستقلة فيها بطاقة إعداد واحدة */
+.device-settings .iv-cards.is-single {
+  grid-template-columns: minmax(0, 760px);
+}
+
+.device-settings .iv-cards.is-single .iv-printer {
+  grid-row: auto;
+}
+
 .device-settings .iv-card {
   display: grid;
   gap: 10px;

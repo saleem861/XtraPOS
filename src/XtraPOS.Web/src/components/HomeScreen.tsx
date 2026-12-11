@@ -4,6 +4,7 @@ import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
+import { getLicenseGate, type LicenseGate } from "../api/license";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CustomersMenuScreen } from "./CustomersMenuScreen";
@@ -56,6 +57,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [licenseGate, setLicenseGate] = useState<LicenseGate | null>(null);
   const [deleteDatabase, setDeleteDatabase] = useState(false);
   const [resetError, setResetError] = useState("");
   const client = useMemo(() => createItemClient(session), [session]);
@@ -107,6 +109,18 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     return () => window.removeEventListener("xtrapos-home", home);
   }, []);
 
+  // بوابة الترخيص: تُقرأ عند الفتح وبعد الرجوع من «ترخيص VellPOS» (التفعيل أو إعادة الفحص).
+  useEffect(() => {
+    if (showLicense) return;
+    let active = true;
+    void getLicenseGate().then((gate) => {
+      if (active) setLicenseGate(gate);
+    });
+    return () => {
+      active = false;
+    };
+  }, [showLicense]);
+
   async function resetDevice() {
     setResetError("");
     const response = await fetch("/api/device/reset", {
@@ -128,6 +142,23 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     }
     await clearPersistedDevice();
     onReset(payload?.databaseDeleted === true);
+  }
+
+  if (licenseGate?.blocked && !(showLicense && isAdmin)) {
+    return (
+      <section className="card settings-screen license-blocked" role="alert">
+        <ScreenHeader title="ترخيص VellPOS" context={licenseGate.companyName ?? session.businessName} />
+        <p className="form-error">{licenseGate.message || "هذا الحاسوب غير مفعّل بترخيص VellPOS."}</p>
+        {isAdmin ? (
+          <button className="primary-button" type="button" disabled={pending} onClick={() => setShowLicense(true)}>
+            ترخيص VellPOS
+          </button>
+        ) : (
+          <p className="form-notice">اطلب من مدير النظام تفعيل الترخيص أو تجديده.</p>
+        )}
+        <button className="ghost-button" type="button" disabled={pending} onClick={onLogout}>تسجيل الخروج</button>
+      </section>
+    );
   }
 
   if (showPos && canViewItems) {

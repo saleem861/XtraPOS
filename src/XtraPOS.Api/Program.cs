@@ -243,6 +243,23 @@ builder.Services.AddScoped<LicenseService>();
 builder.Services.AddSingleton(LicenseSite.Resolve(builder.Configuration["Platform:SiteOrigin"]));
 builder.Services.AddHttpClient(LocalLicenseService.HttpClientName);
 builder.Services.AddScoped<LocalLicenseService>();
+// بوابة الترخيص: على حاسوب الشركة فقط (برنامج الفرع أو نشر Production)، لا على الموقع ولا خادم المركز.
+var licenseGateEnforced = !builder.Environment.IsHostedSite()
+    && centralHostMode is null
+    && (isBranchAgent || builder.Environment.IsProduction());
+var licenseGateMode = licenseGateEnforced
+    ? LicenseGateMarker.Ensure(
+        LicenseGateMarker.DefaultPath(),
+        LicenseGateRules.LooksConfigured(builder.Environment.ContentRootPath),
+        File.Exists(Path.Combine(builder.Environment.ContentRootPath, "App_Data", "license.json")))
+    : LicenseGateRules.ModeEnforced;
+builder.Services.AddSingleton<LocalLicenseFileStore>();
+builder.Services.AddSingleton(services => new LicenseGateMonitor(
+    services.GetRequiredService<LocalLicenseFileStore>(),
+    services.GetRequiredService<IDataProtectionProvider>(),
+    licenseGateEnforced,
+    licenseGateMode));
+builder.Services.AddHostedService<LicenseGateWorker>();
 
 if (centralHostMode is not null)
 {
@@ -1449,6 +1466,7 @@ if (app.Environment.IsHostedSite())
 else
 {
     app.MapLocalLicenseEndpoints();
+    app.UseLicenseGate();
 }
 
 app.MapDeviceEndpoints();

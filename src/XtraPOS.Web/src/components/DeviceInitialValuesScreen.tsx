@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Building2, Monitor, Printer } from "lucide-react";
+import type { ReactNode } from "react";
+import { Building2, Monitor, Printer, type LucideIcon } from "lucide-react";
 import {
   ALL_POINTS,
   CASH_DRAWER_MODE,
@@ -70,6 +71,15 @@ const DRAWER_OPTIONS: { value: DrawerMode; label: string; hint: string }[] = [
   { value: "none", label: "لا يوجد درج", hint: "لا يُرسل أي أمر لفتح الدرج." },
 ];
 
+type Section = "display" | "printer" | "company";
+
+/** بطاقات شاشة القيم الأولية: كل بطاقة تفتح شاشة مستقلة لإعدادها. */
+const SECTIONS: { id: Section; title: string; hint: string; icon: LucideIcon }[] = [
+  { id: "display", title: "شاشة الزبون", hint: "تفعيلها على الشاشة الثانية لكل نقطة", icon: Monitor },
+  { id: "printer", title: "طابعة الوصولات ودرج النقود", hint: "الطباعة وعرض الورق وفتح الدرج لكل نقطة", icon: Printer },
+  { id: "company", title: "إعدادات الشركة", hint: "تأكيد استلام التحويل بين الفروع (كل الفروع)", icon: Building2 },
+];
+
 function valuesOf(settings: DeviceSettingValue[] | undefined): DeviceSettingChanges {
   const config = readReceiptConfig(settings);
   return {
@@ -99,7 +109,7 @@ function latestOf(settings: DeviceSettingValue[] | undefined, keys: readonly str
 
 /**
  * القيم الأولية: تفتح على النقطة الحالية، ويختار المدير أي نقطة في أي فرع أو جميع النقاط.
- * الإعدادات في بطاقات: شاشة الزبون، طابعة الوصولات ودرج النقود، وإعدادات الشركة.
+ * تفتح على بطاقات (شاشة الزبون، طابعة الوصولات ودرج النقود، إعدادات الشركة)، وكل بطاقة تفتح شاشة مستقلة.
  * عند الفتح تُعرض القيم المحفوظة دائماً (كان النموذج القديم لا يعرضها).
  */
 export function DeviceInitialValuesScreen({ session, user, onBack }: {
@@ -121,6 +131,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const [error, setError] = useState("");
   const [deviceNote, setDeviceNote] = useState("");
   const [localPrinters, setLocalPrinters] = useState<LocalPrinterList | null>(null);
+  const [section, setSection] = useState<Section | null>(null);
 
   const point = selected === ALL_POINTS ? null : points.find((item) => item.deviceId === selected) ?? null;
   const transfers = useMemo(() => createTransferClient(session), [session]);
@@ -229,7 +240,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const config = readReceiptConfig(asSettings(values));
   const behavior = describeBehavior(config);
   const isCurrentPoint = point?.isCurrent === true;
-  const wantsPrinters = isCurrentPoint && config.enabled && config.drawerMode === "emptyPrint";
+  const wantsPrinters = section === "printer" && isCurrentPoint && config.enabled && config.drawerMode === "emptyPrint";
 
   // طابعات هذا الجهاز ومصادر ورقها (كقائمتي النموذج القديم)، من برنامج الفرع.
   useEffect(() => {
@@ -272,9 +283,240 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const printerSetting = latestOf(point?.settings, [RECEIPT_PRINTER_ENABLED, RECEIPT_PRINT_ALWAYS, RECEIPT_PAPER_WIDTH, CASH_DRAWER_MODE]);
   const locked = pending || !selected;
 
+  // الرجوع إلى البطاقات يلغي ما لم يُحفظ في الشاشة المفتوحة.
+  function closeSection() {
+    setValues(initial);
+    setTouched([]);
+    setMessage("");
+    setError("");
+    setDeviceNote("");
+    setTransferNote("");
+    if (transferSettings) setRequireReceipt(transferSettings.requireReceipt === true);
+    setSection(null);
+  }
+
+  const context = `${user.branchName} · ${user.deviceName}`;
+
+  if (!section) {
+    return (
+      <section className="card device-settings iv-hub">
+        <ScreenHeader title="القيم الأولية" context={context} onBack={onBack} />
+        <div className="home-nav">
+          {SECTIONS.map(({ id, title, hint, icon: Icon }) => (
+            <button key={id} className="home-nav-card" type="button" onClick={() => setSection(id)}>
+              <span className="home-nav-icon" aria-hidden="true"><Icon /></span>
+              <span><strong>{title}</strong><small>{hint}</small></span>
+            </button>
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  const title = SECTIONS.find((item) => item.id === section)?.title ?? "القيم الأولية";
+  const cards: Record<Section, ReactNode> = {
+    display: (
+      <section className="iv-card" aria-label="شاشة الزبون">
+        <h3 className="iv-card-title"><Monitor aria-hidden="true" />شاشة الزبون</h3>
+        <label className="iv-switch">
+          <input
+            type="checkbox"
+            checked={values[CUSTOMER_DISPLAY_ENABLED] === true}
+            disabled={locked}
+            onChange={(event) => change({ [CUSTOMER_DISPLAY_ENABLED]: event.target.checked })}
+          />
+          <span>تفعيل شاشة الزبون</span>
+        </label>
+        <small>تُفتح على الشاشة الثانية تلقائياً عند فتح شاشة البيع.</small>
+        {point ? <small>{describeChange(displaySetting)}</small> : null}
+      </section>
+    ),
+    printer: (
+      <section className="iv-card iv-printer" aria-label="طابعة الوصولات ودرج النقود">
+        <h3 className="iv-card-title"><Printer aria-hidden="true" />طابعة الوصولات ودرج النقود</h3>
+
+        <div className="iv-field">
+          <span className="iv-field-label" id="iv-has-printer">هل توجد طابعة وصولات على هذه النقطة؟</span>
+          <div className="iv-segment" role="radiogroup" aria-labelledby="iv-has-printer">
+            {[{ value: true, label: "نعم" }, { value: false, label: "لا" }].map((option) => (
+              <button
+                key={option.label}
+                type="button"
+                role="radio"
+                aria-checked={config.enabled === option.value}
+                className={config.enabled === option.value ? "is-selected" : undefined}
+                disabled={locked}
+                onClick={() => {
+                  if (config.enabled === option.value) return;
+                  // كالنظام القديم: اختيار «نعم» يبدأ دائماً بـ«الطباعة لكل زبون» مطفأة.
+                  change(option.value
+                    ? { [RECEIPT_PRINTER_ENABLED]: true, [RECEIPT_PRINT_ALWAYS]: false }
+                    : { [RECEIPT_PRINTER_ENABLED]: false });
+                }}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <small>الطابعة هي الطابعة الافتراضية في ويندوز على جهاز الكاشير.</small>
+        </div>
+
+        {config.enabled ? <>
+          <label className="iv-switch">
+            <input
+              type="checkbox"
+              checked={config.printAlways}
+              disabled={locked}
+              onChange={(event) => change({ [RECEIPT_PRINT_ALWAYS]: event.target.checked })}
+            />
+            <span>طباعة وصل لكل زبون تلقائياً</span>
+          </label>
+          <small>إن أُطفئ: لا يُطبع وصل إلا بزر «طباعة وصل» عندما يطلبه الزبون.</small>
+
+          <div className="iv-field">
+            <span className="iv-field-label" id="iv-paper">عرض ورق الوصل</span>
+            <div className="iv-segment" role="radiogroup" aria-labelledby="iv-paper">
+              {PAPER_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={config.paperWidth === option.value}
+                  className={config.paperWidth === option.value ? "is-selected" : undefined}
+                  disabled={locked}
+                  onClick={() => change({ [RECEIPT_PAPER_WIDTH]: option.value })}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <fieldset className="iv-field iv-choices">
+            <legend className="iv-field-label">طريقة فتح درج النقود</legend>
+            {DRAWER_OPTIONS.map((option) => (
+              <label key={option.value} className={config.drawerMode === option.value ? "iv-choice is-selected" : "iv-choice"}>
+                <input
+                  type="radio"
+                  name="iv-drawer"
+                  value={option.value}
+                  checked={config.drawerMode === option.value}
+                  disabled={locked}
+                  onChange={() => change({ [CASH_DRAWER_MODE]: option.value })}
+                />
+                <span>
+                  <strong>{option.label}</strong>
+                  <small>{option.hint}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+
+          {wantsPrinters && localPrinters ? (
+            localPrinters.supported && printerOptions.length > 0 ? (
+              <div className="iv-field iv-drawer-printer">
+                <label className="iv-select">
+                  <span className="iv-field-label">الطابعة التي تفتح الدرج</span>
+                  <select
+                    value={config.drawerPrinter}
+                    disabled={locked}
+                    onChange={(event) => change({ [CASH_DRAWER_PRINTER]: event.target.value, [CASH_DRAWER_PAPER_SOURCE]: "" })}
+                  >
+                    <option value="">تلقائي (الطابعة التي فيها No Cut No Feed)</option>
+                    {printerOptions.map((item) => (
+                      <option key={item.name} value={item.name}>{item.name}{item.isDefault ? " (الافتراضية)" : ""}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="iv-select">
+                  <span className="iv-field-label">مصدر الورق لفتح الدرج</span>
+                  <select
+                    value={config.drawerPaperSource}
+                    disabled={locked}
+                    onChange={(event) => change({ [CASH_DRAWER_PAPER_SOURCE]: event.target.value })}
+                  >
+                    <option value="">تلقائي (No Cut No Feed)</option>
+                    {sourceOptions.map((source) => <option key={source} value={source}>{source}</option>)}
+                  </select>
+                </label>
+                <small>اختر المصدر الذي لا يسحب الورق ولا يقصه. يُحفظ بالاسم، فلا يتغير إن أُعيد تعريف الطابعة.</small>
+              </div>
+            ) : (
+              <p className="device-settings-hint">{localPrinters.message || "لا توجد طابعات معرّفة على هذا الجهاز."} سيُختار تلقائياً عند البيع.</p>
+            )
+          ) : null}
+
+          {isCurrentPoint ? (
+            <div className="iv-device-tools" aria-label="تجربة على هذا الجهاز">
+              <span className="iv-field-label">تجربة على هذا الجهاز</span>
+              <div className="iv-tool-buttons">
+                <button type="button" className="ghost-button" disabled={pending} onClick={testPrint}>طباعة وصل تجريبي</button>
+                {config.drawerMode === "serial" ? (
+                  <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void linkPort()}>ربط منفذ الطابعة</button>
+                ) : null}
+                {config.drawerMode === "serial" || config.drawerMode === "emptyPrint" ? (
+                  <button type="button" className="ghost-button" disabled={pending || (config.drawerMode === "serial" && !isSerialSupported())} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
+                ) : null}
+              </div>
+              <small>للطباعة المباشرة دون نافذة الطباعة: شغّل Chrome على جهاز الكاشير بالخيار --kiosk-printing.</small>
+              {deviceNote ? <p className="device-settings-hint" role="status">{deviceNote}</p> : null}
+            </div>
+          ) : null}
+        </> : null}
+
+        <div className="iv-summary" aria-label="ماذا يحدث عند البيع">
+          <strong>ماذا يحدث عند البيع؟</strong>
+          <ul>{behavior.map((line) => <li key={line}>{line}</li>)}</ul>
+        </div>
+        {point ? <small>{describeChange(printerSetting)}</small> : null}
+      </section>
+    ),
+    company: (
+      <section className="iv-card device-company-settings" aria-label="إعدادات الشركة">
+        <h3 className="iv-card-title"><Building2 aria-hidden="true" />إعدادات الشركة (كل الفروع)</h3>
+        <label className="iv-switch">
+          <input
+            type="checkbox"
+            checked={requireReceipt}
+            disabled={transferBusy || !transferSettings?.canManage}
+            onChange={(event) => { setRequireReceipt(event.target.checked); setTransferNote(""); }}
+          />
+          <span>تأكيد استلام التحويل بين الفروع</span>
+        </label>
+        <small>
+          {requireReceipt
+            ? "عند التثبيت تُخصم الكميات من المرسِل، وتُضاف للمستلِم عندما يؤكد الاستلام ويكتب ما وصل فعلاً."
+            : "بلا تأكيد (الافتراضي): عند التثبيت تُخصم الكميات من المرسِل وتُضاف للمستلِم معاً."}
+        </small>
+        {transferSettings?.updatedAt ? <small>آخر تعديل{transferSettings.updatedByName ? ` بواسطة ${transferSettings.updatedByName}` : ""} · {formatTime(transferSettings.updatedAt)}</small> : null}
+        {transferSettings && !transferSettings.canManage ? <small>تغيير هذا الإعداد للمدير والمشرف فقط.</small> : null}
+        {transferNote ? <p className="device-settings-hint" role="status">{transferNote}</p> : null}
+        {transferSettings?.canManage ? (
+          <button
+            className="primary-button"
+            type="button"
+            disabled={transferBusy || requireReceipt === transferSettings.requireReceipt}
+            onClick={() => void saveTransferSettings()}
+          >
+            حفظ إعداد التحويل
+          </button>
+        ) : null}
+      </section>
+    ),
+  };
+
+  if (section === "company") {
+    return (
+      <section className="card device-settings">
+        <ScreenHeader title={title} context={context} onBack={closeSection} />
+        <div className="iv-cards is-single">{cards.company}</div>
+      </section>
+    );
+  }
+
   return (
     <section className="card device-settings" style={{ position: "relative" }}>
-      <ScreenHeader title="القيم الأولية" context={`${user.branchName} · ${user.deviceName}`} onBack={onBack} />
+      <ScreenHeader title={title} context={context} onBack={closeSection} />
       {!loaded ? <Waiting label="جاري تحميل نقاط البيع وقيمها…" /> : <>
       {pending ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
 
@@ -305,192 +547,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
         {point ? <small className="iv-sync">{syncLine(point)}</small> : null}
       </div>
 
-      <div className="iv-cards">
-        <section className="iv-card" aria-label="شاشة الزبون">
-          <h3 className="iv-card-title"><Monitor aria-hidden="true" />شاشة الزبون</h3>
-          <label className="iv-switch">
-            <input
-              type="checkbox"
-              checked={values[CUSTOMER_DISPLAY_ENABLED] === true}
-              disabled={locked}
-              onChange={(event) => change({ [CUSTOMER_DISPLAY_ENABLED]: event.target.checked })}
-            />
-            <span>تفعيل شاشة الزبون</span>
-          </label>
-          <small>تُفتح على الشاشة الثانية تلقائياً عند فتح شاشة البيع.</small>
-          {point ? <small>{describeChange(displaySetting)}</small> : null}
-        </section>
-
-        <section className="iv-card iv-printer" aria-label="طابعة الوصولات ودرج النقود">
-          <h3 className="iv-card-title"><Printer aria-hidden="true" />طابعة الوصولات ودرج النقود</h3>
-
-          <div className="iv-field">
-            <span className="iv-field-label" id="iv-has-printer">هل توجد طابعة وصولات على هذه النقطة؟</span>
-            <div className="iv-segment" role="radiogroup" aria-labelledby="iv-has-printer">
-              {[{ value: true, label: "نعم" }, { value: false, label: "لا" }].map((option) => (
-                <button
-                  key={option.label}
-                  type="button"
-                  role="radio"
-                  aria-checked={config.enabled === option.value}
-                  className={config.enabled === option.value ? "is-selected" : undefined}
-                  disabled={locked}
-                  onClick={() => {
-                    if (config.enabled === option.value) return;
-                    // كالنظام القديم: اختيار «نعم» يبدأ دائماً بـ«الطباعة لكل زبون» مطفأة.
-                    change(option.value
-                      ? { [RECEIPT_PRINTER_ENABLED]: true, [RECEIPT_PRINT_ALWAYS]: false }
-                      : { [RECEIPT_PRINTER_ENABLED]: false });
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <small>الطابعة هي الطابعة الافتراضية في ويندوز على جهاز الكاشير.</small>
-          </div>
-
-          {config.enabled ? <>
-            <label className="iv-switch">
-              <input
-                type="checkbox"
-                checked={config.printAlways}
-                disabled={locked}
-                onChange={(event) => change({ [RECEIPT_PRINT_ALWAYS]: event.target.checked })}
-              />
-              <span>طباعة وصل لكل زبون تلقائياً</span>
-            </label>
-            <small>إن أُطفئ: لا يُطبع وصل إلا بزر «طباعة وصل» عندما يطلبه الزبون.</small>
-
-            <div className="iv-field">
-              <span className="iv-field-label" id="iv-paper">عرض ورق الوصل</span>
-              <div className="iv-segment" role="radiogroup" aria-labelledby="iv-paper">
-                {PAPER_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={config.paperWidth === option.value}
-                    className={config.paperWidth === option.value ? "is-selected" : undefined}
-                    disabled={locked}
-                    onClick={() => change({ [RECEIPT_PAPER_WIDTH]: option.value })}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <fieldset className="iv-field iv-choices">
-              <legend className="iv-field-label">طريقة فتح درج النقود</legend>
-              {DRAWER_OPTIONS.map((option) => (
-                <label key={option.value} className={config.drawerMode === option.value ? "iv-choice is-selected" : "iv-choice"}>
-                  <input
-                    type="radio"
-                    name="iv-drawer"
-                    value={option.value}
-                    checked={config.drawerMode === option.value}
-                    disabled={locked}
-                    onChange={() => change({ [CASH_DRAWER_MODE]: option.value })}
-                  />
-                  <span>
-                    <strong>{option.label}</strong>
-                    <small>{option.hint}</small>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
-
-            {wantsPrinters && localPrinters ? (
-              localPrinters.supported && printerOptions.length > 0 ? (
-                <div className="iv-field iv-drawer-printer">
-                  <label className="iv-select">
-                    <span className="iv-field-label">الطابعة التي تفتح الدرج</span>
-                    <select
-                      value={config.drawerPrinter}
-                      disabled={locked}
-                      onChange={(event) => change({ [CASH_DRAWER_PRINTER]: event.target.value, [CASH_DRAWER_PAPER_SOURCE]: "" })}
-                    >
-                      <option value="">تلقائي (الطابعة التي فيها No Cut No Feed)</option>
-                      {printerOptions.map((item) => (
-                        <option key={item.name} value={item.name}>{item.name}{item.isDefault ? " (الافتراضية)" : ""}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="iv-select">
-                    <span className="iv-field-label">مصدر الورق لفتح الدرج</span>
-                    <select
-                      value={config.drawerPaperSource}
-                      disabled={locked}
-                      onChange={(event) => change({ [CASH_DRAWER_PAPER_SOURCE]: event.target.value })}
-                    >
-                      <option value="">تلقائي (No Cut No Feed)</option>
-                      {sourceOptions.map((source) => <option key={source} value={source}>{source}</option>)}
-                    </select>
-                  </label>
-                  <small>اختر المصدر الذي لا يسحب الورق ولا يقصه. يُحفظ بالاسم، فلا يتغير إن أُعيد تعريف الطابعة.</small>
-                </div>
-              ) : (
-                <p className="device-settings-hint">{localPrinters.message || "لا توجد طابعات معرّفة على هذا الجهاز."} سيُختار تلقائياً عند البيع.</p>
-              )
-            ) : null}
-
-            {isCurrentPoint ? (
-              <div className="iv-device-tools" aria-label="تجربة على هذا الجهاز">
-                <span className="iv-field-label">تجربة على هذا الجهاز</span>
-                <div className="iv-tool-buttons">
-                  <button type="button" className="ghost-button" disabled={pending} onClick={testPrint}>طباعة وصل تجريبي</button>
-                  {config.drawerMode === "serial" ? (
-                    <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void linkPort()}>ربط منفذ الطابعة</button>
-                  ) : null}
-                  {config.drawerMode === "serial" || config.drawerMode === "emptyPrint" ? (
-                    <button type="button" className="ghost-button" disabled={pending || (config.drawerMode === "serial" && !isSerialSupported())} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
-                  ) : null}
-                </div>
-                <small>للطباعة المباشرة دون نافذة الطباعة: شغّل Chrome على جهاز الكاشير بالخيار --kiosk-printing.</small>
-                {deviceNote ? <p className="device-settings-hint" role="status">{deviceNote}</p> : null}
-              </div>
-            ) : null}
-          </> : null}
-
-          <div className="iv-summary" aria-label="ماذا يحدث عند البيع">
-            <strong>ماذا يحدث عند البيع؟</strong>
-            <ul>{behavior.map((line) => <li key={line}>{line}</li>)}</ul>
-          </div>
-          {point ? <small>{describeChange(printerSetting)}</small> : null}
-        </section>
-
-        <section className="iv-card device-company-settings" aria-label="إعدادات الشركة">
-          <h3 className="iv-card-title"><Building2 aria-hidden="true" />إعدادات الشركة (كل الفروع)</h3>
-          <label className="iv-switch">
-            <input
-              type="checkbox"
-              checked={requireReceipt}
-              disabled={transferBusy || !transferSettings?.canManage}
-              onChange={(event) => { setRequireReceipt(event.target.checked); setTransferNote(""); }}
-            />
-            <span>تأكيد استلام التحويل بين الفروع</span>
-          </label>
-          <small>
-            {requireReceipt
-              ? "عند التثبيت تُخصم الكميات من المرسِل، وتُضاف للمستلِم عندما يؤكد الاستلام ويكتب ما وصل فعلاً."
-              : "بلا تأكيد (الافتراضي): عند التثبيت تُخصم الكميات من المرسِل وتُضاف للمستلِم معاً."}
-          </small>
-          {transferSettings?.updatedAt ? <small>آخر تعديل{transferSettings.updatedByName ? ` بواسطة ${transferSettings.updatedByName}` : ""} · {formatTime(transferSettings.updatedAt)}</small> : null}
-          {transferSettings && !transferSettings.canManage ? <small>تغيير هذا الإعداد للمدير والمشرف فقط.</small> : null}
-          {transferNote ? <p className="device-settings-hint" role="status">{transferNote}</p> : null}
-          {transferSettings?.canManage ? (
-            <button
-              className="primary-button"
-              type="button"
-              disabled={transferBusy || requireReceipt === transferSettings.requireReceipt}
-              onClick={() => void saveTransferSettings()}
-            >
-              حفظ إعداد التحويل
-            </button>
-          ) : null}
-        </section>
-      </div>
+      <div className="iv-cards is-single">{cards[section]}</div>
 
       <div className="iv-savebar">
         <button className="primary-button" type="button" disabled={pending || !dirty} onClick={() => void save()}>
