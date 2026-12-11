@@ -8,6 +8,8 @@ public static class PublishedRelease
 {
     public const string AssetName = "XtraPOS-BranchAgent.zip";
     public const string StagingPackageUrl = "https://test-pos.sharbelfashion.com/downloads/branch-agent.zip";
+    /// <summary>الخطوة (د): الحزمة من موقع VellPOS أولاً، فلا تحتاج الأجهزة مستودع الكود.</summary>
+    public const string SitePackageUrl = XtraPOS.Api.Configuration.HostedSiteOrigins.RealOrigin + "/downloads/branch-agent.zip";
     public const string LatestApi = "https://api.github.com/repos/saleem861/XtraPOS/releases/latest";
 
     public static string? FindAssetUrl(string json)
@@ -65,6 +67,19 @@ public static class PublishedRelease
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("XtraPOS", "1"));
+        using (var site = new HttpRequestMessage(HttpMethod.Get, SitePackageUrl))
+        {
+            try
+            {
+                using var published = await http.SendAsync(site, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                if (published.IsSuccessStatusCode) return SitePackageUrl;
+            }
+            catch (HttpRequestException)
+            {
+                // الموقع غير متاح: GitHub ثم موقع التجربة.
+            }
+        }
+
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         using var response = await http.GetAsync(LatestApi, cancellationToken);
         if (response.IsSuccessStatusCode)

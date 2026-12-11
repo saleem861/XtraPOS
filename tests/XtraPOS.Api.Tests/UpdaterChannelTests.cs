@@ -72,6 +72,12 @@ public sealed class UpdaterChannelTests
         Assert.Contains("appsettings*.json", updater, StringComparison.Ordinal);
         Assert.Contains("RollingBack", updater, StringComparison.Ordinal);
         Assert.Contains("Tls12", updater, StringComparison.Ordinal);
+        // الخطوة (د): التحديث من موقع VellPOS مع التحقق من SHA-256، وGitHub احتياط فقط.
+        Assert.Contains("$Site/downloads/branch-agent.json", updater, StringComparison.Ordinal);
+        Assert.Contains("SHA-256 does not match", updater, StringComparison.Ordinal);
+        Assert.True(
+            updater.IndexOf("$Site/downloads/branch-agent.json", StringComparison.Ordinal) < updater.IndexOf("api.github.com", StringComparison.Ordinal),
+            "the site must be tried before GitHub");
         Assert.Contains("schtasks.exe /Create", installer, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-ScheduledTask", installer, StringComparison.Ordinal);
         Assert.True(updater.All(character => character < 128), "xtrapos-updater.ps1 must stay ASCII for Windows PowerShell 5.1.");

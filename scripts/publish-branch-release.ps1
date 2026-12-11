@@ -107,7 +107,9 @@ Copy-Item (Join-Path $setupOut "XtraPOS-BranchAgent-Setup.exe") (Join-Path $devi
 Set-Content -Path (Join-Path $deviceDir "branch-agent.sha256") -Value $hash -Encoding ascii
 # Publish-AppSite.ps1 refuses to ship a device package built from another commit.
 Set-Content -Path (Join-Path $PWD "artifacts\branch-agent-commit.txt") -Value ((& git rev-parse HEAD).Trim() + " " + $tag) -Encoding ascii
-Set-Content -Path (Join-Path $deviceDir "branch-agent.json") -Value (@{ version = "0.3.0"; sha256 = $hash } | ConvertTo-Json) -Encoding ascii
+# serial + size + sha256: the device updater reads this from the VellPOS site (not GitHub) since step D.
+$deviceSize = (Get-Item $deviceZip).Length
+Set-Content -Path (Join-Path $deviceDir "branch-agent.json") -Value (@{ version = "0.3.0"; sha256 = $hash; serial = $serial; size = $deviceSize } | ConvertTo-Json) -Encoding ascii
 $bash = "C:\Program Files\Git\bin\bash.exe"
 $key = Join-Path $PWD ".ssh\xtrapos_staging_deploy"
 if (-not (Test-Path $bash)) { throw "Git Bash is required to update the new-device package. The update button release $tag is already published." }
