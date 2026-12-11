@@ -58,9 +58,9 @@ public sealed class SalePostingService(
     {
         foreach (var line in lines)
         {
-            if (line is FixedSaleLineInput fixedLine && fixedLine.Quantity <= 0m)
+            if (line is FixedSaleLineInput fixedLine && fixedLine.Quantity == 0m)
             {
-                throw new SaleValidationException(SaleCodes.InvalidQuantity, "كمية البيع يجب أن تكون أكبر من صفر.");
+                throw new SaleValidationException(SaleCodes.InvalidQuantity, "الكمية لا يمكن أن تكون صفراً.");
             }
         }
     }

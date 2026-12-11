@@ -50,6 +50,19 @@ export function isPositiveInteger(value: string): boolean {
   return /^[1-9]\d*$/.test(value.trim());
 }
 
+/** عدد صحيح غير الصفر. الكمية السالبة في سطر البيع تعني إرجاع الصنف (مرتجع داخل الفاتورة). */
+export function isNonZeroInteger(value: string): boolean {
+  return /^-?[1-9]\d*$/.test(value.trim());
+}
+
+export function isNonZeroDecimal(value: string): boolean {
+  try {
+    return parseDecimal(value) !== 0n;
+  } catch {
+    return false;
+  }
+}
+
 export function formatPosMoney(value: string): string {
   return roundDecimal(value, 2);
 }

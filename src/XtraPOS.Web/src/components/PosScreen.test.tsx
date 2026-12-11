@@ -451,6 +451,42 @@ describe("POS cashier screen", () => {
     expect(source.includes("indexedDB")).toBe(false);
   });
 
+  it("returns an item with a negative quantity and pays the refund back in cash", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/pricing/items/")) {
+        return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        bodies.push(String(init?.body ?? ""));
+        return json({ saleId: "sale-r", saleNumber: 7, total: -10, payments: [{ method: "Cash", amount: -10, tenderedAmount: -10, changeAmount: 0 }], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    const qty = await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    await cashier.click(screen.getByRole("button", { name: "إنقاص صنف منخفض" }));
+    expect(qty.textContent).toBe("1");
+    await cashier.click(qty);
+    await cashier.click(within(screen.getByRole("dialog", { name: "تعديل الكمية" })).getByRole("button", { name: "سالب / موجب" }));
+    await cashier.click(screen.getByRole("button", { name: "تأكيد" }));
+    await waitFor(() => expect(qty.textContent).toBe("-1"));
+    expect(screen.getAllByText("مرتجع").length).toBeGreaterThan(0);
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    expect(await screen.findByText(/المبلغ المسترجع للزبون نقداً/)).toBeTruthy();
+    await cashier.click(screen.getByRole("button", { name: "تأكيد الإرجاع" }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0]).toContain('"quantity":-1');
+    expect(bodies[0]).toMatch(/"method":"Cash","amount":-10,"tenderedAmount":-10/);
+  });
+
   it("enables selling even when the cash session cannot be read", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
@@ -546,7 +582,7 @@ describe("POS cashier screen", () => {
     await cashier.click(fixedQty);
     await cashier.click(screen.getByRole("button", { name: "مسح" }));
     await cashier.keyboard("{Enter}");
-    expect(screen.getByText("أدخل كمية صحيحة أكبر من صفر")).toBeTruthy();
+    expect(screen.getByText("أدخل كمية صحيحة غير الصفر (السالب مرتجع)")).toBeTruthy();
     await cashier.click(screen.getByRole("button", { name: "0" }));
     await cashier.keyboard("{NumpadEnter}");
     expect(screen.getByRole("dialog", { name: "تعديل الكمية" })).toBeTruthy();

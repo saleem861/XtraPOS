@@ -156,4 +156,24 @@ describe("direct receipt printing", () => {
     expect(pickLocalPrinter([office, pos], "pdf")?.name).toBe("PDF");
     expect(pickLocalPrinter([office], "")?.name).toBe("PDF");
   });
+
+  it("marks a returned line and the cash paid back on the receipt", () => {
+    const html = buildReceiptHtml({
+      businessName: "متجر",
+      branchName: "فرع",
+      cashierName: "كاشير",
+      saleNumber: 13,
+      when: new Date("2026-12-11T10:00:00Z"),
+      customerName: null,
+      lines: [{ name: "خبز", quantity: "-2", unitPrice: "3.00", total: "-6.00" }],
+      discountTotal: "0",
+      total: "-6.00",
+      payments: [{ method: "Cash", amount: "-6.00", tenderedAmount: "-6.00", changeAmount: "0" }],
+    }, "80");
+    expect(html).toContain("خبز (مرتجع)");
+    expect(html).toContain("2 × 3.00");
+    expect(html).toContain('<bdi dir="ltr">-6.00</bdi>');
+    expect(html).toContain("مُرجع للزبون نقداً");
+    expect(html).not.toContain("المستلم");
+  });
 });

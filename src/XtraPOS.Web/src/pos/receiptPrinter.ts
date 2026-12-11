@@ -139,9 +139,17 @@ function escapeHtml(value: string) {
 export function buildReceiptHtml(data: ReceiptData, paperWidth: PaperWidth): string {
   const width = paperWidth === "58" ? 58 : 80;
   const font = paperWidth === "58" ? 11 : 12.5;
-  const rows = data.lines.map((line) => `<tr><td class="name" colspan="3">${escapeHtml(line.name)}</td></tr>
-<tr class="nums"><td>${escapeHtml(line.quantity)} × ${escapeHtml(line.unitPrice)}</td><td></td><td class="amt">${escapeHtml(line.total)}</td></tr>`).join("");
+  // الكمية السالبة = صنف مُرجع داخل الفاتورة؛ الأرقام السالبة تُعرض باتجاه LTR حتى تبقى الإشارة في مكانها.
+  const signed = (value: string) => `<bdi dir="ltr">${escapeHtml(value)}</bdi>`;
+  const rows = data.lines.map((line) => {
+    const returned = line.quantity.trim().startsWith("-");
+    return `<tr><td class="name" colspan="3">${escapeHtml(line.name)}${returned ? " (مرتجع)" : ""}</td></tr>
+<tr class="nums"><td>${escapeHtml(returned ? line.quantity.trim().slice(1) : line.quantity)} × ${escapeHtml(line.unitPrice)}</td><td></td><td class="amt">${signed(line.total)}</td></tr>`;
+  }).join("");
   const payments = data.payments.map((payment) => {
+    if (payment.amount.trim().startsWith("-")) {
+      return `<div class="row"><span>مُرجع للزبون نقداً</span><span>${escapeHtml(payment.amount.trim().slice(1))}</span></div>`;
+    }
     const label = PAYMENT_LABELS[payment.method] ?? payment.method;
     const change = Number(payment.changeAmount) > 0 ? `<div class="row"><span>الباقي</span><span>${escapeHtml(payment.changeAmount)}</span></div>` : "";
     const tendered = payment.tenderedAmount && payment.tenderedAmount !== payment.amount
@@ -185,7 +193,7 @@ ${data.customerName ? `<div class="row"><span>الزبون</span><span>${escapeH
 <table>${rows}</table>
 <hr>
 ${discount}
-<div class="row total"><span>المجموع</span><span>${escapeHtml(data.total)} ₪</span></div>
+<div class="row total"><span>المجموع</span><span>${signed(data.total)} ₪</span></div>
 ${payments ? `<hr>${payments}` : ""}
 <div class="foot">شكراً لزيارتكم</div>
 </body>

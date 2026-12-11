@@ -47,8 +47,10 @@ public static class ReceiptLayout
         rows.Add(new ReceiptRow("", Rule: true));
         foreach (var line in request.Lines ?? [])
         {
-            rows.Add(new ReceiptRow(line.Name, Bold: true));
-            rows.Add(new ReceiptRow($"{line.Quantity} × {line.UnitPrice}", line.Total));
+            // الكمية السالبة = صنف مُرجع داخل الفاتورة.
+            var returned = line.Quantity.StartsWith('-');
+            rows.Add(new ReceiptRow(returned ? $"{line.Name} (مرتجع)" : line.Name, Bold: true));
+            rows.Add(new ReceiptRow($"{(returned ? line.Quantity[1..] : line.Quantity)} × {line.UnitPrice}", Signed(line.Total)));
         }
 
         rows.Add(new ReceiptRow("", Rule: true));
@@ -57,14 +59,17 @@ public static class ReceiptLayout
             rows.Add(new ReceiptRow("الخصم", request.DiscountTotal));
         }
 
-        rows.Add(new ReceiptRow("المجموع", $"{request.Total} ₪", Size: 12f, Bold: true));
+        rows.Add(new ReceiptRow("المجموع", $"{Signed(request.Total)} ₪", Size: 12f, Bold: true));
         var payments = request.Payments ?? [];
         if (payments.Count > 0)
         {
             rows.Add(new ReceiptRow("", Rule: true));
             foreach (var payment in payments)
             {
-                rows.Add(new ReceiptRow(PaymentLabels.GetValueOrDefault(payment.Method, payment.Method), payment.Amount));
+                var refund = payment.Amount.StartsWith('-');
+                rows.Add(new ReceiptRow(
+                    refund ? "مُرجع للزبون نقداً" : PaymentLabels.GetValueOrDefault(payment.Method, payment.Method),
+                    refund ? payment.Amount[1..] : payment.Amount));
                 if (!string.IsNullOrWhiteSpace(payment.TenderedAmount) && payment.TenderedAmount != payment.Amount)
                 {
                     rows.Add(new ReceiptRow("المستلم", payment.TenderedAmount));
@@ -80,6 +85,9 @@ public static class ReceiptLayout
         rows.Add(new ReceiptRow("شكراً لزيارتكم", Center: true));
         return rows;
     }
+
+    /// <summary>علامة LRM قبل الرقم السالب حتى تبقى الإشارة على يساره في سطر عربي.</summary>
+    private static string Signed(string value) => value.StartsWith('-') ? "\u200E" + value : value;
 
     /// <summary>يرسم الصفوف من start حتى تمتلئ الصفحة، ويعيد رقم أول صف لم يُرسم.</summary>
     [SupportedOSPlatform("windows")]

@@ -25,6 +25,7 @@ export function NumericEditModal({
   inputLabel,
   initialValue,
   allowDecimal,
+  allowNegative = false,
   error,
   resetLabel,
   placeholder,
@@ -37,6 +38,8 @@ export function NumericEditModal({
   inputLabel: string;
   initialValue: string;
   allowDecimal: boolean;
+  /** يسمح بقيمة سالبة عبر زر «±» أو مفتاح «-» (للكمية: السالب مرتجع). */
+  allowNegative?: boolean;
   error: string;
   resetLabel?: string;
   /** يظهر باهتاً حين يكون المربع فارغاً (مثل الصفر الباهت في الجرد). */
@@ -72,7 +75,16 @@ export function NumericEditModal({
   }, [finePointer]);
 
   function push(digit: string) {
-    setValue((current) => appendDigit(current, digit, fresh, allowDecimal));
+    setValue((current) => {
+      const negative = current.startsWith("-");
+      const next = appendDigit(negative ? current.slice(1) : current, digit, fresh, allowDecimal);
+      return negative && !fresh ? `-${next}` : next;
+    });
+    setFresh(false);
+  }
+
+  function toggleSign() {
+    setValue((current) => (current.startsWith("-") ? current.slice(1) : `-${current}`));
     setFresh(false);
   }
 
@@ -94,6 +106,11 @@ export function NumericEditModal({
       push(numpad ? numpad[1] : event.key);
       return;
     }
+    if (allowNegative && (event.key === "-" || event.code === "NumpadSubtract")) {
+      event.preventDefault();
+      toggleSign();
+      return;
+    }
     if (allowDecimal && (event.key === "." || event.key === "," || event.code === "NumpadDecimal")) {
       event.preventDefault();
       push(".");
@@ -110,10 +127,12 @@ export function NumericEditModal({
 
   function onInput(next: string) {
     const normalized = next.replace(",", ".");
+    const sign = allowNegative && normalized.startsWith("-") ? "-" : "";
+    const digits = sign ? normalized.slice(1) : normalized;
     if (allowDecimal) {
-      if (!/^\d*\.?\d{0,2}$/.test(normalized)) return;
-    } else if (!/^\d*$/.test(normalized)) return;
-    setValue(normalized.replace(/^0+(?=\d)/, ""));
+      if (!/^\d*\.?\d{0,2}$/.test(digits)) return;
+    } else if (!/^\d*$/.test(digits)) return;
+    setValue(sign + digits.replace(/^0+(?=\d)/, ""));
     setFresh(false);
   }
 
@@ -143,12 +162,16 @@ export function NumericEditModal({
           onFocus={(event) => { if (fresh) event.currentTarget.select(); }}
           onChange={(event) => onInput(event.target.value)}
         />
+        {allowNegative && !finePointer ? (
+          <button className="nav-button pos-num-sign-touch" type="button" aria-label="سالب / موجب" onClick={toggleSign}>± سالب (مرتجع)</button>
+        ) : null}
         {error ? <p className="status-error">{error}</p> : null}
         {finePointer ? (
           <NumericKeypad
             allowDecimal={allowDecimal}
             onDigit={push}
             onClear={() => { setValue(""); setFresh(false); }}
+            onToggleSign={allowNegative ? toggleSign : undefined}
           />
         ) : null}
         <div className="pos-modal-actions pos-qty-actions">

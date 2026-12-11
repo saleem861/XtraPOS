@@ -140,6 +140,9 @@ public sealed class CentralMigrationRunner
     // Stock transfers between branches (quantity only). Same SQL file as branch 067. Back up first.
     public const string StockTransfersMigrationId = "056_CentralStockTransfers";
     public const string StockTransfersMigrationName = "Stock transfers between branches";
+    // Negative sale quantity returns the item inside the sale. Same SQL file as branch 068.
+    public const string SaleReturnLinesMigrationId = "057_CentralSaleReturnLines";
+    public const string SaleReturnLinesMigrationName = "Sale lines may have a negative quantity (return inside the sale)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -199,6 +202,7 @@ public sealed class CentralMigrationRunner
         (MembershipCounterPendingMigrationId, MembershipCounterPendingMigrationName, "XtraPOS.Api.Data.Shared.MembershipCounterPending.sql"),
         (QuantityAlwaysKnownMigrationId, QuantityAlwaysKnownMigrationName, "XtraPOS.Api.Data.Shared.QuantityAlwaysKnown.sql"),
         (StockTransfersMigrationId, StockTransfersMigrationName, "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
+        (SaleReturnLinesMigrationId, SaleReturnLinesMigrationName, "XtraPOS.Api.Data.Shared.SaleReturnLines.sql"),
     ];
 
     private static readonly string ApplicationVersion =

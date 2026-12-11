@@ -385,6 +385,9 @@
     <EmbeddedResource Include="Data\Shared\StockTransfers.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StockTransfers.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\SaleReturnLines.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.SaleReturnLines.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>

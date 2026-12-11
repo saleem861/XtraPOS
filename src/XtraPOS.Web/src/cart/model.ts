@@ -1,4 +1,4 @@
-import { addDecimals, decimalEquals, divideDecimals, isPositiveDecimal, isPositiveInteger, multiplyDecimals, roundDecimal } from "./decimal";
+import { addDecimals, decimalEquals, divideDecimals, isNonZeroDecimal, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, parseDecimal, roundDecimal } from "./decimal";
 
 export type PriceOverrideMode = "None" | "UnitPrice" | "LineTotal";
 
@@ -238,8 +238,8 @@ export function variableLineTotals(line: VariableCartLine) {
 }
 
 export function changeVariableQuantity(line: VariableCartLine, quantity: string): VariableCartLine {
-  if (!isPositiveInteger(quantity)) {
-    throw new Error("عدد الحصص يجب أن يكون عدداً صحيحاً أكبر من صفر.");
+  if (!isNonZeroInteger(quantity)) {
+    throw new Error("عدد الحصص يجب أن يكون عدداً صحيحاً غير الصفر.");
   }
 
   return commercialLine({ ...line, quantity });
@@ -262,15 +262,15 @@ export function normalizeCartDraft(draft: CartDraft): CartDraft {
       if (withOverride.lineType !== "VariableValueByWeight") {
         return commercialLine(withOverride);
       }
-      const quantity = typeof withOverride.quantity === "string" && isPositiveInteger(withOverride.quantity) ? withOverride.quantity : "1";
+      const quantity = typeof withOverride.quantity === "string" && isNonZeroInteger(withOverride.quantity) ? withOverride.quantity : "1";
       return changeVariableQuantity({ ...withOverride, quantity: "1" }, quantity);
     }),
   };
 }
 
 export function changeFixedQuantity(line: FixedCartLine, quantity: string): FixedCartLine {
-  if (!isPositiveDecimal(quantity)) {
-    throw new Error("الكمية يجب أن تكون أكبر من صفر.");
+  if (!isNonZeroDecimal(quantity)) {
+    throw new Error("الكمية لا يمكن أن تكون صفراً.");
   }
 
   return commercialLine({ ...line, quantity });
@@ -396,7 +396,7 @@ function repriceVariable(line: VariableCartLine, customerId: string | null, quot
     roundingPolicy: quote.roundingPolicy,
     projectedCost: quote.projectedCost,
     costSource: quote.costSource,
-    quantity: isPositiveInteger(line.quantity) ? line.quantity : "1",
+    quantity: isNonZeroInteger(line.quantity) ? line.quantity : "1",
     resolvedUnitPrice: quote.finalSellingPrice,
     resolvedPriceSource: quote.referencePriceSource,
     pricingResolvedAt: quote.pricingResolvedAt,
@@ -416,13 +416,16 @@ function commercialLine<T extends CartLine>(line: T): T {
     };
   }
   if (mode === "LineTotal" && line.manualLineTotal) {
+    // الإجمالي اليدوي يأخذ إشارة الكمية: سطر المرتجع إجماليه سالب.
+    const total = signLike(line.manualLineTotal, line.quantity);
     return {
       ...line,
       priceOverrideMode: "LineTotal",
       manualUnitPrice: null,
-      unitPrice: roundDecimal(divideDecimals(line.manualLineTotal, line.quantity), 4),
+      manualLineTotal: total,
+      unitPrice: roundDecimal(divideDecimals(total, line.quantity), 4),
       priceSource: "ManualOverride",
-      lineTotal: line.manualLineTotal,
+      lineTotal: total,
     };
   }
   const resolved = line.resolvedUnitPrice || (line.lineType === "Fixed" ? line.unitPrice : line.finalSellingPrice);
@@ -436,6 +439,17 @@ function commercialLine<T extends CartLine>(line: T): T {
     priceSource: source,
     lineTotal: multiplyDecimals(resolved, line.quantity),
   };
+}
+
+function signLike(amount: string, quantity: string): string {
+  const negative = parseDecimal(quantity) < 0n;
+  const bare = amount.trim().replace(/^-/, "");
+  return negative && parseDecimal(bare) !== 0n ? `-${bare}` : bare;
+}
+
+/** سطر مرتجع: كميته سالبة فيرجع الصنف إلى المخزون ويُخصم إجماليه من الفاتورة. */
+export function isReturnLine(line: CartLine): boolean {
+  return parseDecimal(line.quantity) < 0n;
 }
 
 function withPriceDefaults(line: CartLine): CartLine {

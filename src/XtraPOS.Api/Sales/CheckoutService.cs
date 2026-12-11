@@ -168,16 +168,7 @@ public sealed class CheckoutService(
                 await FailAsync(fault, CheckoutFault.DuringStock);
                 foreach (var line in prepared.OrderBy(item => item.StockOwnerItemId))
                 {
-                    await stock.PostDeltaAsync(new StockDeltaRequest(
-                        actor.BranchId,
-                        line.StockOwnerItemId,
-                        StockSourceTypes.Sale,
-                        saleId,
-                        line.SaleItemId,
-                        -line.StockOwnerQuantity,
-                        line.UnitCost,
-                        DateTime.UtcNow,
-                        actor.UserId), session, token);
+                    await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, token);
                 }
 
                 await using var complete = new SqlCommand(
@@ -223,6 +214,22 @@ public sealed class CheckoutService(
         }
     }
 
+    /// <summary>
+    /// A sold line takes stock out (Sale). A returned line (negative quantity) puts it back (SaleReturn)
+    /// without a movement cost, so the owner's average cost stays as it is.
+    /// </summary>
+    public static StockDeltaRequest StockRequest(PosDeviceContext actor, Guid saleId, PreparedLine line) =>
+        new(
+            actor.BranchId,
+            line.StockOwnerItemId,
+            line.StockOwnerQuantity < 0m ? StockSourceTypes.SaleReturn : StockSourceTypes.Sale,
+            saleId,
+            line.SaleItemId,
+            -line.StockOwnerQuantity,
+            line.StockOwnerQuantity < 0m ? null : line.UnitCost,
+            DateTime.UtcNow,
+            actor.UserId);
+
     private static async Task EnsureProfitColumnsAsync(StockPostingSession session, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
@@ -252,9 +259,10 @@ public sealed class CheckoutService(
 
         if (line.LineType == PricingResolver.FixedMode)
         {
-            if (line.ItemId is not Guid itemId || line.Quantity <= 0m)
+            // A negative quantity returns the item inside the same sale (legacy behaviour, owner decision 2026-12-11).
+            if (line.ItemId is not Guid itemId || line.Quantity == 0m)
             {
-                throw new CheckoutException(SaleCodes.InvalidQuantity, "كمية البيع يجب أن تكون أكبر من صفر.", StatusCodes.Status400BadRequest);
+                throw new CheckoutException(SaleCodes.InvalidQuantity, "الكمية لا يمكن أن تكون صفراً.", StatusCodes.Status400BadRequest);
             }
 
             await RejectAssortmentParentAsync(connection, itemId, cancellationToken);
@@ -320,9 +328,9 @@ public sealed class CheckoutService(
             throw new CheckoutException(SaleCodes.InvalidQuantity, "سطر السلة غير معروف.", StatusCodes.Status400BadRequest);
         }
 
-        if (line.EnteredScaleValue is not decimal entered || line.Quantity < 1m || line.Quantity != decimal.Truncate(line.Quantity))
+        if (line.EnteredScaleValue is not decimal entered || line.Quantity == 0m || line.Quantity != decimal.Truncate(line.Quantity))
         {
-            throw new CheckoutException(SaleCodes.InvalidQuantity, "عدد الحصص يجب أن يكون عدداً صحيحاً أكبر من صفر.", StatusCodes.Status400BadRequest);
+            throw new CheckoutException(SaleCodes.InvalidQuantity, "عدد الحصص يجب أن يكون عدداً صحيحاً غير الصفر.", StatusCodes.Status400BadRequest);
         }
 
         var resolved = await variablePricing.ResolveAsync(entered, customerId, cancellationToken);
@@ -400,7 +408,8 @@ public sealed class CheckoutService(
 
         if (mode == PriceOverrideModes.LineTotal)
         {
-            if (line.ManualLineTotal is not decimal total || total < 0m || !MoneyAmount.Fits(total) || quantity <= 0m)
+            // The manual total carries the sign of the quantity: a returned line has a negative total.
+            if (line.ManualLineTotal is not decimal total || quantity == 0m || (quantity > 0m ? total < 0m : total > 0m) || !MoneyAmount.Fits(total))
             {
                 throw new CheckoutException(PriceOverrideModes.Invalid, "الإجمالي اليدوي غير صالح.", StatusCodes.Status400BadRequest);
             }
@@ -414,6 +423,28 @@ public sealed class CheckoutService(
 
     private List<SalePaymentDraft> NormalizePayments(IReadOnlyList<CheckoutPaymentInput> requested, decimal total)
     {
+        // Returns can make the sale total zero (an even exchange: no payment) or negative
+        // (cash paid back to the customer: one cash payment carrying the negative total).
+        if (total == 0m)
+        {
+            if (requested.Count != 0)
+            {
+                throw new CheckoutException(CheckoutCodes.PaymentTotalMismatch, "إجمالي البيع صفر ولا يحتاج دفعة.", StatusCodes.Status400BadRequest);
+            }
+
+            return [];
+        }
+
+        if (total < 0m)
+        {
+            if (requested.Count != 1)
+            {
+                throw new CheckoutException(CheckoutCodes.PaymentTotalMismatch, "المبلغ المسترجع يُدفع نقداً بدفعة واحدة.", StatusCodes.Status400BadRequest);
+            }
+
+            return [payments.NormalizeRefund(requested[0], total)];
+        }
+
         if (requested.Count == 0)
         {
             throw new CheckoutException(CheckoutCodes.PaymentTotalMismatch, "المدفوعات لا تطابق إجمالي البيع.", StatusCodes.Status400BadRequest);
@@ -647,16 +678,7 @@ public sealed class CheckoutService(
         {
             await InsertItemAsync(session, saleId, lineNumber, line, cancellationToken);
             lineNumber++;
-            await stock.PostDeltaAsync(new StockDeltaRequest(
-                actor.BranchId,
-                line.StockOwnerItemId,
-                StockSourceTypes.Sale,
-                saleId,
-                line.SaleItemId,
-                -line.StockOwnerQuantity,
-                line.UnitCost,
-                DateTime.UtcNow,
-                actor.UserId), session, cancellationToken);
+            await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, cancellationToken);
         }
 
         if (immediatePayment > 0m)
