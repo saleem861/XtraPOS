@@ -46,6 +46,7 @@ import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
 import { CentralHostApp } from "./components/CentralHostApp";
 import { isMobileDevice } from "./centralHost/mobile";
+import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
 
 type Phase =
   | { kind: "loading" }
@@ -130,6 +131,12 @@ function defaultNavigate(url: string) {
 }
 
 export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (url: string) => void } = {}) {
+  // شاشة الزبون نافذة ثانية من نفس التطبيق على الشاشة الثانية، فقد يفتح Chrome التطبيق لاحقاً عليها.
+  // عند فتح التطبيق تعود النافذة الرئيسية إلى شاشة نقطة البيع التي فُتحت منها شاشة الزبون آخر مرة.
+  useEffect(() => {
+    returnToPosScreen();
+  }, []);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
