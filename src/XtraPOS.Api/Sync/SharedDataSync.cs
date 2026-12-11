@@ -933,6 +933,10 @@ public sealed class SharedDataSync(
 
         if (table.Rows.Count == 0)
         {
+            // التكلفة قد تصل بطريق آخر (ItemCosts من المركز) فلا تُترك أسطر البيع القديمة بلا ربح.
+            await using var centralForRepair = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
+            await centralForRepair.OpenAsync(cancellationToken);
+            await RepairNullSaleCostsAsync(branch, centralForRepair, cancellationToken);
             return;
         }
 
@@ -981,17 +985,18 @@ public sealed class SharedDataSync(
         await using var local = new SqlCommand(
             """
             UPDATE line
-            SET UnitCostSnapshot = card.UnitCost,
-                LineCostSnapshot = ROUND(card.UnitCost * CONVERT(decimal(19, 4), COALESCE(NULLIF(line.StockOwnerQuantity, 0), line.Quantity)), 4),
-                UnitProfitSnapshot = line.UnitPrice - card.UnitCost,
-                LineProfitSnapshot = line.LineTotal - ROUND(card.UnitCost * CONVERT(decimal(19, 4), COALESCE(NULLIF(line.StockOwnerQuantity, 0), line.Quantity)), 4),
+            SET UnitCostSnapshot = ROUND(calc.LineCost / line.Quantity, 4),
+                LineCostSnapshot = calc.LineCost,
+                UnitProfitSnapshot = ROUND(line.UnitPrice - calc.LineCost / line.Quantity, 4),
+                LineProfitSnapshot = line.LineTotal - calc.LineCost,
                 CostSource = N'ItemCardUnitCost'
             OUTPUT inserted.SaleItemID, inserted.UnitCostSnapshot, inserted.LineCostSnapshot, inserted.UnitProfitSnapshot, inserted.LineProfitSnapshot
             FROM dbo.SaleItems AS line
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = line.SaleID
             INNER JOIN dbo.ItemBranchInventory AS card
-                ON card.BranchID = sale.BranchID AND card.ItemID = line.ItemID AND card.UnitCost IS NOT NULL
-            WHERE line.UnitCostSnapshot IS NULL;
+                ON card.BranchID = sale.BranchID AND card.ItemID = COALESCE(line.StockOwnerItemID, line.ItemID) AND card.UnitCost > 0
+            CROSS APPLY (SELECT ROUND(card.UnitCost * CONVERT(decimal(19, 4), COALESCE(NULLIF(line.StockOwnerQuantity, 0), line.Quantity)), 4) AS LineCost) AS calc
+            WHERE line.UnitCostSnapshot IS NULL AND line.Quantity <> 0;
             """,
             branch)
         {

@@ -267,7 +267,7 @@ public sealed class CheckoutService(
                 Compare(changes, line.CartLineId, "UnitPrice", line.ExpectedUnitPrice, price.ResolvedPrice);
             }
             Compare(changes, line.CartLineId, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, ownerQuantity);
-            var ownerCost = await ItemUnitCost.ReadAsync(connection, actor.BranchId, itemId, owner.StockOwnerItemId, cancellationToken);
+            var ownerCost = await ItemUnitCost.ReadAsync(connection, actor.BranchId, itemId, owner.StockOwnerItemId, owner.BaseQuantityFactor, cancellationToken);
             var charged = Charge(line, price.ResolvedPrice, price.PriceSource, line.Quantity);
             var fixedMoney = SaleLineEconomics.FromOwnerUnit(charged.UnitPrice, line.Quantity, charged.LineTotal, ownerCost.UnitCost, ownerQuantity);
             return new PreparedLine(
