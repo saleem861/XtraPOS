@@ -667,6 +667,14 @@ public static class ApiEndpoints
             return;
         }
 
+        if (http.RequestServices.GetRequiredService<IHostEnvironment>().IsPublicSite()
+            && XtraPOS.Api.Platform.PlatformRules.UnlicensedSetupProblem(request?.LicenseCode, request?.OperatingMode, request?.CentralAction) is { } unlicensed)
+        {
+            http.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await http.Response.WriteAsJsonAsync(new { message = unlicensed }, cancellationToken);
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(request?.LicenseCode))
         {
             // شركة جديدة على الموقع: الترخيص يحدد الشركة ومركزها، والإعداد يتم على حاسوب الشركة عبر برنامج الفرع.

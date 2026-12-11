@@ -58,6 +58,20 @@ public static partial class PlatformRules
         : activatedAt is null ? StatusUnused
         : StatusActive;
 
+    /// <summary>
+    /// على الموقع الحقيقي: إعداد بلا رمز ترخيص مسموح فقط لفرع ينضم إلى مركز موجود لشركة قائمة.
+    /// شركة جديدة (فرع مستقل، أو إنشاء مركز جديد) تحتاج رمز ترخيص. null = مسموح.
+    /// </summary>
+    public static string? UnlicensedSetupProblem(string? licenseCode, string? operatingMode, string? centralAction)
+    {
+        if (!string.IsNullOrWhiteSpace(licenseCode)) return null;
+        var joinsExistingCentral = string.Equals(operatingMode?.Trim(), "CentralManagement", StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(centralAction?.Trim(), "create", StringComparison.OrdinalIgnoreCase);
+        return joinsExistingCentral
+            ? null
+            : "تسجيل شركة جديدة يحتاج رمز ترخيص VellPOS. أدخل الرمز الذي وصلك من مزوّد الخدمة، أو اختر الانضمام إلى مركز شركتك.";
+    }
+
     public static string? NormalizeKind(string? value) => (value ?? "").Trim() switch
     {
         var kind when kind.Equals(KindCentral, StringComparison.OrdinalIgnoreCase) => KindCentral,

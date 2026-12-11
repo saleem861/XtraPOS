@@ -110,6 +110,17 @@ export function visibleSteps(
     if (!draft.licenseKind) {
       return steps;
     }
+  } else if (draft.existingCompany) {
+    // شركة قائمة بلا رمز: لا «فرع مستقل» ولا مركز جديد، فقط الانضمام لمركزها.
+    steps.push("centralPlace");
+    if (draft.centralLocation === "Remote") {
+      steps.push("centralConnection");
+    } else if (draft.centralLocation === "Local" && centralChoices.length > 1) {
+      steps.push("centralSelect");
+    }
+    if (draft.centralLocation === "Local" || draft.centralLocation === "Remote") {
+      steps.push("centralLinked");
+    }
   } else {
     steps.push("branchMode");
     if (draft.operatingMode === "CentralManagement") {
