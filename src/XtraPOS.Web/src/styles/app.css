@@ -6232,8 +6232,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 }
 
 .sales-review-table table {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   border-collapse: collapse;
 }
 
@@ -6254,6 +6253,10 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 }
 
 .sales-review-table tbody tr:nth-child(even) { background: #f4f8fc; }
+/* العناوين تلتف على سطرين لتضييق الأعمدة؛ اسم الصنف يأخذ باقي العرض ويلتف إذا طال. */
+.sales-review-table th { width: 1%; white-space: normal; line-height: 1.25; vertical-align: middle; }
+.sales-review-table th.is-name { width: auto; }
+.sales-review-table .is-name { min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 .sales-review-view {
   min-height: 32px;
   padding: 0 12px;

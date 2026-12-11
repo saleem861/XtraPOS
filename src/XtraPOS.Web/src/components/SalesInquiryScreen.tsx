@@ -445,18 +445,18 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
             <table>
               <thead>
                 <tr>
-                  <th>عرض</th><th>رقم الطلبية</th><th>رقم الصنف</th><th>اسم الصنف</th><th>الكمية</th><th>السعر الأصلي</th><th>سعر الزبون</th><th>السعر المنفذ</th><th>الإجمالي</th>
+                  <th>عرض</th><th>رقم الطلبية</th><th>رقم الصنف</th><th className="is-name">اسم الصنف</th><th>الكمية</th><th>السعر الأصلي</th><th>سعر الزبون</th><th>السعر المنفذ</th><th>الإجمالي</th>
                   {seeEarns ? <><th>تكلفة الوحدة</th><th>ربح الوحدة</th><th>تكلفة الكمية</th><th>ربح الكمية</th></> : null}
-                  <th>التاريخ</th><th>اسم الزبون</th><th>رقم الزبون</th><th>النقطة</th><th>ملاحظات</th><th>تم التعديل</th>
+                  <th>التاريخ</th><th>اسم الزبون</th><th>رقم الزبون</th><th>النقطة</th><th>تم التعديل</th>
                 </tr>
               </thead>
               <tbody>
-                {message ? <tr><td colSpan={seeEarns ? 19 : 15}>{message}</td></tr> : lines.length === 0 ? <tr><td colSpan={seeEarns ? 19 : 15}>لا توجد مبيعات مطابقة.</td></tr> : lines.map((line, index) => (
+                {message ? <tr><td colSpan={seeEarns ? 18 : 14}>{message}</td></tr> : lines.length === 0 ? <tr><td colSpan={seeEarns ? 18 : 14}>لا توجد مبيعات مطابقة.</td></tr> : lines.map((line, index) => (
                   <tr key={`${line.saleId}-${index}`}>
                     <td><button type="button" className="sales-review-view" onClick={() => void openSale(line.saleId)}>عرض</button></td>
                     <td>{line.saleNumber}</td>
                     <td>{line.itemNumber}</td>
-                    <td>{line.itemName}</td>
+                    <td className="is-name">{line.itemName}</td>
                     <td>{line.quantity}</td>
                     <td>{money(line.originalPrice)}</td>
                     <td>{money(line.customerPrice)}</td>
@@ -467,7 +467,6 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                     <td>{line.customerName || "—"}</td>
                     <td>{line.customerNumber || "—"}</td>
                     <td>{line.stationNumber}</td>
-                    <td>—</td>
                     <td className={line.modified ? "is-yes" : "is-no"}>{line.modified ? "نعم" : "لا"}</td>
                   </tr>
                 ))}
