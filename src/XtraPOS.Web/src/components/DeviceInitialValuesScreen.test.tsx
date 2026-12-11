@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CASH_DRAWER_MODE, CUSTOMER_DISPLAY_ENABLED, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue, type PointSettings, type PointsList } from "../api/deviceSettings";
+import { CASH_DRAWER_MODE, CASH_DRAWER_PAPER_SOURCE, CASH_DRAWER_PRINTER, CUSTOMER_DISPLAY_ENABLED, RECEIPT_PAPER_WIDTH, RECEIPT_PRINT_ALWAYS, RECEIPT_PRINTER_ENABLED, type DeviceSettingValue, type PointSettings, type PointsList } from "../api/deviceSettings";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { HomeScreen } from "./HomeScreen";
@@ -200,6 +200,37 @@ describe("DeviceInitialValuesScreen", () => {
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(requests).toHaveLength(1));
     expect(requests[0]).toEqual(expect.objectContaining({ values: { [RECEIPT_PRINTER_ENABLED]: true } }));
+  });
+
+  it("lists this computer's printers and paper sources for the empty print job", async () => {
+    const current = point("d1", "فرع نابلس", 1, false, true);
+    current.settings = [...current.settings, { key: RECEIPT_PRINTER_ENABLED, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: null, updatedByName: null, source: null }];
+    const saved: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body });
+      if (url === "/api/device-settings/points") return reply({ points: [current], canManageAll: false, notice: null });
+      if (url === "/api/local-printer/printers") {
+        return reply({ supported: true, message: null, printers: [
+          { name: "Microsoft Print to PDF", isDefault: true, paperSources: ["Automatically Select"] },
+          { name: "POS-80", isDefault: false, paperSources: ["Document[Feed, Cut]", "Document[No Feed, No Cut]"] },
+        ] });
+      }
+      if (url === "/api/device-settings" && init?.method === "PUT") {
+        saved.push(JSON.parse(String(init.body)));
+        return reply({ operationId: "op", points: 1, message: "تم الحفظ." });
+      }
+      return reply({});
+    }));
+    render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+    await openSection(/^طابعة الوصولات ودرج النقود/);
+
+    expect((await screen.findByRole("radio", { name: /أمر طباعة فارغ/ }) as HTMLInputElement).checked).toBe(true);
+    const printer = await screen.findByRole("combobox", { name: "الطابعة التي تفتح الدرج" }) as HTMLSelectElement;
+    fireEvent.change(printer, { target: { value: "POS-80" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "مصدر الورق لفتح الدرج" }), { target: { value: "Document[No Feed, No Cut]" } });
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toEqual(expect.objectContaining({ values: { [CASH_DRAWER_PRINTER]: "POS-80", [CASH_DRAWER_PAPER_SOURCE]: "Document[No Feed, No Cut]" } }));
   });
 
   it("fills the point picker with distinct entries", async () => {

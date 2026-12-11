@@ -6,6 +6,8 @@ export const RECEIPT_PRINTER_ENABLED = "receiptPrinter.enabled";
 export const RECEIPT_PRINT_ALWAYS = "receiptPrinter.printAlways";
 export const RECEIPT_PAPER_WIDTH = "receiptPrinter.paperWidth";
 export const CASH_DRAWER_MODE = "cashDrawer.mode";
+export const CASH_DRAWER_PRINTER = "cashDrawer.printerName";
+export const CASH_DRAWER_PAPER_SOURCE = "cashDrawer.paperSource";
 export const ALL_POINTS = "all";
 
 export type DeviceSettingSource = "Branch" | "Central";
@@ -18,7 +20,7 @@ export interface DeviceSettingOption {
 export interface DeviceSettingValue {
   key: string;
   label: string;
-  kind: "boolean" | "choice";
+  kind: "boolean" | "choice" | "text";
   value: boolean | string;
   options?: DeviceSettingOption[] | null;
   isDefault: boolean;
@@ -98,6 +100,12 @@ export function settingValue(settings: DeviceSettingValue[] | undefined, key: st
 export function settingChoice(settings: DeviceSettingValue[] | undefined, key: string, fallback: string): string {
   const value = settings?.find((setting) => setting.key === key)?.value;
   return typeof value === "string" && value ? value : fallback;
+}
+
+/** قيمة إعداد نصي (قد تكون فارغة). */
+export function settingText(settings: DeviceSettingValue[] | undefined, key: string): string {
+  const value = settings?.find((setting) => setting.key === key)?.value;
+  return typeof value === "string" ? value : "";
 }
 
 /** «كاونتر 1 - Labtop»: اسم النقطة ثم الفرع. */

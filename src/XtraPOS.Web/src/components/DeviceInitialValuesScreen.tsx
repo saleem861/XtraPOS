@@ -4,6 +4,8 @@ import { Building2, Monitor, Printer, type LucideIcon } from "lucide-react";
 import {
   ALL_POINTS,
   CASH_DRAWER_MODE,
+  CASH_DRAWER_PAPER_SOURCE,
+  CASH_DRAWER_PRINTER,
   createDeviceSettingsClient,
   CUSTOMER_DISPLAY_ENABLED,
   pointLabel,
@@ -21,9 +23,11 @@ import {
   describeBehavior,
   isSerialSupported,
   kickCashDrawer,
+  listLocalPrinters,
   printReceiptHtml,
   readReceiptConfig,
   type DrawerMode,
+  type LocalPrinterList,
   type PaperWidth,
 } from "../pos/receiptPrinter";
 import { createTransferClient, type TransferSettings } from "../api/transfers";
@@ -61,6 +65,7 @@ const PAPER_OPTIONS: { value: PaperWidth; label: string }[] = [
 ];
 
 const DRAWER_OPTIONS: { value: DrawerMode; label: string; hint: string }[] = [
+  { value: "emptyPrint", label: "أمر طباعة فارغ (كالنظام القديم)", hint: "يُرسل مستند فارغ إلى مصدر الورق «No Cut No Feed» فيُفتح الدرج دون أن يخرج ورق. يعمل على جهاز الكاشير الذي عليه برنامج الفرع." },
   { value: "printer", label: "مع الطباعة عبر تعريف الطابعة", hint: "الدرج موصول بالطابعة ويفتح مع كل وصل إذا فُعّل ذلك في تعريفها على ويندوز." },
   { value: "serial", label: "أمر فتح مباشر عبر منفذ الطابعة", hint: "يفتح الدرج عند إتمام البيع حتى دون طباعة، وزر «الجرار» يفتحه. يحتاج ربط المنفذ مرة واحدة على الجهاز." },
   { value: "none", label: "لا يوجد درج", hint: "لا يُرسل أي أمر لفتح الدرج." },
@@ -83,12 +88,14 @@ function valuesOf(settings: DeviceSettingValue[] | undefined): DeviceSettingChan
     [RECEIPT_PRINT_ALWAYS]: config.printAlways,
     [RECEIPT_PAPER_WIDTH]: config.paperWidth,
     [CASH_DRAWER_MODE]: config.drawerMode,
+    [CASH_DRAWER_PRINTER]: config.drawerPrinter,
+    [CASH_DRAWER_PAPER_SOURCE]: config.drawerPaperSource,
   };
 }
 
 function asSettings(values: DeviceSettingChanges): DeviceSettingValue[] {
   return Object.entries(values).map(([key, value]) => ({
-    key, label: key, kind: typeof value === "boolean" ? "boolean" : "choice", value,
+    key, label: key, kind: typeof value === "boolean" ? "boolean" : "text", value,
     isDefault: false, updatedAtUtc: null, updatedByName: null, source: null,
   }));
 }
@@ -123,6 +130,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [deviceNote, setDeviceNote] = useState("");
+  const [localPrinters, setLocalPrinters] = useState<LocalPrinterList | null>(null);
   const [section, setSection] = useState<Section | null>(null);
 
   const point = selected === ALL_POINTS ? null : points.find((item) => item.deviceId === selected) ?? null;
@@ -232,6 +240,19 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   const config = readReceiptConfig(asSettings(values));
   const behavior = describeBehavior(config);
   const isCurrentPoint = point?.isCurrent === true;
+  const wantsPrinters = section === "printer" && isCurrentPoint && config.enabled && config.drawerMode === "emptyPrint";
+
+  // طابعات هذا الجهاز ومصادر ورقها (كقائمتي النموذج القديم)، من برنامج الفرع.
+  useEffect(() => {
+    if (!wantsPrinters || localPrinters) return undefined;
+    let alive = true;
+    void listLocalPrinters(session).then((list) => { if (alive) setLocalPrinters(list); });
+    return () => { alive = false; };
+  }, [wantsPrinters, localPrinters, session]);
+
+  const printerOptions = localPrinters?.supported ? localPrinters.printers : [];
+  const drawerPrinter = printerOptions.find((item) => item.name === config.drawerPrinter);
+  const sourceOptions = drawerPrinter?.paperSources ?? [];
 
   function testPrint() {
     const html = buildReceiptHtml({
@@ -255,7 +276,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   }
 
   async function testDrawer() {
-    setDeviceNote((await kickCashDrawer()).message);
+    setDeviceNote((await kickCashDrawer(session, config)).message);
   }
 
   const displaySetting = point?.settings.find((item) => item.key === CUSTOMER_DISPLAY_ENABLED);
@@ -391,15 +412,51 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
             ))}
           </fieldset>
 
+          {wantsPrinters && localPrinters ? (
+            localPrinters.supported && printerOptions.length > 0 ? (
+              <div className="iv-field iv-drawer-printer">
+                <label className="iv-select">
+                  <span className="iv-field-label">الطابعة التي تفتح الدرج</span>
+                  <select
+                    value={config.drawerPrinter}
+                    disabled={locked}
+                    onChange={(event) => change({ [CASH_DRAWER_PRINTER]: event.target.value, [CASH_DRAWER_PAPER_SOURCE]: "" })}
+                  >
+                    <option value="">تلقائي (الطابعة التي فيها No Cut No Feed)</option>
+                    {printerOptions.map((item) => (
+                      <option key={item.name} value={item.name}>{item.name}{item.isDefault ? " (الافتراضية)" : ""}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="iv-select">
+                  <span className="iv-field-label">مصدر الورق لفتح الدرج</span>
+                  <select
+                    value={config.drawerPaperSource}
+                    disabled={locked}
+                    onChange={(event) => change({ [CASH_DRAWER_PAPER_SOURCE]: event.target.value })}
+                  >
+                    <option value="">تلقائي (No Cut No Feed)</option>
+                    {sourceOptions.map((source) => <option key={source} value={source}>{source}</option>)}
+                  </select>
+                </label>
+                <small>اختر المصدر الذي لا يسحب الورق ولا يقصه. يُحفظ بالاسم، فلا يتغير إن أُعيد تعريف الطابعة.</small>
+              </div>
+            ) : (
+              <p className="device-settings-hint">{localPrinters.message || "لا توجد طابعات معرّفة على هذا الجهاز."} سيُختار تلقائياً عند البيع.</p>
+            )
+          ) : null}
+
           {isCurrentPoint ? (
             <div className="iv-device-tools" aria-label="تجربة على هذا الجهاز">
               <span className="iv-field-label">تجربة على هذا الجهاز</span>
               <div className="iv-tool-buttons">
                 <button type="button" className="ghost-button" disabled={pending} onClick={testPrint}>طباعة وصل تجريبي</button>
-                {config.drawerMode === "serial" ? <>
+                {config.drawerMode === "serial" ? (
                   <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void linkPort()}>ربط منفذ الطابعة</button>
-                  <button type="button" className="ghost-button" disabled={pending || !isSerialSupported()} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
-                </> : null}
+                ) : null}
+                {config.drawerMode === "serial" || config.drawerMode === "emptyPrint" ? (
+                  <button type="button" className="ghost-button" disabled={pending || (config.drawerMode === "serial" && !isSerialSupported())} onClick={() => void testDrawer()}>تجربة فتح الدرج</button>
+                ) : null}
               </div>
               <small>للطباعة المباشرة دون نافذة الطباعة: شغّل Chrome على جهاز الكاشير بالخيار --kiosk-printing.</small>
               {deviceNote ? <p className="device-settings-hint" role="status">{deviceNote}</p> : null}

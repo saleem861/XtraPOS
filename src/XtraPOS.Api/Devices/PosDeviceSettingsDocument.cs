@@ -22,6 +22,8 @@ public static class PosDeviceSettingsCatalog
 {
     public const string BooleanKind = "boolean";
     public const string ChoiceKind = "choice";
+    public const string TextKind = "text";
+    public const int TextMaxLength = 200;
     public const string CustomerDisplayEnabled = "customerDisplay.enabled";
 
     // طابعة الوصولات ودرج النقود (بديل نموذج «إعدادات الطباعة» في النظام القديم وجدول InitialValues فيه).
@@ -30,6 +32,8 @@ public static class PosDeviceSettingsCatalog
     public const string ReceiptPrintAlways = "receiptPrinter.printAlways";
     public const string ReceiptPaperWidth = "receiptPrinter.paperWidth";
     public const string CashDrawerMode = "cashDrawer.mode";
+    public const string CashDrawerPrinter = "cashDrawer.printerName";
+    public const string CashDrawerPaperSource = "cashDrawer.paperSource";
 
     public static readonly IReadOnlyList<PosDeviceSettingDefinition> All =
     [
@@ -41,12 +45,16 @@ public static class PosDeviceSettingsCatalog
             new("80", "80 ملم"),
             new("58", "58 ملم"),
         ]),
-        new(CashDrawerMode, "طريقة فتح درج النقود", ChoiceKind, JsonValue.Create("printer")!,
+        // الافتراضي كالنظام القديم: أمر طباعة فارغ على مصدر «No Cut No Feed».
+        new(CashDrawerMode, "طريقة فتح درج النقود", ChoiceKind, JsonValue.Create("emptyPrint")!,
         [
+            new("emptyPrint", "أمر طباعة فارغ (كالنظام القديم)"),
             new("printer", "مع الطباعة عبر تعريف الطابعة"),
             new("serial", "أمر فتح مباشر عبر منفذ الطابعة"),
             new("none", "لا يوجد درج"),
         ]),
+        new(CashDrawerPrinter, "طابعة فتح الدرج", TextKind, JsonValue.Create("")!),
+        new(CashDrawerPaperSource, "مصدر الورق لفتح الدرج", TextKind, JsonValue.Create("")!),
     ];
 
     public static PosDeviceSettingDefinition? Find(string key) =>
@@ -206,6 +214,13 @@ public static class PosDeviceSettingsDocument
                     || definition.Options?.Any(option => option.Value == value.GetString()) != true))
             {
                 throw new PosDeviceSettingsException($"قيمة «{definition.Label}» غير مسموحة.");
+            }
+
+            if (definition.Kind == PosDeviceSettingsCatalog.TextKind
+                && (value.ValueKind != JsonValueKind.String
+                    || value.GetString()!.Length > PosDeviceSettingsCatalog.TextMaxLength))
+            {
+                throw new PosDeviceSettingsException($"قيمة «{definition.Label}» يجب أن تكون نصاً لا يزيد على {PosDeviceSettingsCatalog.TextMaxLength} حرفاً.");
             }
 
             result[key] = new PosDeviceSettingEntry(
