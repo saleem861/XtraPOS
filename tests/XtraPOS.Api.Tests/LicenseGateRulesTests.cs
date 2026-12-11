@@ -123,3 +123,16 @@ public sealed class LicenseGateRulesTests
     public void ConfiguredDeviceWithLicenseIsEnforced() =>
         Assert.Equal(LicenseGateRules.ModeEnforced, LicenseGateRules.DecideMode(alreadyConfigured: true, hasLicenseFile: true));
 }
+
+public sealed class UnlicensedSetupRulesTests
+{
+    [Theory]
+    [InlineData("XL-AAAA-BBBB-CC", "Standalone", "", true)]
+    [InlineData("", "CentralManagement", "existing", true)]
+    [InlineData(null, "centralmanagement", null, true)]
+    [InlineData("", "Standalone", "", false)]
+    [InlineData(null, null, null, false)]
+    [InlineData("", "CentralManagement", "create", false)]
+    public void NewCompanyNeedsALicenseCode(string? code, string? mode, string? action, bool allowed) =>
+        Assert.Equal(allowed, XtraPOS.Api.Platform.PlatformRules.UnlicensedSetupProblem(code, mode, action) is null);
+}

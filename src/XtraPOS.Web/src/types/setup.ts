@@ -96,6 +96,8 @@ export interface BranchSetupInput {
   licenseCompany?: string;
   /** وافق المدير على اتفاقية الترخيص (EULA_VERSION) في خطوة الرمز. */
   eulaAccepted?: boolean;
+  /** «شركتي مفعّلة من قبل»: بلا رمز ترخيص، فالمسموح فقط فرع ينضم إلى مركز الشركة الموجود. */
+  existingCompany?: boolean;
   centralIntent: "" | "new" | "existing";
   branchIntent: "" | "new" | "existing";
   centralConnectionTested: boolean;

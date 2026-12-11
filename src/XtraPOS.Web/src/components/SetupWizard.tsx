@@ -621,7 +621,15 @@ export function SetupWizard({ value, onChange, onCancel, onSubmit, testConnectio
             value={value}
             pending={pending}
             onChange={(next) => update(next)}
-            onExistingCompany={() => update({ ...licenseCleared(), licenseRequired: false })}
+            onExistingCompany={() => update({
+              ...licenseCleared(),
+              licenseRequired: false,
+              existingCompany: true,
+              operatingMode: "CentralManagement",
+              linkToCentral: "yes",
+              centralIntent: "existing",
+              centralAction: "existing",
+            })}
           />
         ) : null}
         {step === "branchMode" ? (
@@ -1750,7 +1758,7 @@ function LicenseStep({
         </label>
       ) : null}
       <button className="ghost-button" type="button" disabled={pending || checking} onClick={onExistingCompany}>
-        شركتي مفعّلة من قبل — أضف فرعاً لها
+        شركتي مفعّلة من قبل — أضف فرعاً لمركزها
       </button>
     </>
   );

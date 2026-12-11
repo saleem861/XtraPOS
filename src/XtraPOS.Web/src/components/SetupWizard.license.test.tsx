@@ -100,18 +100,22 @@ describe("new company with a license", () => {
     expect(screen.getByTestId("eula").textContent).toBe("true");
   });
 
-  it("lets a company that is already activated continue without a code", async () => {
+  it("lets a company that is already activated only join its central without a code", async () => {
     function Host() {
       const [value, setValue] = useState<BranchSetupInput>(licensed);
       return (
         <>
           <SetupWizard value={value} onChange={setValue} onCancel={() => undefined} onSubmit={() => undefined} />
           <output data-testid="required">{String(value.licenseRequired)}</output>
+          <output data-testid="mode">{`${value.operatingMode}/${value.centralIntent}/${value.centralAction}/${String(value.existingCompany)}`}</output>
         </>
       );
     }
     render(<Host />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "شركتي مفعّلة من قبل — أضف فرعاً لها" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "شركتي مفعّلة من قبل — أضف فرعاً لمركزها" }));
     expect(screen.getByTestId("required").textContent).toBe("false");
+    expect(screen.getByTestId("mode").textContent).toBe("CentralManagement/existing/existing/true");
+    // لا خطوة «يتبع إدارة مركزية؟» (فلا «فرع مستقل» بلا ترخيص)، ولا «مركز جديد».
+    expect(screen.queryByRole("radio", { name: /^لا/ })).toBeNull();
   });
 });
