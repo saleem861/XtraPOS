@@ -24,9 +24,20 @@ public static class LicenseSignature
 {
     /// <summary>
     /// المفتاح العام المضمّن في البرنامج. المفتاح الخاص المقابل على خادم الموقع فقط (Platform:LicenseSigningKeyPath).
-    /// فارغ = لم يُجهَّز التوقيع بعد، فتبقى البوابة على قواعد الخطوة (أ).
+    /// فارغ = لم يُجهَّز التوقيع بعد. أُنشئ على السيرفر في 11 ديسمبر 2026 (app-site.sh license-key)، ولا يُستبدل أبداً.
     /// </summary>
-    public const string PublicKeyPem = "";
+    public const string PublicKeyPem = """
+        -----BEGIN PUBLIC KEY-----
+        MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEsOFa/wGQGu8WUm4ThFT5nwHwi1Du
+        wPTY9b1J2iitDjNn55d43TqyU9o/YQUNKx06lv/FzGiVcFbCBVAiBwfOgQ==
+        -----END PUBLIC KEY-----
+        """;
+
+    /// <summary>
+    /// المرحلة الأولى (false): الأجهزة تطلب حالتها الموقّعة وتُسجَّل على الموقع وتُربط بصمتها، لكن البوابة تبقى على قواعد
+    /// الخطوة (أ)، فلا يتوقف أي فرع. بعد التأكد من صفحة البائع أن كل النقاط الحية مسجّلة وتتصل، تصبح true في PR منفصل.
+    /// </summary>
+    public const bool EnforceSigned = false;
 
     public const string DeviceStopped = "DeviceStopped";
     public const string DeviceMismatch = "DeviceMismatch";

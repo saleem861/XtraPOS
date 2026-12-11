@@ -126,4 +126,26 @@ describe("VendorApp", () => {
     expect(await screen.findByText("NEW-2222")).toBeTruthy();
     expect(urls).toContain(`POST /api/vendor/licenses/${license.licenseId}/join-code/renew`);
   });
+
+  it("lists the company's registered devices so the vendor can confirm live points before signed enforcement", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/vendor/me") return reply(200, { username: "saleem" });
+      if (url === "/api/vendor/licenses") return reply(200, [{ ...license, activatedAt: "2026-12-01T10:00:00Z" }]);
+      if (url.endsWith("/devices")) return reply(200, [
+        { deviceId: "a", kind: "Computer", name: "OMEN", posNumber: 1, branchName: "OMEN", isActive: true, registeredAt: "2026-12-11T10:00:00Z", lastSeenAt: "2026-12-11T11:00:00Z", lastSeenIp: "1.2.3.4", fingerprintBound: true, duplicateFlaggedAt: null },
+        { deviceId: "b", kind: "Computer", name: "Shop2", posNumber: 1, branchName: "Shop2", isActive: true, registeredAt: "2026-12-11T10:00:00Z", lastSeenAt: null, lastSeenIp: null, fingerprintBound: false, duplicateFlaggedAt: null },
+      ]);
+      return reply(404, { message: "?" });
+    }));
+    render(<VendorApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "الأجهزة" }));
+    const table = await screen.findByRole("table", { name: `أجهزة ${license.companyName}` });
+    expect(table.textContent).toContain("OMEN");
+    expect(table.textContent).toContain("مربوطة");
+    expect(table.textContent).toContain("غير مربوطة");
+    expect(table.textContent).toContain("لم يتصل");
+    await userEvent.click(screen.getByRole("button", { name: "الأجهزة" }));
+    expect(screen.queryByRole("table", { name: `أجهزة ${license.companyName}` })).toBeNull();
+  });
 });

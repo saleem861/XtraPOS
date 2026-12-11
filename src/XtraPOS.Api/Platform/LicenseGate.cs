@@ -385,14 +385,20 @@ public sealed class LicenseGateMonitor(
     bool enforced,
     string mode,
     string? publicKeyPem = null,
-    string? fingerprint = null)
+    string? fingerprint = null,
+    bool? enforceSigned = null)
 {
+    private readonly bool _enforceSigned = enforceSigned ?? LicenseSignature.EnforceSigned;
     private readonly string _publicKey = publicKeyPem ?? LicenseSignature.PublicKeyPem;
     private readonly string _fingerprint = fingerprint ?? (enforced ? MachineFingerprint.Current : "");
     private LicenseStatusClaims? _claims;
     private string? _statusCompany;
 
+    /// <summary>الحاسوب يطلب حالته الموقّعة من الموقع (يُسجَّل وتُربط بصمته).</summary>
     public bool SigningEnabled => !string.IsNullOrWhiteSpace(_publicKey);
+
+    /// <summary>البوابة تحكم من الحالة الموقّعة وحدها (المرحلة الثانية).</summary>
+    public bool SignedEnforced => SigningEnabled && _enforceSigned;
 
     private static readonly TimeSpan ReloadEvery = TimeSpan.FromMinutes(1);
     private readonly object _sync = new();
@@ -425,7 +431,7 @@ public sealed class LicenseGateMonitor(
 
         return LicenseGateRules.Evaluate(new LicenseGateInput(
             true, mode, file, readable, DateTime.UtcNow, DateOnly.FromDateTime(DateTime.Now),
-            SigningEnabled, claims, _fingerprint, statusCompany));
+            SignedEnforced, claims, _fingerprint, statusCompany));
     }
 
     public async Task ReloadAsync(CancellationToken cancellationToken)
@@ -434,7 +440,7 @@ public sealed class LicenseGateMonitor(
         var readable = file is not null && CanUnprotect(file.CompanyKeyProtected);
         var status = SigningEnabled ? await files.ReadStatusAsync(cancellationToken) : null;
         var claims = status is null ? null : LicenseSignature.Verify(new SignedLicenseStatus(status.Payload, status.Signature), _publicKey);
-        if (!SigningEnabled && file is not null && readable && file.LastVerifiedAt is null)
+        if (!SignedEnforced && file is not null && readable && file.LastVerifiedAt is null)
         {
             // ملف من نسخة قبل البوابة: مهلة 7 أيام من الآن حتى أول فحص ناجح على الموقع.
             file.LastVerifiedAt = DateTime.UtcNow;
