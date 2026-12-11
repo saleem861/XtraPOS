@@ -169,11 +169,14 @@ public sealed class CentralHostIdentity(
         if (name.Length == 0 || string.IsNullOrEmpty(password) || name.Length > AccountIdentity.UsernameMaxLength) return null;
         await using var command = new SqlCommand(
             """
-            SELECT UserID, Username, DisplayName, FullName, PasswordHash, IsActive, MustChangePassword
-            FROM dbo.Users WHERE NormalizedUsername = @name;
+            SELECT TOP (1) UserID, Username, DisplayName, FullName, PasswordHash, IsActive, MustChangePassword
+            FROM dbo.Users
+            WHERE NormalizedUsername = @name OR EmployeeNumber = @number
+            ORDER BY CASE WHEN NormalizedUsername = @name THEN 0 ELSE 1 END;
             """,
             central);
         command.Parameters.Add("@name", SqlDbType.NVarChar, 100).Value = AccountIdentity.NormalizeUsername(name);
+        command.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = name.Length > 50 ? name[..50] : name;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
         var user = new HostUser(

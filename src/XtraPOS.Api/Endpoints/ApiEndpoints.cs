@@ -289,6 +289,12 @@ public static class ApiEndpoints
                 : Results.Json(new { message = result.Message }, statusCode: StatusCodes.Status401Unauthorized);
         });
 
+        app.MapGet("/api/auth/login-employees", async (HttpContext http, AuthService auth, CancellationToken cancellationToken) =>
+        {
+            var employees = await auth.ListLoginEmployeesAsync(http, cancellationToken);
+            return Results.Ok(employees ?? []);
+        });
+
         app.MapPost("/api/auth/logout", async (HttpContext http, AuthService auth) =>
         {
             await auth.LogoutAsync(http);

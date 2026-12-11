@@ -59,9 +59,13 @@ public sealed class AuthService(
 
         var device = access.Device;
         var normalized = AccountIdentity.NormalizeUsername(username);
+        // الموظف يدخل برقمه كما في النظام القديم، أو باسم المستخدم. اسم المستخدم يُقدَّم إن تطابق الاثنان.
         var user = await db.Users.SingleOrDefaultAsync(
-            item => item.NormalizedUsername == normalized,
-            cancellationToken);
+                item => item.NormalizedUsername == normalized,
+                cancellationToken)
+            ?? await db.Users.SingleOrDefaultAsync(
+                item => item.EmployeeNumber == username,
+                cancellationToken);
 
         if (user is null)
         {
@@ -128,6 +132,33 @@ public sealed class AuthService(
 
         var profile = await BuildProfileAsync(user, device, cancellationToken);
         return LoginResult.Ok(profile);
+    }
+
+    /// <summary>
+    /// أرقام الموظفين وأسماؤهم لقائمة الإكمال في شاشة الدخول، كقائمة النظام القديم.
+    /// لجهاز مسجّل فقط، وللموظفين النشطين الذين لهم صلاحية على فرع الجهاز.
+    /// </summary>
+    public async Task<IReadOnlyList<LoginEmployee>?> ListLoginEmployeesAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        if (centralHost?.Handles(http) == true)
+        {
+            return null;
+        }
+
+        var access = await devices.EvaluateAccessAsync(http.Request, cancellationToken);
+        if (access.Problem != DeviceAccessProblem.None || access.Device is null)
+        {
+            return null;
+        }
+
+        var branchId = access.Device.BranchId;
+        var rows = await db.Users
+            .AsNoTracking()
+            .Where(user => user.IsActive && user.EmployeeNumber != null && user.EmployeeNumber != "")
+            .Where(user => db.UserBranchAccess.Any(item => item.UserId == user.UserId && item.BranchId == branchId && item.IsActive))
+            .Select(user => new { user.EmployeeNumber, user.DisplayName, user.FullName })
+            .ToListAsync(cancellationToken);
+        return LoginEmployeeList.Build(rows.Select(row => (row.EmployeeNumber!, row.DisplayName, row.FullName)));
     }
 
     public async Task LogoutAsync(HttpContext http)

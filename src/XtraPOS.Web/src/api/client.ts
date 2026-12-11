@@ -1,5 +1,6 @@
 import { EULA_VERSION } from "../setup/eula";
 import { asDeviceSession } from "../storage/deviceSession";
+import { asLoginEmployees, type LoginEmployee } from "../login/employeeSuggestions";
 import type {
   AdminSetupInput,
   BranchSetupInput,
@@ -349,6 +350,21 @@ export async function login(session: DeviceSession, username: string, password: 
   }
 
   return (await response.json()) as CurrentUser;
+}
+
+/** أرقام الموظفين وأسماؤهم لقائمة الإكمال في شاشة الدخول. قائمة فارغة إن تعذر جلبها. */
+export async function fetchLoginEmployees(session: DeviceSession): Promise<LoginEmployee[]> {
+  try {
+    const response = await fetch("/api/auth/login-employees", {
+      credentials: "include",
+      cache: "no-store",
+      headers: deviceHeaders(session),
+    });
+    if (!response?.ok) return [];
+    return asLoginEmployees(await response.json());
+  } catch {
+    return [];
+  }
 }
 
 export async function changePassword(

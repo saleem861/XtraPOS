@@ -7728,3 +7728,48 @@ html.pos-fit .app:has(.pos-workspace) {
 @media (prefers-reduced-motion: reduce) {
   .pos-member-bar { animation: none; }
 }
+
+/* قائمة إكمال رقم الموظف في شاشة الدخول */
+.login-employee-field {
+  position: relative;
+}
+
+.login-employee-list {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  z-index: 30;
+  max-height: 280px;
+  margin: 4px 0 0;
+  padding: 4px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 12px 30px rgba(11, 30, 50, 0.18);
+}
+
+.login-employee-list li {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.login-employee-list li strong {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.login-employee-list li:hover,
+.login-employee-list li[aria-selected="true"] {
+  background: #eaf2fb;
+}
+
+.login-employee-name {
+  color: #1f6f43;
+  font-weight: 600;
+}
