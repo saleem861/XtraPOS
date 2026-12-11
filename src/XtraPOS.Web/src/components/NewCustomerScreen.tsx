@@ -87,8 +87,10 @@ function FieldCombo({ id, label, value, placeholder, options, onChange, onKeyDow
   );
 }
 
-export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false }: {
+export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false, scannedAccount = "" }: {
   session: DeviceSession;
+  /** حساب ممسوح عند البيع غير مربوط بزبون: يظهر في خانة العضوية ويُربط بعد الحفظ. */
+  scannedAccount?: string;
   onBack: () => void;
   onSaved: (customerId: string) => void;
   title?: string;
@@ -134,7 +136,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
   const [keyboardOpen] = useFullKeyboardVisible();
   const [savedCustomerId, setSavedCustomerId] = useState(customerId);
   const [pendingEnrollment, setPendingEnrollment] = useState("");
-  const [membershipDisplay, setMembershipDisplay] = useState("");
+  const [membershipDisplay, setMembershipDisplay] = useState(scannedAccount);
   const [skipMembership, setSkipMembership] = useState(false);
   const [creditEnabled, setCreditEnabled] = useState(false);
   const [creditLimit, setCreditLimit] = useState("0");
@@ -150,8 +152,8 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     if (customerId) return;
     clearNewCustomerDraft();
     setPendingEnrollment("");
-    setMembershipDisplay("");
-  }, [customerId]);
+    setMembershipDisplay(scannedAccount);
+  }, [customerId, scannedAccount]);
 
   useEffect(() => {
     if (desktopKeyboard || !window.visualViewport) return undefined;
@@ -253,7 +255,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
   }, []);
 
   const destination = destinationE164(countryCode, whatsAppLocal);
-  const saveEnabled = !readOnly && canSaveCustomer({ verifiedDestination, originalDestination, countryCode, whatsAppLocal, name, classificationId, priceTypeId, passkeyVerified, skipElectronicId: skipMembership, membershipVerified: Boolean(pendingEnrollment) });
+  const saveEnabled = !readOnly && canSaveCustomer({ verifiedDestination, originalDestination, countryCode, whatsAppLocal, name, classificationId, priceTypeId, passkeyVerified, skipElectronicId: skipMembership, membershipVerified: Boolean(pendingEnrollment || scannedAccount) });
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
   const orderedTypes = customerTypeOrder
     .map((label) => classifications.find((row) => row.name === label))
@@ -515,7 +517,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
       return;
     }
     if (!saveEnabled) return;
-    if (!customerId && !verificationId && !passkeyVerified && !skipMembership && !pendingEnrollment) return;
+    if (!customerId && !verificationId && !passkeyVerified && !skipMembership && !pendingEnrollment && !scannedAccount) return;
     const clash = await duplicateReason();
     if (clash) {
       setDuplicateNotice(clash);

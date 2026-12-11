@@ -7,3 +7,19 @@ export function savedMembershipIdentity(value: string | null | undefined, subjec
   if (hiddenSubject && text === hiddenSubject) return "";
   return text;
 }
+
+/**
+ * نص خانة العضوية («مفتاح التعريف»): كل حسابات الزبون المرتبطة مفصولة بفاصلة،
+ * ثم الحساب الممسوح الذي ينتظر الحفظ إن لم يكن بينها.
+ */
+export function membershipFieldText(accounts: readonly (string | null | undefined)[], scanned?: string | null, fallback?: string | null): string {
+  const shown: string[] = [];
+  const add = (value: string | null | undefined) => {
+    const text = savedMembershipIdentity(value);
+    if (text && !shown.some((item) => item.toLowerCase() === text.toLowerCase())) shown.push(text);
+  };
+  accounts.forEach(add);
+  if (shown.length === 0) add(fallback);
+  add(scanned);
+  return shown.join(", ");
+}

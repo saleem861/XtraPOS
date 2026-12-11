@@ -7544,3 +7544,150 @@ html.pos-fit .app:has(.pos-workspace) {
   font: inherit;
   background: #fff;
 }
+
+/* شريط المجموع: المجموع والأصناف والوحدات متقاربة، والمساحة الباقية للزبون أو لشريط العضوية (11 ديسمبر 2026). */
+@media (min-width: 900px) {
+  .pos-summary {
+    justify-content: flex-start;
+    column-gap: 28px;
+  }
+
+  .pos-summary > span {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .pos-summary > span:last-child,
+  .pos-summary > .pos-member-bar {
+    margin-inline-start: auto;
+  }
+}
+
+@media (min-width: 900px) and (max-width: 1299px) {
+  .pos-summary {
+    column-gap: 14px;
+  }
+
+  .pos-member-bar-actions button {
+    padding: 0 7px;
+  }
+
+  .pos-member-bar-icon {
+    display: none;
+  }
+
+  .pos-summary:has(.pos-member-bar) > div:first-child {
+    flex-basis: 160px;
+    width: 160px;
+  }
+}
+
+.pos-member-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+  height: 40px;
+  box-sizing: border-box;
+  padding-block: 0;
+  padding-inline: 10px 4px;
+  border: 1px solid #f0b429;
+  border-inline-start-width: 4px;
+  border-radius: 10px;
+  background: #fff7e0;
+  color: #5c3d00;
+  animation: pos-member-bar-in 0.18s ease-out;
+}
+
+.pos-member-bar.is-ask {
+  border-color: #3b82c4;
+  background: #e8f2fb;
+  color: #12385c;
+}
+
+.pos-member-bar-icon {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+}
+
+.pos-member-bar-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.pos-member-bar-text small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.pos-member-bar-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pos-member-bar-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--danger);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pos-member-bar-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.pos-member-bar-actions button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: #fff;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pos-member-bar-actions button.is-primary {
+  border-color: #163a59;
+  background: #163a59;
+  color: #fff;
+}
+
+.pos-member-bar-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@keyframes pos-member-bar-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pos-member-bar { animation: none; }
+}

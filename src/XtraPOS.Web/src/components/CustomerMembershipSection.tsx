@@ -4,7 +4,7 @@ import { deviceHeaders } from "../api/client";
 import { traceUi } from "../diagnostics/trace";
 import { pendingEnrollmentKey } from "../membership/newCustomerDraft";
 import { phoneMembershipUrl, publicMembershipOrigin } from "../membership/phoneMembershipUrl";
-import { savedMembershipIdentity } from "../membership/savedIdentity";
+import { membershipFieldText, savedMembershipIdentity } from "../membership/savedIdentity";
 import type { DeviceSession } from "../types/setup";
 import { formatDateTime } from "../dateFormat";
 import { isCustomerDisplayOpen } from "../customerDisplay/customerDisplay";
@@ -196,7 +196,10 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   }, [customerId]);
 
   const scannedIdentity = savedMembershipIdentity(identityKey);
-  const shownIdentity = scannedIdentity || (customerId ? savedMembershipIdentity(summary?.display) : "");
+  // الخانة تعرض كل حسابات الزبون مفصولة بفاصلة، ومعها الحساب الجديد الذي ينتظر الحفظ.
+  const shownIdentity = customerId
+    ? membershipFieldText((summary?.accounts ?? []).map((account) => account.display), scannedIdentity, summary?.display)
+    : scannedIdentity;
   const enrollLabel = customerId || pendingEnrollment ? "تعديل عضوية Google/Apple" : "تسجيل عضوية Google/Apple";
   const dialog = qrImage ? (
     <div className="membership-dialog-backdrop" role="presentation">
@@ -217,8 +220,8 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
     return (
       <section className="membership-compact" aria-label="العضوية الذكية">
         <strong>العضوية الذكية</strong>
-        <span>{pendingEnrollment ? "بانتظار الحفظ" : "غير مرتبطة"}</span>
-        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : <p>يمكن تسجيل العضوية قبل حفظ الزبون.</p>}
+        <span>{pendingEnrollment || scannedIdentity ? "بانتظار الحفظ" : "غير مرتبطة"}</span>
+        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : scannedIdentity ? <p>الحساب الممسوح يُربط بالزبون عند الحفظ.</p> : <p>يمكن تسجيل العضوية قبل حفظ الزبون.</p>}
         <div className="membership-register-row">
           <button type="button" onClick={() => void startQr()}>{enrollLabel}</button>
           <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>

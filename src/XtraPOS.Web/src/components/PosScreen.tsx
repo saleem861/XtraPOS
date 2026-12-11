@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import {
   Archive,
@@ -1356,6 +1356,36 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     };
   }, [session]);
 
+  // شريط العضوية: يحل مكان اسم الزبون في شريط المجموع، ولا يغطي البيع (11 ديسمبر 2026).
+  const linkDenied = canLinkAccounts ? undefined : "ليست لديك صلاحية إضافة زبون أو ربط حساب.";
+  const memberBar: { tone: "warn" | "ask"; label?: string; text: ReactNode; error?: string; actions: { label: string; run: () => void; primary?: boolean; disabled?: boolean; title?: string }[] } | null =
+    replaceAsk ? {
+      tone: "ask",
+      text: <>تحقق <strong>{replaceAsk.name}</strong> وفي الفاتورة زبون آخر</>,
+      actions: [
+        { label: "استبدال", primary: true, run: () => { const next = replaceAsk; setReplaceAsk(null); chooseCustomer(next, true); } },
+        { label: "إبقاء الحالي", run: () => setReplaceAsk(null) },
+      ],
+    } : unlinkedAccount && linkConfirm ? {
+      tone: "ask",
+      text: <>ربط <strong dir="ltr">{unlinkedAccount}</strong> بالزبون <strong>{linkConfirm.name}</strong>؟</>,
+      error: linkError,
+      actions: [
+        { label: "تأكيد", primary: true, disabled: linkBusy, run: () => void confirmAccountLink(linkConfirm) },
+        { label: "رجوع", run: () => { setLinkConfirm(null); setLinkError(""); pendingLinkRef.current = null; } },
+      ],
+    } : unlinkedAccount && !registerOpen ? {
+      tone: "warn",
+      label: "حساب غير مسجّل",
+      text: <strong dir="ltr">{unlinkedAccount}</strong>,
+      error: linkError,
+      actions: [
+        { label: "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "existing"; setCustomerTarget("sale"); openCustomerSearch(); } },
+        { label: "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
+        { label: "إلغاء", run: endAccountLink },
+      ],
+    } : null;
+
   if (cartRestore === "loading" || !cart) return <section className="card"><Waiting label="جاري استعادة السلة…" /></section>;
   const totals = cartTotals(cart);
   const orderedResults = searchSort ? sortSearchResults(results, searchSort.column, searchSort.direction, (item) => item.resolvedPrice ?? null) : results;
@@ -1478,7 +1508,18 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         </div>
         <span><ShoppingBag className="pos-pro-icon" aria-hidden="true" />{totals.lineCount} أصناف</span>
         <span><Box className="pos-pro-icon" aria-hidden="true" />{addDecimals(totals.fixedQuantity, cart.lines.reduce((sum, line) => line.lineType === "VariableValueByWeight" ? addDecimals(sum, line.quantity) : sum, "0"))} وحدات</span>
-        <span><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</span>
+        {memberBar ? (
+          <section className={`pos-member-bar is-${memberBar.tone}`} role="status" aria-live="polite" aria-label="العضوية" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
+            <UserRound className="pos-pro-icon pos-member-bar-icon" aria-hidden="true" />
+            <p className="pos-member-bar-text" title={unlinkedAccount ?? undefined}>{memberBar.label ? <small>{memberBar.label}</small> : null}<span>{memberBar.text}</span></p>
+            {memberBar.error ? <small className="pos-member-bar-error">{memberBar.error}</small> : null}
+            <div className="pos-member-bar-actions">
+              {memberBar.actions.map((action) => (
+                <button key={action.label} type="button" className={action.primary ? "is-primary" : undefined} disabled={action.disabled} title={action.title} onClick={action.run}>{action.label}</button>
+              ))}
+            </div>
+          </section>
+        ) : <span><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</span>}
       </div>
       <div className="pos-cart pos-cart-region" role="table" onScroll={onCartScroll}>
         <div className="pos-cart-head-bar">
@@ -1719,48 +1760,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
               setMembershipMark(null);
               holdSaleCustomer.current = false;
               setSaleCustomer(null);
+              setReplaceAsk(null);
+              endAccountLink();
             }}>إغلاق</button>
-          </div>
-        </div>
-      ) : null}
-      {unlinkedAccount && !registerOpen && !customerOpen && !linkConfirm ? (
-        <div className="membership-dialog-backdrop" role="presentation">
-          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="حساب غير مسجّل">
-            <h2>حساب غير مسجّل</h2>
-            <p>الزبون سجّل الدخول بحساب غير مربوط بأي زبون:</p>
-            <p><strong dir="ltr">{unlinkedAccount}</strong></p>
-            {canLinkAccounts ? null : <p className="status-error">ليست لديك صلاحية إضافة زبون أو ربط حساب.</p>}
-            {linkError ? <p className="status-error">{linkError}</p> : null}
-            <div>
-              <button type="button" disabled={!canLinkAccounts || linkBusy} onClick={() => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); }}>إضافة زبون جديد</button>
-              <button type="button" disabled={!canLinkAccounts || linkBusy} onClick={() => { pendingLinkRef.current = "existing"; setCustomerTarget("sale"); openCustomerSearch(); }}>ربط بزبون موجود</button>
-              <button type="button" onClick={endAccountLink}>إلغاء</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {linkConfirm ? (
-        <div className="membership-dialog-backdrop" role="presentation">
-          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="تأكيد ربط الحساب">
-            <h2>ربط الحساب</h2>
-            <p>ربط الحساب <strong dir="ltr">{unlinkedAccount}</strong> بالزبون <strong>{linkConfirm.name}</strong> ({linkConfirm.customerNumber ?? "—"})؟</p>
-            {linkError ? <p className="status-error">{linkError}</p> : null}
-            <div>
-              <button type="button" disabled={linkBusy} onClick={() => void confirmAccountLink(linkConfirm)}>تأكيد</button>
-              <button type="button" onClick={() => { setLinkConfirm(null); setLinkError(""); }}>رجوع</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-      {replaceAsk ? (
-        <div className="membership-dialog-backdrop" role="presentation">
-          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="استبدال الزبون">
-            <h2>تم التحقق من زبون آخر</h2>
-            <p>الزبون <strong>{replaceAsk.name}</strong> تحقق من عضويته، وفي الفاتورة زبون آخر. استبدال الزبون في الفاتورة؟</p>
-            <div>
-              <button type="button" onClick={() => { const next = replaceAsk; setReplaceAsk(null); chooseCustomer(next, true); }}>استبدال</button>
-              <button type="button" onClick={() => setReplaceAsk(null)}>إبقاء الحالي</button>
-            </div>
           </div>
         </div>
       ) : null}
@@ -1778,6 +1780,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           customerId={editCustomerId}
           permissions={user.permissions}
           title={editCustomerId ? "تعديل زبون" : "إضافة زبون جديد"}
+          scannedAccount={!editCustomerId && pendingLinkRef.current === "new" ? unlinkedAccount ?? "" : ""}
           onBack={() => { setRegisterOpen(false); setEditCustomerId(undefined); if (pendingLinkRef.current === "new") endAccountLink(); }}
           onSaved={(customerId) => {
             const linking = pendingLinkRef.current === "new";
