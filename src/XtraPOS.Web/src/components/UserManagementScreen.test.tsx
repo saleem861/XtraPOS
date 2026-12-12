@@ -2,7 +2,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { TemporaryPasswordDialog } from "./UserManagementScreen";
+import type { DeviceSession } from "../types/setup";
+import { TemporaryPasswordDialog, UserManagementScreen } from "./UserManagementScreen";
 
 afterEach(() => {
   cleanup();
@@ -42,5 +43,36 @@ describe("temporary password dialog", () => {
     expect(screen.getByText("تم الإغلاق")).toBeTruthy();
     expect(screen.queryByText("Temp-Once-6h")).toBeNull();
     expect(setItem).not.toHaveBeenCalled();
+  });
+});
+
+describe("create user dialog", () => {
+  it("shows the server error inside the dialog when saving fails", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/users/catalog") {
+        return new Response(JSON.stringify({
+          authority: "Branch",
+          canManage: true,
+          canReset: true,
+          roles: [{ roleCode: "User", roleName: "مستخدم" }],
+          branches: [{ branchId: "11111111-1111-1111-1111-111111111111", branchName: "الفرع", branchCode: null }],
+        }), { status: 200 });
+      }
+      if (url === "/api/users" && init?.method === "POST") {
+        return new Response(JSON.stringify({ message: "يرجى إدخال رقم الموظف." }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ authority: "Branch", count: 0, users: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const session = { deviceId: "d", deviceToken: "t" } as unknown as DeviceSession;
+    render(<UserManagementScreen session={session} onBack={() => undefined} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "إضافة مستخدم" }));
+    const dialog = screen.getByRole("dialog", { name: "إضافة مستخدم" });
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("يرجى إدخال رقم الموظف.");
+    expect(dialog.contains(alert)).toBe(true);
   });
 });

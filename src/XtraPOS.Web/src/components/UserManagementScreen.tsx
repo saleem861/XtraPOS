@@ -191,6 +191,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       return;
     }
     setPending(true);
+    setMessage("");
     try {
       await client.update(selected.userId, draft);
       setPanel(null);
@@ -204,6 +205,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
 
   async function submitActive(user: ManagedUser) {
     setPending(true);
+    setMessage("");
     try {
       await client.setActive(user.userId, !user.isActive);
       setPanel(null);
@@ -220,6 +222,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       return;
     }
     setPending(true);
+    setMessage("");
     try {
       await client.setRole(selected.userId, draft.roleCode);
       setPanel(null);
@@ -236,6 +239,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       return;
     }
     setPending(true);
+    setMessage("");
     try {
       await client.setBranches(selected.userId, draft.branchIds);
       setPanel(null);
@@ -253,6 +257,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       return;
     }
     setPending(true);
+    setMessage("");
     try {
       const result = await client.resetPassword(selected.userId, draft.passwordMode, draft.password);
       setPanel(null);
@@ -329,7 +334,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           <button className="nav-button" type="button" onClick={openCreate}>إضافة مستخدم</button>
         ) : null}
       </div>
-      {message ? <p className="form-error" role="alert">{message}</p> : null}
+      {message && !panel ? <p className="form-error" role="alert">{message}</p> : null}
       <div className="user-scroll">
         <div className="user-table-wrap">
           <table className="user-table">
@@ -389,10 +394,14 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           selected={selected}
           pending={pending}
           confirmedReset={confirmedReset}
+          message={message}
           onDraft={setDraft}
           onToggleBranch={toggleBranch}
           onConfirmReset={setConfirmedReset}
-          onClose={() => setPanel(null)}
+          onClose={() => {
+            setPanel(null);
+            setMessage("");
+          }}
           onCreate={() => void submitCreate()}
           onEdit={() => void submitEdit()}
           onRole={() => void submitRole()}
@@ -443,6 +452,7 @@ function UserPanel({
   selected,
   pending,
   confirmedReset,
+  message,
   onDraft,
   onToggleBranch,
   onConfirmReset,
@@ -459,6 +469,7 @@ function UserPanel({
   selected: ManagedUser | null;
   pending: boolean;
   confirmedReset: boolean;
+  message: string;
   onDraft: (draft: UserDraft) => void;
   onToggleBranch: (branchId: string) => void;
   onConfirmReset: (value: boolean) => void;
@@ -565,6 +576,7 @@ function UserPanel({
             </label>
           </div>
         ) : null}
+        {message ? <p className="form-error" role="alert">{message}</p> : null}
         <div className="action-row">
           {panel === "create" ? <button className="primary-button" type="button" disabled={pending} onClick={onCreate}>حفظ</button> : null}
           {panel === "edit" ? <button className="primary-button" type="button" disabled={pending} onClick={onEdit}>حفظ</button> : null}
