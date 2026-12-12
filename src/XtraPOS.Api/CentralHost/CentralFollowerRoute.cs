@@ -103,26 +103,52 @@ public sealed record CentralFollowerRoute(
     }
 
     /// <summary>
-    /// شاشات البيع التي لم تُبنَ بعد على المركز (الدين، الصندوق، التحويلات، المشتريات، الاستعلام...): تُرفض للحاسوب التابع
-    /// برسالة واضحة، بدل أن تقرأ قاعدة الموقع نفسه.
+    /// مسارات خاصة بالموقع نفسه (الدخول، ربط الجهاز، الترخيص، التحديث...): لا تُوجَّه للمركز.
     /// </summary>
-    public static bool IsUnavailablePath(PathString path)
+    public static bool IsSiteOwnPath(PathString path)
     {
-        if (IsSalePath(path)) return false;
         string[] prefixes =
         [
-            "/api/pos",
-            "/api/cash-drawer",
-            "/api/cash-errors",
-            "/api/cash-transfers",
-            "/api/purchases",
-            "/api/central",
-            "/api/quick-items",
-            "/api/device-settings",
-            "/api/local-printer",
-            "/api/operations",
+            "/api/central-host",
+            "/api/setup",
+            "/api/auth",
+            "/api/passkey",
+            "/api/license",
+            "/api/license-gate",
+            "/api/local-update",
+            "/api/branch-agent",
+            "/api/vendor",
+            "/api/diagnostics",
+            "/api/bootstrap",
+            "/api/membership",
+            // الجرد والنواقص تقرأ المركز بنفسها للجهاز التابع (InventoryCountService).
+            "/api/inventory",
+            "/api/shortages",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// قرار المالك (13 ديسمبر 2026): الحاسوب التابع يفتح تطبيق الفرع كاملاً، وكل بياناته من المركز مباشرة.
+    /// القراءة (GET) لكل مسارات الفرع تُوجَّه للمركز. الكتابة تُوجَّه فقط لمسارات البيع التي بُنيت على المركز.
+    /// </summary>
+    public static bool RoutesToCentral(PathString path, string method)
+    {
+        if (!path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) || IsSiteOwnPath(path)) return false;
+        if (IsSalePath(path)) return true;
+        return !IsUnavailablePath(path, method);
+    }
+
+    /// <summary>
+    /// ما لم يُبنَ بعد على المركز: كتابة الدين والصندوق والتحويلات والمشتريات وغيرها، وشؤون الجهاز المحلي
+    /// (إعادة التهيئة، المزامنة، الطابعة المحلية). تُرفض برسالة واضحة بدل أن تكتب في قاعدة الموقع نفسه.
+    /// </summary>
+    public static bool IsUnavailablePath(PathString path, string method = "POST")
+    {
+        if (!path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) || IsSiteOwnPath(path) || IsSalePath(path)) return false;
+        string[] deviceOnly = ["/api/device", "/api/devices", "/api/sync", "/api/local-printer"];
+        if (deviceOnly.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase))) return true;
+        return !HttpMethods.IsGet(method) && !HttpMethods.IsHead(method);
     }
 
     public const string Unavailable = "هذه الشاشة غير متاحة بعد على النقطة التابعة.";

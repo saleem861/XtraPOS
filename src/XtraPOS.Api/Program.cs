@@ -1256,14 +1256,14 @@ if (app.Environment.IsHostedSite() && centralHostMode is null)
             return;
         }
 
-        if (CentralFollowerRoute.IsUnavailablePath(context.Request.Path))
+        if (CentralFollowerRoute.IsUnavailablePath(context.Request.Path, context.Request.Method))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             await context.Response.WriteAsJsonAsync(new { code = "FOLLOWER_UNAVAILABLE", message = CentralFollowerRoute.Unavailable });
             return;
         }
 
-        if (!CentralFollowerRoute.IsSalePath(context.Request.Path))
+        if (!CentralFollowerRoute.RoutesToCentral(context.Request.Path, context.Request.Method))
         {
             await next();
             return;

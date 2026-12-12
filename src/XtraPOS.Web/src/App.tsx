@@ -46,7 +46,7 @@ import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
 import { CentralHostApp } from "./components/CentralHostApp";
 import { FollowerBranchSetup } from "./components/FollowerBranchSetup";
-import { readFollowerDevice, saveFollowerDevice } from "./api/centralHost";
+import { clearFollowerDevice, currentFollower, readFollowerDevice, saveFollowerDevice } from "./api/centralHost";
 import { isMobileDevice } from "./centralHost/mobile";
 import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
 
@@ -194,9 +194,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         setPhase({ kind: "phone" });
         return;
       }
-      // «فرع تابع» على حاسوب شركة مركزية: يعمل على قاعدة المركز مباشرة من الموقع، كالجهاز التابع.
-      if (readFollowerDevice()) {
-        setPhase({ kind: "phone" });
+      // «فرع تابع» على حاسوب أو تابليت (قرار المالك 13 ديسمبر 2026): تطبيق الفرع كاملاً بكل شاشاته،
+      // وكل بياناته من المركز مباشرة باسم الفرع المربوط ورقم واسم النقطة التابعة.
+      const follower = readFollowerDevice();
+      if (follower) {
+        await openFollower(follower);
         return;
       }
       const storedEarly = status.status === "DatabaseUnavailable" ? await loadPersistedDevice() : null;
@@ -302,6 +304,18 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     } catch {
       setPhase({ kind: "offline" });
     }
+  }
+
+  async function openFollower(stored: DeviceSession) {
+    const device = await currentFollower({ ...stored, follower: true });
+    if (!device) {
+      clearFollowerDevice();
+      setPhase({ kind: "choice" });
+      return;
+    }
+    const session: DeviceSession = { ...device, deviceToken: stored.deviceToken, follower: true };
+    saveFollowerDevice(session);
+    setPhase(signedInPhase(session, await getCurrentUser(session)));
   }
 
   async function startSetup(input: BranchSetupInput) {
@@ -644,7 +658,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             onCancel={() => void refresh()}
             onRegistered={(session) => {
               saveFollowerDevice(session);
-              setPhase({ kind: "phone" });
+              void openFollower(session).catch(() => setPhase({ kind: "offline" }));
             }}
           />
         ) : null}
