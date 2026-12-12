@@ -59,6 +59,26 @@ export function findCompany(joinCode: string): Promise<{ companyName: string }> 
   );
 }
 
+export interface ManualCentralInput {
+  server: string;
+  port?: number;
+  databaseName: string;
+  username: string;
+  password: string;
+}
+
+/**
+ * «فرع تابع»: إدخال المركز يدوياً بدل رمز الترخيص. الرد اسم الشركة وتذكرة قصيرة (XT-)
+ * تُرسل مكان رمز الشركة في دخول المدير وتسجيل النقطة.
+ */
+export function findCentralManually(input: ManualCentralInput): Promise<{ companyName: string; joinCode: string }> {
+  return send(
+    "/api/central-host/company/manual",
+    { method: "POST", headers: json, body: JSON.stringify(input) },
+    "تعذر التحقق من المركز.",
+  );
+}
+
 const DEVICE_KEY = "xtrapos.centralHost.device";
 
 async function message(response: Response, fallback: string): Promise<string> {
@@ -105,10 +125,17 @@ export async function startPairing(username: string, password: string, joinCode?
   return joinCode ? { ...pairing, joinCode } : pairing;
 }
 
-export function registerFollower(pairingToken: string, branchId: string, deviceName: string, platform: string, joinCode?: string): Promise<DeviceSession> {
+export function registerFollower(
+  pairingToken: string,
+  branchId: string,
+  deviceName: string,
+  platform: string,
+  joinCode?: string,
+  posNumber?: number,
+): Promise<DeviceSession> {
   return send(
     "/api/central-host/devices",
-    { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId, deviceName, platform }) },
+    { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId, deviceName, platform, posNumber }) },
     "تعذر ربط هذا الجهاز.",
   );
 }

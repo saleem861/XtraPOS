@@ -45,6 +45,8 @@ import { localAppOriginMatches, localPosAfterSetup, probeLocalAgentStatus, type 
 import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
 import { CentralHostApp } from "./components/CentralHostApp";
+import { FollowerBranchSetup } from "./components/FollowerBranchSetup";
+import { readFollowerDevice, saveFollowerDevice } from "./api/centralHost";
 import { isMobileDevice } from "./centralHost/mobile";
 import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
 
@@ -52,6 +54,7 @@ type Phase =
   | { kind: "loading" }
   | { kind: "centralHost" }
   | { kind: "phone" }
+  | { kind: "followerSetup" }
   | { kind: "offline" }
   | { kind: "error"; message: string }
   | { kind: "choice"; configuredBranch?: LocalBranchConfiguration | null; localAppUrl?: string | null }
@@ -188,6 +191,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       }
       // Android وiOS: الموبايل جهاز تابع فقط، يعمل على المركز مباشرة من نفس الموقع.
       if (isMobileDevice()) {
+        setPhase({ kind: "phone" });
+        return;
+      }
+      // «فرع تابع» على حاسوب شركة مركزية: يعمل على قاعدة المركز مباشرة من الموقع، كالجهاز التابع.
+      if (readFollowerDevice()) {
         setPhase({ kind: "phone" });
         return;
       }
@@ -627,8 +635,17 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
               setWizardIndex(0);
               setPhase({ kind: "wizard" });
             }}
-            onPoint={() => setPhase({ kind: "unregistered", intent: "join" })}
+            onPoint={() => setPhase({ kind: "followerSetup" })}
             onCentral={() => setPhase({ kind: "unregistered", intent: "central" })}
+          />
+        ) : null}
+        {phase.kind === "followerSetup" ? (
+          <FollowerBranchSetup
+            onCancel={() => void refresh()}
+            onRegistered={(session) => {
+              saveFollowerDevice(session);
+              setPhase({ kind: "phone" });
+            }}
           />
         ) : null}
         {phase.kind === "wizard" ? (

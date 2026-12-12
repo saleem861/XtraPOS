@@ -1,0 +1,262 @@
+import { KeyRound, Server } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import {
+  findCentralManually,
+  findCompany,
+  registerFollower,
+  startPairing,
+  type Pairing,
+} from "../api/centralHost";
+import { SetupClientError } from "../api/client";
+import type { DeviceSession } from "../types/setup";
+import { BranchCardPicker } from "./BranchCardPicker";
+import { ScreenHeader } from "./ScreenHeader";
+
+type Step = "source" | "code" | "manual" | "admin" | "branch";
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof SetupClientError || error instanceof Error ? error.message || fallback : fallback;
+}
+
+/** رقم نقطة صحيح موجب، وإلا null. */
+export function parsePointNumber(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d{1,6}$/.test(text)) return null;
+  const number = Number(text);
+  return number > 0 ? number : null;
+}
+
+/**
+ * «فرع تابع» (المالك 12 ديسمبر 2026): حاسوب إضافي لفرع موجود.
+ * رمز الترخيص (أو رمز الشركة) أو إدخال المركز يدوياً ← اسم وكلمة مرور المدير ← كل الفروع بلا تكرار ←
+ * الفرع واسم ورقم النقطة الجديدة ← الربط. الشركة المركزية: يعمل الحاسوب على قاعدة المركز مباشرة
+ * باسم الفرع المختار واسم ورقم النقطة الجديدة، ويتوقف بانقطاع الإنترنت.
+ */
+export function FollowerBranchSetup({
+  onCancel,
+  onRegistered,
+}: {
+  onCancel: () => void;
+  onRegistered: (session: DeviceSession) => void;
+}) {
+  const [step, setStep] = useState<Step>("source");
+  const [code, setCode] = useState("");
+  const [server, setServer] = useState("");
+  const [port, setPort] = useState("");
+  const [databaseName, setDatabaseName] = useState("XtraPOS_Central");
+  const [sqlUser, setSqlUser] = useState("");
+  const [sqlPassword, setSqlPassword] = useState("");
+  const [company, setCompany] = useState("");
+  const [joinCode, setJoinCode] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [branchId, setBranchId] = useState("");
+  const [pointNumber, setPointNumber] = useState("");
+  const [pointName, setPointName] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  function go(next: Step) {
+    setError("");
+    setStep(next);
+  }
+
+  async function run(work: () => Promise<void>, fallback: string) {
+    setPending(true);
+    setError("");
+    try {
+      await work();
+    } catch (failure) {
+      setError(errorText(failure, fallback));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function submitCode(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const entered = code.trim();
+      const found = await findCompany(entered);
+      setCompany(found.companyName);
+      setJoinCode(entered);
+      go("admin");
+    }, "تعذر التحقق من الرمز.");
+  }
+
+  function submitManual(event: FormEvent) {
+    event.preventDefault();
+    const portNumber = port.trim() ? Number(port.trim()) : undefined;
+    if (portNumber !== undefined && (!Number.isInteger(portNumber) || portNumber <= 0 || portNumber > 65535)) {
+      setError("المنفذ غير صحيح.");
+      return;
+    }
+    void run(async () => {
+      const found = await findCentralManually({
+        server: server.trim(),
+        port: portNumber,
+        databaseName: databaseName.trim(),
+        username: sqlUser.trim(),
+        password: sqlPassword,
+      });
+      setCompany(found.companyName);
+      setJoinCode(found.joinCode);
+      go("admin");
+    }, "تعذر التحقق من المركز.");
+  }
+
+  function submitAdmin(event: FormEvent) {
+    event.preventDefault();
+    void run(async () => {
+      const paired = await startPairing(username.trim(), password, joinCode);
+      setPairing(paired);
+      setBranchId(paired.branches.length === 1 ? paired.branches[0].branchId : "");
+      setPointNumber(String(paired.nextPosNumber));
+      setPointName(`كاونتر ${paired.nextPosNumber}`);
+      setPassword("");
+      go("branch");
+    }, "تعذر دخول المدير.");
+  }
+
+  function submitBranch(event: FormEvent) {
+    event.preventDefault();
+    if (!pairing) return;
+    if (!branchId) {
+      setError("اختر الفرع.");
+      return;
+    }
+    const number = parsePointNumber(pointNumber);
+    if (number === null) {
+      setError("رقم النقطة يجب أن يكون عدداً صحيحاً موجباً.");
+      return;
+    }
+    if (!pointName.trim()) {
+      setError("اكتب اسم النقطة.");
+      return;
+    }
+    void run(async () => {
+      const session = await registerFollower(pairing.pairingToken, branchId, pointName.trim(), "windows", joinCode, number);
+      onRegistered({ ...session, follower: true });
+    }, "تعذر ربط هذا الحاسوب.");
+  }
+
+  const errorLine = error ? <p className="form-error" role="alert">{error}</p> : null;
+
+  if (step === "source") {
+    return (
+      <section className="card follower-start">
+        <ScreenHeader title="فرع تابع" onBack={onCancel} />
+        <header className="card-header">
+          <p>يُربط هذا الحاسوب بفرع موجود باسم ورقم نقطة جديدين. اختر طريقة الوصول إلى مركز الشركة.</p>
+        </header>
+        <div className="setup-choice-grid">
+          <button className="setup-choice-card" type="button" onClick={() => go("code")}>
+            <KeyRound aria-hidden="true" />
+            <strong>رمز الترخيص</strong>
+            <span>رمز الشركة (XJ-…) أو رمز الترخيص (XL-…) الذي فُعّلت به.</span>
+          </button>
+          <button className="setup-choice-card" type="button" onClick={() => go("manual")}>
+            <Server aria-hidden="true" />
+            <strong>إدخال المركز يدوياً</strong>
+            <span>عنوان خادم قاعدة المركز واسمها وحساب SQL.</span>
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  if (step === "code") {
+    return (
+      <section className="card">
+        <ScreenHeader title="رمز الترخيص" onBack={() => go("source")} />
+        <form className="form" onSubmit={submitCode}>
+          <label className="field">
+            <span>رمز الترخيص أو رمز الشركة</span>
+            <input
+              dir="ltr"
+              value={code}
+              placeholder="XJ-XXXX-XXXX"
+              onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 20))}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={pending}
+            />
+          </label>
+          <p className="form-notice">رمز الشركة تجده على حاسوب الشركة في الإعدادات ← ترخيص VellPOS.</p>
+          {errorLine}
+          <div className="wizard-actions">
+            <button className="primary-button" type="submit" disabled={pending || code.replace(/[^A-Z0-9]/g, "").length < 8}>
+              {pending ? "جاري التحقق..." : "متابعة"}
+            </button>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
+  if (step === "manual") {
+    return (
+      <section className="card">
+        <ScreenHeader title="إدخال المركز يدوياً" onBack={() => go("source")} />
+        <form className="form" onSubmit={submitManual}>
+          <label className="field"><span>عنوان خادم المركز</span><input dir="ltr" value={server} onChange={(event) => setServer(event.target.value)} placeholder="69.30.235.148" autoComplete="off" spellCheck={false} disabled={pending} /></label>
+          <label className="field"><span>المنفذ</span><input dir="ltr" inputMode="numeric" value={port} onChange={(event) => setPort(event.target.value.replace(/\D/g, "").slice(0, 5))} placeholder="1433" disabled={pending} /></label>
+          <label className="field"><span>اسم قاعدة المركز</span><input dir="ltr" value={databaseName} onChange={(event) => setDatabaseName(event.target.value)} autoComplete="off" spellCheck={false} disabled={pending} /></label>
+          <label className="field"><span>حساب SQL</span><input dir="ltr" value={sqlUser} onChange={(event) => setSqlUser(event.target.value)} autoComplete="off" spellCheck={false} disabled={pending} /></label>
+          <label className="field"><span>كلمة مرور SQL</span><input type="password" value={sqlPassword} onChange={(event) => setSqlPassword(event.target.value)} autoComplete="off" disabled={pending} /></label>
+          {errorLine}
+          <div className="wizard-actions">
+            <button className="primary-button" type="submit" disabled={pending || !server.trim() || !databaseName.trim() || !sqlUser.trim() || !sqlPassword}>
+              {pending ? "جاري الاتصال..." : "متابعة"}
+            </button>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
+  if (step === "admin") {
+    return (
+      <section className="card">
+        <ScreenHeader title="حساب المدير" onBack={() => go("source")} />
+        <header className="card-header">
+          {company ? <p className="follower-company">{company}</p> : null}
+          <p>أدخل اسم وكلمة مرور مدير المركز.</p>
+        </header>
+        <form className="form" onSubmit={submitAdmin}>
+          <label className="field"><span>اسم المدير</span><input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="off" disabled={pending} /></label>
+          <label className="field"><span>كلمة المرور</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
+          {errorLine}
+          <div className="wizard-actions">
+            <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "متابعة"}</button>
+          </div>
+        </form>
+      </section>
+    );
+  }
+
+  return (
+    <section className="card">
+      <ScreenHeader title="اختيار الفرع" onBack={() => go("admin")} />
+      <header className="card-header">
+        {company ? <p className="follower-company">{company}</p> : null}
+        <p>يعمل هذا الحاسوب على قاعدة المركز مباشرة باسم الفرع المختار واسم ورقم النقطة الجديدة، ويحتاج الإنترنت دائماً.</p>
+      </header>
+      <form className="form" onSubmit={submitBranch}>
+        <BranchCardPicker
+          label="الفرع"
+          branches={(pairing?.branches ?? []).map((branch) => ({ branchId: branch.branchId, branchName: branch.branchName, note: branch.businessName }))}
+          selected={branchId ? [branchId] : []}
+          onToggle={(id) => { setBranchId(id); setError(""); }}
+        />
+        <label className="field"><span>رقم النقطة</span><input dir="ltr" inputMode="numeric" value={pointNumber} onChange={(event) => { setPointNumber(event.target.value.replace(/\D/g, "").slice(0, 6)); setError(""); }} disabled={pending} /></label>
+        <label className="field"><span>اسم النقطة</span><input value={pointName} onChange={(event) => { setPointName(event.target.value); setError(""); }} maxLength={150} disabled={pending} /></label>
+        {errorLine}
+        <div className="wizard-actions">
+          <button className="primary-button" type="submit" disabled={pending}>{pending ? "جاري الربط..." : "ربط الحاسوب"}</button>
+        </div>
+      </form>
+    </section>
+  );
+}

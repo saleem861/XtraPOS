@@ -19,7 +19,7 @@ interface SetupChoiceScreenProps {
 
 const choices: Array<{ id: SetupChoice; title: string; text: string; icon: typeof Building2 }> = [
   { id: "independent", title: "فرع مستقل", text: "منشأة وفرع وكاونتر وقاعدة خاصة وحساب مدير.", icon: Building2 },
-  { id: "point", title: "نقطة تابعة لفرع", text: "ربط هذا الجهاز بفرع موجود بعد موافقة مديره.", icon: MonitorSmartphone },
+  { id: "point", title: "فرع تابع", text: "حاسوب إضافي لفرع موجود، باسم ورقم نقطة جديدين، بعد دخول المدير.", icon: MonitorSmartphone },
   { id: "central", title: "إدارة مركزية", text: "إعداد الإدارة المركزية دون استبدال قاعدة موجودة.", icon: Network },
 ];
 
