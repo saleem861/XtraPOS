@@ -13,8 +13,15 @@ export function mobilePlatform(
   return null;
 }
 
-export function isMobileDevice(): boolean {
-  return mobilePlatform() !== null;
+/** أقصر ضلع للشاشة (بكسل CSS) من عنده فما فوق تظهر الشاشات الكاملة كالحاسوب. */
+export const FULL_SCREEN_MIN_SIDE = 700;
+
+/** هاتف فقط: Android/iOS بشاشة صغيرة. التابليت والايباد الكبير يأخذان الواجهة الكاملة كويندوز ولينوكس. */
+export function isMobileDevice(
+  platform: MobilePlatform = mobilePlatform(),
+  shortSide: number = typeof window === "undefined" ? 0 : Math.min(window.screen?.width || window.innerWidth, window.screen?.height || window.innerHeight),
+): boolean {
+  return platform !== null && shortSide < FULL_SCREEN_MIN_SIDE;
 }
 
 /** عنوان أدخله المستخدم ← أصل https بلا مسار. http يُقبل فقط لعناوين الشبكة المحلية (خدمة الفرع). */
