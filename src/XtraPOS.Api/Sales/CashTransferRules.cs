@@ -80,6 +80,14 @@ public static class CashTransferRules
     /// <summary>أثر التحويل على الرصيد المتوقع لوردية: المرسل يخسر كل ما أرسله، والمستلم يكسب ما قبله فقط.</summary>
     public static decimal DrawerEffect(decimal sent, decimal accepted) => accepted - sent;
 
+    /// <summary>معرّف ثابت لنقطة معروفة بالفرع ورقمها فقط (من سجل نقاط المركز قبل أن تُرحّل أول عملية منها).</summary>
+    public static Guid PointId(Guid branchId, int stationNumber)
+    {
+        var key = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"cash-transfer-point|{branchId:N}|{stationNumber}");
+        var hash = System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+        return new Guid(hash);
+    }
+
     public static string StatusText(string status) => status switch
     {
         Pending => "بانتظار الاستلام",

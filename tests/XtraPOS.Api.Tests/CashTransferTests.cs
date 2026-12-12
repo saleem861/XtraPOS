@@ -157,6 +157,31 @@ public sealed class CashTransferFlowTests
             }
 
             Assert.Equal(1, await ScalarAsync(Central, "SELECT COUNT(*) FROM dbo.CashTransfers WHERE TransferID = '" + third + "';"));
+
+            // 5) نقطة في فرع جديد لم تُرحّل منه أي عملية: ليست في POSStations المركز، لكنها في سجل نقاط المركز.
+            var storeStation = Guid.Parse("30000000-0000-4000-8000-0000000000c3");
+            var storeDevice = Guid.Parse("40000000-0000-4000-8000-0000000000c3");
+            await ExecuteAsync(Central,
+                """
+                CREATE TABLE dbo.CentralPosRegistry (PosNumber int NOT NULL PRIMARY KEY, BranchID uniqueidentifier NOT NULL, DeviceID uniqueidentifier NULL, PosName nvarchar(200) NOT NULL, Status nvarchar(20) NOT NULL);
+                INSERT INTO dbo.CentralPosRegistry (PosNumber, BranchID, PosName, Status) VALUES (3, '20000000-0000-4000-8000-00000000000b', N'Store', N'Active');
+                """);
+            await ExecuteAsync(BranchB,
+                $"""
+                 INSERT INTO dbo.POSStations (StationID, BranchID, StationNumber, StationName) VALUES ('{storeStation}', '{BranchBId}', 3, N'Store');
+                 INSERT INTO dbo.Devices (DeviceID, BranchID, StationID, DeviceName, DeviceType, RegisteredAt) VALUES ('{storeDevice}', '{BranchBId}', '{storeStation}', N'Store', N'POS', SYSUTCDATETIME());
+                 """);
+            var destinations = await serviceA.DestinationsAsync(ActorA, CancellationToken.None);
+            var storeId = CashTransferRules.PointId(BranchBId, 3);
+            Assert.Contains(destinations, item => item.ToString()!.Contains(storeId.ToString(), StringComparison.Ordinal));
+            var toStore = Guid.NewGuid();
+            await serviceA.SendAsync(ActorA, toStore, storeId, 7m, 7m, null, CancellationToken.None);
+            var actorStore = new PosDeviceContext(UserB, "كاشير ب", Business, BranchBId, storeStation, storeDevice);
+            var summary = await serviceB.SummaryAsync(actorStore, CancellationToken.None);
+            Assert.Contains("incoming = 1", summary.ToString(), StringComparison.Ordinal);
+            await serviceB.AcceptAsync(actorStore, toStore, CancellationToken.None);
+            Assert.Equal(7m, await new CashSessionService(Factory(BranchB)).PreviewExpectedCashAsync(actorStore, CancellationToken.None));
+            await Assert.ThrowsAsync<CashTransferException>(() => serviceB.AcceptAsync(ActorB, toStore, CancellationToken.None));
         }
         finally
         {
@@ -283,6 +308,13 @@ public sealed class CashTransferFlowTests
         var connection = new SqlConnection(Login(database).ConnectionString);
         await connection.OpenAsync();
         return connection;
+    }
+
+    private static async Task ExecuteAsync(string database, string sql)
+    {
+        await using var connection = await OpenAsync(database);
+        await using var command = new SqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     private static async Task<int> ScalarAsync(string database, string sql)
