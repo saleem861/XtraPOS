@@ -1,7 +1,8 @@
 # Build the XtraPOS real site (app.vellpos.com) and copy it to the fixed server.
 # Same application and layout as test-pos (api + web), plus the branch-agent downloads that
 # pull-test-publish.ps1 just built (artifacts\branch-agent-downloads). Run it after pull-test-publish.
-# It does not restart anything on the server; the owner runs the printed sudo command himself.
+# -Update also finishes the update on the server (sudo -n xtrapos-app-update, set up once by
+# setup-auto-update.sh). Without that setup it prints the sudo commands for the administrator.
 param(
     [string]$Domain = "vellpos.com",
     [string]$Server = "69.197.178.239",
@@ -80,12 +81,27 @@ $script = Join-Path (Split-Path $release -Parent) "app-site.sh"
 [IO.File]::WriteAllText($script, ((Get-Content (Join-Path $root "deploy\app-site\app-site.sh") -Raw) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
 & scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $script "${target}:/tmp/xtrapos-app/app-site.sh"
 if ($LASTEXITCODE -ne 0) { throw "Copying the install script failed." }
+$setupScript = Join-Path (Split-Path $release -Parent) "setup-auto-update.sh"
+[IO.File]::WriteAllText($setupScript, ((Get-Content (Join-Path $root "deploy\app-site\setup-auto-update.sh") -Raw) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
+& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $setupScript "${target}:/tmp/xtrapos-app/setup-auto-update.sh"
+if ($LASTEXITCODE -ne 0) { throw "Copying the auto-update setup script failed." }
 
 Write-Host ""
 Write-Host "Copied $version to /tmp/xtrapos-app on $Server." -ForegroundColor Green
-Write-Host "Sign in to the server as the administrator and run:" -ForegroundColor Yellow
 if ($Update) {
+    # After setup-auto-update.sh ran once on the server, the deploy user may run this one command without a password.
+    Write-Host "Updating the site (sudo -n /usr/local/sbin/xtrapos-app-update)..." -ForegroundColor Cyan
+    & ssh -i $key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $target "sudo -n /usr/local/sbin/xtrapos-app-update"
+    if ($LASTEXITCODE -eq 0) {
+        Write-Host "Site updated (health: ok)." -ForegroundColor Green
+        exit 0
+    }
+    Write-Host "The automatic update did not finish (exit code $LASTEXITCODE)." -ForegroundColor Yellow
+    Write-Host "Sign in to the server as the administrator and run:" -ForegroundColor Yellow
+    Write-Host "  sudo bash /tmp/xtrapos-app/setup-auto-update.sh    (only if it says the script changed or is not set up)"
     Write-Host "  sudo bash /tmp/xtrapos-app/app-site.sh update /tmp/xtrapos-app/release.tar.gz"
+    exit 1
 } else {
+    Write-Host "Sign in to the server as the administrator and run:" -ForegroundColor Yellow
     Write-Host "  sudo bash /tmp/xtrapos-app/app-site.sh install /tmp/xtrapos-app/release.tar.gz $Domain"
 }
