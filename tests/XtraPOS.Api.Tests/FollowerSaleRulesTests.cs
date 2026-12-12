@@ -18,25 +18,29 @@ public sealed class FollowerSaleRulesTests
     }
 
     [Theory]
-    [InlineData("/api/pos/checkout", true, false)]
-    [InlineData("/api/pos/cash-session/current", true, false)]
-    [InlineData("/api/pos/held-sales", true, false)]
-    [InlineData("/api/items", true, false)]
-    [InlineData("/api/pricing/items/x", true, false)]
-    [InlineData("/api/customers", true, false)]
-    [InlineData("/api/quick-items/current", true, false)]
-    [InlineData("/api/device-settings/current", true, false)]
-    [InlineData("/api/pos/credit-sales/enabled", false, true)]
-    [InlineData("/api/cash-drawer/context", false, true)]
-    [InlineData("/api/central/refresh-prices", false, true)]
-    [InlineData("/api/quick-items/manage", false, true)]
-    [InlineData("/api/central-host/devices/current", false, false)]
-    [InlineData("/api/inventory/sessions", false, false)]
-    [InlineData("/api/auth/me", false, false)]
-    public void Only_sale_paths_go_to_the_central_database(string path, bool sale, bool unavailable)
+    [InlineData("/api/pos/checkout", "POST", true, false)]
+    [InlineData("/api/pos/cash-session/current", "GET", true, false)]
+    [InlineData("/api/pos/held-sales", "POST", true, false)]
+    [InlineData("/api/items", "GET", true, false)]
+    [InlineData("/api/customers", "POST", true, false)]
+    [InlineData("/api/device-settings/current", "GET", true, false)]
+    [InlineData("/api/pos/credit-sales/enabled", "GET", true, false)]
+    [InlineData("/api/cash-drawer/context", "GET", true, false)]
+    [InlineData("/api/purchases", "GET", true, false)]
+    [InlineData("/api/pos/credit-sales", "POST", false, true)]
+    [InlineData("/api/cash-drawer/count", "POST", false, true)]
+    [InlineData("/api/central/refresh-prices", "POST", false, true)]
+    [InlineData("/api/quick-items/manage", "PUT", false, true)]
+    [InlineData("/api/device/reset", "POST", false, true)]
+    [InlineData("/api/local-printer/status", "GET", false, true)]
+    [InlineData("/api/central-host/devices/current", "GET", false, false)]
+    [InlineData("/api/inventory/sessions", "POST", false, false)]
+    [InlineData("/api/auth/login", "POST", false, false)]
+    [InlineData("/index.html", "GET", false, false)]
+    public void Follower_pc_reads_everything_from_central_and_writes_only_built_paths(string path, string method, bool central, bool unavailable)
     {
-        Assert.Equal(sale, CentralFollowerRoute.IsSalePath(new PathString(path)));
-        Assert.Equal(unavailable, CentralFollowerRoute.IsUnavailablePath(new PathString(path)));
+        Assert.Equal(central, CentralFollowerRoute.RoutesToCentral(new PathString(path), method));
+        Assert.Equal(unavailable, CentralFollowerRoute.IsUnavailablePath(new PathString(path), method));
     }
 
     [Fact]
