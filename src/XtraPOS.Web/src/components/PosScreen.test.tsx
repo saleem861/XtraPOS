@@ -506,6 +506,34 @@ describe("POS cashier screen", () => {
     expect((screen.getByRole("button", { name: "إتمام البيع" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("opens checkout with F9 and clears the cart with F8 twice", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pricing/items/")) {
+        return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    expect(screen.getByRole("button", { name: "إتمام البيع" }).getAttribute("aria-keyshortcuts")).toBe("F9");
+    await cashier.keyboard("{F9}");
+    const dialog = await screen.findByRole("dialog", { name: "إتمام البيع" });
+    expect(within(dialog).getByRole("button", { name: "تأكيد الدفع" }).getAttribute("aria-keyshortcuts")).toBe("F9");
+    await cashier.click(within(dialog).getByRole("button", { name: "إلغاء" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "إتمام البيع" })).toBeNull());
+    await cashier.keyboard("{F8}");
+    expect(await screen.findByRole("button", { name: "تأكيد مسح السلة" })).toBeTruthy();
+    await cashier.keyboard("{F8}");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "كمية صنف منخفض" })).toBeNull());
+  });
+
   it("edits quantity from the current value with the keyboard and keypad", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
