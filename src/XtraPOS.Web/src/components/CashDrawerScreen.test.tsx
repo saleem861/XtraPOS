@@ -103,4 +103,36 @@ describe("cash drawer recount", () => {
     expect(body.lines).toEqual([{ denominationId: "coin", quantity: 2 }]);
     expect(screen.getByText("منه مبلغ مؤجل (ورقة) ₪ 37.50")).toBeTruthy();
   });
+
+  it("shows the card tile only when cards are enabled and sends the card amount", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const fetchMock = vi.fn((url: string) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, cardsEnabled: true, denominations: [{ ...denomination, unitValue: 10, displayName: "عشرة" }] }) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ outcome: "Saved", attempt: 1, status: "Matched", difference: 0, counted: 140, card: 120, countId: "c", charged: false, message: "تم الجرد." }),
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("بطاقات"), { target: { value: "120" } });
+    expect(screen.getByText("₪ 140.00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    await screen.findByText("تم الجرد");
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body.cardAmount).toBe(120);
+    expect(screen.getByText("منه بطاقات ₪ 120.00")).toBeTruthy();
+  });
+
+  it("has no card tile when cards are not enabled", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [{ ...denomination, unitValue: 10, displayName: "عشرة" }] }) })));
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await screen.findByLabelText("كمية عشرة");
+    expect(screen.queryByLabelText("بطاقات")).toBeNull();
+  });
 });

@@ -6756,6 +6756,9 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .drawer-grid article.drawer-deferred, .drawer-view-grid article.drawer-deferred { border-color: #d9a441; background: #fffaf0; }
 .drawer-grid article.drawer-deferred.is-focus { border-color: #0b3f6b; }
 .drawer-grid article.drawer-deferred input { background: #fdf1d8; }
+.drawer-grid article.drawer-card, .drawer-view-grid article.drawer-card { border-color: #5b8fd1; background: #f3f8ff; }
+.drawer-grid article.drawer-card.is-focus { border-color: #0b3f6b; }
+.drawer-grid article.drawer-card input { background: #e3eefc; }
 .drawer-done { display: grid; place-items: center; gap: 12px; flex: 1; }
 .drawer-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .drawer-detail { padding: 16px; overflow: auto; }

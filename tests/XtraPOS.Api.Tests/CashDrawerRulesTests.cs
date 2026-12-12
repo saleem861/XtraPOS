@@ -46,4 +46,37 @@ public class CashDrawerRulesTests
         var error = Assert.Throws<CashDrawerException>(() => CashDrawerRules.Deferred(amount));
         Assert.Equal(400, error.StatusCode);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(120.5)]
+    public void Card_amount_is_taken_by_value_when_cards_are_enabled(decimal amount)
+    {
+        Assert.Equal(amount, CashDrawerRules.Card(amount, cardsEnabled: true));
+    }
+
+    [Fact]
+    public void Card_amount_is_refused_when_cards_are_disabled()
+    {
+        Assert.Equal(0m, CashDrawerRules.Card(0m, cardsEnabled: false));
+        var error = Assert.Throws<CashDrawerException>(() => CashDrawerRules.Card(10m, cardsEnabled: false));
+        Assert.Equal(400, error.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(10.555)]
+    [InlineData(1000001)]
+    public void Card_amount_rejects_bad_values(decimal amount)
+    {
+        var error = Assert.Throws<CashDrawerException>(() => CashDrawerRules.Card(amount, cardsEnabled: true));
+        Assert.Equal(400, error.StatusCode);
+    }
+
+    [Fact]
+    public void Card_payments_join_the_expected_amount_only_when_enabled()
+    {
+        Assert.Equal(350m, CashDrawerRules.Expected(200m, 150m, cardsEnabled: true));
+        Assert.Equal(200m, CashDrawerRules.Expected(200m, 150m, cardsEnabled: false));
+    }
 }

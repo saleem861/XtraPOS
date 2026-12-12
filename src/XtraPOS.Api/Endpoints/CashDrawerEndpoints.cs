@@ -11,6 +11,8 @@ public static class CashDrawerEndpoints
         app.MapPost("/api/cash-drawer/counts", SubmitAsync);
         app.MapGet("/api/cash-drawer/denominations", DenominationsAsync);
         app.MapPost("/api/cash-drawer/denominations", SaveDenominationAsync);
+        app.MapGet("/api/cash-drawer/settings", SettingsAsync);
+        app.MapPost("/api/cash-drawer/settings", SaveSettingsAsync);
         app.MapGet("/api/cash-drawer/reviews", ReviewAsync);
         app.MapGet("/api/cash-drawer/reviews/{countId:guid}", DetailAsync);
         app.MapPost("/api/cash-drawer/reviews/{countId:guid}/decision", DecideAsync);
@@ -103,7 +105,7 @@ public static class CashDrawerEndpoints
         try
         {
             var lines = (body?.Lines ?? []).Select(line => (line.DenominationId, line.Quantity)).ToArray();
-            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m));
+            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m, body?.CardAmount ?? 0m));
         }
         catch (CashDrawerException exception)
         {
@@ -131,6 +133,27 @@ public static class CashDrawerEndpoints
         catch (CashDrawerException exception)
         {
             return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
+    }
+
+    private static async Task<IResult> SettingsAsync(HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerConfigure, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return Results.Ok(await drawer.SettingsAsync(cancellationToken));
+    }
+
+    private static async Task<IResult> SaveSettingsAsync(SettingsBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerConfigure, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        try
+        {
+            return Results.Ok(await drawer.SaveSettingsAsync(body?.CardsEnabled ?? false, cancellationToken));
+        }
+        catch (Microsoft.Data.SqlClient.SqlException)
+        {
+            return Results.Json(new { message = "تعذر حفظ الخيار. حدّث قاعدة البيانات ثم أعد المحاولة." }, statusCode: StatusCodes.Status409Conflict);
         }
     }
 
@@ -212,6 +235,8 @@ public static class CashDrawerEndpoints
         public List<CountLineBody> Lines { get; set; } = [];
 
         public decimal DeferredAmount { get; set; }
+
+        public decimal CardAmount { get; set; }
     }
 
     private sealed class CountLineBody
@@ -227,6 +252,11 @@ public static class CashDrawerEndpoints
         public string DisplayName { get; set; } = "";
         public int SortOrder { get; set; }
         public bool IsActive { get; set; } = true;
+    }
+
+    private sealed class SettingsBody
+    {
+        public bool CardsEnabled { get; set; }
     }
 
     private sealed class TransferBody

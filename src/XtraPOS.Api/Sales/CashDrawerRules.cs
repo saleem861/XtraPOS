@@ -39,6 +39,41 @@ public static class CashDrawerRules
         return amount;
     }
 
+    /// <summary>مبلغ البطاقات في العد: يُدخل بقيمته مثل المؤجل، ولا يُقبل إلا إذا كانت فئة البطاقات مفعّلة.</summary>
+    public static decimal Card(decimal amount, bool cardsEnabled)
+    {
+        if (amount == 0m)
+        {
+            return 0m;
+        }
+
+        if (!cardsEnabled)
+        {
+            throw new CashDrawerException("فئة البطاقات غير مفعّلة في فئات النقد.", 400);
+        }
+
+        if (amount < 0m)
+        {
+            throw new CashDrawerException("مبلغ البطاقات لا يكون أقل من صفر.", 400);
+        }
+
+        if (amount > MaxDeferred)
+        {
+            throw new CashDrawerException("مبلغ البطاقات أكبر من المسموح.", 400);
+        }
+
+        if (decimal.Round(amount, 2) != amount)
+        {
+            throw new CashDrawerException("مبلغ البطاقات بخانتين عشريتين على الأكثر.", 400);
+        }
+
+        return amount;
+    }
+
+    /// <summary>المتوقع: النقد المتوقع، وتُضاف إليه دفعات البطاقة إذا كانت فئة البطاقات مفعّلة.</summary>
+    public static decimal Expected(decimal expectedCash, decimal cardPayments, bool cardsEnabled) =>
+        cardsEnabled ? expectedCash + cardPayments : expectedCash;
+
     public static bool NeedsJustification(string status) => status != Matched;
 
     public static bool ChargesEmployee(string status) => status == Shortage;
