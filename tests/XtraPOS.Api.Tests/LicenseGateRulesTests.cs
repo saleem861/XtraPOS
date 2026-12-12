@@ -194,6 +194,19 @@ public sealed class SignedLicenseGateTests
     }
 
     [Fact]
+    public void PhaseOneComputerRegisteredBySiteRunsWithoutLicenseFile()
+    {
+        LicenseGateStatus PhaseOne(LicenseStatusClaims? claims) =>
+            LicenseGateRules.Evaluate(new LicenseGateInput(true, LicenseGateRules.ModeEnforced, null, false, Now, Today, SigningEnabled: false, Claims: claims, Fingerprint: Print));
+
+        Assert.False(PhaseOne(Claims()).Blocked);
+        Assert.Equal(LicenseGateRules.StateNotActivated, PhaseOne(null).State);
+        Assert.Equal(LicenseGateRules.StateDevice, PhaseOne(Claims(print: new string('B', 64))).State);
+        Assert.Equal(LicenseGateRules.StateSuspended, PhaseOne(Claims("Suspended")).State);
+        Assert.Equal(LicenseGateRules.StateDevice, PhaseOne(Claims("DeviceUnknown")).State);
+    }
+
+    [Fact]
     public void SignatureRoundTripAndTamperDetection()
     {
         using var key = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);

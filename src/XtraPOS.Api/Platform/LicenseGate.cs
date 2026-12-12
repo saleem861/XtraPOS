@@ -46,6 +46,12 @@ public static class LicenseGateRules
         }
 
         var file = input.File;
+        if (file is null && input.Claims is not null)
+        {
+            // حاسوب بلا ملف ترخيص سجّله الموقع على شركة مفعّلة (حالة موقّعة لهذه البصمة): يعمل بها دون رمز.
+            return EvaluateSigned(input);
+        }
+
         if (file is null)
         {
             return input.Mode == ModeLegacy
