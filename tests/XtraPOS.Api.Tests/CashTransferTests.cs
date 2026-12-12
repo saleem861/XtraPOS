@@ -158,6 +158,20 @@ public sealed class CashTransferFlowTests
 
             Assert.Equal(1, await ScalarAsync(Central, "SELECT COUNT(*) FROM dbo.CashTransfers WHERE TransferID = '" + third + "';"));
 
+            // 4ب) فرع جديد بلا أي بيعة: فتح شاشة الجرار ينشر نقطته في المركز فتظهر وجهةً.
+            var newBranch = Guid.Parse("20000000-0000-4000-8000-0000000000d4");
+            var newStation = Guid.Parse("30000000-0000-4000-8000-0000000000d4");
+            var newDevice = Guid.Parse("40000000-0000-4000-8000-0000000000d4");
+            await ExecuteAsync(BranchB,
+                $"""
+                 INSERT INTO dbo.Branches (BranchID, BusinessID, BranchCode, BranchName, BranchType) VALUES ('{newBranch}', '{Business}', N'04', N'Store', N'Retail');
+                 INSERT INTO dbo.POSStations (StationID, BranchID, StationNumber, StationName) VALUES ('{newStation}', '{newBranch}', 1, N'كاونتر 1');
+                 INSERT INTO dbo.Devices (DeviceID, BranchID, StationID, DeviceName, DeviceType, RegisteredAt) VALUES ('{newDevice}', '{newBranch}', '{newStation}', N'Store PC', N'POS', SYSUTCDATETIME());
+                 """);
+            Assert.DoesNotContain(await serviceA.DestinationsAsync(ActorA, CancellationToken.None), item => item.ToString()!.Contains(newStation.ToString(), StringComparison.Ordinal));
+            await serviceB.SummaryAsync(new PosDeviceContext(UserB, "كاشير ب", Business, newBranch, newStation, newDevice), CancellationToken.None);
+            Assert.Contains(await serviceA.DestinationsAsync(ActorA, CancellationToken.None), item => item.ToString()!.Contains(newStation.ToString(), StringComparison.Ordinal));
+
             // 5) نقطة في فرع جديد لم تُرحّل منه أي عملية: ليست في POSStations المركز، لكنها في سجل نقاط المركز.
             var storeStation = Guid.Parse("30000000-0000-4000-8000-0000000000c3");
             var storeDevice = Guid.Parse("40000000-0000-4000-8000-0000000000c3");

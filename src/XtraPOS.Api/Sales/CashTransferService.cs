@@ -46,6 +46,11 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
+            if (central is not null)
+            {
+                await PublishPointAsync(local, central, actor.BranchId, actor.StationId, actor.DeviceId, actor.UserId, cancellationToken);
+            }
+
             await TryPullAsync(local, central, actor.BranchId, cancellationToken);
         }
 
@@ -663,6 +668,43 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         return changed;
+    }
+
+    /// <summary>
+    /// ينسخ الفرع والنقطة والجهاز (والموظف) إلى المركز إن لم تكن فيه، لتظهر النقطة وجهةً للتحويل
+    /// حتى قبل أول بيعة أو جرد منها (فرع جديد مثل Store). لا يفشل: تعارض أو غياب جدول يُتجاهل.
+    /// </summary>
+    public static async Task PublishPointAsync(SqlConnection local, SqlConnection central, Guid branchId, Guid? stationId, Guid? deviceId, Guid? userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await SaleCentralRelay.EnsureReferencesAsync(local, central, branchId, stationId, deviceId, userId, cancellationToken);
+        }
+        catch (SqlException)
+        {
+            // نقطة بنفس الرقم في نفس الفرع بمعرّف آخر، أو مخطط قديم: لا يوقف شيئاً.
+        }
+    }
+
+    /// <summary>نقاط البيع المسجلة على أجهزة هذه القاعدة.</summary>
+    public static async Task<IReadOnlyList<(Guid BranchId, Guid StationId, Guid DeviceId)>> LocalPointsAsync(SqlConnection local, CancellationToken cancellationToken)
+    {
+        var rows = new List<(Guid, Guid, Guid)>();
+        await using var command = new SqlCommand(
+            """
+            SELECT device.BranchID, device.StationID, device.DeviceID
+            FROM dbo.Devices AS device
+            INNER JOIN dbo.POSStations AS station ON station.StationID = device.StationID
+            WHERE device.IsActive = 1 AND station.IsActive = 1 AND device.StationID IS NOT NULL;
+            """,
+            local);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add((reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2)));
+        }
+
+        return rows;
     }
 
     /// <summary>فروع هذه القاعدة التي لها ورديات (لسحب الوارد في الخلفية).</summary>
