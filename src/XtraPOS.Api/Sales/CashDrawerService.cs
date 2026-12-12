@@ -20,16 +20,41 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         await RelayPendingAsync(cancellationToken);
     }
 
-    public async Task<object> ContextAsync(PosDeviceContext actor, CancellationToken cancellationToken, object? transfers = null)
+    public async Task<object> ContextAsync(
+        PosDeviceContext actor,
+        CancellationToken cancellationToken,
+        object? transfers = null,
+        bool expensesEnabled = false,
+        bool showExpected = false)
     {
-        await PullDenominationsAsync(cancellationToken);
         await using var connection = await OpenLocalAsync(cancellationToken);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
+        if (denominations.Count == 0)
+        {
+            // أول فتح فقط: الفئات غير موجودة محلياً بعد. غير ذلك يسحبها عامل المزامنة فلا ينتظر الشاشة اتصال المركز.
+            await PullDenominationsAsync(cancellationToken);
+            denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
+        }
+
         var cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken);
         // No manual shift start in the POS: the device's cash session is opened implicitly.
         await sessions.EnsureOpenAsync(actor, cancellationToken);
+        decimal? expected = null;
+        if (showExpected)
+        {
+            // المدير يرى قيمة الجرار المتوقعة؛ الكاشير يعد دون أن يراها.
+            var cash = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
+            if (cash is not null)
+            {
+                var cardPayments = cardsEnabled ? await sessions.SumCardPaymentsAsync(actor, cancellationToken) : 0m;
+                expected = CashDrawerRules.Expected(cash.Value, cardPayments, cardsEnabled);
+            }
+        }
+
         return new
         {
+            expected,
+            expensesEnabled,
             shiftOpen = true,
             attempt = 1,
             parentCountId = (Guid?)null,

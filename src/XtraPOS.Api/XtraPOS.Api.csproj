@@ -397,6 +397,9 @@
     <EmbeddedResource Include="Data\Shared\CashDrawerCardAmount.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashDrawerCardAmount.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\CashExpenses.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.CashExpenses.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>

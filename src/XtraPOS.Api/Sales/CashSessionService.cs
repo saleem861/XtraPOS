@@ -229,12 +229,16 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         Guid branchId,
         CancellationToken cancellationToken)
     {
-        // Opening cash + completed cash payments + cash transfers (sent = out at once, accepted = in).
+        // Opening cash + completed cash payments + cash transfers (sent = out at once, accepted = in) − expenses paid from the drawer.
         await using var command = new SqlCommand(
             """
             DECLARE @collections decimal(19, 4) = 0;
             DECLARE @reversals decimal(19, 4) = 0;
             DECLARE @transfers decimal(19, 4) = 0;
+            DECLARE @expenses decimal(19, 4) = 0;
+            IF OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session;',
+                    N'@session uniqueidentifier, @amount decimal(19,4) OUTPUT', @session, @expenses OUTPUT;
             IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE((SELECT SUM(Amount) FROM dbo.CashTransfers WHERE ReceiverCashSessionID = @session AND Status = N''Accepted''), 0) - COALESCE((SELECT SUM(Amount) FROM dbo.CashTransfers WHERE FromCashSessionID = @session), 0);',
                     N'@session uniqueidentifier, @amount decimal(19,4) OUTPUT', @session, @transfers OUTPUT;
@@ -244,7 +248,7 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             IF OBJECT_ID(N'dbo.BranchCollectionReversals', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.BranchCollectionReversals WHERE CashSessionID = @session AND BranchID = @branch AND Status IN (N''Pending'', N''Completed'', N''ReconciliationRequired'');',
                     N'@session uniqueidentifier, @branch uniqueidentifier, @amount decimal(19,4) OUTPUT', @session, @branch, @reversals OUTPUT;
-            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4)) + @collections - @reversals + @transfers
+            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4)) + @collections - @reversals + @transfers - @expenses
             FROM dbo.SalePayments AS payment
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
             WHERE payment.CashSessionID = @session

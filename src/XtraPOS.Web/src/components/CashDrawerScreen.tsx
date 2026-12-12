@@ -5,7 +5,16 @@ import type { DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { CashExpensesScreen } from "./CashExpensesScreen";
 import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon, cleanAmount } from "./CashTransferDialogs";
+
+function ExpenseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+      <path d="M4 7h16v11H4zM4 11h16M8 15h3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 
 interface Denomination {
@@ -16,7 +25,7 @@ interface Denomination {
 }
 
 /** اسم سطر المبلغ المؤجل على ورق في عدّ الجرار. يُدخل بقيمته لا بالفئة. */
-export const DEFERRED_LABEL = "مبلغ مؤجل (ورقة)";
+export const DEFERRED_LABEL = "مبلغ مؤجل (ورقي)";
 
 /** فئة البطاقات (إن فُعّلت في فئات النقد): مجموع دفع البطاقة يُدخل بقيمته ويُحسب كأنه نقد. */
 export const CARD_LABEL = "بطاقات";
@@ -57,6 +66,10 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [focus, setFocus] = useState(0);
   const [transfers, setTransfers] = useState<TransferSummary | null>(null);
   const [transferDialog, setTransferDialog] = useState<"send" | "receive" | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [expected, setExpected] = useState<number | null>(null);
+  const [expensesEnabled, setExpensesEnabled] = useState(false);
+  const [expensesOpen, setExpensesOpen] = useState(false);
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
@@ -68,22 +81,40 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     [denominations, quantities, deferredValue, cardValue],
   );
 
-  useEffect(() => {
-    void fetch("/api/cash-drawer/context", { headers: deviceHeaders(session) })
+  function loadContext(reset: boolean) {
+    return fetch("/api/cash-drawer/context", { headers: deviceHeaders(session) })
       .then(async (response) => {
         if (!response.ok) throw new Error("تعذر فتح جرد الجرار.");
-        return response.json() as Promise<{ shiftOpen: boolean; denominations: Denomination[]; cardsEnabled?: boolean; transfers?: TransferSummary | null }>;
+        return response.json() as Promise<{
+          shiftOpen: boolean;
+          denominations: Denomination[];
+          cardsEnabled?: boolean;
+          transfers?: TransferSummary | null;
+          expected?: number | null;
+          expensesEnabled?: boolean;
+        }>;
       })
       .then((payload) => {
+        // كل شيء يظهر مرة واحدة بعد وصول البيانات، لا على أجزاء.
+        setExpected(typeof payload.expected === "number" ? payload.expected : null);
+        setExpensesEnabled(Boolean(payload.expensesEnabled));
         setTransfers(payload.transfers?.enabled ? payload.transfers : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
         setCardsEnabled(Boolean(payload.cardsEnabled));
-        setAttempt(1);
-        setParentCountId(null);
-        setFirstCounted(null);
+        if (reset) {
+          setAttempt(1);
+          setParentCountId(null);
+          setFirstCounted(null);
+        }
       })
-      .catch((error: Error) => setMessage(error.message));
+      .catch((error: Error) => setMessage(error.message))
+      .finally(() => setLoaded(true));
+  }
+
+  useEffect(() => {
+    void loadContext(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
 
   async function refreshTransfers() {
@@ -164,6 +195,19 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     }
   }
 
+  if (expensesOpen) {
+    return <CashExpensesScreen session={session} desktop={desktop} onBack={() => { setExpensesOpen(false); void loadContext(false); }} />;
+  }
+
+  if (!loaded) {
+    return (
+      <section className="new-customer sales-review" dir="rtl" aria-label="جرد الجرار">
+        <ScreenHeader title="جرد الجرار" onBack={onBack} />
+        <div className="drawer-loading"><Waiting compact label="جاري فتح الجرار" /></div>
+      </section>
+    );
+  }
+
   return (
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
@@ -181,8 +225,10 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       ) : (
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
-            {transfers ? (
+            {transfers || expensesEnabled ? (
               <div className="drawer-quick" role="group" aria-label="إجراءات سريعة">
+                {transfers ? (
+                  <>
                 <button className="drawer-quick-button is-send" type="button" onClick={() => setTransferDialog("send")}>
                   <SendIcon />
                   <span>تحويل</span>
@@ -192,16 +238,27 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   <span>استقبال</span>
                   {transfers.incoming > 0 ? <b className="drawer-quick-badge" aria-label={`${transfers.incoming} بانتظار الاستلام`}>{transfers.incoming}</b> : null}
                 </button>
+                  </>
+                ) : null}
+                {expensesEnabled ? (
+                  <button className="drawer-quick-button is-expense" type="button" onClick={() => setExpensesOpen(true)}>
+                    <ExpenseIcon />
+                    <span>نفقات</span>
+                  </button>
+                ) : null}
               </div>
+            ) : null}
+            {expected !== null ? (
+              <article className="drawer-expected"><span>قيمة الجرار</span><strong>₪ {money(expected)}</strong></article>
             ) : null}
             {attempt === 2 ? (
               <div className="drawer-counts">
-                <article><span>العد الأول</span><strong>₪ {money(firstCounted ?? 0)}</strong></article>
+                <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(firstCounted ?? 0)}</strong></article>
                 <p className="drawer-recount">المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد.</p>
-                <article><span>العد الثاني</span><strong>₪ {money(counted)}</strong></article>
+                <article className="drawer-total"><span>العد الثاني</span><strong>₪ {money(counted)}</strong></article>
               </div>
             ) : (
-              <article><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
+              <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
             )}
             {askJustification ? (
               <label className="drawer-note">تبرير الموظف
@@ -210,8 +267,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
             ) : null}
             {message ? <p className="form-error">{message}</p> : null}
             {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
-            <button className="primary-button" type="button" disabled={pending || !shiftOpen || (askJustification && justification.trim().length === 0)} onClick={() => void confirm()}>تأكيد العد</button>
-            <button className="ghost-button drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); }}>مسح الكميات</button>
+            <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || (askJustification && justification.trim().length === 0)} onClick={() => void confirm()}>تأكيد العد</button>
+            <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); }}>مسح الكميات</button>
           </aside>
           <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {denominations.map((item, index) => (
