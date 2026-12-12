@@ -78,6 +78,12 @@ public sealed class UpdaterChannelTests
         Assert.True(
             updater.IndexOf("$Site/downloads/branch-agent.json", StringComparison.Ordinal) < updater.IndexOf("api.github.com", StringComparison.Ordinal),
             "the site must be tried before GitHub");
+        // Fast update: no PowerShell progress bar (it slowed the 70 MB download and unzip to minutes),
+        // fast unzip, and only the changed files are backed up and copied.
+        Assert.Contains("$ProgressPreference = 'SilentlyContinue'", updater, StringComparison.Ordinal);
+        Assert.Contains("ZipFile]::ExtractToDirectory", updater, StringComparison.Ordinal);
+        Assert.DoesNotContain("Expand-Archive", updater, StringComparison.Ordinal);
+        Assert.Contains("Get-ChangedFiles $stage $dest", updater, StringComparison.Ordinal);
         Assert.Contains("schtasks.exe /Create", installer, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-ScheduledTask", installer, StringComparison.Ordinal);
         Assert.True(updater.All(character => character < 128), "xtrapos-updater.ps1 must stay ASCII for Windows PowerShell 5.1.");
