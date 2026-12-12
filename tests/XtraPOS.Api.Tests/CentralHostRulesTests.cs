@@ -126,4 +126,31 @@ public sealed class CentralHostRulesTests
         Assert.Equal("https://app.vellpos.com", HostedSite.OriginFromZoneIdentifier(
             "[ZoneTransfer]\nHostUrl=https://app.vellpos.com/downloads/XtraPOS-BranchAgent-Setup.exe\n"));
     }
+    [Fact]
+    public void Follower_computer_keeps_the_point_number_the_manager_chose()
+    {
+        int[] used = [1, 2, 3, 7];
+        Assert.Null(CentralHostRules.PointNumberProblem(null, used));
+        Assert.Null(CentralHostRules.PointNumberProblem(5, used));
+        Assert.Equal("رقم النقطة 3 مستخدم. الرقم المتاح هو 4.", CentralHostRules.PointNumberProblem(3, used));
+        Assert.NotNull(CentralHostRules.PointNumberProblem(0, used));
+        Assert.Equal("Windows", CentralHostRules.NormalizePlatform("windows"));
+        Assert.True(CentralHostRules.IsComputer("Windows"));
+        Assert.False(CentralHostRules.IsComputer(CentralHostRules.NormalizePlatform("android")));
+    }
+
+    [Fact]
+    public void Follower_branch_list_has_no_repeated_names()
+    {
+        var business = Guid.NewGuid();
+        var rows = new[]
+        {
+            new HostBranch(Guid.NewGuid(), "Shop2", "Retail", business, "SW", null, null),
+            new HostBranch(Guid.NewGuid(), "shop2 ", "Retail", business, "SW", null, Now),
+            new HostBranch(Guid.NewGuid(), "Shop1P2", "Retail", business, "SW", null, null),
+        };
+        var distinct = CentralHostRules.DistinctBranches(rows);
+        Assert.Equal(2, distinct.Count);
+        Assert.Equal(rows[1].BranchId, distinct.Single(row => row.BranchName.Trim().Equals("shop2", StringComparison.OrdinalIgnoreCase)).BranchId);
+    }
 }

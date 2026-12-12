@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using XtraPOS.Api.Data;
+using XtraPOS.Api.Devices;
 
 namespace XtraPOS.Api.CentralHost;
 
@@ -61,8 +62,25 @@ public static class CentralHostRules
     {
         "android" => "Android",
         "ios" => "iOS",
+        "windows" => "Windows",
         _ => "Other",
     };
+
+    /// <summary>حاسوب «فرع تابع» (لا موبايل): يُسجَّل في المنصّة حاسوباً ضمن حد الأجهزة.</summary>
+    public static bool IsComputer(string platform) => platform == "Windows";
+
+    /// <summary>
+    /// «فرع تابع»: رقم النقطة الذي اختاره المدير. null = يُعطى أول رقم متاح.
+    /// الرقم لا يتكرر مع أي نقطة في سجل النقاط المركزي.
+    /// </summary>
+    public static string? PointNumberProblem(int? requested, IReadOnlyCollection<int> used)
+    {
+        if (requested is null) return null;
+        if (requested <= 0) return "رقم النقطة يجب أن يكون عدداً صحيحاً موجباً.";
+        return PosNumberAllocator.IsAvailable(used, requested.Value)
+            ? null
+            : $"رقم النقطة {requested} مستخدم. الرقم المتاح هو {PosNumberAllocator.SuggestNext(used)}.";
+    }
 
     /// <summary>
     /// قاعدة المالك: لا يتكرر اسم في أي قائمة. الفروع المكررة على المركز (3 × Labtop) تظهر مرة واحدة،

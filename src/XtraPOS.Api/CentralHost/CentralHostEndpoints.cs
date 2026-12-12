@@ -34,6 +34,7 @@ public static class CentralHostEndpoints
 
         group.MapGet("/status", StatusAsync);
         group.MapPost("/company", CompanyAsync);
+        group.MapPost("/company/manual", ManualCentralAsync);
         group.MapPost("/pairing", PairAsync);
         group.MapPost("/devices", RegisterAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
@@ -104,6 +105,71 @@ public static class CentralHostEndpoints
                 throttle.Fail(key, now);
                 throw;
             }
+        });
+    }
+
+    public sealed class ManualCentralBody
+    {
+        public string? Server { get; set; }
+        public int? Port { get; set; }
+        public string? DatabaseName { get; set; }
+        public string? Username { get; set; }
+        public string? Password { get; set; }
+    }
+
+    /// <summary>
+    /// «فرع تابع» بإدخال المركز يدوياً: يُتحقق من الاتصال بحساب SQL المدخل، ثم تُعرف الشركة من الترخيص المركزي
+    /// الذي يحدد نفس الخادم والقاعدة. الرد تذكرة قصيرة (XT-) تُستعمل مكان رمز الشركة في الخطوات التالية.
+    /// </summary>
+    private static async Task<IResult> ManualCentralAsync(
+        ManualCentralBody? body,
+        HttpContext http,
+        CentralHostThrottle throttle,
+        CancellationToken cancellationToken)
+    {
+        var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
+        if (companies is not { Enabled: true }) return Problem("إدخال المركز يدوياً غير متاح على هذا الموقع.", StatusCodes.Status404NotFound);
+        var server = (body?.Server ?? "").Trim();
+        var database = (body?.DatabaseName ?? "").Trim();
+        var username = (body?.Username ?? "").Trim();
+        if (server.Length == 0 || database.Length == 0 || username.Length == 0 || string.IsNullOrEmpty(body?.Password))
+        {
+            return Problem("أدخل عنوان خادم المركز واسم القاعدة وحساب SQL وكلمة المرور.");
+        }
+
+        if (body.Port is <= 0 or > 65535) return Problem("المنفذ غير صحيح.");
+        if (!XtraPOS.Api.Platform.PlatformRules.IsSafeDatabaseName(database)) return Problem("اسم قاعدة المركز غير صالح.");
+        var key = CentralHostThrottle.Key("manual-central:" + server, http.Connection.RemoteIpAddress?.ToString());
+        var now = DateTime.UtcNow;
+        if (throttle.IsBlocked(key, now)) return Problem(AuthService.LockedMessage, StatusCodes.Status429TooManyRequests);
+        return await GuardAsync(async () =>
+        {
+            var entered = new SqlEndpointSettings(
+                DatabaseRole.Central, SqlEndpointSettings.Remote, server, null, body.Port, database,
+                SqlEndpointSettings.SqlLogin, username, body.Password, true, true);
+            try
+            {
+                await using var connection = new SqlConnection(entered.BuildConnectionString(database));
+                await connection.OpenAsync(cancellationToken);
+                if (!await CentralHostIdentity.TableExistsAsync(connection, "dbo.CentralPosRegistry", cancellationToken))
+                {
+                    throttle.Fail(key, now);
+                    return Problem("هذه القاعدة ليست قاعدة مركز VellPOS.");
+                }
+            }
+            catch (SqlException)
+            {
+                throttle.Fail(key, now);
+                return Problem("تعذر الاتصال بقاعدة المركز بهذه البيانات. تحقق من العنوان والمنفذ والحساب.", StatusCodes.Status400BadRequest);
+            }
+
+            var company = await companies.ForCentralAsync(server, body.Port, database, cancellationToken);
+            throttle.Succeed(key);
+            return Results.Ok(new
+            {
+                companyName = company.CompanyName,
+                joinCode = XtraPOS.Api.Platform.CompanyCentralResolver.IssueFollowerTicket(company.CompanyId),
+            });
         });
     }
 
@@ -287,6 +353,8 @@ public static class CentralHostEndpoints
         public Guid BranchId { get; set; }
         public string? DeviceName { get; set; }
         public string? Platform { get; set; }
+        /// <summary>«فرع تابع» على الحاسوب: رقم النقطة الذي اختاره المدير (فارغ = أول رقم متاح).</summary>
+        public int? PosNumber { get; set; }
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -311,12 +379,15 @@ public static class CentralHostEndpoints
             var branch = (await CentralHostIdentity.BranchesForAsync(central, grant.Value.UserId, grant.Value.Admin, cancellationToken))
                 .FirstOrDefault(item => item.BranchId == body.BranchId);
             if (branch is null) return Problem("الفرع غير متاح لهذا المدير.", StatusCodes.Status403Forbidden);
+            var platform = CentralHostRules.NormalizePlatform(body.Platform);
             var (device, token) = await CentralHostIdentity.RegisterAsync(
-                central, branch, body.DeviceName, CentralHostRules.NormalizePlatform(body.Platform), grant.Value.UserId, cancellationToken);
+                central, branch, body.DeviceName, platform, grant.Value.UserId, cancellationToken, body.PosNumber);
             pairings.Consume(body.PairingToken);
             if (company is not null)
             {
-                await companies!.RegisterPhoneAsync(company, device, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                await companies!.RegisterPhoneAsync(
+                    company, device, http.Connection.RemoteIpAddress?.ToString(), cancellationToken,
+                    CentralHostRules.IsComputer(platform) ? "Computer" : "Phone");
             }
 
             return Results.Ok(SessionView(device, token));

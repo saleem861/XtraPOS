@@ -377,7 +377,8 @@ public sealed class CentralHostIdentity(
         string? deviceName,
         string platform,
         Guid registeredBy,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? requestedNumber = null)
     {
         if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken))
         {
@@ -394,7 +395,12 @@ public sealed class CentralHostIdentity(
                 while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
             }
 
-            var number = PosNumberAllocator.SuggestNext(used);
+            if (CentralHostRules.PointNumberProblem(requestedNumber, used) is { } numberProblem)
+            {
+                throw new CentralHostException(numberProblem, StatusCodes.Status409Conflict);
+            }
+
+            var number = requestedNumber ?? PosNumberAllocator.SuggestNext(used);
             var name = CentralHostRules.NormalizeDeviceName(deviceName, number)
                 ?? throw new CentralHostException("اسم الجهاز طويل جداً.");
             var deviceId = Guid.NewGuid();

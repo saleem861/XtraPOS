@@ -81,24 +81,40 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
     }
 
     /// <summary>موبايل جديد: الشركة من رمزها. رمز خاطئ أو قديم ← 404.</summary>
+    /// <remarks>
+    /// يقبل أيضاً («فرع تابع» على الحاسوب): رمز الترخيص XL- لشركة مفعّلة، وتذكرة قصيرة XT- تصدر بعد إدخال المركز يدوياً.
+    /// </remarks>
     public async Task<CompanyCentral> ForJoinCodeAsync(string? joinCode, CancellationToken cancellationToken)
     {
-        var normalized = PlatformRules.NormalizeJoinCode(joinCode)
-            ?? throw new CentralHostException(UnknownJoinCode, StatusCodes.Status404NotFound);
+        if (FollowerTicketCompany(joinCode) is Guid ticketCompany)
+        {
+            return await ForCompanyAsync(ticketCompany, cancellationToken);
+        }
+
+        var normalized = PlatformRules.NormalizeJoinCode(joinCode);
+        var license = normalized is null ? PlatformRules.NormalizeLicenseCode(joinCode) : null;
+        if (normalized is null && license is null)
+        {
+            throw new CentralHostException(UnknownJoinCode, StatusCodes.Status404NotFound);
+        }
+
         try
         {
             await using var connection = await platform.OpenAsync(cancellationToken);
             var (company, problem) = await ReadAsync(
                 connection,
-                """
-                SELECT company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
+                $"""
+                SELECT TOP (1) company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
                        license.CentralServer, license.CentralPort, license.CentralDatabase, license.CentralUser, license.CentralPasswordProtected,
                        CAST(1 AS bit)
                 FROM dbo.Companies AS company
                 JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
-                WHERE company.JoinCodeHash = @key;
+                WHERE {(license is null ? "company.JoinCodeHash" : "license.CodeHash")} = @key
+                ORDER BY company.CreatedAt DESC;
                 """,
-                command => command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(normalized),
+                command => command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = license is null
+                    ? PlatformRules.HashSecret(normalized!)
+                    : PlatformRules.HashCode(license),
                 cancellationToken);
             if (problem is not null) throw new CentralHostException(problem, StatusCodes.Status403Forbidden);
             return company ?? throw new CentralHostException(UnknownJoinCode, StatusCodes.Status404NotFound);
@@ -111,6 +127,109 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         {
             throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
         }
+    }
+
+    /// <summary>تذاكر «فرع تابع» بعد إدخال المركز يدوياً: XT-… ← الشركة، لمدة 30 دقيقة.</summary>
+    private static readonly ConcurrentDictionary<string, (Guid CompanyId, DateTime ExpiresAt)> FollowerTickets = new(StringComparer.Ordinal);
+    public const string FollowerTicketPrefix = "XT-";
+    public const string UnknownCentral = "هذا المركز غير مسجّل بترخيص مركزي في VellPOS. استعمل رمز الترخيص أو رمز الشركة.";
+
+    public static string IssueFollowerTicket(Guid companyId)
+    {
+        var now = DateTime.UtcNow;
+        foreach (var stale in FollowerTickets.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
+        {
+            FollowerTickets.TryRemove(stale, out _);
+        }
+
+        var ticket = FollowerTicketPrefix + XtraPOS.Api.CentralHost.CentralHostRules.NewToken(24);
+        FollowerTickets[ticket] = (companyId, now.AddMinutes(30));
+        return ticket;
+    }
+
+    private static Guid? FollowerTicketCompany(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (!text.StartsWith(FollowerTicketPrefix, StringComparison.Ordinal)) return null;
+        if (!FollowerTickets.TryGetValue(text, out var entry) || entry.ExpiresAt <= DateTime.UtcNow)
+        {
+            throw new CentralHostException("انتهت مهلة الربط. أدخل المركز من جديد.", StatusCodes.Status401Unauthorized);
+        }
+
+        return entry.CompanyId;
+    }
+
+    private async Task<CompanyCentral> ForCompanyAsync(Guid companyId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            var (company, problem) = await ReadAsync(
+                connection,
+                """
+                SELECT company.CompanyID, company.Name, license.Kind, license.MaxDevices, license.ExpiresAt, license.SuspendedAt,
+                       license.CentralServer, license.CentralPort, license.CentralDatabase, license.CentralUser, license.CentralPasswordProtected,
+                       CAST(1 AS bit)
+                FROM dbo.Companies AS company
+                JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+                WHERE company.CompanyID = @key;
+                """,
+                command => command.Parameters.Add("@key", SqlDbType.UniqueIdentifier).Value = companyId,
+                cancellationToken);
+            if (problem is not null) throw new CentralHostException(problem, StatusCodes.Status403Forbidden);
+            return company ?? throw new CentralHostException(UnknownCentral, StatusCodes.Status404NotFound);
+        }
+        catch (PlatformException exception)
+        {
+            throw new CentralHostException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (SqlException)
+        {
+            throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    /// <summary>
+    /// «فرع تابع» بإدخال المركز يدوياً: الشركة التي يحدد ترخيصُها المركزي نفسَ الخادم والمنفذ والقاعدة.
+    /// المتصل أثبت معرفته بالمركز بفتح اتصال بحسابه قبل هذا.
+    /// </summary>
+    public async Task<CompanyCentral> ForCentralAsync(string? server, int? port, string? database, CancellationToken cancellationToken)
+    {
+        var candidates = new List<(Guid CompanyId, string? Server, int? Port, string? Database)>();
+        try
+        {
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                """
+                SELECT company.CompanyID, license.CentralServer, license.CentralPort, license.CentralDatabase
+                FROM dbo.Companies AS company
+                JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+                WHERE license.Kind = N'Central' AND license.CentralServer IS NOT NULL
+                ORDER BY company.CreatedAt DESC;
+                """,
+                connection);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                candidates.Add((
+                    reader.GetGuid(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.IsDBNull(2) ? null : reader.GetInt32(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+            }
+        }
+        catch (PlatformException exception)
+        {
+            throw new CentralHostException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (SqlException)
+        {
+            throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var match = candidates.FirstOrDefault(item => PlatformRules.SameCentral(item.Server, item.Port, item.Database, server, port, database));
+        if (match.CompanyId == Guid.Empty) throw new CentralHostException(UnknownCentral, StatusCodes.Status404NotFound);
+        return await ForCompanyAsync(match.CompanyId, cancellationToken);
     }
 
     /// <summary>قبل ربط موبايل جديد: هل بقي مكان في حد الأجهزة؟</summary>
@@ -126,19 +245,20 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
     }
 
     /// <summary>بعد ربط الموبايل على مركز شركته: يُسجَّل في المنصّة (يُحسب من الحد، ويعرف الموقع مركزه).</summary>
-    public async Task RegisterPhoneAsync(CompanyCentral company, HostDevice device, string? address, CancellationToken cancellationToken)
+    public async Task RegisterPhoneAsync(CompanyCentral company, HostDevice device, string? address, CancellationToken cancellationToken, string kind = "Phone")
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using (var command = new SqlCommand(
             """
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
                 INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
-                VALUES (@device, @company, @branch, N'Phone', @pos, @name, SYSUTCDATETIME(), @address);
+                VALUES (@device, @company, @branch, @kind, @pos, @name, SYSUTCDATETIME(), @address);
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch)
                 INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @branchName);
             """,
             connection))
         {
+            command.Parameters.Add("@kind", SqlDbType.NVarChar, 20).Value = kind == "Computer" ? "Computer" : "Phone";
             command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = device.DeviceId;
             command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
             command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = device.BranchId;
@@ -149,7 +269,7 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await VendorService.LogAsync(connection, null, company.CompanyId, "PhoneRegistered", $"{device.DeviceName} — {device.BranchName}", address, cancellationToken);
+        await VendorService.LogAsync(connection, null, company.CompanyId, kind == "Computer" ? "ComputerRegistered" : "PhoneRegistered", $"{device.DeviceName} — {device.BranchName}", address, cancellationToken);
         DeviceCache.TryRemove(device.DeviceId, out _);
     }
 
