@@ -25,13 +25,14 @@ import {
   type Pairing,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
-import { mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+import { isMobileDevice, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
+import { PosScreen } from "./PosScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { StatusScreen } from "./StatusScreen";
@@ -47,7 +48,16 @@ type View =
   | { kind: "choose"; pairing: Pairing }
   | { kind: "login"; session: DeviceSession }
   | { kind: "fingerprint"; session: DeviceSession; user: CurrentUser }
-  | { kind: "home"; session: DeviceSession; user: CurrentUser; inventory: boolean };
+  | { kind: "home"; session: DeviceSession; user: CurrentUser; inventory: boolean; pos?: boolean };
+
+/**
+ * «فرع تابع» على حاسوب (12 ديسمبر 2026): يبيع على قاعدة المركز مباشرة، فيفتح على شاشة البيع.
+ * الموبايل يبقى للجرد والنواقص.
+ */
+export function followerSells(publicSite: boolean, mobile: boolean = isMobileDevice()): boolean {
+  // البيع على المركز يمر عبر الموقع العام (app.vellpos.com) وحده.
+  return publicSite && !mobile;
+}
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof SetupClientError || error instanceof Error ? error.message || fallback : fallback;
@@ -68,6 +78,9 @@ export function CentralHostApp({
   phone?: boolean;
 } = {}) {
   const [view, setView] = useState<View>({ kind: "loading" });
+  const sells = followerSells(phone);
+  const homeView = (session: DeviceSession, user: CurrentUser): View =>
+    ({ kind: "home", session, user, inventory: !sells, pos: sells });
   const [status, setStatus] = useState<CentralHostStatus | null>(null);
 
   useEffect(() => {
@@ -105,7 +118,7 @@ export function CentralHostApp({
       const session = { ...device, deviceToken: stored.deviceToken, follower: true };
       saveFollowerDevice(session);
       const user = await followerMe(session);
-      setView(user ? { kind: "home", session, user, inventory: true } : { kind: "login", session });
+      setView(user ? homeView(session, user) : { kind: "login", session });
     } catch (error) {
       setView({ kind: "error", message: errorText(error, "تعذر الاتصال بخادم المركز.") });
     }
@@ -207,7 +220,7 @@ export function CentralHostApp({
             session={view.session}
             onSignedIn={(signedIn, withPassword) => {
               const session = view.session;
-              const home = () => setView({ kind: "home", session, user: signedIn, inventory: true });
+              const home = () => setView(homeView(session, signedIn));
               // كما في التطبيق القديم: بعد الدخول بكلمة المرور يُعرض تفعيل البصمة مرة، إن دعمها الجهاز.
               if (!withPassword || fingerprintOwner(session.deviceId) || fingerprintDismissed(session.deviceId)) { home(); return; }
               void fingerprintSupported().then((supported) => {
@@ -220,11 +233,17 @@ export function CentralHostApp({
         {view.kind === "fingerprint" ? (
           <EnableFingerprintScreen
             session={view.session}
-            onDone={() => setView({ kind: "home", session: view.session, user: view.user, inventory: true })}
+            onDone={() => setView(homeView(view.session, view.user))}
           />
         ) : null}
         {view.kind === "home" ? (
-          view.inventory ? (
+          view.pos ? (
+            <PosScreen
+              session={view.session}
+              user={view.user}
+              onBack={() => setView({ ...view, pos: false, inventory: false })}
+            />
+          ) : view.inventory ? (
             <InventoryScreen
               session={view.session}
               permissions={view.user.permissions}
@@ -238,7 +257,10 @@ export function CentralHostApp({
                 <p>{view.session.branchName} — {view.session.stationName} (نقطة رقم {view.session.stationNumber})</p>
               </header>
               <div className="wizard-actions">
-                <button className="primary-button" type="button" onClick={() => setView({ ...view, inventory: true })}>الجرد والنواقص</button>
+                {sells ? (
+                  <button className="primary-button" type="button" onClick={() => setView({ ...view, pos: true, inventory: false })}>البيع</button>
+                ) : null}
+                <button className={sells ? "ghost-button" : "primary-button"} type="button" onClick={() => setView({ ...view, inventory: true })}>الجرد والنواقص</button>
                 <button className="ghost-button" type="button" onClick={() => void logout(view.session)}>تسجيل خروج</button>
               </div>
             </section>

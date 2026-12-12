@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CentralHostApp } from "./CentralHostApp";
+import { CentralHostApp, followerSells } from "./CentralHostApp";
 import { mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 
 type Call = { url: string; method: string; body: string; headers: Record<string, string> };
@@ -238,5 +238,13 @@ describe("central host (note 21)", () => {
     } finally {
       window.history.pushState({}, "", "/");
     }
+  });
+});
+
+describe("فرع تابع على حاسوب", () => {
+  it("يبيع من الموقع العام على الحاسوب وحده، والموبايل يبقى للجرد", () => {
+    expect(followerSells(true, false)).toBe(true);
+    expect(followerSells(true, true)).toBe(false);
+    expect(followerSells(false, false)).toBe(false);
   });
 });

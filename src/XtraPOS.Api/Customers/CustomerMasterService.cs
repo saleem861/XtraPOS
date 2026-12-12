@@ -1282,6 +1282,7 @@ public sealed class CustomerMasterService(
 
     private static async Task<Guid> BusinessIdAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Setting("BusinessID") is Guid follower) return follower;
         await using (var setting = Command(
             connection,
             transaction,

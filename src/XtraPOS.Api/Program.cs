@@ -1242,6 +1242,58 @@ if (app.Environment.IsHostedSite() && centralHostMode is null)
     });
 }
 
+if (app.Environment.IsHostedSite() && centralHostMode is null)
+{
+    // «الفرع التابع» (قرار المالك 12 ديسمبر 2026): البيع من الحاسوب التابع على قاعدة المركز مباشرة.
+    // الطلب يُوجَّه للمركز فقط بعد التحقق من الجهاز ورمزه على مركز شركته؛ وإلا يبقى كما هو.
+    app.Use(async (context, next) =>
+    {
+        var identity = context.RequestServices.GetService<CentralHostIdentity>();
+        if (identity is null || !identity.Handles(context))
+        {
+            await next();
+            return;
+        }
+
+        if (CentralFollowerRoute.IsUnavailablePath(context.Request.Path))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { code = "FOLLOWER_UNAVAILABLE", message = CentralFollowerRoute.Unavailable });
+            return;
+        }
+
+        if (!CentralFollowerRoute.IsSalePath(context.Request.Path))
+        {
+            await next();
+            return;
+        }
+
+        var central = await identity.ReadSettingsAsync(context.RequestAborted);
+        if (central is null)
+        {
+            throw new CentralHostException("لم يُربط الموقع بالإدارة المركزية بعد.", StatusCodes.Status503ServiceUnavailable);
+        }
+
+        HostDevice device;
+        await using (var connection = await identity.OpenAsync(context.RequestAborted))
+        {
+            device = await CentralHostIdentity.ReadDeviceAsync(connection, context.Request, context.RequestAborted)
+                ?? throw new CentralHostException("هذا الجهاز غير مربوط بالمركز. أعد ربطه.", StatusCodes.Status401Unauthorized);
+            await CentralFollowerRoute.EnsureStationAsync(connection, device, context.RequestAborted);
+        }
+
+        CentralFollowerRoute.Set(new CentralFollowerRoute(central, device.DeviceId, device.BusinessId, device.BranchId, device.PosNumber));
+        try
+        {
+            await next();
+        }
+        finally
+        {
+            CentralFollowerRoute.Set(null);
+        }
+    });
+}
+
 if (app.Environment.IsHostedSite() || isCentralHost)
 {
     var forwarded = new ForwardedHeadersOptions

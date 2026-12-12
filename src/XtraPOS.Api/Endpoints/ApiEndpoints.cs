@@ -157,6 +157,7 @@ public static class ApiEndpoints
 
     private static async Task<Guid?> ReadConfiguredBranchIdAsync(SqlConnectionFactory connections, CancellationToken cancellationToken)
     {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Setting("BranchID") is Guid follower) return follower;
         try
         {
             await using var connection = new SqlConnection(connections.CreateBranchConnectionString());

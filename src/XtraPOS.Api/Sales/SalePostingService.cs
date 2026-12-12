@@ -254,6 +254,7 @@ public sealed class SalePostingService(
             header.Parameters.AddWithValue("@status", SaleStatuses.Draft);
             AddMoney(header, "@subtotal", subtotal);
             AddMoney(header, "@total", subtotal);
+            await XtraPOS.Api.CentralHost.CentralFollowerRoute.ApplySaleNumberAsync(header, branchId, cancellationToken);
             var saleNumber = Convert.ToInt64(await header.ExecuteScalarAsync(cancellationToken));
 
             foreach (var line in lines)
@@ -507,6 +508,7 @@ public sealed class SalePostingService(
 
     private static async Task<Guid> ReadGuidSettingAsync(SqlConnection connection, string key, CancellationToken cancellationToken)
     {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Setting(key) is Guid follower) return follower;
         await using var command = new SqlCommand(
             "SELECT CONVERT(uniqueidentifier, SettingValue) FROM dbo.SystemSettings WHERE SettingKey = @key;",
             connection);
