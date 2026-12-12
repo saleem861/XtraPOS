@@ -8,6 +8,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 draws a progress bar for every downloaded block and every unzipped file;
+# with the 70 MB self-contained package that made one update take many minutes. Never draw it.
+$ProgressPreference = 'SilentlyContinue'
 $ServiceName = 'XtraPOSBranchAgent'
 $Repository = 'saleem861/XtraPOS'
 # Devices update from the VellPOS site (step D, 11 Dec 2026), so the code repository can become private.
@@ -104,11 +107,46 @@ function Copy-Tree([string]$from, [string]$to, [switch]$KeepLocal) {
   $count = 0
   Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
     $relative = $_.FullName.Substring($root.Length + 1)
-    if ($KeepLocal -and (($relative -like 'App_Data\*') -or ($_.Name -like 'appsettings*.json') -or ($relative -like 'Updater\*'))) { return }
+    if ($KeepLocal -and (Test-KeepLocal $relative)) { return }
     $target = Join-Path $to $relative
     $parent = Split-Path $target -Parent
     if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
     Copy-Item -LiteralPath $_.FullName -Destination $target -Force
+    $count++
+  }
+  return $count
+}
+
+function Test-KeepLocal([string]$relative) {
+  return (($relative -like 'App_Data\*') -or ((Split-Path $relative -Leaf) -like 'appsettings*.json') -or ($relative -like 'Updater\*'))
+}
+
+# Only the files that differ from the installed ones (new, other size or other SHA-256).
+# The .NET runtime inside the package rarely changes, so most updates copy a few files instead of hundreds.
+function Get-ChangedFiles([string]$from, [string]$to) {
+  $root = (Get-Item -LiteralPath $from).FullName.TrimEnd('\')
+  $changed = New-Object System.Collections.Generic.List[string]
+  Get-ChildItem -LiteralPath $root -Recurse -File | ForEach-Object {
+    $relative = $_.FullName.Substring($root.Length + 1)
+    if (Test-KeepLocal $relative) { return }
+    $target = Join-Path $to $relative
+    if (-not (Test-Path -LiteralPath $target)) { $changed.Add($relative); return }
+    $existing = Get-Item -LiteralPath $target
+    if ($existing.Length -ne $_.Length) { $changed.Add($relative); return }
+    if ((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash) { $changed.Add($relative) }
+  }
+  return ,$changed
+}
+
+function Copy-Files([string]$from, [string]$to, $files) {
+  $count = 0
+  foreach ($relative in $files) {
+    $source = Join-Path $from $relative
+    if (-not (Test-Path -LiteralPath $source)) { continue }
+    $target = Join-Path $to $relative
+    $parent = Split-Path $target -Parent
+    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+    Copy-Item -LiteralPath $source -Destination $target -Force
     $count++
   }
   return $count
@@ -162,26 +200,43 @@ function Invoke-Update([string]$requestId) {
     return
   }
 
-  if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
   New-Item -ItemType Directory -Force -Path $Work | Out-Null
   $zip = Join-Path $Work 'package.zip'
   $stage = Join-Path $Work 'stage'
   $backup = Join-Path $Work 'backup'
+  foreach ($old in @($stage, $backup)) { if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
+  New-Item -ItemType Directory -Force -Path $backup | Out-Null
 
   Set-Status 'Running' 'Downloading' ''
-  Invoke-WebRequest -Uri $release.url -OutFile $zip -UseBasicParsing -TimeoutSec 600
-  if ($release.size -gt 0 -and (Get-Item $zip).Length -ne [long]$release.size) { throw 'downloaded package size does not match the release' }
-  if ($release.sha256) {
-    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($actual -ne ([string]$release.sha256).ToLowerInvariant()) { throw 'downloaded package SHA-256 does not match the release' }
+  # A package already downloaded for this release (an earlier try that stopped later) is reused.
+  $cached = $false
+  if ($release.sha256 -and (Test-Path $zip)) {
+    $cached = ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -eq ([string]$release.sha256).ToLowerInvariant())
   }
-  Expand-Archive -Path $zip -DestinationPath $stage -Force
+  if ($cached) {
+    Write-Log 'package already downloaded; reusing it'
+  } else {
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    $started = Get-Date
+    Invoke-WebRequest -Uri $release.url -OutFile $zip -UseBasicParsing -TimeoutSec 600
+    Write-Log ('downloaded {0} bytes in {1:n0} s' -f (Get-Item $zip).Length, ((Get-Date) - $started).TotalSeconds)
+    if ($release.size -gt 0 -and (Get-Item $zip).Length -ne [long]$release.size) { throw 'downloaded package size does not match the release' }
+    if ($release.sha256) {
+      $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($actual -ne ([string]$release.sha256).ToLowerInvariant()) { throw 'downloaded package SHA-256 does not match the release' }
+    }
+  }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
   foreach ($required in @('XtraPOS.Api.dll', 'XtraPOS.Api.exe', 'wwwroot\index.html')) {
     if (-not (Test-Path (Join-Path $stage $required))) { throw "package is missing $required" }
   }
 
   Set-Status 'Running' 'Backup' ''
-  $null = Copy-Tree $dest $backup -KeepLocal
+  $changed = Get-ChangedFiles $stage $dest
+  $added = @($changed | Where-Object { -not (Test-Path -LiteralPath (Join-Path $dest $_)) })
+  Write-Log ('{0} files changed ({1} new)' -f $changed.Count, $added.Count)
+  $null = Copy-Files $dest $backup $changed
 
   Set-Status 'Running' 'Stopping' ''
   $stopped = $false
@@ -189,8 +244,7 @@ function Invoke-Update([string]$requestId) {
     Stop-Branch $dest
     $stopped = $true
     Set-Status 'Running' 'Copying' ''
-    $copied = Copy-Tree $stage $dest -KeepLocal
-    if ($copied -lt 1) { throw 'no files copied' }
+    $null = Copy-Files $stage $dest $changed
     $marker = @{ serial = $serial; tag = [string]$release.tag; installedAt = (Get-Date).ToUniversalTime().ToString('o') }
     Write-JsonFile (Join-Path $dest 'release.json') $marker
     Set-Status 'Running' 'Starting' ''
@@ -203,6 +257,7 @@ function Invoke-Update([string]$requestId) {
     try {
       if ($stopped) { Stop-Branch $dest }
       $null = Copy-Tree $backup $dest -KeepLocal
+      foreach ($relative in $added) { Remove-Item -LiteralPath (Join-Path $dest $relative) -Force -ErrorAction SilentlyContinue }
     } catch { Write-Log ("restore error: " + $_.Exception.Message) }
     Start-Branch
     $null = Wait-Healthy 90
