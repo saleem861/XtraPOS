@@ -14,12 +14,16 @@ interface Denomination {
   isActive: boolean;
 }
 
+/** فئة البطاقات: عند تفعيلها يُدخل الكاشير مجموع دفع البطاقة في الجرد ويُحسب كأنه نقد. */
+export const CARDS_LABEL = "بطاقات";
+
 const empty = { denominationId: "", unitValue: "", displayName: "", sortOrder: "", isActive: true };
 
 export function CashDenominationScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
   const [rows, setRows] = useState<Denomination[]>([]);
   const [form, setForm] = useState(empty);
   const [message, setMessage] = useState("");
+  const [cardsEnabled, setCardsEnabled] = useState(false);
   const desktop = usesDesktopCustomerKeyboard() || (typeof window.matchMedia === "function" && window.matchMedia("(orientation: landscape) and (min-width: 900px)").matches);
   const [keyboardOpen] = useFullKeyboardVisible();
 
@@ -30,6 +34,27 @@ export function CashDenominationScreen({ session, onBack }: { session: DeviceSes
       return;
     }
     setRows(await response.json() as Denomination[]);
+    const settings = await fetch("/api/cash-drawer/settings", { headers: deviceHeaders(session) }).catch(() => null);
+    if (settings?.ok) {
+      const payload = await settings.json().catch(() => null) as { cardsEnabled?: boolean } | null;
+      setCardsEnabled(Boolean(payload?.cardsEnabled));
+    }
+  }
+
+  async function toggleCards() {
+    setMessage("");
+    const response = await fetch("/api/cash-drawer/settings", {
+      method: "POST",
+      headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+      body: JSON.stringify({ cardsEnabled: !cardsEnabled }),
+    });
+    const payload = await response.json().catch(() => null) as { cardsEnabled?: boolean; message?: string } | null;
+    if (!response.ok) {
+      setMessage(payload?.message || "تعذر حفظ فئة البطاقات.");
+      return;
+    }
+    setCardsEnabled(Boolean(payload?.cardsEnabled));
+    setMessage(payload?.cardsEnabled ? "فُعّلت فئة البطاقات: دفع البطاقة يُحسب كأنه نقد في الجرد." : "أُوقفت فئة البطاقات.");
   }
 
   useEffect(() => { void load(); }, [session]);
@@ -98,6 +123,13 @@ export function CashDenominationScreen({ session, onBack }: { session: DeviceSes
                   <td><button type="button" onClick={() => setForm({ denominationId: row.denominationId, unitValue: String(row.unitValue), displayName: row.displayName, sortOrder: String(row.sortOrder), isActive: row.isActive })}>تعديل</button></td>
                 </tr>
               ))}
+              <tr className={cardsEnabled ? "is-active-denom" : "is-stopped-denom"}>
+                <td>—</td>
+                <td>{CARDS_LABEL}</td>
+                <td>—</td>
+                <td>{cardsEnabled ? "فعّالة" : "موقوفة"}</td>
+                <td><button type="button" onClick={() => void toggleCards()}>{cardsEnabled ? "إيقاف" : "تفعيل"}</button></td>
+              </tr>
             </tbody>
           </table>
         </div>

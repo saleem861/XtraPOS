@@ -9,7 +9,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { DateInput } from "./DateInput";
 import { formatDateTime } from "../dateFormat";
-import { DEFERRED_LABEL } from "./CashDrawerScreen";
+import { CARD_LABEL, DEFERRED_LABEL } from "./CashDrawerScreen";
 
 interface ReviewLine {
   countId: string;
@@ -26,6 +26,7 @@ interface ReviewLine {
   final: boolean;
   decision: string | null;
   deferredAmount?: number;
+  cardAmount?: number;
 }
 
 interface DetailLine {
@@ -54,6 +55,7 @@ interface CountDetail {
   decidedAt: string | null;
   lines: DetailLine[];
   deferredAmount?: number;
+  cardAmount?: number;
 }
 
 interface Options {
@@ -211,7 +213,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
             </div>
             <div
               className="drawer-view-grid"
-              style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gridTemplateRows: `repeat(${Math.max(1, Math.ceil((shown.lines.length + (shown.deferredAmount ? 1 : 0)) / 3))}, minmax(0, 1fr))` }}
+              style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gridTemplateRows: `repeat(${Math.max(1, Math.ceil((shown.lines.length + (shown.deferredAmount ? 1 : 0) + (shown.cardAmount ? 1 : 0)) / 3))}, minmax(0, 1fr))` }}
             >
               {shown.lines.map((line) => (
                 <article key={line.displayName + line.unitValue}>
@@ -225,6 +227,13 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
                   <strong>{DEFERRED_LABEL}</strong>
                   <b>ورقة</b>
                   <span>₪ {money(shown.deferredAmount)}</span>
+                </article>
+              ) : null}
+              {shown.cardAmount ? (
+                <article className="drawer-deferred drawer-card">
+                  <strong>{CARD_LABEL}</strong>
+                  <b>بطاقة</b>
+                  <span>₪ {money(shown.cardAmount)}</span>
                 </article>
               ) : null}
             </div>
@@ -254,9 +263,9 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
           {message ? <p className="form-error">{message}</p> : null}
           <div className="sales-review-table">
             <table>
-              <thead><tr><th>عرض</th><th>الوقت</th><th>الموظف</th><th>الفرع</th><th>النقطة</th><th>المحاولة</th><th>المعدود</th><th>منه مؤجل</th><th>الفارق</th><th>الحالة</th><th>التبرير</th><th>القرار</th></tr></thead>
+              <thead><tr><th>عرض</th><th>الوقت</th><th>الموظف</th><th>الفرع</th><th>النقطة</th><th>المحاولة</th><th>المعدود</th><th>منه مؤجل</th><th>منه بطاقات</th><th>الفارق</th><th>الحالة</th><th>التبرير</th><th>القرار</th></tr></thead>
               <tbody>
-                {lines.length === 0 ? <tr><td colSpan={12}>لا توجد عمليات جرد.</td></tr> : lines.map((line) => (
+                {lines.length === 0 ? <tr><td colSpan={13}>لا توجد عمليات جرد.</td></tr> : lines.map((line) => (
                   <tr key={line.countId}>
                     <td><button type="button" className="sales-review-view" onClick={() => void open(line.countId)}>عرض</button></td>
                     <td>{stamp(line.countedAt)}</td>
@@ -266,6 +275,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
                     <td>{line.attempt === 1 ? "الأول" : "الثاني"}</td>
                     <td>{money(line.countedAmount)}</td>
                     <td>{line.deferredAmount ? money(line.deferredAmount) : "—"}</td>
+                    <td>{line.cardAmount ? money(line.cardAmount) : "—"}</td>
                     <td className={line.status === "Shortage" ? "is-short" : line.status === "Surplus" ? "is-over" : "is-match"}>{diffText(line.status, line.difference)}</td>
                     <td>{statusText(line.status)}</td>
                     <td>{line.justification || "—"}</td>

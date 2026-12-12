@@ -25,6 +25,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         await PullDenominationsAsync(cancellationToken);
         await using var connection = await OpenLocalAsync(cancellationToken);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
+        var cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken);
         // No manual shift start in the POS: the device's cash session is opened implicitly.
         await sessions.EnsureOpenAsync(actor, cancellationToken);
         return new
@@ -33,6 +34,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             attempt = 1,
             parentCountId = (Guid?)null,
             denominations,
+            cardsEnabled,
             transfers,
         };
     }
@@ -43,18 +45,24 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         IReadOnlyList<(Guid DenominationId, int Quantity)> lines,
         string? justification,
         CancellationToken cancellationToken,
-        decimal deferredAmount = 0m)
+        decimal deferredAmount = 0m,
+        decimal cardAmount = 0m)
     {
         var deferred = CashDrawerRules.Deferred(deferredAmount);
         await PullDenominationsAsync(cancellationToken);
         await sessions.EnsureOpenAsync(actor, cancellationToken);
-        var expected = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
-        if (expected is null)
+        var expectedCash = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
+        if (expectedCash is null)
         {
             throw new CashDrawerException("افتح الوردية قبل جرد الجرار.", StatusCodes.Status409Conflict);
         }
 
         await using var connection = await OpenLocalAsync(cancellationToken);
+        // فئة البطاقات: دفعات البطاقة تُعامل كأنها نقد، فتدخل في المتوقع ويُدخل الكاشير مجموعها في العد.
+        var cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken);
+        var card = CashDrawerRules.Card(cardAmount, cardsEnabled);
+        var cardPayments = cardsEnabled ? await sessions.SumCardPaymentsAsync(actor, cancellationToken) : 0m;
+        decimal? expected = CashDrawerRules.Expected(expectedCash.Value, cardPayments, cardsEnabled);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
         var quantities = new Dictionary<Guid, int>();
         foreach (var line in lines)
@@ -81,6 +89,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
 
         // المبلغ المؤجل (ورقة) يُدخل بقيمته ويدخل في المجموع المعدود.
         counted += deferred;
+        counted += card;
 
         var difference = CashDrawerRules.Difference(counted, expected.Value);
         var status = CashDrawerRules.Status(difference);
@@ -125,6 +134,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 charged = false,
                 counted,
                 deferred,
+                card,
                 message = "اكتب تبرير الفارق قبل التأكيد.",
             };
         }
@@ -138,13 +148,13 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             (
                 CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID,
                 ParentCountID, AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status,
-                Justification, IsFinal, CountedAt, DeferredAmount
+                Justification, IsFinal, CountedAt, DeferredAmount, CardAmount
             )
             VALUES
             (
                 @id, @business, @branch, @station, @device, @user, @session,
                 @parent, @attempt, @counted, @expected, @difference, @status,
-                @justification, @final, SYSUTCDATETIME(), @deferred
+                @justification, @final, SYSUTCDATETIME(), @deferred, @card
             );
             """,
             connection,
@@ -163,6 +173,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             AddMoney(insert, "@expected", expected.Value);
             AddMoney(insert, "@difference", difference);
             AddMoney(insert, "@deferred", deferred);
+            AddMoney(insert, "@card", card);
             insert.Parameters.AddWithValue("@status", status);
             insert.Parameters.AddWithValue("@justification", (object?)note ?? DBNull.Value);
             insert.Parameters.AddWithValue("@final", finalAttempt);
@@ -254,6 +265,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             difference,
             counted,
             deferred,
+            card,
             countId,
             charged,
             message = !finalAttempt
@@ -437,7 +449,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             $"""
              SELECT count.CountID, count.CountedAt, cashier.DisplayName, branch.BranchName, station.StationNumber, station.StationName,
                     count.AttemptNumber, count.CountedAmount, count.DifferenceAmount, count.Status, count.Justification, count.IsFinal,
-                    decision.DecisionCode, branch.BranchID, station.StationID, count.DeferredAmount
+                    decision.DecisionCode, branch.BranchID, station.StationID, count.DeferredAmount, count.CardAmount
              FROM dbo.CashDrawerCounts AS count
              INNER JOIN dbo.Users AS cashier ON cashier.UserID = count.CountedByUserID
              INNER JOIN dbo.Branches AS branch ON branch.BranchID = count.BranchID
@@ -469,6 +481,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 branchId = reader.GetGuid(13),
                 stationId = reader.GetGuid(14),
                 deferredAmount = reader.GetDecimal(15),
+                cardAmount = reader.GetDecimal(16),
             });
         }
 
@@ -680,6 +693,103 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         {
             await UpsertDenominationAsync(central, row, cancellationToken);
         }
+
+        try
+        {
+            await SyncSettingsAsync(local, central, cancellationToken);
+        }
+        catch (SqlException)
+        {
+            // المركز لم يُحدَّث بعد بجدول الإعداد: لا يوقف الجرد.
+        }
+    }
+
+    /// <summary>خيار «فئة البطاقات»: هل تُعامل دفعات البطاقة كأنها نقد في جرد الجرار.</summary>
+    public async Task<object> SettingsAsync(CancellationToken cancellationToken)
+    {
+        await PullDenominationsAsync(cancellationToken);
+        await using var connection = await OpenLocalAsync(cancellationToken);
+        return new { cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken) };
+    }
+
+    public async Task<object> SaveSettingsAsync(bool cardsEnabled, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenLocalAsync(cancellationToken);
+        await WriteSettingsAsync(connection, cardsEnabled, null, cancellationToken);
+        var central = await OpenCentralAsync(cancellationToken);
+        if (central is not null)
+        {
+            await using var _ = central;
+            try
+            {
+                await SyncSettingsAsync(connection, central, cancellationToken);
+            }
+            catch (SqlException)
+            {
+                // المركز غير محدّث بعد: يبقى الخيار محلياً ويُرحّل في المزامنة التالية.
+            }
+        }
+
+        return new { cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken) };
+    }
+
+    private static async Task<bool> ReadCardsEnabledAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        var settings = await ReadSettingsAsync(connection, cancellationToken);
+        return settings?.CardsEnabled ?? false;
+    }
+
+    private static async Task<(bool CardsEnabled, DateTime UpdatedAt)?> ReadSettingsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.CashDrawerSettings', N'U') IS NOT NULL
+                EXEC (N'SELECT CardsEnabled, UpdatedAt FROM dbo.CashDrawerSettings WHERE SettingsID = 1;');
+            """,
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return (reader.GetBoolean(0), reader.GetDateTime(1));
+    }
+
+    private static async Task WriteSettingsAsync(SqlConnection connection, bool cardsEnabled, DateTime? updatedAt, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.CashDrawerSettings', N'U') IS NULL
+            BEGIN
+                ;THROW 50000, N'CashDrawerSettings is missing. Update the database first.', 1;
+            END;
+            DECLARE @at datetime2(3) = COALESCE(@updated, SYSUTCDATETIME());
+            EXEC sp_executesql
+                N'UPDATE dbo.CashDrawerSettings SET CardsEnabled = @cards, UpdatedAt = @at WHERE SettingsID = 1;
+                  IF @@ROWCOUNT = 0
+                      INSERT INTO dbo.CashDrawerSettings (SettingsID, CardsEnabled, UpdatedAt) VALUES (1, @cards, @at);',
+                N'@cards bit, @at datetime2(3)', @cards, @at;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@cards", cardsEnabled);
+        command.Parameters.Add("@updated", System.Data.SqlDbType.DateTime2).Value = (object?)updatedAt ?? DBNull.Value;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>الأحدث يفوز بين الفرع والمركز.</summary>
+    private static async Task SyncSettingsAsync(SqlConnection local, SqlConnection central, CancellationToken cancellationToken)
+    {
+        var mine = await ReadSettingsAsync(local, cancellationToken);
+        var theirs = await ReadSettingsAsync(central, cancellationToken);
+        if (theirs is not null && (mine is null || theirs.Value.UpdatedAt > mine.Value.UpdatedAt))
+        {
+            await WriteSettingsAsync(local, theirs.Value.CardsEnabled, theirs.Value.UpdatedAt, cancellationToken);
+        }
+        else if (mine is not null && (theirs is null || mine.Value.UpdatedAt > theirs.Value.UpdatedAt))
+        {
+            await WriteSettingsAsync(central, mine.Value.CardsEnabled, mine.Value.UpdatedAt, cancellationToken);
+        }
     }
 
     public async Task RelayPendingAsync(CancellationToken cancellationToken)
@@ -752,7 +862,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             SELECT count.CountID, count.ParentCountID, count.BranchID, count.POSStationID, count.CountedAt, cashier.DisplayName,
                    branch.BranchName, station.StationNumber, station.StationName, count.AttemptNumber, count.CountedAmount,
                    count.DifferenceAmount, count.Status, count.Justification, count.IsFinal, decision.DecisionCode,
-                   decision.Note, supervisor.DisplayName, decision.DecidedAt, count.DeferredAmount
+                   decision.Note, supervisor.DisplayName, decision.DecidedAt, count.DeferredAmount, count.CardAmount
             FROM dbo.CashDrawerCounts AS count
             INNER JOIN dbo.Users AS cashier ON cashier.UserID = count.CountedByUserID
             INNER JOIN dbo.Branches AS branch ON branch.BranchID = count.BranchID
@@ -790,7 +900,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             reader.IsDBNull(17) ? null : reader.GetString(17),
             reader.IsDBNull(18) ? null : reader.GetDateTime(18),
             [],
-            reader.GetDecimal(19));
+            reader.GetDecimal(19),
+            reader.GetDecimal(20));
         await reader.CloseAsync();
         return header with { Lines = await ReadLinesAsync(connection, countId, cancellationToken) };
     }
@@ -842,7 +953,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 """
                 SELECT CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID, ParentCountID,
                        AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt,
-                       DeferredAmount
+                       DeferredAmount, CardAmount
                 FROM dbo.CashDrawerCounts WHERE CountID = @id;
                 """,
                 """
@@ -850,13 +961,13 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 (
                     CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID, ParentCountID,
                     AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt,
-                    DeferredAmount, RelayedAt
+                    DeferredAmount, CardAmount, RelayedAt
                 )
                 VALUES
                 (
                     @CountID, @BusinessID, @BranchID, @POSStationID, @DeviceID, @CountedByUserID, @CashSessionID, @ParentCountID,
                     @AttemptNumber, @CountedAmount, @ExpectedAmount, @DifferenceAmount, @Status, @Justification, @IsFinal, @CountedAt,
-                    @DeferredAmount, SYSUTCDATETIME()
+                    @DeferredAmount, @CardAmount, SYSUTCDATETIME()
                 );
                 """,
                 countId,
@@ -1212,4 +1323,5 @@ public sealed record CashCountHeader(
     string? SupervisorName,
     DateTime? DecidedAt,
     IReadOnlyList<object> Lines,
-    decimal DeferredAmount = 0m);
+    decimal DeferredAmount = 0m,
+    decimal CardAmount = 0m);

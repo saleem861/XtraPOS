@@ -18,6 +18,9 @@ interface Denomination {
 /** اسم سطر المبلغ المؤجل على ورق في عدّ الجرار. يُدخل بقيمته لا بالفئة. */
 export const DEFERRED_LABEL = "مبلغ مؤجل (ورقة)";
 
+/** فئة البطاقات (إن فُعّلت في فئات النقد): مجموع دفع البطاقة يُدخل بقيمته ويُحسب كأنه نقد. */
+export const CARD_LABEL = "بطاقات";
+
 interface TransferSummary {
   enabled: boolean;
   incoming: number;
@@ -30,6 +33,7 @@ interface SubmitResult {
   difference: number;
   counted?: number;
   deferred?: number;
+  card?: number;
   countId: string | null;
   charged: boolean;
   message: string;
@@ -39,6 +43,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [denominations, setDenominations] = useState<Denomination[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [deferred, setDeferred] = useState("");
+  const [card, setCard] = useState("");
+  const [cardsEnabled, setCardsEnabled] = useState(false);
   const [attempt, setAttempt] = useState(1);
   const [parentCountId, setParentCountId] = useState<string | null>(null);
   const [firstCounted, setFirstCounted] = useState<number | null>(null);
@@ -54,23 +60,25 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
-  const rows = Math.max(1, Math.ceil((denominations.length + 1) / columns));
+  const rows = Math.max(1, Math.ceil((denominations.length + 1 + (cardsEnabled ? 1 : 0)) / columns));
   const deferredValue = deferredAmount(deferred);
+  const cardValue = cardsEnabled ? deferredAmount(card) : 0;
   const counted = useMemo(
-    () => denominations.reduce((sum, item) => sum + (Number(quantities[item.denominationId] || "0") * item.unitValue), 0) + deferredValue,
-    [denominations, quantities, deferredValue],
+    () => denominations.reduce((sum, item) => sum + (Number(quantities[item.denominationId] || "0") * item.unitValue), 0) + deferredValue + cardValue,
+    [denominations, quantities, deferredValue, cardValue],
   );
 
   useEffect(() => {
     void fetch("/api/cash-drawer/context", { headers: deviceHeaders(session) })
       .then(async (response) => {
         if (!response.ok) throw new Error("تعذر فتح جرد الجرار.");
-        return response.json() as Promise<{ shiftOpen: boolean; denominations: Denomination[]; transfers?: TransferSummary | null }>;
+        return response.json() as Promise<{ shiftOpen: boolean; denominations: Denomination[]; cardsEnabled?: boolean; transfers?: TransferSummary | null }>;
       })
       .then((payload) => {
         setTransfers(payload.transfers?.enabled ? payload.transfers : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
+        setCardsEnabled(Boolean(payload.cardsEnabled));
         setAttempt(1);
         setParentCountId(null);
         setFirstCounted(null);
@@ -124,6 +132,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           justification: askJustification ? justification : null,
           lines: denominations.map((item) => ({ denominationId: item.denominationId, quantity: Number(quantities[item.denominationId] || "0") })),
           deferredAmount: deferredValue,
+          cardAmount: cardValue,
         }),
       });
       const payload = await response.json() as SubmitResult & { message?: string };
@@ -143,6 +152,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setFirstCounted(payload.counted ?? counted);
         setQuantities({});
         setDeferred("");
+        setCard("");
         setJustification("");
         setAskJustification(false);
         setMessage("");
@@ -162,6 +172,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           <strong>تم الجرد</strong>
           <span>المجموع المعدود ₪ {money(done.counted ?? 0)}</span>
           {done.deferred ? <span>منه {DEFERRED_LABEL} ₪ {money(done.deferred)}</span> : null}
+          {done.card ? <span>منه {CARD_LABEL} ₪ {money(done.card)}</span> : null}
           <span>النتيجة: {done.status === "Matched" ? "مطابق" : done.status === "Shortage" ? "نقص" : "زيادة"}</span>
           <span>الفارق ₪ {money(Math.abs(done.difference))}</span>
           {done.charged ? <p className="drawer-charge">النقص يُخصم على الموظف.</p> : null}
@@ -200,7 +211,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
             {message ? <p className="form-error">{message}</p> : null}
             {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
             <button className="primary-button" type="button" disabled={pending || !shiftOpen || (askJustification && justification.trim().length === 0)} onClick={() => void confirm()}>تأكيد العد</button>
-            <button className="ghost-button drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); }}>مسح الكميات</button>
+            <button className="ghost-button drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); }}>مسح الكميات</button>
           </aside>
           <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {denominations.map((item, index) => (
@@ -230,6 +241,21 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
               />
               <span>بقيمة المبلغ ₪ {money(deferredValue)}</span>
             </article>
+            {cardsEnabled ? (
+              <article className={focus === denominations.length + 1 ? "drawer-deferred drawer-card is-focus" : "drawer-deferred drawer-card"}>
+                <strong>{CARD_LABEL}</strong>
+                <input
+                  data-drawer-field="qty"
+                  inputMode="decimal"
+                  aria-label={CARD_LABEL}
+                  placeholder="مجموع البطاقات"
+                  value={card}
+                  onFocus={() => setFocus(denominations.length + 1)}
+                  onChange={(event) => setCard(cleanAmount(event.target.value))}
+                />
+                <span>بقيمة المبلغ ₪ {money(cardValue)}</span>
+              </article>
+            ) : null}
           </div>
         </div>
       )}

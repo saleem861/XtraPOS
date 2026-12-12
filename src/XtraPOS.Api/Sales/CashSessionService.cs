@@ -27,6 +27,35 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
     }
 
     /// <summary>
+    /// Card payments of completed sales in the device's open cash session. Added to the expected
+    /// drawer amount only when the «فئة البطاقات» option is on (cards counted as cash).
+    /// </summary>
+    public async Task<decimal> SumCardPaymentsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        var open = await FindOpenAsync(connection, null, actor, cancellationToken);
+        if (open is null)
+        {
+            return 0m;
+        }
+
+        await using var command = new SqlCommand(
+            """
+            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4))
+            FROM dbo.SalePayments AS payment
+            INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
+            WHERE payment.CashSessionID = @session
+              AND payment.PaymentMethodCode = N'Card'
+              AND sale.Status = N'Completed'
+              AND sale.BranchID = @branch;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@session", open.CashSessionId);
+        command.Parameters.AddWithValue("@branch", actor.BranchId);
+        return (decimal)(await command.ExecuteScalarAsync(cancellationToken) ?? 0m);
+    }
+
+    /// <summary>
     /// The POS has no manual shift start: once a user is signed in on a device they can sell.
     /// Every sale, payment and drawer count still belongs to a cash session, so one is opened
     /// implicitly (opening cash 0) when the device has none.
