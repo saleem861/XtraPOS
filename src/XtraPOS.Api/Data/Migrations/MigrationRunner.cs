@@ -153,6 +153,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Cash transfers between POS points from the cash drawer screen. Same SQL file as central 058.
     public const string CashTransfersMigrationId = "069_CashTransfers";
     public const string CashTransfersMigrationName = "Cash transfers between POS points (send, receive, reject with return)";
+    // Deferred amount on paper inside the cash drawer count. Same SQL file as central 059.
+    public const string CashDrawerDeferredMigrationId = "070_CashDrawerDeferredAmount";
+    public const string CashDrawerDeferredMigrationName = "Deferred amount on paper in the cash drawer count";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -439,6 +442,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CashTransfersMigrationId,
             CashTransfersMigrationName,
             "XtraPOS.Api.Data.Shared.CashTransfers.sql"),
+        new(
+            CashDrawerDeferredMigrationId,
+            CashDrawerDeferredMigrationName,
+            "XtraPOS.Api.Data.Shared.CashDrawerDeferredAmount.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

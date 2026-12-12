@@ -146,6 +146,9 @@ public sealed class CentralMigrationRunner
     // Cash transfers between POS points. New tables and one permission. Same SQL file as branch 069. Back up first.
     public const string CashTransfersMigrationId = "058_CentralCashTransfers";
     public const string CashTransfersMigrationName = "Cash transfers between POS points (send, receive, reject with return)";
+    // Deferred amount on paper inside the cash drawer count. Same SQL file as branch 070.
+    public const string CashDrawerDeferredMigrationId = "059_CentralCashDrawerDeferredAmount";
+    public const string CashDrawerDeferredMigrationName = "Deferred amount on paper in the cash drawer count";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -207,6 +210,7 @@ public sealed class CentralMigrationRunner
         (StockTransfersMigrationId, StockTransfersMigrationName, "XtraPOS.Api.Data.Shared.StockTransfers.sql"),
         (SaleReturnLinesMigrationId, SaleReturnLinesMigrationName, "XtraPOS.Api.Data.Shared.SaleReturnLines.sql"),
         (CashTransfersMigrationId, CashTransfersMigrationName, "XtraPOS.Api.Data.Shared.CashTransfers.sql"),
+        (CashDrawerDeferredMigrationId, CashDrawerDeferredMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerDeferredAmount.sql"),
     ];
 
     private static readonly string ApplicationVersion =

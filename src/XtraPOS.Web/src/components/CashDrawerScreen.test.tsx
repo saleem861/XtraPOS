@@ -77,4 +77,30 @@ describe("cash drawer recount", () => {
     expect(grid.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
     expect(grid.style.gridTemplateRows).toBe("repeat(2, minmax(0, 1fr))");
   });
+
+  it("adds the deferred paper amount by value to the counted total and sends it", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [{ ...denomination, unitValue: 10, displayName: "عشرة" }] }) });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ outcome: "Saved", attempt: 1, status: "Matched", difference: 0, counted: 57.5, deferred: 37.5, countId: "c", charged: false, message: "تم الجرد." }),
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("مبلغ مؤجل (ورقة)"), { target: { value: "37.555" } });
+    expect((screen.getByLabelText("مبلغ مؤجل (ورقة)") as HTMLInputElement).value).toBe("37.55");
+    expect(screen.getByText("₪ 57.55")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    await screen.findByText("تم الجرد");
+    const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
+    expect(body.deferredAmount).toBe(37.55);
+    expect(body.lines).toEqual([{ denominationId: "coin", quantity: 2 }]);
+    expect(screen.getByText("منه مبلغ مؤجل (ورقة) ₪ 37.50")).toBeTruthy();
+  });
 });

@@ -103,7 +103,7 @@ public static class CashDrawerEndpoints
         try
         {
             var lines = (body?.Lines ?? []).Select(line => (line.DenominationId, line.Quantity)).ToArray();
-            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken));
+            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m));
         }
         catch (CashDrawerException exception)
         {
@@ -210,6 +210,8 @@ public static class CashDrawerEndpoints
         public Guid? ParentCountId { get; set; }
         public string? Justification { get; set; }
         public List<CountLineBody> Lines { get; set; } = [];
+
+        public decimal DeferredAmount { get; set; }
     }
 
     private sealed class CountLineBody

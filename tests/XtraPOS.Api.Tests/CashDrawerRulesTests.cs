@@ -27,4 +27,23 @@ public class CashDrawerRulesTests
         Assert.False(CashDrawerRules.DecisionMatches("Surplus", CashDrawerRules.Waive));
         Assert.False(CashDrawerRules.DecisionMatches("Matched", CashDrawerRules.KeepShortage));
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(37.5)]
+    [InlineData(1250.25)]
+    public void Deferred_paper_amount_is_taken_by_value(decimal amount)
+    {
+        Assert.Equal(amount, CashDrawerRules.Deferred(amount));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(10.555)]
+    [InlineData(1000001)]
+    public void Deferred_paper_amount_rejects_bad_values(decimal amount)
+    {
+        var error = Assert.Throws<CashDrawerException>(() => CashDrawerRules.Deferred(amount));
+        Assert.Equal(400, error.StatusCode);
+    }
 }

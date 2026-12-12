@@ -5,7 +5,7 @@ import type { DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
-import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon } from "./CashTransferDialogs";
+import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon, cleanAmount } from "./CashTransferDialogs";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 
 interface Denomination {
@@ -14,6 +14,9 @@ interface Denomination {
   displayName: string;
   sortOrder: number;
 }
+
+/** اسم سطر المبلغ المؤجل على ورق في عدّ الجرار. يُدخل بقيمته لا بالفئة. */
+export const DEFERRED_LABEL = "مبلغ مؤجل (ورقة)";
 
 interface TransferSummary {
   enabled: boolean;
@@ -26,6 +29,7 @@ interface SubmitResult {
   status: "Matched" | "Shortage" | "Surplus";
   difference: number;
   counted?: number;
+  deferred?: number;
   countId: string | null;
   charged: boolean;
   message: string;
@@ -34,6 +38,7 @@ interface SubmitResult {
 export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
   const [denominations, setDenominations] = useState<Denomination[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
+  const [deferred, setDeferred] = useState("");
   const [attempt, setAttempt] = useState(1);
   const [parentCountId, setParentCountId] = useState<string | null>(null);
   const [firstCounted, setFirstCounted] = useState<number | null>(null);
@@ -49,10 +54,11 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
-  const rows = Math.max(1, Math.ceil(denominations.length / columns));
+  const rows = Math.max(1, Math.ceil((denominations.length + 1) / columns));
+  const deferredValue = deferredAmount(deferred);
   const counted = useMemo(
-    () => denominations.reduce((sum, item) => sum + (Number(quantities[item.denominationId] || "0") * item.unitValue), 0),
-    [denominations, quantities],
+    () => denominations.reduce((sum, item) => sum + (Number(quantities[item.denominationId] || "0") * item.unitValue), 0) + deferredValue,
+    [denominations, quantities, deferredValue],
   );
 
   useEffect(() => {
@@ -117,6 +123,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           parentCountId: attempt === 2 ? parentCountId : null,
           justification: askJustification ? justification : null,
           lines: denominations.map((item) => ({ denominationId: item.denominationId, quantity: Number(quantities[item.denominationId] || "0") })),
+          deferredAmount: deferredValue,
         }),
       });
       const payload = await response.json() as SubmitResult & { message?: string };
@@ -135,6 +142,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setParentCountId(payload.countId);
         setFirstCounted(payload.counted ?? counted);
         setQuantities({});
+        setDeferred("");
         setJustification("");
         setAskJustification(false);
         setMessage("");
@@ -153,6 +161,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         <div className="drawer-done">
           <strong>تم الجرد</strong>
           <span>المجموع المعدود ₪ {money(done.counted ?? 0)}</span>
+          {done.deferred ? <span>منه {DEFERRED_LABEL} ₪ {money(done.deferred)}</span> : null}
           <span>النتيجة: {done.status === "Matched" ? "مطابق" : done.status === "Shortage" ? "نقص" : "زيادة"}</span>
           <span>الفارق ₪ {money(Math.abs(done.difference))}</span>
           {done.charged ? <p className="drawer-charge">النقص يُخصم على الموظف.</p> : null}
@@ -191,7 +200,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
             {message ? <p className="form-error">{message}</p> : null}
             {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
             <button className="primary-button" type="button" disabled={pending || !shiftOpen || (askJustification && justification.trim().length === 0)} onClick={() => void confirm()}>تأكيد العد</button>
-            <button className="ghost-button drawer-clear" type="button" onClick={() => setQuantities({})}>مسح الكميات</button>
+            <button className="ghost-button drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); }}>مسح الكميات</button>
           </aside>
           <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {denominations.map((item, index) => (
@@ -208,6 +217,19 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                 <span>القيمة ₪ {money(Number(quantities[item.denominationId] || "0") * item.unitValue)}</span>
               </article>
             ))}
+            <article className={focus === denominations.length ? "drawer-deferred is-focus" : "drawer-deferred"}>
+              <strong>{DEFERRED_LABEL}</strong>
+              <input
+                data-drawer-field="qty"
+                inputMode="decimal"
+                aria-label={DEFERRED_LABEL}
+                placeholder="المبلغ"
+                value={deferred}
+                onFocus={() => setFocus(denominations.length)}
+                onChange={(event) => setDeferred(cleanAmount(event.target.value))}
+              />
+              <span>بقيمة المبلغ ₪ {money(deferredValue)}</span>
+            </article>
           </div>
         </div>
       )}
@@ -228,6 +250,11 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       ) : null}
     </section>
   );
+}
+
+function deferredAmount(text: string) {
+  const value = Number(text);
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 function money(value: number) {

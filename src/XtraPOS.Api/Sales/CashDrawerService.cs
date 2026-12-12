@@ -42,8 +42,10 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         Guid? parentCountId,
         IReadOnlyList<(Guid DenominationId, int Quantity)> lines,
         string? justification,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        decimal deferredAmount = 0m)
     {
+        var deferred = CashDrawerRules.Deferred(deferredAmount);
         await PullDenominationsAsync(cancellationToken);
         await sessions.EnsureOpenAsync(actor, cancellationToken);
         var expected = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
@@ -76,6 +78,9 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             quantities.TryGetValue(denomination.DenominationId, out var quantity);
             counted += decimal.Round(quantity * denomination.UnitValue, 4, MidpointRounding.AwayFromZero);
         }
+
+        // المبلغ المؤجل (ورقة) يُدخل بقيمته ويدخل في المجموع المعدود.
+        counted += deferred;
 
         var difference = CashDrawerRules.Difference(counted, expected.Value);
         var status = CashDrawerRules.Status(difference);
@@ -119,6 +124,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 countId = parentCountId,
                 charged = false,
                 counted,
+                deferred,
                 message = "اكتب تبرير الفارق قبل التأكيد.",
             };
         }
@@ -132,13 +138,13 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             (
                 CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID,
                 ParentCountID, AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status,
-                Justification, IsFinal, CountedAt
+                Justification, IsFinal, CountedAt, DeferredAmount
             )
             VALUES
             (
                 @id, @business, @branch, @station, @device, @user, @session,
                 @parent, @attempt, @counted, @expected, @difference, @status,
-                @justification, @final, SYSUTCDATETIME()
+                @justification, @final, SYSUTCDATETIME(), @deferred
             );
             """,
             connection,
@@ -156,6 +162,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             AddMoney(insert, "@counted", counted);
             AddMoney(insert, "@expected", expected.Value);
             AddMoney(insert, "@difference", difference);
+            AddMoney(insert, "@deferred", deferred);
             insert.Parameters.AddWithValue("@status", status);
             insert.Parameters.AddWithValue("@justification", (object?)note ?? DBNull.Value);
             insert.Parameters.AddWithValue("@final", finalAttempt);
@@ -246,6 +253,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             status,
             difference,
             counted,
+            deferred,
             countId,
             charged,
             message = !finalAttempt
@@ -429,7 +437,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             $"""
              SELECT count.CountID, count.CountedAt, cashier.DisplayName, branch.BranchName, station.StationNumber, station.StationName,
                     count.AttemptNumber, count.CountedAmount, count.DifferenceAmount, count.Status, count.Justification, count.IsFinal,
-                    decision.DecisionCode, branch.BranchID, station.StationID
+                    decision.DecisionCode, branch.BranchID, station.StationID, count.DeferredAmount
              FROM dbo.CashDrawerCounts AS count
              INNER JOIN dbo.Users AS cashier ON cashier.UserID = count.CountedByUserID
              INNER JOIN dbo.Branches AS branch ON branch.BranchID = count.BranchID
@@ -460,6 +468,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 decision = reader.IsDBNull(12) ? null : reader.GetString(12),
                 branchId = reader.GetGuid(13),
                 stationId = reader.GetGuid(14),
+                deferredAmount = reader.GetDecimal(15),
             });
         }
 
@@ -743,7 +752,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             SELECT count.CountID, count.ParentCountID, count.BranchID, count.POSStationID, count.CountedAt, cashier.DisplayName,
                    branch.BranchName, station.StationNumber, station.StationName, count.AttemptNumber, count.CountedAmount,
                    count.DifferenceAmount, count.Status, count.Justification, count.IsFinal, decision.DecisionCode,
-                   decision.Note, supervisor.DisplayName, decision.DecidedAt
+                   decision.Note, supervisor.DisplayName, decision.DecidedAt, count.DeferredAmount
             FROM dbo.CashDrawerCounts AS count
             INNER JOIN dbo.Users AS cashier ON cashier.UserID = count.CountedByUserID
             INNER JOIN dbo.Branches AS branch ON branch.BranchID = count.BranchID
@@ -780,7 +789,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             reader.IsDBNull(16) ? null : reader.GetString(16),
             reader.IsDBNull(17) ? null : reader.GetString(17),
             reader.IsDBNull(18) ? null : reader.GetDateTime(18),
-            []);
+            [],
+            reader.GetDecimal(19));
         await reader.CloseAsync();
         return header with { Lines = await ReadLinesAsync(connection, countId, cancellationToken) };
     }
@@ -831,19 +841,22 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 central,
                 """
                 SELECT CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID, ParentCountID,
-                       AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt
+                       AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt,
+                       DeferredAmount
                 FROM dbo.CashDrawerCounts WHERE CountID = @id;
                 """,
                 """
                 INSERT INTO dbo.CashDrawerCounts
                 (
                     CountID, BusinessID, BranchID, POSStationID, DeviceID, CountedByUserID, CashSessionID, ParentCountID,
-                    AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt, RelayedAt
+                    AttemptNumber, CountedAmount, ExpectedAmount, DifferenceAmount, Status, Justification, IsFinal, CountedAt,
+                    DeferredAmount, RelayedAt
                 )
                 VALUES
                 (
                     @CountID, @BusinessID, @BranchID, @POSStationID, @DeviceID, @CountedByUserID, @CashSessionID, @ParentCountID,
-                    @AttemptNumber, @CountedAmount, @ExpectedAmount, @DifferenceAmount, @Status, @Justification, @IsFinal, @CountedAt, SYSUTCDATETIME()
+                    @AttemptNumber, @CountedAmount, @ExpectedAmount, @DifferenceAmount, @Status, @Justification, @IsFinal, @CountedAt,
+                    @DeferredAmount, SYSUTCDATETIME()
                 );
                 """,
                 countId,
@@ -1198,4 +1211,5 @@ public sealed record CashCountHeader(
     string? DecisionNote,
     string? SupervisorName,
     DateTime? DecidedAt,
-    IReadOnlyList<object> Lines);
+    IReadOnlyList<object> Lines,
+    decimal DeferredAmount = 0m);
