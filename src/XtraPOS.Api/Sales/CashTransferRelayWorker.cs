@@ -76,6 +76,11 @@ public sealed class CashTransferRelayWorker(IServiceProvider services, ILogger<C
                     continue;
                 }
 
+                foreach (var point in await CashTransferService.LocalPointsAsync(local, cancellationToken))
+                {
+                    await CashTransferService.PublishPointAsync(local, central, point.BranchId, point.StationId, point.DeviceId, null, cancellationToken);
+                }
+
                 var sent = await CashTransferService.RelayAsync(local, central, cancellationToken);
                 var pulled = 0;
                 foreach (var branchId in await CashTransferService.LocalBranchesAsync(local, cancellationToken))
