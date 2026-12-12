@@ -131,7 +131,7 @@ export function CentralHostApp({
 
   const user = view.kind === "home" ? view.user : null;
   return (
-    <div className="app central-host-app">
+    <div className={`app central-host-app${view.kind === "home" && (view.pos || (view.inventory && sells)) ? " central-host-full" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-ar">VellPOS</span>

@@ -7016,6 +7016,12 @@ html.pos-fit .app:has(.pos-workspace) {
   margin-inline: auto;
 }
 
+/* الجهاز التابع على حاسوب أو تابليت: شاشة البيع بكامل العرض كما في الفرع. */
+.central-host-app.central-host-full .workspace {
+  max-width: none;
+  margin-inline: 0;
+}
+
 .setup-choice-card:disabled {
   opacity: 0.45;
   cursor: not-allowed;
