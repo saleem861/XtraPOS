@@ -135,6 +135,13 @@ public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataPro
 
     public async Task<SqlEndpointSettings?> ReadSettingsAsync(string databaseRole, CancellationToken cancellationToken)
     {
+        // بيع من حاسوب «الفرع التابع»: قاعدة «الفرع» لهذا الطلب هي المركز نفسه، فلا مركز آخر يُكتب إليه مرة ثانية
+        // (وإلا كُتب العميل أو السعر مرتين في القاعدة نفسها، أو في مركز الموقع الثابت لشركة أخرى).
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            return null;
+        }
+
         // خادم المركز بلا قاعدة فرع: المركز هو ما أدخله المستخدم في الإعداد الأول (central-connection.json).
         if (centralHost is not null)
         {

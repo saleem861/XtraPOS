@@ -107,6 +107,11 @@ public sealed class SqlConnectionFactory
 
     public string? TryCreateBranchConnectionString()
     {
+        if (CentralHost.CentralFollowerRoute.Current is { } follower)
+        {
+            return follower.ConnectionString;
+        }
+
         if (!IsSafeConfiguration(out _))
         {
             return null;
@@ -121,12 +126,20 @@ public sealed class SqlConnectionFactory
     }
 
     public string EffectiveDatabase =>
-        BranchDatabaseOverride.Database is string selected && CanOpen(selected)
+        CentralHost.CentralFollowerRoute.Current is { } follower
+            ? follower.DatabaseName
+            : BranchDatabaseOverride.Database is string selected && CanOpen(selected)
             ? selected
             : ActiveOperational()?.DatabaseName ?? _databaseName;
 
     public string CreateBranchConnectionString()
     {
+        // حاسوب «الفرع التابع» على الموقع العام: قاعدة الفرع لهذا الطلب هي قاعدة المركز.
+        if (CentralHost.CentralFollowerRoute.Current is { } follower)
+        {
+            return follower.ConnectionString;
+        }
+
         return CreateConnectionString(EffectiveDatabase);
     }
 

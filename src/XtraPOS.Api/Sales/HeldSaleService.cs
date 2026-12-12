@@ -317,6 +317,7 @@ public sealed class HeldSaleService(SqlConnectionFactory connections, CustomerMa
         command.Parameters.AddWithValue("@cart", cartId);
         command.Parameters.AddWithValue("@customer", (object?)customerId ?? DBNull.Value);
         command.Parameters.AddWithValue("@cashier", actor.UserId);
+        await XtraPOS.Api.CentralHost.CentralFollowerRoute.ApplySaleNumberAsync(command, actor.BranchId, cancellationToken);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

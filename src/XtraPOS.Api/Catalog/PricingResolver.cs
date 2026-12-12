@@ -218,6 +218,7 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
         string key,
         CancellationToken cancellationToken)
     {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Setting(key) is Guid follower) return follower;
         await using var command = new SqlCommand(
             "SELECT SettingValue FROM dbo.SystemSettings WHERE SettingKey = @key;",
             connection);

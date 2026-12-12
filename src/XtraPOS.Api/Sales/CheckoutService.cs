@@ -166,9 +166,18 @@ public sealed class CheckoutService(
                 }
 
                 await FailAsync(fault, CheckoutFault.DuringStock);
-                foreach (var line in prepared.OrderBy(item => item.StockOwnerItemId))
+                var follower = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current;
+                if (follower is null)
                 {
-                    await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, token);
+                    foreach (var line in prepared.OrderBy(item => item.StockOwnerItemId))
+                    {
+                        await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, token);
+                    }
+                }
+                else
+                {
+                    // قرار المالك: البيع يُخصم من رصيد المركز فوراً، وحاسوب الفرع يأخذ الفرق في أول مزامنة.
+                    await FollowerSaleStock.PostAsync(session, actor, saleId, saleNumber, follower.PosNumber, prepared, token);
                 }
 
                 await using var complete = new SqlCommand(
@@ -185,7 +194,12 @@ public sealed class CheckoutService(
                     throw new InvalidOperationException("Could not complete the sale.");
                 }
 
-                await SaleCentralRelay.EnqueueCompletedAsync(session.Connection, session.Transaction, saleId, token);
+                if (follower is null)
+                {
+                    // الحاسوب التابع يبيع على المركز نفسه: لا شيء يُرحَّل.
+                    await SaleCentralRelay.EnqueueCompletedAsync(session.Connection, session.Transaction, saleId, token);
+                }
+
                 return (CheckoutResult)new CheckoutSucceeded(new CheckoutCompleted(
                     saleId,
                     saleNumber,
@@ -595,6 +609,7 @@ public sealed class CheckoutService(
         command.Parameters.AddWithValue("@session", cashSessionId == Guid.Empty ? DBNull.Value : cashSessionId);
         AddMoney(command, "@total", total);
         command.Parameters.AddWithValue("@status", status);
+        await XtraPOS.Api.CentralHost.CentralFollowerRoute.ApplySaleNumberAsync(command, actor.BranchId, cancellationToken);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
     }
 
