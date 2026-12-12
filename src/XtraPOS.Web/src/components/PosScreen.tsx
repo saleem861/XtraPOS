@@ -598,6 +598,41 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [quantityTarget, priceEdit, paying, searchOpen, customerOpen, missingItem]);
 
+  // اختصارات لوحة المفاتيح: F9 = إتمام البيع ثم تأكيد الدفع، F8 = مسح السلة (ضغطة ثانية للتأكيد).
+  // قارئ الباركود يرسل Enter فقط، فلا تعارض مع مفاتيح F.
+  const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  shortcutRef.current = (event: KeyboardEvent) => {
+    if (event.key !== "F9" && event.key !== "F8") return;
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (event.repeat || !cart) return;
+    if (event.key === "F9" && paying) {
+      void submitCheckout();
+      return;
+    }
+    const otherScreenOpen = surfaceOpen || creditOpen || registerOpen || membershipOpen || heldOpen || printSheet || debtCustomer
+      || document.querySelector(".pos-overlay, .pos-drawer, [role='dialog'], [aria-modal='true']") !== null;
+    if (otherScreenOpen) return;
+    if (event.key === "F9") {
+      if (cart.lines.length === 0 || checkoutPending) return;
+      setPaying(true);
+      setReceipt(null);
+      return;
+    }
+    if (cart.lines.length === 0) return;
+    if (confirmClear) {
+      setConfirmClear(false);
+      void persist(clearCart(cart));
+    } else {
+      setConfirmClear(true);
+    }
+  };
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => shortcutRef.current(event);
+    window.addEventListener("keydown", onShortcut, true);
+    return () => window.removeEventListener("keydown", onShortcut, true);
+  }, []);
+
   async function persist(next: CartDraft) {
     setCart(next);
     await saveDraft(database, next);
@@ -1655,11 +1690,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       <div className="actions pos-action-bar" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
         <button className="nav-button" type="button" onClick={() => void refreshPricesAndCosts()}><RefreshCw className="pos-pro-icon" aria-hidden="true" />تحديث الأسعار والتكاليف</button>
         {confirmClear ? (
-          <button className="danger-button" type="button" onClick={() => { setConfirmClear(false); void persist(clearCart(cart)); }}>تأكيد مسح السلة</button>
+          <button className="danger-button" type="button" aria-keyshortcuts="F8" onClick={() => { setConfirmClear(false); void persist(clearCart(cart)); }}>تأكيد مسح السلة<kbd className="pos-key-hint" aria-hidden="true">F8</kbd></button>
         ) : (
-          <button className="nav-button" type="button" onClick={() => setConfirmClear(true)}><Trash2 className="pos-pro-icon" aria-hidden="true" />مسح السلة</button>
+          <button className="nav-button" type="button" aria-keyshortcuts="F8" onClick={() => setConfirmClear(true)}><Trash2 className="pos-pro-icon" aria-hidden="true" />مسح السلة<kbd className="pos-key-hint" aria-hidden="true">F8</kbd></button>
         )}
-        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع</button>
+        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
       </div>
       </div>
       <aside className="pos-sidebar pos-pro" aria-label="الشريط الجانبي" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -2103,7 +2138,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
             </>)}
             <div className="pos-modal-actions pos-checkout-actions">
               <button className="nav-button" type="button" onClick={() => { setPaying(false); setMessage(""); }}>إلغاء</button>
-              <button className="primary-button" type="submit" autoFocus={payMethod === "Card" || compareDecimals(totals.total, "0") <= 0} disabled={checkoutPending}>{compareDecimals(totals.total, "0") < 0 ? "تأكيد الإرجاع" : "تأكيد الدفع"}</button>
+              <button className="primary-button" type="submit" autoFocus={payMethod === "Card" || compareDecimals(totals.total, "0") <= 0} disabled={checkoutPending} aria-keyshortcuts="F9">{compareDecimals(totals.total, "0") < 0 ? "تأكيد الإرجاع" : "تأكيد الدفع"}<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
             </div>
           </form>
         </div>
