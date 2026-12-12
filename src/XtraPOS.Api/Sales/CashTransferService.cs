@@ -50,9 +50,11 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         await using var command = new SqlCommand(
-            "SELECT COUNT(*) FROM dbo.CashTransfers WHERE ToStationID = @station AND Status = N'Pending';",
+            "SELECT COUNT(*) FROM dbo.CashTransfers WHERE (ToStationID = @station OR (ToBranchID = @branch AND ToStationNumber = @number)) AND Status = N'Pending';",
             local);
         command.Parameters.AddWithValue("@station", actor.StationId);
+        command.Parameters.AddWithValue("@branch", actor.BranchId);
+        command.Parameters.AddWithValue("@number", await StationNumberAsync(local, actor.StationId, cancellationToken));
         var incoming = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
         return new { enabled = true, incoming };
     }
@@ -61,36 +63,96 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
     {
         await using var central = await OpenCentralAsync(cancellationToken);
         await using var local = await OpenLocalAsync(cancellationToken);
-        var source = central ?? local;
-        {
-            await using var command = new SqlCommand(
-                """
-                SELECT station.StationID, station.StationNumber, station.StationName, branch.BranchID, branch.BranchName
-                FROM dbo.POSStations AS station
-                INNER JOIN dbo.Branches AS branch ON branch.BranchID = station.BranchID
-                WHERE station.IsActive = 1 AND branch.IsActive = 1 AND station.StationID <> @station
-                ORDER BY CASE WHEN branch.BranchID = @branch THEN 0 ELSE 1 END, branch.BranchName, station.StationNumber;
-                """,
-                source);
-            command.Parameters.AddWithValue("@station", actor.StationId);
-            command.Parameters.AddWithValue("@branch", actor.BranchId);
-            var rows = new List<object>();
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
+        var myNumber = await StationNumberAsync(local, actor.StationId, cancellationToken);
+        var points = await PointsAsync(central, local, cancellationToken);
+        return points
+            .Where(point => point.StationId != actor.StationId && !(point.BranchId == actor.BranchId && point.StationNumber == myNumber))
+            .OrderBy(point => point.BranchId == actor.BranchId ? 0 : 1)
+            .ThenBy(point => point.BranchName, StringComparer.CurrentCulture)
+            .ThenBy(point => point.StationNumber)
+            .Select(point => (object)new
             {
-                rows.Add(new
-                {
-                    stationId = reader.GetGuid(0),
-                    stationNumber = reader.GetInt32(1),
-                    stationName = reader.GetString(2),
-                    branchId = reader.GetGuid(3),
-                    branchName = reader.GetString(4),
-                    sameBranch = reader.GetGuid(3) == actor.BranchId,
-                });
-            }
+                stationId = point.StationId,
+                stationNumber = point.StationNumber,
+                stationName = point.StationName,
+                branchId = point.BranchId,
+                branchName = point.BranchName,
+                sameBranch = point.BranchId == actor.BranchId,
+            })
+            .ToList();
+    }
 
-            return rows;
+    /// <summary>
+    /// كل نقاط البيع النشطة: نقاط POSStations في المركز، ونقاط سجل المركز (CentralPosRegistry) التي لم تُرحّل منها
+    /// أي عملية بعد (فرع جديد لا تظهر نقطته في POSStations المركز إلا مع أول بيعة/جرد). بلا مركز: نقاط قاعدة الفرع.
+    /// النقطة تُعرف بالفرع + رقم النقطة؛ لنقطة السجل وحدها معرّف ثابت مشتق منهما.
+    /// </summary>
+    private static async Task<IReadOnlyList<StationInfo>> PointsAsync(SqlConnection? central, SqlConnection local, CancellationToken cancellationToken)
+    {
+        var points = new List<StationInfo>();
+        var source = central ?? local;
+        try
+        {
+            points.AddRange(await ReadStationsAsync(source, cancellationToken));
+            if (central is not null)
+            {
+                await using var registry = new SqlCommand(
+                    """
+                    IF OBJECT_ID(N'dbo.CentralPosRegistry', N'U') IS NOT NULL
+                        SELECT registry.PosNumber, registry.PosName, registry.BranchID, COALESCE(branch.BranchName, registry.PosName)
+                        FROM dbo.CentralPosRegistry AS registry
+                        LEFT JOIN dbo.Branches AS branch ON branch.BranchID = registry.BranchID
+                        WHERE registry.Status = N'Active' AND (branch.BranchID IS NULL OR branch.IsActive = 1);
+                    """,
+                    central);
+                await using var reader = await registry.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var number = reader.GetInt32(0);
+                    var branchId = reader.GetGuid(2);
+                    if (points.Any(point => point.BranchId == branchId && point.StationNumber == number))
+                    {
+                        continue;
+                    }
+
+                    points.Add(new StationInfo(CashTransferRules.PointId(branchId, number), number, reader.GetString(1), branchId, reader.GetString(3)));
+                }
+            }
         }
+        catch (SqlException) when (central is not null)
+        {
+            points.Clear();
+            points.AddRange(await ReadStationsAsync(local, cancellationToken));
+        }
+
+        return points;
+    }
+
+    private static async Task<List<StationInfo>> ReadStationsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT station.StationID, station.StationNumber, station.StationName, branch.BranchID, branch.BranchName
+            FROM dbo.POSStations AS station
+            INNER JOIN dbo.Branches AS branch ON branch.BranchID = station.BranchID
+            WHERE station.IsActive = 1 AND branch.IsActive = 1;
+            """,
+            connection);
+        var rows = new List<StationInfo>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new StationInfo(reader.GetGuid(0), reader.GetInt32(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4)));
+        }
+
+        return rows;
+    }
+
+    private static async Task<int> StationNumberAsync(SqlConnection local, Guid stationId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT StationNumber FROM dbo.POSStations WHERE StationID = @station;", local);
+        command.Parameters.AddWithValue("@station", stationId);
+        return await command.ExecuteScalarAsync(cancellationToken) is int number ? number : 0;
     }
 
     public async Task<object> ListAsync(PosDeviceContext actor, CancellationToken cancellationToken)
@@ -99,15 +161,18 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         await RequireLocalReadyAsync(local, cancellationToken);
         await using var central = await OpenCentralAsync(cancellationToken);
         await TryPullAsync(local, central, actor.BranchId, cancellationToken);
+        var number = await StationNumberAsync(local, actor.StationId, cancellationToken);
         var incoming = await ReadRowsAsync(
             local,
-            "WHERE ToStationID = @station AND Status = N'Pending' ORDER BY SentAt",
-            actor.StationId,
+            "WHERE (ToStationID = @station OR (ToBranchID = @branch AND ToStationNumber = @number)) AND Status = N'Pending' ORDER BY SentAt",
+            actor,
+            number,
             cancellationToken);
         var recent = await ReadRowsAsync(
             local,
-            "WHERE FromStationID = @station OR ToStationID = @station ORDER BY SentAt DESC OFFSET 0 ROWS FETCH NEXT 30 ROWS ONLY",
-            actor.StationId,
+            "WHERE FromStationID = @station OR (ToStationID = @station OR (ToBranchID = @branch AND ToStationNumber = @number)) ORDER BY SentAt DESC OFFSET 0 ROWS FETCH NEXT 30 ROWS ONLY",
+            actor,
+            number,
             cancellationToken);
         return new { incoming, recent };
     }
@@ -158,10 +223,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             return new { transfer = existing.ToView(actor.StationId), duplicate = true, message = "التحويل محفوظ مسبقاً." };
         }
 
-        var destination = await FindStationAsync(toStationId, central, local, cancellationToken)
+        var destination = (await PointsAsync(central, local, cancellationToken)).FirstOrDefault(point => point.StationId == toStationId)
             ?? throw new CashTransferException("وجهة التحويل غير موجودة أو موقوفة.", StatusCodes.Status400BadRequest);
-        var origin = await FindStationAsync(actor.StationId, central, local, cancellationToken)
+        var origin = await ReadStationAsync(local, actor.StationId, cancellationToken)
             ?? throw new CashTransferException("بيانات هذه النقطة غير مكتملة.", StatusCodes.Status409Conflict);
+        if (destination.BranchId == origin.BranchId && destination.StationNumber == origin.StationNumber)
+        {
+            throw new CashTransferException("لا يمكن التحويل إلى نفس النقطة.", StatusCodes.Status400BadRequest);
+        }
+
         var session = await sessions.EnsureOpenAsync(actor, cancellationToken);
         var cleanNote = CashTransferRules.CleanNote(note);
         var reference = await ReferenceAsync(local, null, actor.BranchId, origin.StationNumber, cancellationToken);
@@ -234,7 +304,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 UPDATE dbo.CashTransfers
                 SET Status = N'Accepted', ReceivedByUserID = @user, ReceivedByName = @name, ReceivedDeviceID = @device,
                     ReceiverCashSessionID = @session, ReceivedAt = SYSUTCDATETIME(), RelayedAt = NULL, UpdatedAt = SYSUTCDATETIME()
-                WHERE TransferID = @id AND ToStationID = @station AND Status = N'Pending';
+                WHERE TransferID = @id AND Status = N'Pending';
                 """,
                 local,
                 transaction);
@@ -294,7 +364,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             throw new CashTransferException("هذا مبلغ مُرجَع من تحويل مرفوض. استلمه ليعود إلى الجرار.", StatusCodes.Status409Conflict);
         }
 
-        var here = await FindStationAsync(actor.StationId, central, local, cancellationToken)
+        var here = await ReadStationAsync(local, actor.StationId, cancellationToken)
             ?? throw new CashTransferException("بيانات هذه النقطة غير مكتملة.", StatusCodes.Status409Conflict);
         var returnId = Guid.NewGuid();
         var reference = await ReferenceAsync(local, null, actor.BranchId, here.StationNumber, cancellationToken);
@@ -305,7 +375,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 UPDATE dbo.CashTransfers
                 SET Status = N'Rejected', ReceivedByUserID = @user, ReceivedByName = @name, ReceivedDeviceID = @device,
                     ReceivedAt = SYSUTCDATETIME(), RejectReason = @reason, RelayedAt = NULL, UpdatedAt = SYSUTCDATETIME()
-                WHERE TransferID = @id AND ToStationID = @station AND Status = N'Pending' AND Kind = N'Transfer';
+                WHERE TransferID = @id AND Status = N'Pending' AND Kind = N'Transfer';
                 """,
                 local,
                 transaction);
@@ -839,24 +909,6 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         await insert.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private static async Task<StationInfo?> FindStationAsync(Guid stationId, SqlConnection? central, SqlConnection local, CancellationToken cancellationToken)
-    {
-        if (central is not null)
-        {
-            try
-            {
-                var found = await ReadStationAsync(central, stationId, cancellationToken);
-                if (found is not null) return found;
-            }
-            catch (SqlException)
-            {
-                // نقرأ من قاعدة الفرع.
-            }
-        }
-
-        return await ReadStationAsync(local, stationId, cancellationToken);
-    }
-
     private static async Task<StationInfo?> ReadStationAsync(SqlConnection connection, Guid stationId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
@@ -887,7 +939,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
     {
         var row = await ReadRowAsync(local, transferId, cancellationToken)
             ?? throw new CashTransferException("التحويل غير موجود. حدّث القائمة.", StatusCodes.Status404NotFound);
-        if (row.ToStationId != actor.StationId)
+        if (row.ToStationId != actor.StationId
+            && !(row.ToBranchId == actor.BranchId && row.ToStationNumber == await StationNumberAsync(local, actor.StationId, cancellationToken)))
         {
             throw new CashTransferException("هذا التحويل موجّه إلى نقطة أخرى.", StatusCodes.Status403Forbidden);
         }
@@ -903,15 +956,17 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         return await reader.ReadAsync(cancellationToken) ? TransferRow.Read(reader) : null;
     }
 
-    private static async Task<IReadOnlyList<object>> ReadRowsAsync(SqlConnection connection, string tail, Guid stationId, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<object>> ReadRowsAsync(SqlConnection connection, string tail, PosDeviceContext actor, int stationNumber, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt FROM dbo.CashTransfers {tail};", connection);
-        command.Parameters.AddWithValue("@station", stationId);
+        command.Parameters.AddWithValue("@station", actor.StationId);
+        command.Parameters.AddWithValue("@branch", actor.BranchId);
+        command.Parameters.AddWithValue("@number", stationNumber);
         var rows = new List<object>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            rows.Add(TransferRow.Read(reader).ToView(stationId));
+            rows.Add(TransferRow.Read(reader).ToView(actor.StationId));
         }
 
         return rows;
