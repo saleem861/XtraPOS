@@ -152,6 +152,9 @@ public sealed class CentralMigrationRunner
     // Card payments counted in the cash drawer as cash (option). Same SQL file as branch 071.
     public const string CashDrawerCardMigrationId = "060_CentralCashDrawerCardAmount";
     public const string CashDrawerCardMigrationName = "Card payments counted in the cash drawer as cash";
+    // Operating expenses paid out of the cash drawer + destinations (central master data). Same SQL file as branch 072. Back up first.
+    public const string CashExpensesMigrationId = "061_CentralCashExpenses";
+    public const string CashExpensesMigrationName = "Operating expenses paid out of the cash drawer";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -215,6 +218,7 @@ public sealed class CentralMigrationRunner
         (CashTransfersMigrationId, CashTransfersMigrationName, "XtraPOS.Api.Data.Shared.CashTransfers.sql"),
         (CashDrawerDeferredMigrationId, CashDrawerDeferredMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerDeferredAmount.sql"),
         (CashDrawerCardMigrationId, CashDrawerCardMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCardAmount.sql"),
+        (CashExpensesMigrationId, CashExpensesMigrationName, "XtraPOS.Api.Data.Shared.CashExpenses.sql"),
     ];
 
     private static readonly string ApplicationVersion =

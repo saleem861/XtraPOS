@@ -1,0 +1,501 @@
+using System.Globalization;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Security;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.Sales;
+
+public sealed class CashExpenseException(string message, int statusCode) : Exception(message)
+{
+    public int StatusCode { get; } = statusCode;
+}
+
+/// <summary>
+/// نفقات تشغيلية تُدفع من الجرار (بديل OperatingExpenses / OPEXDestinations في النظام القديم).
+/// - النفقة محلية: تُحفظ في CashExpenses مع جلسة النقد فتُطرح من المتوقع فوراً، ثم تُنسخ للمركز (RelayedAt).
+/// - وجهات الإنفاق بيانات رئيسية: الجديدة تُرفع للمركز وكل الفروع تسحبها (نفس DestinationID في كل القواعد).
+/// </summary>
+public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEndpointStore endpoints, CashSessionService sessions)
+{
+    private static readonly TimeSpan CentralTimeout = TimeSpan.FromSeconds(5);
+    public const int MaxNameLength = 100;
+    public const int MaxNoteLength = 300;
+
+    public async Task<object> ScreenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var local = await OpenLocalAsync(cancellationToken);
+        await RequireReadyAsync(local, cancellationToken);
+        var destinations = await ReadDestinationsAsync(local, cancellationToken);
+        var session = await sessions.GetCurrentAsync(actor, cancellationToken);
+        IReadOnlyList<object> recent = session is null ? Array.Empty<object>() : await ReadSessionExpensesAsync(local, session.CashSessionId, cancellationToken);
+        return new
+        {
+            destinations = destinations.Where(row => row.IsActive).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
+            expenses = recent,
+        };
+    }
+
+    public async Task<object> AddDestinationAsync(string? name, CancellationToken cancellationToken)
+    {
+        var clean = CleanName(name);
+        if (clean.Length == 0)
+        {
+            throw new CashExpenseException("اكتب اسم وجهة الإنفاق.", StatusCodes.Status400BadRequest);
+        }
+
+        await using var local = await OpenLocalAsync(cancellationToken);
+        await RequireReadyAsync(local, cancellationToken);
+        var existing = (await ReadDestinationsAsync(local, cancellationToken))
+            .FirstOrDefault(row => string.Equals(row.Name, clean, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            if (!existing.IsActive)
+            {
+                await using var revive = new SqlCommand(
+                    "UPDATE dbo.CashExpenseDestinations SET IsActive = 1, UpdatedAt = SYSUTCDATETIME() WHERE DestinationID = @id;",
+                    local);
+                revive.Parameters.AddWithValue("@id", existing.DestinationId);
+                await revive.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await TrySyncDestinationsAsync(local, cancellationToken);
+            return new { destinationId = existing.DestinationId, name = existing.Name, isDefault = existing.IsDefault, duplicate = true };
+        }
+
+        var id = Guid.NewGuid();
+        await using (var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.CashExpenseDestinations (DestinationID, Name, IsDefault, SortOrder, IsActive, CreatedAt, UpdatedAt)
+            VALUES (@id, @name, 0, COALESCE((SELECT MAX(SortOrder) FROM dbo.CashExpenseDestinations), 0) + 10, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """,
+            local))
+        {
+            insert.Parameters.AddWithValue("@id", id);
+            insert.Parameters.AddWithValue("@name", clean);
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // تعميم فوري على المركز إن أمكن؛ وإلا في المزامنة التالية.
+        await TrySyncDestinationsAsync(local, cancellationToken);
+        return new { destinationId = id, name = clean, isDefault = false, duplicate = false };
+    }
+
+    public async Task<object> AddExpenseAsync(
+        PosDeviceContext actor,
+        Guid requestId,
+        Guid destinationId,
+        decimal? amount,
+        string? note,
+        CancellationToken cancellationToken)
+    {
+        if (requestId == Guid.Empty)
+        {
+            throw new CashExpenseException("أعد فتح شاشة النفقات وحاول مرة أخرى.", StatusCodes.Status400BadRequest);
+        }
+
+        var problem = CheckAmount(amount);
+        if (problem is not null)
+        {
+            throw new CashExpenseException(problem, StatusCodes.Status400BadRequest);
+        }
+
+        await using var local = await OpenLocalAsync(cancellationToken);
+        await RequireReadyAsync(local, cancellationToken);
+
+        // نفس الطلب مرتين (نقرتان أو إعادة إرسال) لا يخصم مرتين.
+        await using (var check = new SqlCommand("SELECT Amount FROM dbo.CashExpenses WHERE ExpenseID = @id;", local))
+        {
+            check.Parameters.AddWithValue("@id", requestId);
+            if (await check.ExecuteScalarAsync(cancellationToken) is decimal saved)
+            {
+                if (saved != amount!.Value)
+                {
+                    throw new CashExpenseException("رقم الطلب مستخدم لنفقة أخرى. أعد فتح الشاشة.", StatusCodes.Status409Conflict);
+                }
+
+                return new { expenseId = requestId, duplicate = true, message = "النفقة محفوظة مسبقاً." };
+            }
+        }
+
+        var destination = (await ReadDestinationsAsync(local, cancellationToken))
+            .FirstOrDefault(row => row.DestinationId == destinationId && row.IsActive)
+            ?? throw new CashExpenseException("اختر وجهة الإنفاق.", StatusCodes.Status400BadRequest);
+        var session = await sessions.EnsureOpenAsync(actor, cancellationToken);
+
+        await using (var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.CashExpenses
+            (
+                ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName,
+                Amount, Note, UserID, UserName, SpentAt, RelayedAt
+            )
+            VALUES
+            (
+                @id, @business, @branch, @station, @device, @session, @destination, @destinationName,
+                @amount, @note, @user, @userName, SYSUTCDATETIME(), NULL
+            );
+            """,
+            local))
+        {
+            insert.Parameters.AddWithValue("@id", requestId);
+            insert.Parameters.AddWithValue("@business", actor.BusinessId);
+            insert.Parameters.AddWithValue("@branch", actor.BranchId);
+            insert.Parameters.AddWithValue("@station", actor.StationId);
+            insert.Parameters.AddWithValue("@device", actor.DeviceId);
+            insert.Parameters.AddWithValue("@session", session.CashSessionId);
+            insert.Parameters.AddWithValue("@destination", destination.DestinationId);
+            insert.Parameters.AddWithValue("@destinationName", destination.Name);
+            AddMoney(insert, "@amount", amount!.Value);
+            insert.Parameters.AddWithValue("@note", (object?)CleanNote(note) ?? DBNull.Value);
+            insert.Parameters.AddWithValue("@user", actor.UserId);
+            insert.Parameters.AddWithValue("@userName", Trim(string.IsNullOrWhiteSpace(actor.DisplayName) ? "—" : actor.DisplayName.Trim(), 150));
+            try
+            {
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+            catch (SqlException exception) when (exception.Number is 2601 or 2627)
+            {
+                return new { expenseId = requestId, duplicate = true, message = "النفقة محفوظة مسبقاً." };
+            }
+        }
+
+        await TryRelayAsync(local, cancellationToken);
+        return new { expenseId = requestId, duplicate = false, message = "تم تسجيل النفقة وخُصم المبلغ من الجرار." };
+    }
+
+    /// <summary>من عامل المزامنة: تعميم الوجهات وترحيل النفقات غير المرحّلة. لا يرمي عند غياب المركز.</summary>
+    public async Task SynchronizeAsync(CancellationToken cancellationToken)
+    {
+        await using var local = await OpenLocalAsync(cancellationToken);
+        if (!await LocalReadyAsync(local, cancellationToken))
+        {
+            return;
+        }
+
+        await TrySyncDestinationsAsync(local, cancellationToken);
+        await TryRelayAsync(local, cancellationToken);
+    }
+
+    public static string? CheckAmount(decimal? amount)
+    {
+        if (amount is null || amount.Value <= 0m)
+        {
+            return "أدخل مبلغ النفقة.";
+        }
+
+        if (amount.Value > 1_000_000m)
+        {
+            return "المبلغ كبير جداً. تحقق منه.";
+        }
+
+        if (decimal.Round(amount.Value, 2) != amount.Value)
+        {
+            return "المبلغ لا يتجاوز منزلتين عشريتين.";
+        }
+
+        return null;
+    }
+
+    public static string CleanName(string? name)
+    {
+        var text = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return Trim(text, MaxNameLength);
+    }
+
+    public static string? CleanNote(string? note)
+    {
+        var text = (note ?? "").Trim();
+        return text.Length == 0 ? null : Trim(text, MaxNoteLength);
+    }
+
+    private static string Trim(string text, int max) => text.Length > max ? text[..max] : text;
+
+    // ---------------------------------------------------------------- central
+
+    private async Task TrySyncDestinationsAsync(SqlConnection local, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenCentralAsync(cancellationToken);
+        if (central is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await LocalReadyAsync(central, cancellationToken))
+            {
+                return;
+            }
+
+            var mine = await ReadDestinationsAsync(local, cancellationToken);
+            var theirs = await ReadDestinationsAsync(central, cancellationToken);
+            foreach (var row in theirs)
+            {
+                var match = mine.FirstOrDefault(item => item.DestinationId == row.DestinationId);
+                if (match is null || match.UpdatedAt < row.UpdatedAt)
+                {
+                    await UpsertDestinationAsync(local, row, cancellationToken);
+                }
+            }
+
+            foreach (var row in mine)
+            {
+                var match = theirs.FirstOrDefault(item => item.DestinationId == row.DestinationId);
+                if (match is null || match.UpdatedAt < row.UpdatedAt)
+                {
+                    await UpsertDestinationAsync(central, row, cancellationToken);
+                }
+            }
+        }
+        catch (SqlException)
+        {
+            // المركز غير متاح أو غير محدّث: يُعاد في المزامنة التالية.
+        }
+    }
+
+    private async Task TryRelayAsync(SqlConnection local, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenCentralAsync(cancellationToken);
+        if (central is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await LocalReadyAsync(central, cancellationToken))
+            {
+                return;
+            }
+
+            var pending = new List<Guid>();
+            await using (var read = new SqlCommand(
+                "SELECT TOP (200) ExpenseID FROM dbo.CashExpenses WHERE RelayedAt IS NULL ORDER BY SpentAt;",
+                local))
+            await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    pending.Add(reader.GetGuid(0));
+                }
+            }
+
+            foreach (var id in pending)
+            {
+                await CopyExpenseAsync(local, central, id, cancellationToken);
+                await using var mark = new SqlCommand("UPDATE dbo.CashExpenses SET RelayedAt = SYSUTCDATETIME() WHERE ExpenseID = @id;", local);
+                mark.Parameters.AddWithValue("@id", id);
+                await mark.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+        catch (SqlException)
+        {
+            // RelayedAt يبقى فارغاً فتُعاد المحاولة لاحقاً.
+        }
+    }
+
+    private static async Task CopyExpenseAsync(SqlConnection local, SqlConnection central, Guid id, CancellationToken cancellationToken)
+    {
+        const string columns =
+            "ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName, Amount, Note, UserID, UserName, SpentAt";
+        var values = new Dictionary<string, object?>();
+        await using (var read = new SqlCommand($"SELECT {columns} FROM dbo.CashExpenses WHERE ExpenseID = @id;", local))
+        {
+            read.Parameters.AddWithValue("@id", id);
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                return;
+            }
+
+            for (var index = 0; index < reader.FieldCount; index++)
+            {
+                values[reader.GetName(index)] = reader.IsDBNull(index) ? null : reader.GetValue(index);
+            }
+        }
+
+        var names = values.Keys.ToArray();
+        await using var write = new SqlCommand(
+            $"""
+            IF NOT EXISTS (SELECT 1 FROM dbo.CashExpenses WHERE ExpenseID = @ExpenseID)
+                INSERT INTO dbo.CashExpenses ({string.Join(", ", names)}, RelayedAt)
+                VALUES ({string.Join(", ", names.Select(name => "@" + name))}, SYSUTCDATETIME());
+            """,
+            central);
+        foreach (var name in names)
+        {
+            if (name == "Amount")
+            {
+                AddMoney(write, "@Amount", (decimal)values[name]!);
+            }
+            else
+            {
+                write.Parameters.AddWithValue("@" + name, values[name] ?? DBNull.Value);
+            }
+        }
+
+        await write.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task UpsertDestinationAsync(SqlConnection connection, DestinationRow row, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF EXISTS (SELECT 1 FROM dbo.CashExpenseDestinations WHERE DestinationID = @id)
+                UPDATE dbo.CashExpenseDestinations
+                SET Name = @name, IsDefault = @default, SortOrder = @sort, IsActive = @active, UpdatedAt = @at
+                WHERE DestinationID = @id;
+            ELSE IF NOT EXISTS (SELECT 1 FROM dbo.CashExpenseDestinations WHERE Name = @name)
+                INSERT INTO dbo.CashExpenseDestinations (DestinationID, Name, IsDefault, SortOrder, IsActive, LegacySerial, CreatedAt, UpdatedAt)
+                VALUES (@id, @name, @default, @sort, @active, @legacy, SYSUTCDATETIME(), @at);
+            """,
+            connection);
+        command.Parameters.AddWithValue("@id", row.DestinationId);
+        command.Parameters.AddWithValue("@name", row.Name);
+        command.Parameters.AddWithValue("@default", row.IsDefault);
+        command.Parameters.AddWithValue("@sort", row.SortOrder);
+        command.Parameters.AddWithValue("@active", row.IsActive);
+        command.Parameters.AddWithValue("@legacy", (object?)row.LegacySerial ?? DBNull.Value);
+        command.Parameters.Add("@at", System.Data.SqlDbType.DateTime2).Value = row.UpdatedAt;
+        try
+        {
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        {
+            // نفس الاسم بمعرّف آخر (أُضيف في فرعين قبل المزامنة): يبقى الموجود.
+        }
+    }
+
+    // ---------------------------------------------------------------- reads
+
+    private static async Task<List<DestinationRow>> ReadDestinationsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        var rows = new List<DestinationRow>();
+        await using var command = new SqlCommand(
+            """
+            SELECT DestinationID, Name, IsDefault, SortOrder, IsActive, LegacySerial, UpdatedAt
+            FROM dbo.CashExpenseDestinations
+            ORDER BY SortOrder, Name;
+            """,
+            connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new DestinationRow(
+                reader.GetGuid(0),
+                reader.GetString(1),
+                reader.GetBoolean(2),
+                reader.GetInt32(3),
+                reader.GetBoolean(4),
+                reader.IsDBNull(5) ? null : reader.GetInt32(5),
+                reader.GetDateTime(6)));
+        }
+
+        return rows;
+    }
+
+    private static async Task<IReadOnlyList<object>> ReadSessionExpensesAsync(SqlConnection connection, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var rows = new List<object>();
+        await using var command = new SqlCommand(
+            """
+            SELECT TOP (50) ExpenseID, DestinationName, Amount, Note, UserName, SpentAt
+            FROM dbo.CashExpenses
+            WHERE CashSessionID = @session
+            ORDER BY SpentAt DESC;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@session", sessionId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new
+            {
+                expenseId = reader.GetGuid(0),
+                destination = reader.GetString(1),
+                amount = reader.GetDecimal(2),
+                note = reader.IsDBNull(3) ? null : reader.GetString(3),
+                userName = reader.GetString(4),
+                spentAt = DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture),
+            });
+        }
+
+        return rows;
+    }
+
+    private static async Task<bool> LocalReadyAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT CASE WHEN OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.CashExpenseDestinations', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
+            connection);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) == 1;
+    }
+
+    private static async Task RequireReadyAsync(SqlConnection local, CancellationToken cancellationToken)
+    {
+        if (!await LocalReadyAsync(local, cancellationToken))
+        {
+            throw new CashExpenseException("حدّث قاعدة البيانات أولاً (النفقات غير مفعّلة بعد).", StatusCodes.Status409Conflict);
+        }
+    }
+
+    private async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
+    {
+        var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        return connection;
+    }
+
+    private async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(CentralTimeout);
+        try
+        {
+            var settings = await endpoints.ReadSettingsAsync(DatabaseRole.Central, timeout.Token);
+            if (settings is null)
+            {
+                return null;
+            }
+
+            var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
+            {
+                ConnectTimeout = (int)CentralTimeout.TotalSeconds,
+            };
+            var connection = new SqlConnection(builder.ConnectionString);
+            try
+            {
+                await connection.OpenAsync(timeout.Token);
+                return connection;
+            }
+            catch
+            {
+                await connection.DisposeAsync();
+                return null;
+            }
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static void AddMoney(SqlCommand command, string name, decimal value)
+    {
+        var parameter = command.Parameters.Add(name, System.Data.SqlDbType.Decimal);
+        parameter.Precision = 19;
+        parameter.Scale = 4;
+        parameter.Value = value;
+    }
+
+    private sealed record DestinationRow(
+        Guid DestinationId,
+        string Name,
+        bool IsDefault,
+        int SortOrder,
+        bool IsActive,
+        int? LegacySerial,
+        DateTime UpdatedAt);
+}

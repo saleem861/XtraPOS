@@ -65,6 +65,8 @@ public static class PermissionCodes
     public const string CashDrawerReview = "CashDrawer.Review";
     public const string CashDrawerConfigure = "CashDrawer.Configure";
     public const string CashDrawerTransfer = "CashDrawer.Transfer";
+    public const string CashDrawerExpense = "CashDrawer.Expense";
+    public const string CashDrawerViewExpected = "CashDrawer.ViewExpected";
     public const string DevicesConfigureCurrent = "Devices.ConfigureCurrent";
     public const string DevicesManageAll = "Devices.ManageAll";
 }

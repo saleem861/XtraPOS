@@ -21,6 +21,48 @@ public static class CashDrawerEndpoints
         app.MapPost("/api/cash-transfers", SendTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/accept", AcceptTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/reject", RejectTransferAsync);
+        app.MapGet("/api/cash-expenses", ExpensesAsync);
+        app.MapPost("/api/cash-expenses", AddExpenseAsync);
+        app.MapPost("/api/cash-expenses/destinations", AddExpenseDestinationAsync);
+    }
+
+    private static async Task<IResult> ExpensesAsync(HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await ExpenseResultAsync(() => expenses.ScreenAsync(actor.Context!, cancellationToken));
+    }
+
+    private static async Task<IResult> AddExpenseAsync(ExpenseBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await ExpenseResultAsync(() => expenses.AddExpenseAsync(
+            actor.Context!,
+            body?.RequestId ?? Guid.Empty,
+            body?.DestinationId ?? Guid.Empty,
+            body?.Amount,
+            body?.Note,
+            cancellationToken));
+    }
+
+    private static async Task<IResult> AddExpenseDestinationAsync(DestinationBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await ExpenseResultAsync(() => expenses.AddDestinationAsync(body?.Name, cancellationToken));
+    }
+
+    private static async Task<IResult> ExpenseResultAsync(Func<Task<object>> action)
+    {
+        try
+        {
+            return Results.Ok(await action());
+        }
+        catch (CashExpenseException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
     }
 
     private static async Task<IResult> TransfersAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
@@ -83,6 +125,8 @@ public static class CashDrawerEndpoints
         if (actor.Result is not null) return actor.Result;
         object? transferSummary = null;
         var current = await auth.GetCurrentAsync(http, cancellationToken);
+        var canSpend = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerExpense, cancellationToken);
+        var canSeeExpected = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerViewExpected, cancellationToken);
         if (current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerTransfer, cancellationToken))
         {
             try
@@ -95,7 +139,7 @@ public static class CashDrawerEndpoints
             }
         }
 
-        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken, transferSummary));
+        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken, transferSummary, canSpend, canSeeExpected));
     }
 
     private static async Task<IResult> SubmitAsync(CountBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
@@ -266,6 +310,19 @@ public static class CashDrawerEndpoints
         public decimal? Amount { get; set; }
         public decimal? ConfirmAmount { get; set; }
         public string? Note { get; set; }
+    }
+
+    private sealed class ExpenseBody
+    {
+        public Guid RequestId { get; set; }
+        public Guid DestinationId { get; set; }
+        public decimal? Amount { get; set; }
+        public string? Note { get; set; }
+    }
+
+    private sealed class DestinationBody
+    {
+        public string? Name { get; set; }
     }
 
     private sealed class RejectBody

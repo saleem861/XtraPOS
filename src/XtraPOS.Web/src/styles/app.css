@@ -7870,3 +7870,43 @@ html.pos-fit .app:has(.pos-workspace) {
   .cash-transfer-card { grid-template-columns: 1fr; }
   .cash-transfer-pair { grid-template-columns: 1fr; }
 }
+
+/* Cash drawer: big ordered action buttons, centered totals, manager expected value, expenses screen. */
+.drawer-loading { display: grid; place-items: center; flex: 1; min-height: 240px; }
+.drawer-quick { gap: 10px; }
+.drawer-quick-button { min-height: 64px; font-size: 20px; border-radius: 14px; }
+.drawer-quick-button svg { width: 26px; height: 26px; }
+.drawer-quick-button.is-expense { grid-column: 1 / -1; background: linear-gradient(180deg, #f3f0ff, #e6e0ff); border-color: #b7a8f0; color: #4b2aa8; }
+.drawer-quick-button.is-expense:hover { box-shadow: 0 4px 12px rgb(75 42 168 / 18%); }
+.drawer-side .drawer-action { min-height: 64px; font-size: 20px; font-weight: 800; border-radius: 14px; width: 100%; }
+.drawer-side article.drawer-total, .drawer-side article.drawer-expected { justify-items: center; text-align: center; padding: 10px 8px; }
+.drawer-side article.drawer-total span, .drawer-side article.drawer-expected span { font-size: 18px; font-weight: 800; color: #14365c; }
+.drawer-side article.drawer-total strong { font-size: 32px; line-height: 1.15; }
+.drawer-side article.drawer-expected { background: #f0f7ff; border-color: #9cc3ea; }
+.drawer-side article.drawer-expected strong { font-size: 26px; color: #0b3f6b; }
+.drawer-recount { text-align: center; }
+.sales-review.has-keyboard .drawer-quick-button { min-height: 50px; font-size: 18px; }
+.sales-review.has-keyboard .drawer-side .drawer-action { min-height: 50px; font-size: 18px; padding: 4px 10px; }
+.sales-review.has-keyboard .drawer-side article.drawer-total strong { font-size: 26px; }
+.cash-expenses-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 32%); gap: 12px; padding: 10px; overflow: hidden; }
+.cash-expenses-destinations, .cash-expenses-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.cash-expenses-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 18px; }
+.cash-expenses-add { min-height: 48px; font-size: 17px; font-weight: 800; }
+.cash-expenses-new { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.cash-expenses-new input, .cash-expenses-form input { width: 100%; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; font: inherit; font-size: 20px; }
+.cash-expenses-new .primary-button { min-height: 52px; min-width: 110px; font-size: 18px; font-weight: 800; }
+.cash-expenses-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; overflow: auto; align-content: start; padding: 2px; }
+.cash-expenses-tile { min-height: 60px; padding: 6px 10px; border: 2px solid #d5e1ee; border-radius: 14px; background: #fff; font: inherit; font-size: 17px; font-weight: 800; color: #14365c; cursor: pointer; }
+.cash-expenses-tile.is-selected { border-color: #4b2aa8; background: #f3f0ff; color: #4b2aa8; box-shadow: 0 0 0 2px rgb(75 42 168 / 20%); }
+.cash-expenses-form { display: grid; gap: 10px; padding: 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; }
+.cash-expenses-form label { display: grid; gap: 4px; font-weight: 800; }
+.cash-expenses-form p { margin: 0; }
+.cash-expenses-form .drawer-action { min-height: 64px; font-size: 20px; font-weight: 800; border-radius: 14px; }
+.cash-expenses-target { display: grid; justify-items: center; gap: 2px; padding: 8px; border-radius: 12px; background: #f3f0ff; color: #4b2aa8; }
+.cash-expenses-target strong { font-size: 22px; }
+.cash-expenses-success { color: #0f766e; font-weight: 800; }
+.cash-expenses-muted { margin: 0; color: #5b6b7f; }
+.cash-expenses-list { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 6px; padding: 10px 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; }
+.cash-expenses-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.cash-expenses-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef2f7; }
+@media (max-width: 899px) { .cash-expenses-body { grid-template-columns: 1fr; overflow: auto; } }

@@ -93,15 +93,15 @@ describe("cash drawer recount", () => {
 
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText("مبلغ مؤجل (ورقة)"), { target: { value: "37.555" } });
-    expect((screen.getByLabelText("مبلغ مؤجل (ورقة)") as HTMLInputElement).value).toBe("37.55");
+    fireEvent.change(screen.getByLabelText("مبلغ مؤجل (ورقي)"), { target: { value: "37.555" } });
+    expect((screen.getByLabelText("مبلغ مؤجل (ورقي)") as HTMLInputElement).value).toBe("37.55");
     expect(screen.getByText("₪ 57.55")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     await screen.findByText("تم الجرد");
     const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
     expect(body.deferredAmount).toBe(37.55);
     expect(body.lines).toEqual([{ denominationId: "coin", quantity: 2 }]);
-    expect(screen.getByText("منه مبلغ مؤجل (ورقة) ₪ 37.50")).toBeTruthy();
+    expect(screen.getByText("منه مبلغ مؤجل (ورقي) ₪ 37.50")).toBeTruthy();
   });
 
   it("shows the card tile only when cards are enabled and sends the card amount", async () => {

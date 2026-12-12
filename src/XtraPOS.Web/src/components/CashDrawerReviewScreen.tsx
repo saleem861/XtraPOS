@@ -225,7 +225,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
               {shown.deferredAmount ? (
                 <article className="drawer-deferred">
                   <strong>{DEFERRED_LABEL}</strong>
-                  <b>ورقة</b>
+                  <b>ورقي</b>
                   <span>₪ {money(shown.deferredAmount)}</span>
                 </article>
               ) : null}
