@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, Users, UsersRound, Wallet } from "lucide-react";
+import { ArrowLeftRight, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserRound, Users, UsersRound, Wallet } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -35,9 +35,11 @@ interface HomeScreenProps {
   pending: boolean;
   onLogout: () => void;
   onReset: (freshSetup: boolean) => void;
+  /** الموبايل (الجهاز التابع): بطاقة «الجرد» أولاً، تفتح تطبيق الجرد المصمم للموبايل. */
+  onInventory?: () => void;
 }
 
-export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeScreenProps) {
+export function HomeScreen({ session, user, pending, onLogout, onReset, onInventory }: HomeScreenProps) {
   const [showItems, setShowItems] = useState(false);
   const [showCatalog, setShowCatalog] = useState(false);
   const [showAddItem, setShowAddItem] = useState(false);
@@ -390,7 +392,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
                 <span><strong>سجل الترحيل</strong></span>
               </button>
             ) : null}
-            {isAdmin ? (
+            {isAdmin && !session.follower ? (
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowCentral(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Link2 /></span>
                 <span><strong>الربط المركزي</strong></span>
@@ -402,7 +404,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
                 <span><strong>ترخيص VellPOS</strong></span>
               </button>
             ) : null}
-            {isAdmin ? (
+            {/* النقطة التابعة تعمل على المركز: لا ربط مركزي ولا إعادة تهيئة لجهاز محلي. */}
+            {isAdmin && !session.follower ? (
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => { setResetError(""); setDeleteDatabase(false); setResetOpen(true); }}>
                 <span className="home-nav-icon" aria-hidden="true"><RotateCcw /></span>
                 <span><strong>إعادة تهيئة النقطة</strong></span>
@@ -417,6 +420,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   return (
     <section className="card home-menu">
       <HomeBar />
+      <div className="home-hello">
+        <span className="home-hello-avatar" aria-hidden="true"><UserRound /></span>
+        <span>
+          <strong>مرحباً {user.displayName}</strong>
+          <small>{user.branchName} · {user.stationName}</small>
+        </span>
+      </div>
       <dl className="home-facts">
         <div>
           <dt>المنشأة</dt>
@@ -444,6 +454,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
         </div>
       </dl>
       <div className="home-nav">
+        {onInventory ? (
+          <button className="home-nav-card home-nav-primary" type="button" onClick={onInventory}>
+            <span className="home-nav-icon" aria-hidden="true"><ClipboardCheck /></span>
+            <span>
+              <strong>الجرد</strong>
+              <small>جرد الأصناف والنواقص</small>
+            </span>
+          </button>
+        ) : null}
         {canViewItems ? (
           <button className="home-nav-card" type="button" onClick={() => setShowPos(true)}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>

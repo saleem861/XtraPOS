@@ -1,3 +1,5 @@
+import { isPhoneUi } from "../centralHost/mobile";
+
 export function NumericKeypad({
   allowDecimal = false,
   onDigit,
@@ -14,6 +16,8 @@ export function NumericKeypad({
     ? ["1", "2", "3", "4", "5", "6", "7", "8", "9", "مسح", "0", "."]
     : ["1", "2", "3", "4", "5", "6", "7", "8", "9", "مسح", "0"];
   if (onToggleSign && !allowDecimal) keys.push("±");
+  // الموبايل: لوحة أرقام الهاتف نفسه تكفي (زر «±» يبقى في نافذة الكمية).
+  if (isPhoneUi()) return null;
 
   return (
     <div className={`pos-pad pos-num-pad numeric-keypad${allowDecimal ? " is-decimal" : ""}${onToggleSign && !allowDecimal ? " has-sign" : ""}`} dir="ltr">

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CentralHostApp, followerSells } from "./CentralHostApp";
@@ -151,6 +151,39 @@ describe("central host (note 21)", () => {
     await screen.findByRole("button", { name: /^الجرد/ });
     const inventory = calls.find((call) => call.url.startsWith("/api/inventory/configuration"));
     expect(inventory!.headers["x-device-token"]).toBe("phone-token");
+  });
+
+  it("a small phone opens the branch home screen with «الجرد» first, and «الجرد» opens the mobile inventory app", async () => {
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify(device));
+    const user = {
+      userId: "u1", username: "cashier", displayName: "كاشير", roles: [], permissions: ["Items.View", "Inventory.Count"],
+      businessName: "شربل", branchName: "Labtop", stationName: "موبايل 9", deviceName: "موبايل 9",
+    };
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: window.location.origin, databaseName: "XtraPOS_Central", setupTokenPending: false });
+      if (call.url === "/api/central-host/devices/current") return reply(device);
+      if (call.url === "/api/central-host/auth/me") return reply(user);
+      if (call.url.startsWith("/api/license-gate")) return reply({ blocked: false });
+      if (call.url.startsWith("/api/inventory/configuration")) {
+        return reply({ businessDate: "2026-11-30", periodType: "AM", cutoff: "16:00", pageCount: 12, defaultPage: 1, importantItems: 0, pageItems: [] });
+      }
+      return undefined;
+    });
+    render(<CentralHostApp mobile onNavigate={() => undefined} />);
+
+    expect(await screen.findByText("مرحباً كاشير")).toBeTruthy();
+    const cards = [...document.querySelectorAll(".home-nav > .home-nav-card")].map((card) => card.querySelector("strong")?.textContent);
+    expect(cards[0]).toBe("الجرد");
+    expect(cards).toContain("نقطة البيع");
+    expect(cards).toContain("الزبائن");
+
+    expect(calls.some((call) => call.url.startsWith("/api/inventory/configuration"))).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: /^الجرد/ }));
+    await waitFor(() => expect(calls.some((call) => call.url.startsWith("/api/inventory/configuration"))).toBe(true));
+    expect(screen.queryByText("مرحباً كاشير")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "الرئيسية" }));
+    expect(await screen.findByText("مرحباً كاشير")).toBeTruthy();
   });
 
   it("a computer opening the site is also set up as a follower device", async () => {

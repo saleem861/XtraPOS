@@ -262,10 +262,10 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
               <ItemPhoto load={client.loadImage} itemId={item.itemId} size="thumb" alt="" className="item-thumb" />
               {item.itemNumber}
             </strong>
-            <span>{item.itemName}</span>
-            <span>{blank(item.itemType)}</span>
-            <span>{item.isActive ? "نشط" : "غير نشط"}</span>
-            {item.isProhibited ? <span>ممنوع البيع</span> : null}
+            <span className="item-card-name">{item.itemName}</span>
+            <span className="item-card-meta">{blank(item.itemType)}</span>
+            <span className={item.isActive ? "item-card-state" : "item-card-state is-off"}>{item.isActive ? "نشط" : "غير نشط"}</span>
+            {item.isProhibited ? <span className="item-card-state is-off">ممنوع البيع</span> : null}
           </button>
         ))}
       </div>

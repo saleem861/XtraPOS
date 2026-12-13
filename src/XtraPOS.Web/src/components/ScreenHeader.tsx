@@ -20,7 +20,7 @@ export function ScreenHeader({ title, context, onBack }: {
       <>
         {createPortal(<span>{title}</span>, titleSlot)}
         {onBack && backSlot ? createPortal(
-          <button type="button" className="xp-screen-back" onClick={onBack}><ArrowLeft aria-hidden="true" />رجوع</button>,
+          <button type="button" className="xp-screen-back" onClick={onBack}><ArrowLeft aria-hidden="true" /><span>رجوع</span></button>,
           backSlot,
         ) : null}
       </>
