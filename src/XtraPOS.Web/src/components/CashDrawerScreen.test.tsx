@@ -135,4 +135,32 @@ describe("cash drawer recount", () => {
     await screen.findByLabelText("كمية عشرة");
     expect(screen.queryByLabelText("بطاقات")).toBeNull();
   });
+
+  it("shows a reason when the server answers without JSON instead of doing nothing", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
+      }
+      return Promise.resolve({ ok: false, status: 500, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } });
+    }));
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    expect(await screen.findByText(/تعذر حفظ الجرد \(رمز 500\)/)).toBeTruthy();
+  });
+
+  it("shows a reason when the branch program cannot be reached", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
+      }
+      return Promise.reject(new TypeError("Failed to fetch"));
+    }));
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    expect(await screen.findByText("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.")).toBeTruthy();
+  });
 });

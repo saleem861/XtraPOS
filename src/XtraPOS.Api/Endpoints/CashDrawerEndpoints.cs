@@ -155,6 +155,21 @@ public static class CashDrawerEndpoints
         {
             return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
         }
+        catch (Microsoft.Data.SqlClient.SqlException exception)
+        {
+            // كان يعود 500 بلا نص فلا يظهر للكاشير شيء عند «تأكيد العد». الآن يظهر سبب الخطأ.
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CashDrawer").LogError(exception, "Cash drawer count failed.");
+            return Results.Json(
+                new { message = "تعذر حفظ الجرد: " + SalesInquiryLocal.SqlFailure(exception.Number, exception.Message) },
+                statusCode: StatusCodes.Status500InternalServerError);
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or InvalidCastException or FormatException or NullReferenceException)
+        {
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CashDrawer").LogError(exception, "Cash drawer count failed.");
+            return Results.Json(
+                new { message = "تعذر حفظ الجرد: " + exception.GetType().Name + " " + exception.Message },
+                statusCode: StatusCodes.Status500InternalServerError);
+        }
     }
 
     private static async Task<IResult> DenominationsAsync(bool? activeOnly, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)

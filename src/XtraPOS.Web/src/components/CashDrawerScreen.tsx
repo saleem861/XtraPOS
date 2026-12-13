@@ -166,9 +166,16 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           cardAmount: cardValue,
         }),
       });
-      const payload = await response.json() as SubmitResult & { message?: string };
-      if (!response.ok) {
-        setMessage(payload.message || "تعذر حفظ الجرد.");
+      let payload: SubmitResult & { message?: string };
+      try {
+        payload = await response.json() as SubmitResult & { message?: string };
+      } catch {
+        // رد بلا JSON (خطأ في البرنامج أو انقطاع): يجب أن يرى الكاشير سبباً بدل ألا يحدث شيء.
+        setMessage(`تعذر حفظ الجرد (رمز ${response.status}). أعد المحاولة، وإن تكرر أبلغ المدير.`);
+        return;
+      }
+      if (!response.ok || !payload || !payload.outcome) {
+        setMessage(payload?.message || `تعذر حفظ الجرد (رمز ${response.status}).`);
         return;
       }
       if (payload.outcome === "NeedJustification") {
@@ -190,6 +197,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         return;
       }
       setDone(payload);
+    } catch {
+      setMessage("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.");
     } finally {
       setPending(false);
     }
