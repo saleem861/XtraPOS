@@ -517,20 +517,41 @@ public sealed class BranchAgentWorker(
         _counterPublishedAt.TryRemove(token, out _);
     }
 
+    /// <summary>
+    /// خلل 13 ديسمبر 2026: توقف السيرفر فبقيت شاشة البيع على «جاري التحميل» لأن كل استطلاع (كل ثانية)
+    /// انتظر السيرفر حتى 30 ثانية، فامتلأت اتصالات المتصفح ببرنامج الفرع. الآن: كل طلب للسيرفر لا يتجاوز
+    /// MembershipCallTimeout، وبعد فشل واحد لا يُسأل السيرفر لمدة MembershipBackoff، فيعمل البيع محلياً دونه.
+    /// </summary>
+    public static readonly TimeSpan MembershipCallTimeout = TimeSpan.FromSeconds(3);
+
+    public static readonly TimeSpan MembershipBackoff = TimeSpan.FromSeconds(30);
+
+    private long _membershipDownUntil;
+
+    /// <summary>السيرفر لم يرد مؤخراً: طلبات العضوية لا تُرسل حتى انتهاء المهلة.</summary>
+    public bool MembershipServerResting(DateTime utcNow) => utcNow.Ticks < Interlocked.Read(ref _membershipDownUntil);
+
+    private void MarkMembershipServerDown(DateTime utcNow) =>
+        Interlocked.Exchange(ref _membershipDownUntil, utcNow.Add(MembershipBackoff).Ticks);
+
     private async Task<HttpResponseMessage?> SendMembershipAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
         var http = _client;
         var bearer = _bearer;
         if (http?.BaseAddress is null || string.IsNullOrWhiteSpace(bearer)) return null;
+        if (MembershipServerResting(DateTime.UtcNow)) return null;
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(MembershipCallTimeout);
         try
         {
-            return await http.SendAsync(request, cancellationToken);
+            return await http.SendAsync(request, limit.Token);
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException)
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or OperationCanceledException)
         {
+            if (!cancellationToken.IsCancellationRequested) MarkMembershipServerDown(DateTime.UtcNow);
             return null;
         }
     }

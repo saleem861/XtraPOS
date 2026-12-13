@@ -149,6 +149,57 @@ public static class ApiEndpoints
     private static readonly SemaphoreSlim CentralProbeGate = new(1, 1);
     private static DateTime CentralProbeAt = DateTime.MinValue;
     private static string CentralProbeState = "Disconnected";
+    private static string ServerProbeState = "Disconnected";
+
+    private static async Task<string> ProbeCentralAsync(SyncEndpointStore endpoints, CancellationToken cancellationToken)
+    {
+        var settings = await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        if (settings is null)
+        {
+            return "Disconnected";
+        }
+
+        try
+        {
+            var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
+            {
+                ConnectTimeout = 8,
+            };
+            await using var connection = new SqlConnection(builder.ConnectionString);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await connection.OpenAsync(timeout.Token);
+            await using var ping = new SqlCommand("SELECT 1;", connection) { CommandTimeout = 3 };
+            await ping.ExecuteScalarAsync(timeout.Token);
+            return "Connected";
+        }
+        catch (Exception)
+        {
+            return "Disconnected";
+        }
+    }
+
+    /// <summary>السيرفر (الموقع): /health يرد خلال 6 ثوانٍ، وإلا فهو منقطع.</summary>
+    private static async Task<string> ProbeServerAsync(string origin, IHttpClientFactory httpClients, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(origin?.TrimEnd('/') + "/health", UriKind.Absolute, out var health))
+        {
+            return "Disconnected";
+        }
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(6));
+            var client = httpClients.CreateClient(XtraPOS.Api.Platform.LocalLicenseService.HttpClientName);
+            using var response = await client.GetAsync(health, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            return response.IsSuccessStatusCode ? "Connected" : "Disconnected";
+        }
+        catch (Exception)
+        {
+            return "Disconnected";
+        }
+    }
     private static readonly JsonSerializerOptions StreamJson = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -499,11 +550,18 @@ public static class ApiEndpoints
 
             return Results.Ok(new SyncSnapshot("Connected", "customer-replica", "متصل بالمركز", null, DateTime.UtcNow));
         });
-        app.MapGet("/api/central/connection", async (SyncEndpointStore endpoints, CancellationToken cancellationToken) =>
+        // إشارة الهيدر (ملاحظة المالك 13 ديسمبر 2026): قاعدة المركز (state) والسيرفر/الموقع (server) كلٌّ على حدة.
+        // الفحص في الخلفية بمهلة قصيرة ونتيجته محفوظة 20 ثانية، فلا ينتظر البيع أيهما.
+        app.MapGet("/api/central/connection", async (
+            SyncEndpointStore endpoints,
+            XtraPOS.Api.Platform.LicenseSite site,
+            IHttpClientFactory httpClients,
+            IWebHostEnvironment environment,
+            CancellationToken cancellationToken) =>
         {
             if (DateTime.UtcNow - CentralProbeAt < TimeSpan.FromSeconds(20))
             {
-                return Results.Ok(new { state = CentralProbeState });
+                return Results.Ok(new { state = CentralProbeState, server = ServerProbeState });
             }
 
             await CentralProbeGate.WaitAsync(cancellationToken);
@@ -511,36 +569,19 @@ public static class ApiEndpoints
             {
                 if (DateTime.UtcNow - CentralProbeAt < TimeSpan.FromSeconds(20))
                 {
-                    return Results.Ok(new { state = CentralProbeState });
+                    return Results.Ok(new { state = CentralProbeState, server = ServerProbeState });
                 }
 
-                var state = "Disconnected";
-                var settings = await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
-                if (settings is not null)
-                {
-                    try
-                    {
-                        var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
-                        {
-                            ConnectTimeout = 15,
-                        };
-                        await using var connection = new SqlConnection(builder.ConnectionString);
-                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        timeout.CancelAfter(TimeSpan.FromSeconds(20));
-                        await connection.OpenAsync(timeout.Token);
-                        await using var ping = new SqlCommand("SELECT 1;", connection) { CommandTimeout = 3 };
-                        await ping.ExecuteScalarAsync(timeout.Token);
-                        state = "Connected";
-                    }
-                    catch (Exception)
-                    {
-                        state = "Disconnected";
-                    }
-                }
+                var central = ProbeCentralAsync(endpoints, cancellationToken);
+                var server = environment.IsHostedSite()
+                    ? Task.FromResult("Connected")
+                    : ProbeServerAsync(site.Origin, httpClients, cancellationToken);
+                await Task.WhenAll(central, server);
 
-                CentralProbeState = state;
+                CentralProbeState = central.Result;
+                ServerProbeState = server.Result;
                 CentralProbeAt = DateTime.UtcNow;
-                return Results.Ok(new { state });
+                return Results.Ok(new { state = CentralProbeState, server = ServerProbeState });
             }
             finally
             {
