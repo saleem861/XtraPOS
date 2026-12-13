@@ -49,6 +49,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             if (central is not null)
             {
                 await PublishPointAsync(local, central, actor.BranchId, actor.StationId, actor.DeviceId, actor.UserId, cancellationToken);
+                // يحدّث النسخة المحلية من نقاط الاستلام عند كل فتح للجرار والإنترنت متصل.
+                await PointsAsync(central, local, cancellationToken);
             }
 
             await TryPullAsync(local, central, actor.BranchId, cancellationToken);
