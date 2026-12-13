@@ -155,6 +155,9 @@ public sealed class CentralMigrationRunner
     // Operating expenses paid out of the cash drawer + destinations (central master data). Same SQL file as branch 072. Back up first.
     public const string CashExpensesMigrationId = "061_CentralCashExpenses";
     public const string CashExpensesMigrationName = "Operating expenses paid out of the cash drawer";
+    // Expected drawer amount may be negative (transfers/expenses). Same SQL file as branch 073.
+    public const string CashDrawerExpectedNegativeMigrationId = "062_CentralCashDrawerExpectedNegative";
+    public const string CashDrawerExpectedNegativeMigrationName = "Cash drawer expected amount may be negative";
     // «التكاليف الثابتة» + variable cost history for the profit/loss report (central only, additive).
     public const string FinanceCostsMigrationId = "062_CentralFinanceCosts";
     public const string FinanceCostsMigrationName = "Fixed costs and cost history for the profit/loss report";
@@ -222,6 +225,7 @@ public sealed class CentralMigrationRunner
         (CashDrawerDeferredMigrationId, CashDrawerDeferredMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerDeferredAmount.sql"),
         (CashDrawerCardMigrationId, CashDrawerCardMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCardAmount.sql"),
         (CashExpensesMigrationId, CashExpensesMigrationName, "XtraPOS.Api.Data.Shared.CashExpenses.sql"),
+        (CashDrawerExpectedNegativeMigrationId, CashDrawerExpectedNegativeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerExpectedNegative.sql"),
         (FinanceCostsMigrationId, FinanceCostsMigrationName, "XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql"),
     ];
 

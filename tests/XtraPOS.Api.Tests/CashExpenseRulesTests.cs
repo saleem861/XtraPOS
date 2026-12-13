@@ -45,4 +45,16 @@ public sealed class CashExpenseRulesTests
         Assert.Contains("CashDrawer.Expense", sql);
         Assert.Contains("CashDrawer.ViewExpected", sql);
     }
+
+    [Fact]
+    public void Migration_AllowsNegativeExpectedAmount_ButNotNegativeCount()
+    {
+        var assembly = typeof(CashExpenseService).Assembly;
+        using var stream = assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.CashDrawerExpectedNegative.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("DROP CONSTRAINT CK_CashDrawerCounts_Amounts", sql);
+        Assert.Contains("CHECK (CountedAmount >= 0);", sql);
+        Assert.DoesNotContain("CHECK (CountedAmount >= 0 AND ExpectedAmount", sql);
+    }
 }
