@@ -85,7 +85,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
       if (done) return;
       const elapsed = Math.floor((Date.now() - started) / 1000);
       if (elapsed >= UPDATER_SECONDS) {
-        finish("لم يكتمل التحديث خلال 5 دقائق. راجع سجل برنامج التحديث على الجهاز.");
+        finish("لم يكتمل التحديث خلال 15 دقيقة. راجع سجل برنامج التحديث على الجهاز.");
         return;
       }
       // برنامج التحديث يعمل كل دقيقة؛ إن لم يلتقط الطلب خلال دقيقتين فهو لا يعمل على هذا الجهاز.
@@ -278,7 +278,8 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
 }
 
 // The updater may take up to 5 minutes on a slow line; the screen shows stages, not this limit.
-const UPDATER_SECONDS = 300;
+// التنزيل وحده قد يأخذ حتى 10 دقائق على إنترنت بطيء (مهلة برنامج التحديث 600 ثانية)، ثم التثبيت.
+const UPDATER_SECONDS = 900;
 // The updater task starts every minute; a request not picked up in two minutes means it is not running.
 const PICKUP_SECONDS = 120;
 const UPDATE_STAGES = ["Checking", "Downloading", "Backup", "Stopping", "Copying", "Starting"];
