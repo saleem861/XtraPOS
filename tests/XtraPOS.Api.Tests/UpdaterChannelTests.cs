@@ -84,6 +84,9 @@ public sealed class UpdaterChannelTests
         Assert.Contains("ZipFile]::ExtractToDirectory", updater, StringComparison.Ordinal);
         Assert.DoesNotContain("Expand-Archive", updater, StringComparison.Ordinal);
         Assert.Contains("Get-ChangedFiles $stage $dest", updater, StringComparison.Ordinal);
+        // تنزيل الملفات المتغيرة فقط (13 ديسمبر 2026)، مع الرجوع للحزمة الكاملة عند أي مشكلة.
+        Assert.Contains("Get-DeltaPackage $release $dest $stage", updater, StringComparison.Ordinal);
+        Assert.Contains("using the full package", updater, StringComparison.Ordinal);
         Assert.Contains("schtasks.exe /Create", installer, StringComparison.Ordinal);
         Assert.DoesNotContain("Register-ScheduledTask", installer, StringComparison.Ordinal);
         Assert.True(updater.All(character => character < 128), "xtrapos-updater.ps1 must stay ASCII for Windows PowerShell 5.1.");
