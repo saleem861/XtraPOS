@@ -335,7 +335,8 @@ export async function createFirstAdmin(session: DeviceSession, input: AdminSetup
 }
 
 export async function login(session: DeviceSession, username: string, password: string): Promise<CurrentUser> {
-  const response = await fetch("/api/auth/login", {
+  // الجهاز التابع: الدخول (باسم المستخدم أو رقم الموظف) على المركز، لا على قاعدة الموقع.
+  const response = await fetch(session.follower ? "/api/central-host/auth/login" : "/api/auth/login", {
     method: "POST",
     credentials: "include",
     headers: {
@@ -349,7 +350,8 @@ export async function login(session: DeviceSession, username: string, password: 
     throw new SetupClientError(await readMessage(response, "تعذر تسجيل الدخول."));
   }
 
-  return (await response.json()) as CurrentUser;
+  const body = (await response.json()) as CurrentUser | { user: CurrentUser };
+  return session.follower && "user" in body ? body.user : (body as CurrentUser);
 }
 
 /** أرقام الموظفين وأسماؤهم لقائمة الإكمال في شاشة الدخول. قائمة فارغة إن تعذر جلبها. */
@@ -391,7 +393,7 @@ export async function changePassword(
 }
 
 export async function logout(session: DeviceSession): Promise<void> {
-  await fetch("/api/auth/logout", {
+  await fetch(session.follower ? "/api/central-host/auth/logout" : "/api/auth/logout", {
     method: "POST",
     credentials: "include",
     headers: deviceHeaders(session),
