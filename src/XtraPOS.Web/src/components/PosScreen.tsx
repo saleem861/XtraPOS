@@ -1415,8 +1415,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   useEffect(() => {
     let stop = false;
     let shownDay = "";
+    let loadingQr = false;
     const loadCounterQr = () => {
-      void fetch("/api/pos/membership-counter", { headers: deviceHeaders(session), credentials: "same-origin" }).then(async (response) => {
+      if (loadingQr) return;
+      loadingQr = true;
+      void fetch("/api/pos/membership-counter", { headers: deviceHeaders(session), credentials: "same-origin" }).finally(() => { loadingQr = false; }).then(async (response) => {
         const body = await response.json().catch(() => ({})) as { token?: string; phoneUrl?: string };
         const page = phoneMembershipUrl(body.phoneUrl);
         if (!response.ok || stop || !body.token || !page) return;
@@ -1433,22 +1436,31 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setMembershipRestrict(Boolean(body.requireVerificationForSpecialPrices));
     }).catch(() => undefined);
     loadCounterQr();
+    // استطلاع العضوية لا يتراكم: طلب لم يرجع بعد لا يُرسل غيره (خلل 13 ديسمبر 2026: سيرفر متوقف
+    // ملأ اتصالات المتصفح فبقي البيع على «جاري التحميل»).
+    let watching = false;
+    let reading = false;
     const timer = window.setInterval(() => {
       if (!counterTokenRef.current || shownDay !== hebronToday()) loadCounterQr();
       const saleId = cartIdRef.current;
       if (!saleId || counterPausedRef.current) return;
-      void fetch("/api/pos/membership-counter/watch", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ saleContextId: saleId, customerId: saleCustomerRef.current?.customerId || null }),
-      }).catch(() => undefined);
+      if (!watching) {
+        watching = true;
+        void fetch("/api/pos/membership-counter/watch", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+          body: JSON.stringify({ saleContextId: saleId, customerId: saleCustomerRef.current?.customerId || null }),
+        }).catch(() => undefined).finally(() => { watching = false; });
+      }
+      if (reading) return;
+      reading = true;
       void fetch("/api/pos/membership-counter/result", { credentials: "same-origin", headers: deviceHeaders(session) }).then(async (response) => {
         if (!response.ok) return;
         const body = await response.json() as { status?: string; customerId?: string; account?: string };
         if (!body.status || body.status === "Waiting") return;
         applyCounterResultRef.current(body.status, body.customerId, body.account);
-      }).catch(() => undefined);
+      }).catch(() => undefined).finally(() => { reading = false; });
     }, 1000);
     return () => {
       stop = true;
