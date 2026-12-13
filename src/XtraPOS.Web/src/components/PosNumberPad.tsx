@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Keyboard } from "lucide-react";
+import { isPhoneUi } from "../centralHost/mobile";
 
 const PAD_KEYS = ["Del", "/", "*", "BS", "7", "8", "9", "-", "4", "5", "6", "+", "1", "2", "3", "Enter", "0", "."];
 
@@ -27,6 +28,8 @@ export function PosPadCard({ onKey, extra, className }: {
   extra?: ReactNode;
   className?: string;
 }) {
+  // الموبايل: لوحة أرقام الهاتف نفسه تكفي.
+  if (isPhoneUi()) return null;
   return (
     <section className={className ? `pos-side-card pos-pad-card ${className}` : "pos-side-card pos-pad-card"}>
       <h3>

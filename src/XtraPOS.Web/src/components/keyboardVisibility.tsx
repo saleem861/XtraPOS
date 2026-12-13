@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ChevronDown } from "lucide-react";
+import { isPhoneUi } from "../centralHost/mobile";
 
 // إظهار/إخفاء لوحة المفاتيح الكاملة (ومعها لوحة الأرقام) حالة واحدة لكل الشاشات،
 // تُحفظ على هذا الجهاز وتبقى بعد إعادة التشغيل. الافتراض: ظاهرة.
@@ -43,11 +44,14 @@ export function setFullKeyboardVisible(next: boolean) {
 
 export function useFullKeyboardVisible(): [boolean, () => void] {
   const current = useSyncExternalStore(subscribe, () => visible, () => true);
+  // الموبايل: لوحة الهاتف نفسه تكفي، فلا تُعرض لوحات الشاشة أبداً (وتأخذ الشاشة كامل الارتفاع).
+  if (isPhoneUi()) return [false, () => undefined];
   return [current, () => setFullKeyboardVisible(!current)];
 }
 
 export function KeyboardToggle({ lettersOnly = false }: { lettersOnly?: boolean } = {}) {
   const [open, toggle] = useFullKeyboardVisible();
+  if (isPhoneUi()) return null;
   return (
     <button type="button" className="sales-review-keyboard-toggle" aria-pressed={open} onClick={toggle}>
       <ChevronDown aria-hidden="true" style={{ transform: open ? "none" : "rotate(180deg)" }} />

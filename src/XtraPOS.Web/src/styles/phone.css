@@ -1,0 +1,670 @@
+/*
+ * واجهة الموبايل (طلب المالك 13 ديسمبر 2026): كل الشاشات واضحة ومتلائمة مع شاشة الهاتف.
+ * كل القواعد تحت html.is-phone (هاتف Android/iOS بشاشة صغيرة، يُحدَّد مرة عند فتح التطبيق)،
+ * فلا يتغير شيء على الحاسوب أو التابليت.
+ */
+
+.topbar .topbar-logout svg { display: none; }
+.home-hello { display: none; }
+
+html.is-phone {
+  --phone-gap: 12px;
+  --phone-pad: 14px;
+  --xp-action-height: 52px;
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html.is-phone body {
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* حقول الإدخال 16px على الأقل: iOS لا يكبّر الصفحة عند لمس الحقل. */
+html.is-phone input,
+html.is-phone select,
+html.is-phone textarea {
+  font-size: max(16px, 1em);
+}
+
+html.is-phone button { touch-action: manipulation; }
+
+/* ── الشريط العلوي ───────────────────────────────────────────── */
+html.is-phone .topbar,
+html.is-phone.pos-pro-shell .topbar {
+  position: sticky;
+  top: 0;
+  height: calc(56px + env(safe-area-inset-top));
+  min-height: calc(56px + env(safe-area-inset-top));
+  max-height: none;
+  padding: env(safe-area-inset-top) max(10px, env(safe-area-inset-right)) 0 max(10px, env(safe-area-inset-left));
+  gap: 8px;
+}
+
+html.is-phone .topbar .brand,
+html.is-phone .topbar .topbar-identity,
+html.is-phone .topbar .topbar-rule,
+html.is-phone .topbar .central-link {
+  display: none;
+}
+
+html.is-phone .topbar-title {
+  font-size: 18px;
+  text-align: start;
+}
+
+html.is-phone .topbar-actions { gap: 6px; flex: 0 0 auto; }
+html.is-phone #app-back-slot:empty { display: none; }
+
+html.is-phone .topbar-pill,
+html.is-phone .topbar .topbar-logout,
+html.is-phone .topbar .xp-screen-back {
+  height: 40px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 12px;
+  font-size: 15px;
+}
+
+html.is-phone .topbar .topbar-home,
+html.is-phone .topbar .topbar-logout {
+  width: 40px;
+  padding: 0;
+}
+
+html.is-phone .topbar .topbar-home span,
+html.is-phone .topbar .topbar-logout span { display: none; }
+html.is-phone .topbar .topbar-logout svg { display: block; width: 20px; height: 20px; }
+html.is-phone .topbar-pill svg,
+html.is-phone .topbar .xp-screen-back svg { width: 20px; height: 20px; }
+
+/* ── مساحة العمل والبطاقات ─────────────────────────────────── */
+html.is-phone .workspace {
+  padding: var(--phone-pad) max(var(--phone-pad), env(safe-area-inset-right)) calc(var(--phone-pad) + env(safe-area-inset-bottom)) max(var(--phone-pad), env(safe-area-inset-left));
+  align-items: stretch;
+}
+
+html.is-phone .central-host-app .workspace { max-width: none; margin-inline: 0; }
+
+html.is-phone .card {
+  width: 100%;
+  padding: 18px var(--phone-pad);
+  border-radius: 16px;
+}
+
+html.is-phone .card-header h1,
+html.is-phone .card-header h2 { font-size: 24px; }
+
+html.is-phone .form { gap: 14px; margin-top: 16px; }
+
+html.is-phone .field input,
+html.is-phone .field textarea,
+html.is-phone .field select {
+  min-height: 52px;
+  border-radius: 12px;
+}
+
+html.is-phone .wizard-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+html.is-phone .wizard-actions > button,
+html.is-phone .primary-button,
+html.is-phone .ghost-button {
+  min-height: 52px;
+}
+
+/* ── الشاشة الرئيسية ─────────────────────────────────────────── */
+html.is-phone .card.home-menu {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+html.is-phone .home-facts { display: none; }
+
+html.is-phone .home-hello {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--xp-header-start), var(--xp-header-end));
+  color: #fff;
+  box-shadow: var(--shadow);
+}
+
+html.is-phone .home-hello-avatar {
+  display: grid;
+  flex: 0 0 48px;
+  width: 48px;
+  height: 48px;
+  place-items: center;
+  border: 2px solid rgb(255 255 255 / 75%);
+  border-radius: 50%;
+}
+
+html.is-phone .home-hello-avatar svg { width: 26px; height: 26px; }
+html.is-phone .home-hello > span:last-child { display: grid; gap: 2px; min-width: 0; }
+html.is-phone .home-hello strong { font-size: 20px; line-height: 1.3; }
+html.is-phone .home-hello small {
+  overflow: hidden;
+  font-size: 14px;
+  opacity: 0.9;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.is-phone .home-nav {
+  grid-template-columns: 1fr 1fr;
+  gap: var(--phone-gap);
+}
+
+html.is-phone .home-nav-card {
+  height: auto;
+  max-height: none;
+  min-height: 128px;
+  padding: 16px 12px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  border-radius: 16px;
+  box-shadow: 0 6px 18px rgba(20, 48, 73, 0.10);
+  text-align: center;
+}
+
+html.is-phone .home-nav-card:active { transform: scale(0.98); background: #f3f7fb; }
+
+html.is-phone .home-nav-icon {
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+}
+
+html.is-phone .home-nav-icon svg { width: 30px; height: 30px; }
+html.is-phone .home-nav-card span { justify-items: center; }
+html.is-phone .home-nav-card strong { font-size: 18px; line-height: 1.3; }
+html.is-phone .home-nav-card small { font-size: 13px; line-height: 1.35; }
+
+/* «الجرد» أولاً: بطاقة عريضة بارزة. */
+html.is-phone .home-nav-card.home-nav-primary {
+  grid-column: 1 / -1;
+  min-height: 96px;
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 18px;
+  border: 0;
+  background: var(--xp-primary);
+  color: #fff;
+  text-align: start;
+}
+
+html.is-phone .home-nav-primary .home-nav-icon { background: rgb(255 255 255 / 18%); color: #fff; }
+html.is-phone .home-nav-primary span { justify-items: start; }
+html.is-phone .home-nav-primary strong { font-size: 22px; }
+html.is-phone .home-nav-primary small { color: rgb(255 255 255 / 88%); font-size: 14px; }
+html.is-phone .home-nav-card.home-nav-primary:active { background: #0b55ba; }
+
+/* الإعدادات والتدقيق: نفس شبكة البطاقات. */
+html.is-phone .settings-screen { width: 100%; }
+
+/* ── استعراض الأصناف ─────────────────────────────────────────── */
+html.is-phone .catalog {
+  width: 100%;
+  padding: 14px;
+  border-radius: 16px;
+}
+
+html.is-phone .catalog-tools {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin: 4px 0 12px;
+}
+
+html.is-phone .catalog-tools .catalog-search,
+html.is-phone .catalog-tools .catalog-quick-items,
+html.is-phone .catalog-tools .result-count {
+  grid-column: 1 / -1;
+}
+
+html.is-phone .catalog-tools label { font-size: 13px; gap: 4px; }
+html.is-phone .catalog-tools input,
+html.is-phone .catalog-tools select { min-height: 46px; padding: 6px 10px; }
+html.is-phone .catalog-tools .result-count { margin: 0; font-size: 14px; }
+
+html.is-phone .item-table-wrap { display: none; }
+html.is-phone .item-cards { display: grid; gap: 10px; }
+
+html.is-phone .item-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 72px;
+  padding: 12px 14px;
+  border-width: 1px;
+  border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(20, 48, 73, 0.06);
+}
+
+html.is-phone .item-card:active { background: #f3f8fb; }
+html.is-phone .item-card-title { flex: 1 1 auto; min-width: 0; color: var(--muted); font-size: 15px; }
+html.is-phone .item-card-title .item-thumb { width: 44px; height: 44px; margin: 0; }
+html.is-phone .item-card-name { order: 3; flex: 1 1 100%; font-size: 17px; font-weight: 800; line-height: 1.35; }
+html.is-phone .item-card-meta { order: 4; flex: 1 1 100%; color: var(--muted); font-size: 14px; }
+html.is-phone .item-card-state {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #d8f3df;
+  color: #166534;
+  font-size: 13px;
+  font-weight: 700;
+}
+html.is-phone .item-card-state.is-off { background: #f3e2c7; color: #7a4b12; }
+
+html.is-phone .pager {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+  margin: 12px -14px -14px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 16px 16px;
+  background: #fff;
+}
+
+html.is-phone .pager button { min-height: 46px; }
+html.is-phone .pager span { font-size: 14px; white-space: nowrap; }
+
+/* ── نقطة البيع ──────────────────────────────────────────────── */
+html.is-phone .pos-key-hint,
+html.is-phone .pos-help { display: none; }
+
+html.is-phone .pos-workspace.card {
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  border-radius: 16px;
+}
+
+html.is-phone .pos-summary {
+  border-radius: 14px;
+  background: var(--xp-header-start);
+  color: #fff;
+}
+
+html.is-phone .pos-summary .pos-total-label { color: rgb(255 255 255 / 80%); }
+html.is-phone .pos-summary .pos-total { color: #fff; font-size: 30px; }
+html.is-phone .pos-summary > span { color: rgb(255 255 255 / 90%); }
+
+html.is-phone .pos-toolbar {
+  grid-template-columns: 1fr 1fr;
+}
+
+html.is-phone .pos-toolbar .pos-meta { display: none; }
+
+/* سطر السلة: الاسم ثم صف [الكمية] [سعر الوحدة] [الإجمالي]، وزر حذف صغير بجانب الاسم. */
+html.is-phone .pos-cart-head-bar { display: none; }
+
+html.is-phone .pos-cart-rows {
+  display: grid;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+html.is-phone .pos-line,
+html.is-phone .pos-cart .pos-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas:
+    "item item action"
+    "qty price total";
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+html.is-phone .pos-line.is-return { border-color: #e7b4b4; background: #fff7f7; }
+html.is-phone .pos-line.failed { border-color: #d97706; }
+
+html.is-phone .pos-line > .pos-col-item { grid-area: item; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+html.is-phone .pos-line > .pos-col-type,
+html.is-phone .pos-line > .pos-col-base { display: none; }
+html.is-phone .pos-line > .pos-col-qty { grid-area: qty; }
+html.is-phone .pos-line > .pos-col-price { grid-area: price; }
+html.is-phone .pos-line > .pos-col-total { grid-area: total; }
+html.is-phone .pos-line > .pos-col-action { grid-area: action; justify-self: end; align-self: start; }
+
+html.is-phone .pos-item-title { flex: 1 1 100%; font-size: 16px; line-height: 1.35; }
+html.is-phone .pos-item-number { color: var(--muted); font-size: 13px; }
+html.is-phone .pos-inline-type { color: var(--muted); font-size: 13px; }
+
+html.is-phone .pos-line .pos-col-price::before,
+html.is-phone .pos-line .pos-col-total::before {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+}
+html.is-phone .pos-line .pos-col-price::before { content: "السعر"; }
+html.is-phone .pos-line .pos-col-total::before { content: "الإجمالي"; }
+
+html.is-phone .pos-line .pos-col-price > span,
+html.is-phone .pos-line .pos-col-total > span { display: grid; }
+
+html.is-phone .pos-line .pos-money-value {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7fafc;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 800;
+}
+
+html.is-phone .pos-line .pos-col-total .pos-money-value { background: #eef6ff; border-color: #bcd4f3; }
+html.is-phone .pos-line .pos-manual { font-size: 11px; text-align: center; }
+
+html.is-phone .pos-line .pos-qty {
+  display: grid;
+  grid-template-columns: 40px 48px 40px;
+  height: 44px;
+  margin-top: 18px;
+  gap: 0;
+}
+
+html.is-phone .pos-line .pos-qty button {
+  width: auto;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: #fff;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+html.is-phone .pos-line .pos-qty button:first-child { border-radius: 10px 0 0 10px; }
+html.is-phone .pos-line .pos-qty button:last-child { border-radius: 0 10px 10px 0; }
+html.is-phone .pos-line .pos-qty .pos-qty-value { border-inline: 0; font-size: 17px; }
+
+html.is-phone .pos-line .pos-col-action button {
+  min-width: 40px;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid #f1c3c3;
+  border-radius: 10px;
+  background: #fff5f5;
+  color: #b42318;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+html.is-phone .pos-empty { padding: 24px 8px; text-align: center; }
+
+/* شريط الإجراءات: إجراءات | مسح السلة | إتمام البيع (الأعرض) */
+html.is-phone .pos-action-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.5fr;
+  gap: 8px;
+  min-height: 0;
+  max-height: none;
+  margin-top: 8px;
+}
+
+html.is-phone .pos-action-bar > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  height: 54px;
+  min-height: 54px;
+  max-height: 54px;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: 15px;
+  line-height: 1.15;
+}
+
+html.is-phone .pos-action-bar > button:first-child { display: none; }
+html.is-phone .pos-action-bar .pos-pro-icon { display: inline-block; width: 20px; height: 20px; flex: 0 0 auto; }
+html.is-phone .pos-action-bar .pos-commit { order: 3; font-size: 17px; }
+html.is-phone .pos-action-bar .pos-phone-actions { order: 1; }
+
+/* لوحة الإجراءات السريعة من أسفل الشاشة. */
+html.is-phone .pos-sidebar.pos-pro { display: none; }
+
+html.is-phone .pos-phone-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgb(10 25 41 / 45%);
+}
+
+html.is-phone .pos-sidebar.pos-pro.is-phone-open {
+  position: fixed;
+  inset: auto 0 0 0;
+  z-index: 91;
+  display: block;
+  max-height: 78dvh;
+  overflow: auto;
+  padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background: #fff;
+  box-shadow: 0 -12px 32px rgb(10 25 41 / 25%);
+}
+
+html.is-phone .pos-sidebar.is-phone-open::before {
+  content: "";
+  display: block;
+  width: 44px;
+  height: 5px;
+  margin: 0 auto 10px;
+  border-radius: 999px;
+  background: #c9d7e8;
+}
+
+html.is-phone .pos-sidebar.is-phone-open .pos-pad-card { display: none; }
+html.is-phone .pos-sidebar.is-phone-open .pos-side-card { padding: 0; border: 0; }
+html.is-phone .pos-sidebar.is-phone-open h3 { margin: 0 0 10px; color: #17324d; font-size: 17px; }
+
+html.is-phone .pos-sidebar.is-phone-open .pos-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+html.is-phone .pos-sidebar.is-phone-open .pos-quick-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 78px;
+  padding: 8px 4px;
+  border: 1px solid #d9e4ea;
+  border-radius: 14px;
+  background: #f7fbfc;
+  color: #17324d;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+html.is-phone .pos-sidebar.is-phone-open .pos-quick-grid button:active:not(:disabled) { background: #e3eef2; }
+html.is-phone .pos-sidebar.is-phone-open .pos-quick-grid button:disabled { opacity: 0.45; }
+html.is-phone .pos-sidebar.is-phone-open .pos-quick-grid svg { width: 26px; height: 26px; stroke-width: 1.8; }
+
+html.is-phone .pos-phone-customer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 45%;
+  min-height: 40px;
+  margin-inline-start: auto;
+  padding: 0 12px;
+  overflow: hidden;
+  border: 1.5px solid rgb(255 255 255 / 70%);
+  border-radius: 999px;
+  background: transparent;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.is-phone .pos-phone-customer .pos-pro-icon { display: inline-block; width: 18px; height: 18px; flex: 0 0 auto; }
+html.is-phone .pos-action-bar { grid-template-columns: 1fr 1fr 1.4fr; }
+html.is-phone .pos-action-bar > button { font-size: 14px; }
+
+/* ── الشاشات الكاملة فوق نقطة البيع (بحث زبون، زبون جديد، الديون، المحفوظات...) ── */
+/* تحت الشريط العلوي (عنوانها وزر الرجوع فيه)، إلا الشاشات التي لها شريطها الخاص فتغطيه. */
+html.is-phone .app .new-customer,
+html.is-phone .new-customer {
+  top: calc(56px + env(safe-area-inset-top));
+}
+
+html.is-phone .app .new-customer:has(> .new-customer-bar:not(.shell-page-bar)) {
+  top: 0;
+  z-index: 60;
+}
+
+html.is-phone .new-customer-bar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  height: calc(56px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 12px 0;
+}
+
+html.is-phone .new-customer-brand { display: none; }
+html.is-phone .new-customer-bar h2 { overflow: hidden; font-size: 18px; text-overflow: ellipsis; white-space: nowrap; }
+html.is-phone .new-customer-back { height: 40px; padding: 0 12px; border-color: #fff; border-radius: 999px; font-size: 15px; }
+
+html.is-phone .new-customer-card { margin: 10px 10px 0; padding: 12px; }
+html.is-phone .new-customer-row,
+html.is-phone .new-customer-row.is-second { grid-template-columns: 1fr; gap: 10px; }
+
+html.is-phone .new-customer-actions {
+  grid-template-columns: 1fr 1fr;
+  margin: 8px 10px calc(10px + env(safe-area-inset-bottom));
+}
+
+html.is-phone .new-customer-actions button { height: 48px; font-size: 15px; }
+
+/* بحث عن زبون: كل زبون بطاقة (الاسم والرقم، ثم الهاتف والنوع والتسعيرة). */
+html.is-phone .customer-search-content {
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  gap: 8px;
+}
+
+html.is-phone .pos-search-row { grid-template-columns: minmax(0, 1fr) auto; }
+html.is-phone .pos-search-row input,
+html.is-phone .pos-search-row .nav-button { height: 48px; min-height: 48px; }
+
+html.is-phone .customer-search-content .customer-search-header { display: none; }
+html.is-phone .customer-search-content .pos-search-table { border: 0; background: transparent; }
+html.is-phone .customer-search-content .pos-search-body { display: grid; gap: 8px; }
+
+html.is-phone .customer-search-content .customer-search-row {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "num name"
+    "phone phone"
+    "type price";
+  gap: 2px 10px;
+  min-height: 0;
+  height: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  text-align: start;
+}
+
+html.is-phone .customer-search-content .customer-search-row.is-selected { border: 2px solid var(--xp-primary); background: #eef5ff; }
+html.is-phone .customer-search-row > :nth-child(1) { grid-area: num; color: var(--muted); font-size: 14px; }
+html.is-phone .customer-search-row > :nth-child(2) { grid-area: name; font-size: 17px; font-weight: 800; white-space: normal; }
+html.is-phone .customer-search-row > :nth-child(3) { grid-area: phone; color: var(--muted); font-size: 14px; text-align: start; }
+html.is-phone .customer-search-row > :nth-child(4),
+html.is-phone .customer-search-row > :nth-child(5) { color: var(--muted); font-size: 13px; }
+html.is-phone .customer-search-row > :nth-child(4) { grid-area: type; }
+html.is-phone .customer-search-row > :nth-child(5) { grid-area: price; text-align: end; }
+
+html.is-phone .pos-customer-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+html.is-phone .pos-customer-actions > button { min-height: 48px; height: auto; padding: 6px 8px; font-size: 15px; line-height: 1.2; }
+html.is-phone .pos-customer-actions > .primary-button { grid-column: 1 / -1; order: -1; }
+
+/* لوحة أرقام إتمام البيع فارغة على الموبايل. */
+html.is-phone .pos-checkout-pad:empty { display: none; }
+
+/* زبون جديد: خانة العضوية في سطرين بدل سطر عريض. */
+html.is-phone .new-customer .membership-register-row { flex-wrap: wrap; }
+html.is-phone .new-customer .membership-register-row > label:not(.membership-exception) { flex: 1 1 100%; min-width: 0; flex-wrap: wrap; }
+html.is-phone .new-customer .membership-register-row > label:not(.membership-exception) input { width: 100%; min-width: 0; height: 44px; max-height: none; }
+html.is-phone .new-customer .membership-compact { flex-wrap: wrap; }
+html.is-phone .new-customer { overflow-y: auto; overscroll-behavior: contain; }
+
+/* الموبايل بالعرض: نفس ترتيب الطول (المجموع، الإدخال، السلة، الإجراءات) في مساحة أقل ارتفاعاً. */
+@media (orientation: landscape) {
+  html.is-phone .home-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  html.is-phone .home-nav-card { min-height: 112px; }
+
+  html.is-phone .pos-workspace.card { display: flex; flex-direction: column; padding: 6px 8px; }
+  html.is-phone .pos-summary { order: 1; max-height: none; margin: 0 0 6px; padding: 4px 10px; }
+  html.is-phone .pos-summary .pos-total { font-size: 24px; }
+  html.is-phone .pos-top { order: 2; }
+  html.is-phone .pos-cart-region { order: 3; }
+  html.is-phone .pos-workspace .quick-items { order: 4; }
+  html.is-phone .pos-action-bar { order: 5; }
+  html.is-phone .pos-workspace > .status-ok,
+  html.is-phone .pos-workspace > .status-error { order: 4; }
+
+  html.is-phone .pos-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 6px;
+    margin: 0;
+  }
+
+  html.is-phone .pos-screen .pos-fast { display: contents; }
+  html.is-phone .pos-screen .pos-fast input,
+  html.is-phone .pos-toolbar .nav-button { height: 44px; min-height: 44px; max-height: 44px; }
+  html.is-phone .pos-screen .pos-fast input { grid-column: auto; }
+
+  html.is-phone .pos-line,
+  html.is-phone .pos-cart .pos-line {
+    grid-template-columns: minmax(0, 2fr) auto minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: "item qty price total action";
+  }
+
+  html.is-phone .pos-line .pos-qty { margin-top: 0; }
+  html.is-phone .pos-line .pos-col-price::before,
+  html.is-phone .pos-line .pos-col-total::before { display: none; }
+  html.is-phone .pos-line > .pos-col-action { align-self: center; }
+  html.is-phone .pos-action-bar > button { height: 46px; min-height: 46px; max-height: 46px; }
+  html.is-phone .pos-summary,
+  html.is-phone .pos-top,
+  html.is-phone .pos-action-bar { width: 100%; align-self: stretch; }
+}

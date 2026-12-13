@@ -33,7 +33,9 @@ import {
   UserRoundSearch,
   X,
   type LucideIcon,
+  LayoutGrid,
 } from "lucide-react";
+import { isPhoneUi } from "../centralHost/mobile";
 import { InvoicePreview } from "./SaleA4Sheet";
 import { buildA4Document, publicHttpsBase, whatsAppShareUrl } from "../cart/saleA4";
 import {
@@ -324,6 +326,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const suppressEntryFocus = useRef(false);
   const [connected, setConnected] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
+  // الموبايل: الإجراءات السريعة (الجرار، المحفوظات، تأجيل الدفع...) في لوحة تُفتح من أسفل الشاشة.
+  const phone = isPhoneUi();
+  const [phoneActions, setPhoneActions] = useState(false);
   const [quantityTarget, setQuantityTarget] = useState<string | null>(null);
   const [quantityDraft, setQuantityDraft] = useState("");
   const [quantityError, setQuantityError] = useState("");
@@ -1631,6 +1636,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
               ))}
             </div>
           </section>
+        ) : phone ? (
+          <button type="button" className="pos-phone-customer" onClick={openCustomerSearch}><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</button>
         ) : <span><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</span>}
       </div>
       <div className="pos-cart pos-cart-region" role="table" onScroll={onCartScroll}>
@@ -1706,10 +1713,19 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         ) : (
           <button className="nav-button" type="button" aria-keyshortcuts="F8" onClick={() => setConfirmClear(true)}><Trash2 className="pos-pro-icon" aria-hidden="true" />مسح السلة<kbd className="pos-key-hint" aria-hidden="true">F8</kbd></button>
         )}
+        {phone ? (
+          <button className="nav-button pos-phone-actions" type="button" aria-expanded={phoneActions} onClick={() => setPhoneActions((open) => !open)}><LayoutGrid className="pos-pro-icon" aria-hidden="true" />إجراءات</button>
+        ) : null}
         <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
       </div>
       </div>
-      <aside className="pos-sidebar pos-pro" aria-label="الشريط الجانبي" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
+      {phone && phoneActions ? <div className="pos-phone-sheet-backdrop" role="presentation" onClick={() => setPhoneActions(false)} /> : null}
+      <aside
+        className={`pos-sidebar pos-pro${phone && phoneActions ? " is-phone-open" : ""}`}
+        aria-label="الشريط الجانبي"
+        onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}
+        onClick={(event) => { if (phone && event.target instanceof Element && event.target.closest(".pos-quick-grid button")) setPhoneActions(false); }}
+      >
         <section className="pos-side-card">
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">

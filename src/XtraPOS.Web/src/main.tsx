@@ -4,6 +4,10 @@ import { ApplicationRoot } from "./ApplicationRoot.tsx";
 import { IdbDebugPanel } from "./components/IdbDebugPanel.tsx";
 import { registerServiceWorker } from "./pwa/registerServiceWorker.ts";
 import "./styles/app.css";
+import "./styles/phone.css";
+import { markPhoneUi } from "./centralHost/mobile";
+
+markPhoneUi();
 
 registerServiceWorker();
 

@@ -24,6 +24,26 @@ export function isMobileDevice(
   return platform !== null && shortSide < FULL_SCREEN_MIN_SIDE;
 }
 
+let phoneUi: boolean | null = null;
+
+/**
+ * واجهة الموبايل (تُحسب مرة عند فتح التطبيق): الشاشات بتصميم الهاتف، بلا لوحات مفاتيح الشاشة
+ * (للهاتف لوحته). تضع الصنف is-phone على ‎<html>‎ فتعمل قواعد CSS حتى في الوضع الأفقي.
+ */
+export function isPhoneUi(): boolean {
+  if (phoneUi === null) phoneUi = isMobileDevice();
+  return phoneUi;
+}
+
+export function markPhoneUi(root: HTMLElement = document.documentElement): void {
+  root.classList.toggle("is-phone", isPhoneUi());
+}
+
+/** للاختبار. */
+export function resetPhoneUi(value: boolean | null = null): void {
+  phoneUi = value;
+}
+
 /** عنوان أدخله المستخدم ← أصل https بلا مسار. http يُقبل فقط لعناوين الشبكة المحلية (خدمة الفرع). */
 export function normalizeAddress(value: string, allowLocalHttp = false): string | null {
   let text = value.trim();

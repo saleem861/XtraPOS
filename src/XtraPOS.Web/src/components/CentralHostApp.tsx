@@ -1,4 +1,4 @@
-import { UserRound } from "lucide-react";
+import { Home, LogOut, UserRound } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useState, type FormEvent } from "react";
 import {
@@ -25,11 +25,12 @@ import {
   type Pairing,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
-import { isMobileDevice, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+import { isMobileDevice, isPhoneUi, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
+import { HomeScreen } from "./HomeScreen";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
@@ -72,15 +73,22 @@ function errorText(error: unknown, fallback: string): string {
 export function CentralHostApp({
   onNavigate = (url: string) => window.location.assign(url),
   phone = false,
+  mobile = isPhoneUi(),
 }: {
   onNavigate?: (url: string) => void;
   /** موبايل على الموقع العام (app.vellpos.com): شاشة الإعداد بزر «جهاز تابع» وحده. */
   phone?: boolean;
+  /**
+   * موبايل صغير الشاشة (طلب المالك 13 ديسمبر 2026): بعد الدخول الشاشة الرئيسية للفرع،
+   * وأولها بطاقة «الجرد» التي تفتح تطبيق الجرد المصمم للموبايل.
+   */
+  mobile?: boolean;
 } = {}) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const sells = followerSells(phone);
+  const phoneHome = mobile && !sells;
   const homeView = (session: DeviceSession, user: CurrentUser): View =>
-    ({ kind: "home", session, user, inventory: !sells, pos: sells });
+    ({ kind: "home", session, user, inventory: !sells && !phoneHome, pos: sells });
   const [status, setStatus] = useState<CentralHostStatus | null>(null);
 
   useEffect(() => {
@@ -131,7 +139,7 @@ export function CentralHostApp({
 
   const user = view.kind === "home" ? view.user : null;
   return (
-    <div className={`app central-host-app${view.kind === "home" && (view.pos || (view.inventory && sells)) ? " central-host-full" : ""}`}>
+    <div className={`app central-host-app${view.kind === "home" && (view.pos || phoneHome || (view.inventory && sells)) ? " central-host-full" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <span className="brand-ar">VellPOS</span>
@@ -154,9 +162,22 @@ export function CentralHostApp({
           <span className="topbar-title-fallback">المركز</span>
         </h1>
         <div className="topbar-actions">
+          {view.kind === "home" && phoneHome ? (
+            <button
+              className="topbar-pill topbar-home"
+              type="button"
+              aria-label="الرئيسية"
+              onClick={() => {
+                setView({ ...view, inventory: false, pos: false });
+                window.dispatchEvent(new Event("xtrapos-home"));
+              }}
+            >
+              <Home aria-hidden="true" /><span>الرئيسية</span>
+            </button>
+          ) : null}
           <div id="app-back-slot" />
           {view.kind === "home" ? (
-            <button className="topbar-logout" type="button" onClick={() => void logout(view.session)}>تسجيل خروج</button>
+            <button className="topbar-logout" type="button" aria-label="تسجيل خروج" onClick={() => void logout(view.session)}><LogOut aria-hidden="true" /><span>تسجيل خروج</span></button>
           ) : null}
         </div>
       </header>
@@ -249,6 +270,15 @@ export function CentralHostApp({
               permissions={view.user.permissions}
               userName={view.user.displayName}
               onBack={() => setView({ ...view, inventory: false })}
+            />
+          ) : phoneHome ? (
+            <HomeScreen
+              session={view.session}
+              user={view.user}
+              pending={false}
+              onLogout={() => void logout(view.session)}
+              onReset={() => void refresh()}
+              onInventory={() => setView({ ...view, inventory: true })}
             />
           ) : (
             <section className="card">
