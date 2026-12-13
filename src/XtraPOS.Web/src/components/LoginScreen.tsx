@@ -131,6 +131,11 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
 
   async function updateApp() {
     if (updating) return;
+    // الجهاز التابع يعمل من الموقع مباشرة: التحديث = إعادة تحميل أحدث نسخة من الموقع.
+    if (session.follower) {
+      window.location.reload();
+      return;
+    }
     setUpdateMessage("");
     setUpdateStage("");
     setUpdateStep(0);
