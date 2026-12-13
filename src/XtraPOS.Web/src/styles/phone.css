@@ -668,3 +668,254 @@ html.is-phone .new-customer { overflow-y: auto; overscroll-behavior: contain; }
   html.is-phone .pos-top,
   html.is-phone .pos-action-bar { width: 100%; align-self: stretch; }
 }
+
+/* ── شاشات «لوحة جانبية + محتوى» (الجرار، المبيعات، مراجعة الجرد، فئات النقد): عمود واحد يُمرَّر ── */
+html.is-phone .sales-review-body,
+html.is-phone .drawer-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 10px 10px calc(10px + env(safe-area-inset-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+html.is-phone .sales-review-body > *,
+html.is-phone .drawer-view > * {
+  flex: 0 0 auto;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
+}
+
+html.is-phone .sales-review label { font-size: 14px; }
+
+/* جرد الجرار: الفئات بعمودين أولاً، ثم المجموع وأزرار التأكيد. */
+html.is-phone .drawer-body > .drawer-grid {
+  order: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-rows: none !important;
+  grid-auto-rows: auto;
+  gap: 8px;
+  align-content: start;
+}
+
+html.is-phone .drawer-body > .drawer-side { order: 2; }
+html.is-phone .drawer-grid article { align-self: stretch; padding: 8px 10px; }
+html.is-phone .drawer-grid article strong,
+html.is-phone .drawer-grid article span { font-size: 17px; }
+html.is-phone .drawer-grid article span { color: var(--muted); font-size: 13px; font-weight: 600; }
+html.is-phone .drawer-grid input { height: 52px; font-size: 26px; }
+html.is-phone .drawer-grid article.drawer-deferred,
+html.is-phone .drawer-grid article.drawer-card { grid-column: 1 / -1; }
+html.is-phone .drawer-side article strong { font-size: 22px; }
+html.is-phone .drawer-side .drawer-action { min-height: 52px; }
+html.is-phone .drawer-filters { grid-template-columns: 1fr 1fr; }
+
+/* مراجعة المبيعات: الفلاتر سطراً سطراً، والجدول يُمرَّر أفقياً. */
+html.is-phone .sales-review-main { padding: 8px; }
+html.is-phone .sales-review-when {
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  height: auto;
+  padding: 8px;
+}
+
+html.is-phone .sales-review-when > div { flex-wrap: wrap; gap: 6px 8px; }
+html.is-phone .sales-review-when > div + div { padding: 8px 0 0; border-top: 1px solid #d5e1ee; border-right: 0; }
+html.is-phone .sales-review-when > div > label:first-child { flex: 1 1 100%; }
+html.is-phone .sales-review-when .sales-review-field { flex: 1 1 0; min-width: 0; }
+html.is-phone .sales-review-when .sales-review-field input { width: 100%; min-width: 0; height: 44px; }
+
+html.is-phone .sales-review-line,
+html.is-phone .sales-review-line.is-single {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 6px;
+}
+
+html.is-phone .sales-review-line > *,
+html.is-phone .sales-review-line.is-single > * {
+  flex: 0 0 auto !important;
+  max-width: none !important;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+}
+
+html.is-phone .sales-review-filter input:not([type="checkbox"]),
+html.is-phone .sales-review-filter select { flex: 1 1 auto; min-width: 0; height: 44px; }
+html.is-phone .sales-review-pager { flex-wrap: wrap; gap: 6px; }
+
+/* أي جدول عريض: يُمرَّر أفقياً داخل مكانه بدل أن يخرج عن الشاشة. */
+html.is-phone .sales-review-table,
+html.is-phone .item-table-wrap,
+html.is-phone .user-table-wrap,
+html.is-phone [class$="-table-wrap"] {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.is-phone .sales-review-table table { min-width: 720px; }
+html.is-phone table th { white-space: nowrap; }
+
+/* المسودات المحفوظة: الفلاتر عمودان، كل مسودة بطاقة، والتفاصيل تحتها. */
+html.is-phone .held-drafts-content { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); overflow: visible; }
+html.is-phone .held-drafts-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+html.is-phone .held-drafts-filters > label:first-child,
+html.is-phone .held-drafts-presets { grid-column: 1 / -1; }
+html.is-phone .held-drafts-filters input { width: 100%; min-width: 0; }
+html.is-phone .held-drafts-filters > button { min-height: 46px; }
+html.is-phone .held-drafts-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+html.is-phone .held-drafts-presets button { min-height: 40px; padding: 0 4px; font-size: 14px; }
+html.is-phone .held-drafts-main { display: flex; flex-direction: column; gap: 10px; height: auto; min-height: 0; overflow: visible; }
+html.is-phone .held-drafts-main > * { width: 100%; height: auto; min-height: 0; overflow: visible; }
+html.is-phone .held-drafts-row.is-head { display: none; }
+html.is-phone .held-drafts-scroll { display: grid; gap: 8px; max-height: none; overflow: visible; }
+
+html.is-phone .held-drafts-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "num total"
+    "name name"
+    "stamp count"
+    "notes notes"
+    "restore restore";
+  gap: 2px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+
+html.is-phone .held-drafts-row.is-selected { border: 2px solid var(--xp-primary); background: #eef5ff; }
+html.is-phone .held-drafts-row > * { padding: 0; white-space: normal; }
+html.is-phone .held-drafts-row > :nth-child(1) { grid-area: num; font-weight: 800; }
+html.is-phone .held-drafts-row > :nth-child(1)::before { content: "مسودة "; color: var(--muted); font-weight: 600; }
+html.is-phone .held-drafts-row > :nth-child(2) { grid-area: stamp; color: var(--muted); font-size: 13px; }
+html.is-phone .held-drafts-row > :nth-child(3),
+html.is-phone .held-drafts-row > :nth-child(7) { display: none; }
+html.is-phone .held-drafts-row > :nth-child(4) { grid-area: name; font-size: 16px; font-weight: 700; }
+html.is-phone .held-drafts-row > :nth-child(5) { grid-area: count; color: var(--muted); font-size: 13px; text-align: end; }
+html.is-phone .held-drafts-row > :nth-child(5)::after { content: " أصناف"; }
+html.is-phone .held-drafts-row > :nth-child(6) { grid-area: total; font-size: 17px; font-weight: 800; }
+html.is-phone .held-drafts-row > :nth-child(8) { grid-area: notes; color: var(--muted); font-size: 13px; }
+html.is-phone .held-drafts-row > button { grid-area: restore; min-height: 44px; margin-top: 8px; border-radius: 10px; }
+html.is-phone .held-drafts-detail { display: none; }
+html.is-phone .held-drafts-detail:has(.held-drafts-guard) { display: block; }
+html.is-phone .held-drafts-row { height: auto; min-height: 0; align-items: center; }
+html.is-phone .held-drafts-row > * { height: auto; line-height: 1.45; }
+
+/* الفواتير والتحويل: الفلاتر بعمودين (التاريخان جنباً إلى جنب)، والحقول بكامل العرض. */
+html.is-phone .purchase-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+html.is-phone .purchase-filters > :not(.purchase-field:nth-child(-n+2)) { grid-column: 1 / -1; }
+html.is-phone .purchases .purchase-field,
+html.is-phone .purchase-field {
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+
+html.is-phone .purchase-field input,
+html.is-phone .purchase-field select,
+html.is-phone .purchase-field .date-input { width: 100%; min-width: 0; height: 46px; }
+html.is-phone .date-input { min-width: 0; min-height: 46px; }
+html.is-phone .purchase-filters button { min-height: 46px; }
+
+/* الشاشات التي لا تأخذ هوامش (تسديد دين، تأجيل الدفع...). */
+html.is-phone .credit-sale-sheet { margin: 10px; }
+
+/* ديون الزبون (تسديد، تأجيل، عكس): بطاقات بعمودين داخل هامش، والجدول يُمرَّر أفقياً. */
+html.is-phone .debt-screen { padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); gap: 10px; }
+html.is-phone .debt-screen .debt-facts,
+html.is-phone .debt-screen .debt-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+html.is-phone .debt-screen .debt-facts > *,
+html.is-phone .debt-screen .debt-controls > * { min-width: 0; min-height: 0; height: auto; border-radius: 12px; }
+html.is-phone .debt-screen .debt-facts > .ghost-button { grid-column: 1 / -1; min-height: 48px; }
+html.is-phone .debt-screen .debt-amount,
+html.is-phone .debt-screen .debt-register { grid-column: 1 / -1; }
+html.is-phone .debt-screen .debt-register { min-height: 56px; font-size: 20px; }
+html.is-phone .debt-screen .debt-metric.is-debt { grid-column: 1 / -1; }
+html.is-phone .debt-screen .debt-table-card { overflow-x: auto; margin-top: 10px; }
+html.is-phone .debt-screen .debt-table-card table { min-width: 560px; }
+html.is-phone .debt-screen .debt-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+html.is-phone .debt-screen .debt-footer > * { flex: 1 1 auto; }
+html.is-phone .debt-screen > *,
+html.is-phone .debt-screen .debt-main > * { margin-inline: 0; }
+
+/* الفاتورة والتحويل وتعريف الصنف: هامش حول الأقسام. */
+html.is-phone .purchase-screen,
+html.is-phone .purchases-body { padding: 10px; }
+html.is-phone .purchase-layout { padding: 0; gap: 10px; }
+
+/* شريط «الإجراءات» (حفظ، تثبيت، طباعة...) في الفاتورة والتحويل وتعريف الصنف ودفع التجار:
+   على الحاسوب عمود جانبي، وعلى الموبايل بطاقة ثابتة أسفل الشاشة تُمرَّر أفقياً. */
+html.is-phone .purchase-sidebar.pos-sidebar.pos-pro {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: block;
+  width: auto;
+  height: auto;
+  margin: 10px -10px calc(-10px - env(safe-area-inset-bottom));
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line);
+  background: #fff;
+  box-shadow: 0 -6px 18px rgb(10 25 41 / 10%);
+}
+
+html.is-phone .purchase-sidebar .pos-side-card { padding: 0; border: 0; background: transparent; }
+html.is-phone .purchase-sidebar .pos-side-card h3 { display: none; }
+
+html.is-phone .purchase-sidebar .purchase-actions-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(84px, 1fr);
+  grid-template-columns: none;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.is-phone .purchase-sidebar .purchase-actions-grid::-webkit-scrollbar { display: none; }
+
+html.is-phone .purchase-sidebar .purchase-actions-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 62px;
+  padding: 6px 4px;
+  border: 1px solid #d9e4ea;
+  border-radius: 12px;
+  background: #f7fbfc;
+  color: #17324d;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+html.is-phone .purchase-sidebar .purchase-actions-grid button.is-success { background: #067647; border-color: #067647; color: #fff; }
+html.is-phone .purchase-sidebar .purchase-actions-grid button.is-warning { background: #fffaeb; border-color: #f5c26b; color: #b54708; }
+html.is-phone .purchase-sidebar .purchase-actions-grid button.is-danger { color: #b42318; }
+html.is-phone .purchase-sidebar .purchase-actions-grid button:disabled { opacity: 0.45; }
+html.is-phone .purchase-sidebar .purchase-actions-grid svg { width: 22px; height: 22px; }
+
+/* قبل الدخول (الدخول، ربط الجهاز): اسم VellPOS ظاهر في الشريط العلوي. */
+html.is-phone .topbar:not(:has(.topbar-logout)) .brand { display: flex; }
+html.is-phone .topbar:not(:has(.topbar-logout)) .brand-ar { font-size: 22px; }
+html.is-phone .topbar:not(:has(.topbar-logout)) .release-serial { font-size: 11px; }
+html.is-phone .topbar:not(:has(.topbar-logout)) .topbar-title { text-align: end; }
