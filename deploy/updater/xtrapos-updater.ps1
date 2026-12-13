@@ -152,6 +152,181 @@ function Copy-Files([string]$from, [string]$to, $files) {
   return $count
 }
 
+# Delta download (13 Dec 2026): a full package is ~52 MB, but an update usually changes a few files.
+# The site serves branch-agent.zip as a static file, so HTTP Range reads its central directory
+# (names, sizes, CRC-32) and then only the entries that differ from the installed files.
+# Any problem (no Range support, zip64, CRC mismatch) falls back to the full download.
+# C# 5 only: Windows PowerShell 5.1 compiles this with the old csc.
+$DeltaSource = @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+
+public static class XtraPosDelta
+{
+    static uint[] table;
+
+    static uint[] Table()
+    {
+        if (table != null) return table;
+        var t = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            t[i] = c;
+        }
+        table = t;
+        return t;
+    }
+
+    public static uint Crc32File(string path)
+    {
+        var t = Table();
+        uint crc = 0xFFFFFFFFu;
+        var buffer = new byte[81920];
+        using (var stream = File.OpenRead(path))
+        {
+            int read;
+            while ((read = stream.Read(buffer, 0, buffer.Length)) > 0)
+                for (int i = 0; i < read; i++) crc = t[(crc ^ buffer[i]) & 0xFF] ^ (crc >> 8);
+        }
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    static uint Crc32(byte[] data)
+    {
+        var t = Table();
+        uint crc = 0xFFFFFFFFu;
+        for (int i = 0; i < data.Length; i++) crc = t[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    static byte[] Range(string url, long from, long to)
+    {
+        var request = (HttpWebRequest)WebRequest.Create(url);
+        request.UserAgent = "XtraPOS-Updater";
+        request.Timeout = 120000;
+        request.ReadWriteTimeout = 120000;
+        request.AddRange(from, to);
+        using (var response = (HttpWebResponse)request.GetResponse())
+        {
+            if (response.StatusCode != HttpStatusCode.PartialContent) throw new InvalidOperationException("server ignored Range");
+            using (var body = response.GetResponseStream())
+            using (var memory = new MemoryStream())
+            {
+                body.CopyTo(memory);
+                var bytes = memory.ToArray();
+                if (bytes.Length != to - from + 1) throw new InvalidOperationException("short range read");
+                return bytes;
+            }
+        }
+    }
+
+    static ushort U16(byte[] b, int i) { return (ushort)(b[i] | (b[i + 1] << 8)); }
+    static uint U32(byte[] b, int i) { return (uint)(b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)); }
+
+    public class Entry
+    {
+        public string Name;
+        public ushort Method;
+        public uint Crc;
+        public long CompressedSize;
+        public long Size;
+        public long Offset;
+    }
+
+    public static List<Entry> ReadDirectory(string url, long size)
+    {
+        int tailLength = (int)Math.Min(size, 66000);
+        var tail = Range(url, size - tailLength, size - 1);
+        int eocd = -1;
+        for (int i = tail.Length - 22; i >= 0; i--)
+            if (U32(tail, i) == 0x06054b50u) { eocd = i; break; }
+        if (eocd < 0) throw new InvalidOperationException("no end of central directory");
+        long cdSize = U32(tail, eocd + 12);
+        long cdOffset = U32(tail, eocd + 16);
+        if (cdOffset == 0xFFFFFFFFu || cdSize == 0xFFFFFFFFu) throw new InvalidOperationException("zip64 not supported");
+        var cd = Range(url, cdOffset, cdOffset + cdSize - 1);
+        var entries = new List<Entry>();
+        int p = 0;
+        while (p + 46 <= cd.Length && U32(cd, p) == 0x02014b50u)
+        {
+            int nameLength = U16(cd, p + 28), extraLength = U16(cd, p + 30), commentLength = U16(cd, p + 32);
+            var entry = new Entry();
+            entry.Method = U16(cd, p + 10);
+            entry.Crc = U32(cd, p + 16);
+            entry.CompressedSize = U32(cd, p + 20);
+            entry.Size = U32(cd, p + 24);
+            entry.Offset = U32(cd, p + 42);
+            entry.Name = System.Text.Encoding.UTF8.GetString(cd, p + 46, nameLength).Replace('/', '\\');
+            if (entry.Offset == 0xFFFFFFFFu || entry.CompressedSize == 0xFFFFFFFFu) throw new InvalidOperationException("zip64 not supported");
+            entries.Add(entry);
+            p += 46 + nameLength + extraLength + commentLength;
+        }
+        if (entries.Count == 0) throw new InvalidOperationException("empty central directory");
+        return entries;
+    }
+
+    public static void Extract(string url, Entry entry, string target)
+    {
+        var header = Range(url, entry.Offset, entry.Offset + 29);
+        if (U32(header, 0) != 0x04034b50u) throw new InvalidOperationException("bad local header: " + entry.Name);
+        long start = entry.Offset + 30 + U16(header, 26) + U16(header, 28);
+        byte[] data = entry.CompressedSize == 0 ? new byte[0] : Range(url, start, start + entry.CompressedSize - 1);
+        byte[] content;
+        if (entry.Method == 0) content = data;
+        else if (entry.Method == 8)
+        {
+            using (var input = new DeflateStream(new MemoryStream(data), CompressionMode.Decompress))
+            using (var output = new MemoryStream())
+            {
+                input.CopyTo(output);
+                content = output.ToArray();
+            }
+        }
+        else throw new InvalidOperationException("unsupported compression: " + entry.Name);
+        if (content.Length != entry.Size || Crc32(content) != entry.Crc) throw new InvalidOperationException("CRC mismatch: " + entry.Name);
+        var parent = Path.GetDirectoryName(target);
+        if (!Directory.Exists(parent)) Directory.CreateDirectory(parent);
+        File.WriteAllBytes(target, content);
+    }
+}
+'@
+
+# Fills $stage with only the package entries that differ from the installed folder. Returns the count, or -1 if not possible.
+function Get-DeltaPackage($release, [string]$dest, [string]$stage) {
+  if (-not $release.size -or $release.url -notlike "$Site/*") { return -1 }
+  try {
+    if (-not ('XtraPosDelta' -as [type])) { Add-Type -TypeDefinition $DeltaSource }
+    $started = Get-Date
+    $entries = [XtraPosDelta]::ReadDirectory($release.url, [long]$release.size)
+    $fetched = 0
+    $bytes = 0
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    foreach ($entry in $entries) {
+      $relative = $entry.Name
+      if ($relative.EndsWith('\')) { continue }
+      $updaterFile = $relative -like 'Updater\*'
+      if ((Test-KeepLocal $relative) -and -not $updaterFile) { continue }
+      $local = Join-Path $dest $relative
+      if ($updaterFile -and $Self -and ((Split-Path $relative -Leaf) -eq 'xtrapos-updater.ps1')) { $local = $Self }
+      if ((Test-Path -LiteralPath $local) -and ((Get-Item -LiteralPath $local).Length -eq $entry.Size) -and ([XtraPosDelta]::Crc32File($local) -eq $entry.Crc)) { continue }
+      [XtraPosDelta]::Extract($release.url, $entry, (Join-Path $stage $relative))
+      $fetched++
+      $bytes += $entry.CompressedSize
+    }
+    Write-Log ('delta: {0} of {1} files, {2} bytes in {3:n0} s' -f $fetched, $entries.Count, $bytes, ((Get-Date) - $started).TotalSeconds)
+    return $fetched
+  } catch {
+    Write-Log ('delta download failed; using the full package: ' + $_.Exception.Message)
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue }
+    return -1
+  }
+}
+
 # The latest package: serial, tag, url, size and sha256. The site first; GitHub only if the site has no serial.
 function Get-LatestRelease {
   $headers = @{ 'User-Agent' = 'XtraPOS-Updater' }
@@ -208,28 +383,32 @@ function Invoke-Update([string]$requestId) {
   New-Item -ItemType Directory -Force -Path $backup | Out-Null
 
   Set-Status 'Running' 'Downloading' ''
-  # A package already downloaded for this release (an earlier try that stopped later) is reused.
-  $cached = $false
-  if ($release.sha256 -and (Test-Path $zip)) {
-    $cached = ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -eq ([string]$release.sha256).ToLowerInvariant())
-  }
-  if ($cached) {
-    Write-Log 'package already downloaded; reusing it'
-  } else {
-    if (Test-Path $zip) { Remove-Item $zip -Force }
-    $started = Get-Date
-    Invoke-WebRequest -Uri $release.url -OutFile $zip -UseBasicParsing -TimeoutSec 600
-    Write-Log ('downloaded {0} bytes in {1:n0} s' -f (Get-Item $zip).Length, ((Get-Date) - $started).TotalSeconds)
-    if ($release.size -gt 0 -and (Get-Item $zip).Length -ne [long]$release.size) { throw 'downloaded package size does not match the release' }
-    if ($release.sha256) {
-      $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-      if ($actual -ne ([string]$release.sha256).ToLowerInvariant()) { throw 'downloaded package SHA-256 does not match the release' }
+  $delta = Get-DeltaPackage $release $dest $stage
+  if ($delta -lt 0) {
+    # A package already downloaded for this release (an earlier try that stopped later) is reused.
+    $cached = $false
+    if ($release.sha256 -and (Test-Path $zip)) {
+      $cached = ((Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() -eq ([string]$release.sha256).ToLowerInvariant())
     }
+    if ($cached) {
+      Write-Log 'package already downloaded; reusing it'
+    } else {
+      if (Test-Path $zip) { Remove-Item $zip -Force }
+      $started = Get-Date
+      Invoke-WebRequest -Uri $release.url -OutFile $zip -UseBasicParsing -TimeoutSec 600
+      Write-Log ('downloaded {0} bytes in {1:n0} s' -f (Get-Item $zip).Length, ((Get-Date) - $started).TotalSeconds)
+      if ($release.size -gt 0 -and (Get-Item $zip).Length -ne [long]$release.size) { throw 'downloaded package size does not match the release' }
+      if ($release.sha256) {
+        $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($actual -ne ([string]$release.sha256).ToLowerInvariant()) { throw 'downloaded package SHA-256 does not match the release' }
+      }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
   }
-  Add-Type -AssemblyName System.IO.Compression.FileSystem
-  [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+  # A delta stage holds only the changed files; the rest are already installed.
   foreach ($required in @('XtraPOS.Api.dll', 'XtraPOS.Api.exe', 'wwwroot\index.html')) {
-    if (-not (Test-Path (Join-Path $stage $required))) { throw "package is missing $required" }
+    if (-not (Test-Path (Join-Path $stage $required)) -and -not (Test-Path (Join-Path $dest $required))) { throw "package is missing $required" }
   }
 
   Set-Status 'Running' 'Backup' ''
