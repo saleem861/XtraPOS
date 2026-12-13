@@ -1184,35 +1184,53 @@ if (centralHostMode is not null)
         app.Logger.LogWarning(exception, "Central host: central schema update will retry on the next start.");
     }
 }
-else try
+else
 {
-    await using var startupScope = app.Services.CreateAsyncScope();
-    var central = await startupScope.ServiceProvider.GetRequiredService<SyncEndpointStore>()
-        .ReadSettingsAsync(DatabaseRole.Central, CancellationToken.None);
-    if (central is not null && CentralDatabase.IsAllowedName(central.DatabaseName))
+    // بلا إنترنت لا ينتظر البرنامج المركز عند التشغيل (قرار المالك 13 ديسمبر 2026: العمل لا يعتمد على الشبكة).
+    // كان فتح اتصال المركز هنا يؤخر تشغيل خدمة الفرع، فتظهر «إعادة المحاولة» عند فتح التطبيق والإنترنت مقطوع.
+    // تحديث جداول المركز وإصلاح صلاحياته يجريان في الخلفية بعد التشغيل.
+    _ = Task.Run(async () =>
     {
-        await app.Services.GetRequiredService<CentralMigrationRunner>().ApplyAsync(
-            central.BuildConnectionString(central.DatabaseName),
-            CancellationToken.None);
-    }
-}
-catch (Exception exception)
-{
-    app.Logger.LogWarning(exception, "Central schema update will retry.");
+        try
+        {
+            await using var startupScope = app.Services.CreateAsyncScope();
+            var central = await startupScope.ServiceProvider.GetRequiredService<SyncEndpointStore>()
+                .ReadSettingsAsync(DatabaseRole.Central, CancellationToken.None);
+            if (central is not null && CentralDatabase.IsAllowedName(central.DatabaseName))
+            {
+                await app.Services.GetRequiredService<CentralMigrationRunner>().ApplyAsync(
+                    central.BuildConnectionString(central.DatabaseName),
+                    CancellationToken.None);
+            }
+        }
+        catch (Exception exception)
+        {
+            app.Logger.LogWarning(exception, "Central schema update will retry.");
+        }
+
+        try
+        {
+            await using var repairScope = app.Services.CreateAsyncScope();
+            var repairCentral = await repairScope.ServiceProvider.GetRequiredService<CentralConnectionFileStore>().ReadAsync(CancellationToken.None);
+            if (repairCentral is not null && CentralDatabase.IsAllowedName(repairCentral.DatabaseName))
+            {
+                await using var centralRepair = new Microsoft.Data.SqlClient.SqlConnection(repairCentral.BuildConnectionString(repairCentral.DatabaseName));
+                await centralRepair.OpenAsync(CancellationToken.None);
+                await AccountAccessRepair.ApplyAsync(centralRepair, null, CancellationToken.None);
+            }
+        }
+        catch (Exception exception)
+        {
+            app.Logger.LogWarning(exception, "Central account access repair will retry.");
+        }
+    });
 }
 
 if (centralHostMode is null) try
 {
+    // إصلاح صلاحيات قاعدة الفرع محلي فقط، ولا يتوقف إن كان المركز غير متاح.
     await using var repairScope = app.Services.CreateAsyncScope();
     var repairConnections = repairScope.ServiceProvider.GetRequiredService<SqlConnectionFactory>();
-    var repairCentral = await repairScope.ServiceProvider.GetRequiredService<CentralConnectionFileStore>().ReadAsync(CancellationToken.None);
-    if (repairCentral is not null && CentralDatabase.IsAllowedName(repairCentral.DatabaseName))
-    {
-        await using var centralRepair = new Microsoft.Data.SqlClient.SqlConnection(repairCentral.BuildConnectionString(repairCentral.DatabaseName));
-        await centralRepair.OpenAsync(CancellationToken.None);
-        await AccountAccessRepair.ApplyAsync(centralRepair, null, CancellationToken.None);
-    }
-
     if (await repairConnections.DatabaseExistsAsync(CancellationToken.None))
     {
         await using var branchRepair = new Microsoft.Data.SqlClient.SqlConnection(repairConnections.CreateBranchConnectionString());

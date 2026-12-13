@@ -25,7 +25,7 @@ describe("setup preview route gate", () => {
 
     expect((await screen.findByRole("status")).textContent).toContain("وضع معاينة — لن يتم حفظ أو تنفيذ أي تغييرات");
     expect(screen.getByRole("heading", { name: "إعداد VellPOS" })).toBeTruthy();
-    expect(screen.queryByText("تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة.")).toBeNull();
+    expect(screen.queryByText("جاري تشغيل البرنامج على هذا الجهاز…")).toBeNull();
     expect(screen.queryByRole("heading", { name: "تسجيل الدخول" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -47,7 +47,7 @@ describe("setup preview route gate", () => {
 
     render(<ApplicationRoot development pathname="/" />);
 
-    expect(await screen.findByText("تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة.")).toBeTruthy();
+    expect(await screen.findByText("جاري تشغيل البرنامج على هذا الجهاز…")).toBeTruthy();
     expect(screen.queryByText("وضع معاينة — لن يتم حفظ أو تنفيذ أي تغييرات")).toBeNull();
     expect(fetchMock).toHaveBeenCalled();
     // Background sync status may be requested before setup status.
@@ -76,7 +76,7 @@ describe("setup preview route gate", () => {
     expect(isSetupPreviewEnabled(false, SETUP_PREVIEW_PATH)).toBe(false);
     render(<ApplicationRoot development={false} pathname={SETUP_PREVIEW_PATH} />);
 
-    expect(await screen.findByText("تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة.")).toBeTruthy();
+    expect(await screen.findByText("جاري تشغيل البرنامج على هذا الجهاز…")).toBeTruthy();
     expect(screen.queryByText("وضع معاينة — لن يتم حفظ أو تنفيذ أي تغييرات")).toBeNull();
     expect(fetchMock).toHaveBeenCalled();
   });
