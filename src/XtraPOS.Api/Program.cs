@@ -1551,6 +1551,7 @@ app.MapSupplierPaymentEndpoints();
 app.MapCheckoutEndpoints();
 app.MapHeldSaleEndpoints();
 app.MapSalesInquiryEndpoints();
+app.MapProfitLossEndpoints();
 app.MapCreditEndpoints();
 app.MapCreditCollectionEndpoints();
 app.MapCreditReversalEndpoints();

@@ -343,6 +343,62 @@ public static class SalesInquiryEndpoints
         return Results.Ok(new { body.saleNumber, body.customerNumber, body.customerName, body.branchName, body.posNumber, body.cashier, body.when, body.subtotal, body.discount, body.total, lines });
     }
 
+    /// <summary>
+    /// «تقرير الربح والخسارة»: مبيعات وربح كل فرع في الفترة (أيام محلية) بنفس قاعدة الربح في «المبيعات».
+    /// Earn وCostedSales للأسطر التي لها تكلفة فقط.
+    /// </summary>
+    internal static async Task<List<BranchSales>> BranchSalesAsync(SqlConnection connection, Guid businessId, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        var shape = await LoadShapeAsync(connection, cancellationToken);
+        var cost = CostOf(shape);
+        var earn = shape.LineProfit
+            ? "COALESCE(line.LineProfitSnapshot, CASE WHEN " + cost + " IS NULL THEN NULL ELSE line.LineTotal - " + cost + " END)"
+            : "CASE WHEN " + cost + " IS NULL THEN NULL ELSE line.LineTotal - " + cost + " END";
+        var (start, end) = SalesInquiryLocal.LocalDayBounds(from, to, BusinessZone());
+        var sql = "SELECT sale.BranchID, COUNT(DISTINCT sale.SaleID), COALESCE(SUM(line.LineTotal), 0), "
+            + "COALESCE(SUM(CASE WHEN (" + earn + ") IS NULL THEN 0 ELSE line.LineTotal END), 0), COALESCE(SUM(" + earn + "), 0) "
+            + Source(shape)
+            + " sale.Status = N'Completed' AND sale.BusinessID = @business AND sale.CompletedAt >= @fromUtc AND sale.CompletedAt < @toUtc"
+            + " GROUP BY sale.BranchID;";
+        var totals = new Dictionary<Guid, (int Count, decimal Sales, decimal Costed, decimal Earn)>();
+        await using (var command = new SqlCommand(sql, connection))
+        {
+            command.CommandTimeout = 120;
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            command.Parameters.Add("@fromUtc", SqlDbType.DateTime2).Value = start;
+            command.Parameters.Add("@toUtc", SqlDbType.DateTime2).Value = end;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                totals[reader.GetGuid(0)] = (reader.GetInt32(1), reader.GetDecimal(2), reader.GetDecimal(3), reader.GetDecimal(4));
+            }
+        }
+
+        var branches = new List<BranchSales>();
+        await using (var command = new SqlCommand(
+            "SELECT BranchID, BranchName, ISNULL(BranchCode, N''), IsActive FROM dbo.Branches WHERE BusinessID = @business ORDER BY BranchCode, BranchName;", connection))
+        {
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var names = new List<(Guid Id, string Name, string Code, bool Active)>();
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                names.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetBoolean(3)));
+            }
+
+            foreach (var (id, name, code, active) in names)
+            {
+                var hasSales = totals.TryGetValue(id, out var total);
+                if (!active && !hasSales) continue;
+                // اسمان متشابهان (فرعان باسم واحد): يُضاف رقم الفرع.
+                var label = names.Count(other => other.Name == name) > 1 && code.Length > 0 ? $"{name} ({code})" : name;
+                branches.Add(new BranchSales(id, label, total.Count, total.Sales, total.Costed, total.Earn));
+            }
+        }
+
+        return branches;
+    }
+
     private static async Task<(int Total, decimal Sales, decimal? Earn)> SummariesAsync(SqlConnection connection, Filter filter, bool seeEarns, SaleShape shape, CancellationToken cancellationToken)
     {
         var cost = CostOf(shape);

@@ -155,6 +155,9 @@ public sealed class CentralMigrationRunner
     // Operating expenses paid out of the cash drawer + destinations (central master data). Same SQL file as branch 072. Back up first.
     public const string CashExpensesMigrationId = "061_CentralCashExpenses";
     public const string CashExpensesMigrationName = "Operating expenses paid out of the cash drawer";
+    // «التكاليف الثابتة» + variable cost history for the profit/loss report (central only, additive).
+    public const string FinanceCostsMigrationId = "062_CentralFinanceCosts";
+    public const string FinanceCostsMigrationName = "Fixed costs and cost history for the profit/loss report";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -219,6 +222,7 @@ public sealed class CentralMigrationRunner
         (CashDrawerDeferredMigrationId, CashDrawerDeferredMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerDeferredAmount.sql"),
         (CashDrawerCardMigrationId, CashDrawerCardMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCardAmount.sql"),
         (CashExpensesMigrationId, CashExpensesMigrationName, "XtraPOS.Api.Data.Shared.CashExpenses.sql"),
+        (FinanceCostsMigrationId, FinanceCostsMigrationName, "XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql"),
     ];
 
     private static readonly string ApplicationVersion =
