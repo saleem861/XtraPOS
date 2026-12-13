@@ -98,6 +98,8 @@ public sealed record CentralFollowerRoute(
             "/api/quick-items/current",
             "/api/customers",
             "/api/device-settings/current",
+            // تحويل البضاعة يعمل أصلاً على المركز: من الحاسوب التابع يُكتب عليه مباشرة (13 ديسمبر 2026).
+            "/api/transfers",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }
