@@ -154,6 +154,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
     : "لا بيانات";
   return (
     <div className="profit-loss-body">
+      <div className="profit-loss-top">
       <div className={`profit-loss-result ${tone}`} role="status">
         <span>{report.branchLabel} · {report.from} → {report.to} ({report.days} يوم)</span>
         <strong>{headline}</strong>
@@ -165,6 +166,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
         <p>{report.recommendation}</p>
         {report.actions.length ? <ul>{report.actions.map((action) => <li key={action}>{action}</li>)}</ul> : null}
       </div>
+      </div>
 
       <div className="profit-loss-figures">
         <Figure label="المبيعات" value={report.sales} hint={`${report.saleCount} فاتورة · ₪ ${money(report.salesPerDay)} يومياً`} />
@@ -174,7 +176,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
         <Figure label="نقطة التعادل اليومية" value={report.breakEvenSalesPerDay} hint="مبيعات يومية تغطي المصاريف" />
       </div>
 
-      <div className="profit-loss-columns">
+      <div className={report.branchRows.length > 1 ? "profit-loss-columns has-branches" : "profit-loss-columns"}>
         <div className="profit-loss-panel">
           <strong>سبب النتيجة</strong>
           <ul>{report.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
@@ -201,27 +203,27 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
             </table>
           )}
         </div>
+        {report.branchRows.length > 1 ? (
+          <div className="profit-loss-panel">
+            <strong>حسب الفرع</strong>
+            <table>
+              <thead><tr><th>الفرع</th><th>المبيعات</th><th>مجمل الربح</th><th>المصاريف</th><th>الصافي</th></tr></thead>
+              <tbody>
+                {report.branchRows.map((row) => (
+                  <tr key={row.branchId}>
+                    <td>{row.branchName}</td>
+                    <td>₪ {money(row.sales)}</td>
+                    <td>₪ {money(row.grossProfit)}</td>
+                    <td>₪ {money(row.expenses)}</td>
+                    <td className={row.net < 0 ? "is-loss" : "is-profit"}>₪ {money(row.net)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </div>
 
-      {report.branchRows.length > 1 ? (
-        <div className="profit-loss-panel">
-          <strong>حسب الفرع</strong>
-          <table>
-            <thead><tr><th>الفرع</th><th>المبيعات</th><th>مجمل الربح</th><th>المصاريف</th><th>الصافي</th></tr></thead>
-            <tbody>
-              {report.branchRows.map((row) => (
-                <tr key={row.branchId}>
-                  <td>{row.branchName}</td>
-                  <td>₪ {money(row.sales)}</td>
-                  <td>₪ {money(row.grossProfit)}</td>
-                  <td>₪ {money(row.expenses)}</td>
-                  <td className={row.net < 0 ? "is-loss" : "is-profit"}>₪ {money(row.net)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : null}
 
       {report.variableBasis || report.notes.length ? (
         <div className="profit-loss-notes">
