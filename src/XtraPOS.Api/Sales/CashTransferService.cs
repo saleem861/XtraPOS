@@ -127,10 +127,71 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         catch (SqlException) when (central is not null)
         {
             points.Clear();
-            points.AddRange(await ReadStationsAsync(local, cancellationToken));
+            central = null;
         }
 
-        return points;
+        if (central is not null)
+        {
+            // نسخة محلية من قائمة النقاط: تبقى الوجهات ظاهرة حين ينقطع الإنترنت (قرار المالك 13 ديسمبر 2026).
+            PointsCache.Save(local.Database, points);
+            return points;
+        }
+
+        // بلا مركز: آخر قائمة وصلت من المركز + نقاط قاعدة الفرع نفسها.
+        var cached = PointsCache.Load(local.Database);
+        foreach (var station in await ReadStationsAsync(local, cancellationToken))
+        {
+            if (!cached.Any(point => point.StationId == station.StationId
+                || (point.BranchId == station.BranchId && point.StationNumber == station.StationNumber)))
+            {
+                cached.Add(station);
+            }
+        }
+
+        return cached;
+    }
+
+    /// <summary>ملف JSON في ProgramData\XtraPOS لكل قاعدة فرع. أي خطأ في القراءة أو الكتابة لا يوقف التحويل.</summary>
+    private static class PointsCache
+    {
+        private static string PathFor(string database)
+        {
+            var safe = new string((database ?? "branch").Where(ch => char.IsLetterOrDigit(ch) || ch is '_' or '-').ToArray());
+            return System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "XtraPOS",
+                $"cash-transfer-points-{(safe.Length == 0 ? "branch" : safe)}.json");
+        }
+
+        public static void Save(string database, IReadOnlyList<StationInfo> points)
+        {
+            try
+            {
+                var path = PathFor(database);
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+                var temp = path + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(points));
+                File.Move(temp, path, overwrite: true);
+            }
+            catch (Exception)
+            {
+                // النسخة المحلية اختيارية.
+            }
+        }
+
+        public static List<StationInfo> Load(string database)
+        {
+            try
+            {
+                var path = PathFor(database);
+                if (!File.Exists(path)) return [];
+                return JsonSerializer.Deserialize<List<StationInfo>>(File.ReadAllText(path)) ?? [];
+            }
+            catch (Exception)
+            {
+                return [];
+            }
+        }
     }
 
     private static async Task<List<StationInfo>> ReadStationsAsync(SqlConnection connection, CancellationToken cancellationToken)

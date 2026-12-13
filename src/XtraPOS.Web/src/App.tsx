@@ -133,6 +133,8 @@ function defaultNavigate(url: string) {
   window.location.replace(url);
 }
 
+const OFFLINE_AUTO_RETRIES = 40;
+
 export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (url: string) => void } = {}) {
   // شاشة الزبون نافذة ثانية من نفس التطبيق على الشاشة الثانية، فقد يفتح Chrome التطبيق لاحقاً عليها.
   // عند فتح التطبيق تعود النافذة الرئيسية إلى شاشة نقطة البيع التي فُتحت منها شاشة الزبون آخر مرة.
@@ -171,6 +173,23 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
   const onboardingAuthorization = useRef(readOnboardingAuthorization());
   const organizationReady = useRef(false);
   const runId = useRef(0);
+  const offlineAttempts = useRef(0);
+
+  // برنامج الفرع قد يكون ما زال يبدأ (بعد تشغيل الجهاز أو بلا إنترنت): يُعاد الاتصال تلقائياً
+  // كل 3 ثوانٍ لمدة دقيقتين قبل إظهار زر «إعادة المحاولة».
+  useEffect(() => {
+    if (phase.kind !== "offline") {
+      if (phase.kind !== "loading") offlineAttempts.current = 0;
+      return;
+    }
+    if (offlineAttempts.current >= OFFLINE_AUTO_RETRIES) return;
+    const timer = window.setTimeout(() => {
+      offlineAttempts.current += 1;
+      void refresh();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase]);
 
   useEffect(() => {
     void refresh();
@@ -617,12 +636,15 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             onContinue={() => void openLocalPos(phase.event)}
           />
         ) : null}
-        {phase.kind === "offline" ? (
+        {phase.kind === "offline" && offlineAttempts.current < OFFLINE_AUTO_RETRIES ? (
+          <StatusScreen title="VellPOS" message="جاري تشغيل البرنامج على هذا الجهاز…" />
+        ) : null}
+        {phase.kind === "offline" && offlineAttempts.current >= OFFLINE_AUTO_RETRIES ? (
           <StatusScreen
             title="VellPOS"
-            message="تعذر الاتصال بالخادم. تأكد أن التطبيق يعمل ثم أعد المحاولة."
+            message="تعذر الاتصال ببرنامج الفرع على هذا الجهاز. تأكد أن خدمة VellPOS تعمل ثم أعد المحاولة."
             actionLabel="إعادة المحاولة"
-            onAction={() => void refresh()}
+            onAction={() => { offlineAttempts.current = 0; void refresh(); }}
           />
         ) : null}
         {phase.kind === "error" ? (
