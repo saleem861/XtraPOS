@@ -981,9 +981,27 @@ public sealed class TransferService(
     // القراءات المساعدة
     // ------------------------------------------------------------------
 
+    private static async Task<SqlConnection?> OpenFollowerCentralAsync(CancellationToken cancellationToken)
+    {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not { } route) return null;
+        var connection = new SqlConnection(route.ConnectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
     private async Task<SqlConnection> OpenCentralAsync(CancellationToken cancellationToken)
     {
-        var central = await counting.OpenCentralAsync(cancellationToken)
+        // الحاسوب التابع: قاعدة هذا الطلب هي المركز نفسه، فالتحويل يُكتب عليه مباشرة باسم فرع الجهاز.
+        var central = await OpenFollowerCentralAsync(cancellationToken)
+            ?? await counting.OpenCentralAsync(cancellationToken)
             ?? throw new TransferException(CentralRequired, StatusCodes.Status503ServiceUnavailable);
         try
         {

@@ -27,6 +27,8 @@ public sealed class FollowerSaleRulesTests
     [InlineData("/api/pos/credit-sales/enabled", "GET", true, false)]
     [InlineData("/api/cash-drawer/context", "GET", true, false)]
     [InlineData("/api/purchases", "GET", true, false)]
+    [InlineData("/api/transfers", "POST", true, false)]
+    [InlineData("/api/transfers/00000000-0000-0000-0000-000000000001/receive", "POST", true, false)]
     [InlineData("/api/pos/credit-sales", "POST", false, true)]
     [InlineData("/api/cash-drawer/count", "POST", false, true)]
     [InlineData("/api/central/refresh-prices", "POST", false, true)]
