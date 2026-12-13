@@ -8038,3 +8038,44 @@ html.pos-fit .app:has(.pos-workspace) {
 .cash-expenses-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .cash-expenses-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef2f7; }
 @media (max-width: 899px) { .cash-expenses-body { grid-template-columns: 1fr; overflow: auto; } }
+
+/* «تقرير الربح والخسارة» و«التكاليف الثابتة» */
+.profit-loss, .fixed-costs { display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.profit-loss-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 10px; align-items: end; }
+.profit-loss-filters label, .fixed-costs-form label { display: grid; gap: 4px; font-weight: 800; }
+.profit-loss-filters select, .profit-loss-filters input, .fixed-costs-form input, .fixed-costs-form select { width: 100%; box-sizing: border-box; min-height: 48px; border: 1px solid #d5e1ee; border-radius: 10px; padding: 6px 10px; font: inherit; background: #fff; }
+.profit-loss-filters .primary-button, .fixed-costs-head .primary-button { min-height: 48px; font-weight: 800; padding: 0 22px; }
+.profit-loss-body { display: grid; gap: 12px; }
+.profit-loss-result { display: grid; justify-items: center; gap: 2px; padding: 14px; border-radius: 16px; border: 2px solid; text-align: center; }
+.profit-loss-result strong { font-size: 34px; line-height: 1.2; }
+.profit-loss-result.is-profit { background: #ecfdf5; border-color: #10a56f; color: #065f46; }
+.profit-loss-result.is-loss { background: #fef2f2; border-color: #dc2626; color: #991b1b; }
+.profit-loss-result.is-even { background: #fffbeb; border-color: #d97706; color: #92400e; }
+.profit-loss-recommendation { padding: 12px 16px; border-radius: 14px; background: #eef4ff; border: 2px solid #0d63d8; color: #0b3f6b; }
+.profit-loss-recommendation strong { font-size: 20px; }
+.profit-loss-recommendation p { margin: 4px 0; font-size: 21px; font-weight: 800; }
+.profit-loss-recommendation ul, .profit-loss-panel ul { margin: 4px 0 0; padding-inline-start: 20px; }
+.profit-loss-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.profit-loss-figure { display: grid; gap: 2px; padding: 10px 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; }
+.profit-loss-figure span { color: #5b6b7f; font-weight: 700; }
+.profit-loss-figure strong { font-size: 24px; color: #14365c; }
+.profit-loss-figure small, .profit-loss-muted, .profit-loss-notes { color: #5b6b7f; }
+.profit-loss-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.profit-loss-panel { display: grid; gap: 6px; align-content: start; padding: 10px 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; overflow-x: auto; }
+.profit-loss-panel-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.profit-loss-panel table { width: 100%; border-collapse: collapse; }
+.profit-loss-panel th, .profit-loss-panel td { padding: 6px 8px; border-bottom: 1px solid #eef2f7; text-align: start; white-space: nowrap; }
+.profit-loss-panel tfoot td { font-weight: 800; border-bottom: 0; }
+.profit-loss-panel td.is-loss { color: #b91c1c; font-weight: 800; }
+.profit-loss-panel td.is-profit { color: #047857; font-weight: 800; }
+.profit-loss-panel tr.is-inactive { color: #94a3b8; }
+.profit-loss-notes p { margin: 2px 0; font-size: 15px; }
+.fixed-costs-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.fixed-costs-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; }
+.fixed-costs-form > strong, .fixed-costs-form > .check-line, .fixed-costs-form > .form-error, .fixed-costs-actions { grid-column: 1 / -1; }
+.fixed-costs-actions { display: flex; gap: 10px; }
+.fixed-costs-actions button { min-height: 48px; min-width: 120px; font-weight: 800; }
+@media (max-width: 760px) {
+  .profit-loss-filters, .profit-loss-columns, .fixed-costs-form { grid-template-columns: minmax(0, 1fr); }
+  .profit-loss-result strong { font-size: 28px; }
+}

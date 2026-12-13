@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, Truck, TriangleAlert, Users, UsersRound } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, Users, UsersRound, Wallet } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -21,6 +21,8 @@ import { CashDrawerReviewScreen } from "./CashDrawerReviewScreen";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
+import { ProfitLossScreen } from "./ProfitLossScreen";
+import { FixedCostsScreen } from "./FixedCostsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
@@ -51,6 +53,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
   const [showAudit, setShowAudit] = useState(false);
   const [showSales, setShowSales] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
+  const [showProfitLoss, setShowProfitLoss] = useState(false);
+  const [showFixedCosts, setShowFixedCosts] = useState(false);
   const [showStars, setShowStars] = useState(false);
   const [showQuickItems, setShowQuickItems] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
@@ -77,6 +81,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     || user.permissions.includes("Items.EditBranchState")
     || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin" || role.roleCode === "Manager");
   const canManageStars = isAdmin || user.permissions.includes("Customers.Manage");
+  // تقرير الربح والخسارة والتكاليف الثابتة: من يرى الأرباح (مدير النظام والمدير والمشرف).
+  const canSeeProfit = isAdmin || user.roles.some((role) => role.roleCode === "Admin" || role.roleCode === "Manager" || role.roleCode === "Supervisor");
   const canManagePurchases = isAdmin || user.permissions.includes("Purchases.Manage");
   const canReversePayment = isAdmin || user.permissions.includes("Purchases.ReversePayment");
   const canManageTransfers = isAdmin || user.permissions.includes("Transfers.Manage");
@@ -256,6 +262,14 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
     return <EmployeeCashErrorsScreen session={session} user={user} onBack={() => setShowErrors(false)} />;
   }
 
+  if (showFixedCosts && canSeeProfit) {
+    return <FixedCostsScreen session={session} onBack={() => setShowFixedCosts(false)} />;
+  }
+
+  if (showProfitLoss && canSeeProfit) {
+    return <ProfitLossScreen session={session} onBack={() => setShowProfitLoss(false)} onFixedCosts={() => setShowFixedCosts(true)} />;
+  }
+
   // «التدقيق والمراجعة»: للمشرف والمدير.
   if (showAudit && canReviewDrawer) {
     return (
@@ -287,6 +301,24 @@ export function HomeScreen({ session, user, pending, onLogout, onReset }: HomeSc
               <small>عمليات جرار كل الفروع</small>
             </span>
           </button>
+          {canSeeProfit ? (
+            <button className="home-nav-card" type="button" onClick={() => setShowProfitLoss(true)}>
+              <span className="home-nav-icon" aria-hidden="true"><TrendingUp /></span>
+              <span>
+                <strong>تقرير الربح والخسارة</strong>
+                <small>النتيجة وسببها والتوصية</small>
+              </span>
+            </button>
+          ) : null}
+          {canSeeProfit ? (
+            <button className="home-nav-card" type="button" onClick={() => setShowFixedCosts(true)}>
+              <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
+              <span>
+                <strong>التكاليف الثابتة</strong>
+                <small>المعطيات المالية: إيجار، اتصالات، ضريبة</small>
+              </span>
+            </button>
+          ) : null}
         </div>
       </section>
     );
