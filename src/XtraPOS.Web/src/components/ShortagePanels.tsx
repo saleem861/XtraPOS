@@ -30,6 +30,7 @@ import {
 import {
   correctionDifference,
   customShortageRefusal,
+  mergeCustomBranchesByName,
   formatDate,
   formatDateTime,
   formatDifference,
@@ -331,7 +332,7 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
               type="button"
               className={customId === custom.customInventoryId ? "inventory-card is-selected" : "inventory-card"}
               onClick={() => {
-                const refusal = customShortageRefusal(branchIds, custom.branches ?? []);
+                const refusal = customShortageRefusal(branchIds, custom.branches ?? [], options.branches);
                 if (refusal) { onMessage(refusal); return; }
                 setCustomId(custom.customInventoryId);
                 go("days");
@@ -341,7 +342,7 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
               <small>{custom.items} صنف</small>
               {custom.branches?.length ? (
                 <span className="inventory-custom-branches">
-                  الفروع: {custom.branches.map((entry) => `${entry.branchName} (${entry.completed ? "مكتمل" : "غير مكتمل"})`).join("، ")}
+                  الفروع: {mergeCustomBranchesByName(custom.branches).map((entry) => `${entry.branchName} (${entry.completed ? "مكتمل" : "غير مكتمل"})`).join("، ")}
                 </span>
               ) : null}
             </button>

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { correctionDifference, customShortageRefusal, parseItemCodes, parseOptionalQuantity } from "../inventory/inventoryRules";
+import { correctionDifference, customShortageRefusal, mergeCustomBranchesByName, parseItemCodes, parseOptionalQuantity } from "../inventory/inventoryRules";
 import type { DeviceSession } from "../types/setup";
 import { InventoryScreen } from "./InventoryScreen";
 
@@ -394,6 +394,16 @@ describe("shortage rules", () => {
     expect(customShortageRefusal(["br"], [{ branchId: "br", branchName: "Labtop", completed: false }])).toContain("غير المكتملة");
     expect(customShortageRefusal(["other"], [{ branchId: "br", branchName: "Labtop", completed: true }])).toContain("غير معيّن");
     expect(customShortageRefusal(["br"], [{ branchId: "br", branchName: "Labtop", completed: true }])).toBe("");
+    // صفّان نشطان بنفس الاسم على المركز: يكفي اكتمال أحدهما، والمختار قد يكون الصف الآخر.
+    const twins = [
+      { branchId: "a", branchName: "Shop1P2", completed: false },
+      { branchId: "b", branchName: "Shop1P2 ", completed: true },
+      { branchId: "s2", branchName: "Shop2", completed: true },
+    ];
+    expect(customShortageRefusal(["a", "s2"], twins)).toBe("");
+    expect(customShortageRefusal(["c", "s2"], twins, [{ branchId: "c", branchName: "shop1p2" }, { branchId: "s2", branchName: "Shop2" }])).toBe("");
+    expect(mergeCustomBranchesByName(twins).map((branch) => `${branch.branchName.trim()}:${branch.completed}`)).toEqual(["Shop1P2:true", "Shop2:true"]);
+    expect(customShortageRefusal(["a"], [{ branchId: "a", branchName: "Shop1P2", completed: false }, { branchId: "b", branchName: "Shop1P2", completed: false }])).toContain("الفروع غير المكتملة: Shop1P2");
     expect(parseOptionalQuantity("")).toBeNull();
     expect(parseOptionalQuantity("٣")).toBe(3);
     expect(parseOptionalQuantity("-2")).toBeUndefined();

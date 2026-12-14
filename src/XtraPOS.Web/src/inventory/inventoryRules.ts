@@ -177,14 +177,40 @@ export interface CustomBranchState {
   completed: boolean;
 }
 
+const branchNameKey = (name: string | null | undefined) => (name ?? "").trim().toLocaleLowerCase();
+
+/**
+ * على المركز قد يوجد أكثر من صف فرع نشط بنفس الاسم (مثل Shop1P2)، والجرد المخصص يُعيَّن لها كلها.
+ * الجهاز يثبّت الجرد على صف واحد منها، فالفرع بالاسم مكتمل إذا اكتمل في أي صف يحمل اسمه.
+ */
+export function mergeCustomBranchesByName(branches: readonly CustomBranchState[]): CustomBranchState[] {
+  const merged = new Map<string, CustomBranchState>();
+  for (const branch of branches) {
+    const key = branchNameKey(branch.branchName) || branch.branchId;
+    const existing = merged.get(key);
+    if (!existing) merged.set(key, { ...branch });
+    else if (branch.completed && !existing.completed) merged.set(key, { ...existing, completed: true });
+  }
+  return [...merged.values()];
+}
+
 /**
  * كما في النظام القديم: الجرد المخصص يُحسب في النواقص فقط إذا كان معيّناً لكل الفروع المختارة
- * ومكتملاً (جرد مثبّت) في كل واحد منها.
+ * ومكتملاً (جرد مثبّت) في كل واحد منها. المطابقة باسم الفرع لأن الفروع المكرّرة بالاسم فرع واحد.
  */
-export function customShortageRefusal(selectedBranchIds: readonly string[], branches: readonly CustomBranchState[]): string {
-  const assigned = new Map(branches.map((branch) => [branch.branchId, branch]));
-  if (selectedBranchIds.some((id) => !assigned.has(id))) return "هذا الجرد غير معيّن لجميع الفروع المختارة.";
-  const incomplete = selectedBranchIds.filter((id) => !assigned.get(id)?.completed).map((id) => assigned.get(id)?.branchName || id);
+export function customShortageRefusal(
+  selectedBranchIds: readonly string[],
+  branches: readonly CustomBranchState[],
+  selectedBranches: readonly { branchId: string; branchName: string }[] = [],
+): string {
+  const merged = mergeCustomBranchesByName(branches);
+  const byName = new Map(merged.map((branch) => [branchNameKey(branch.branchName), branch]));
+  const nameOf = (id: string) =>
+    branchNameKey(selectedBranches.find((branch) => branch.branchId === id)?.branchName
+      ?? branches.find((branch) => branch.branchId === id)?.branchName);
+  const resolved = selectedBranchIds.map((id) => ({ id, branch: byName.get(nameOf(id)) ?? merged.find((branch) => branch.branchId === id) }));
+  if (resolved.some((entry) => !entry.branch)) return "هذا الجرد غير معيّن لجميع الفروع المختارة.";
+  const incomplete = [...new Set(resolved.filter((entry) => !entry.branch!.completed).map((entry) => entry.branch!.branchName || entry.id))];
   if (incomplete.length === 0) return "";
   return `لا يمكن متابعة حساب النواقص قبل اكتمال الجرد المخصص في جميع الفروع المختارة. الفروع غير المكتملة: ${incomplete.join("، ")}`;
 }
