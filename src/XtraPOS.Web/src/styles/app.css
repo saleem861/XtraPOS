@@ -6482,6 +6482,17 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   font-weight: 700;
   cursor: pointer;
 }
+.sales-review-legacy {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #d0d5dd;
+  border-radius: 8px;
+  background: #f2f4f7;
+  color: #475467;
+  font-weight: 700;
+}
 .sales-review-order {
   border: 0;
   background: transparent;

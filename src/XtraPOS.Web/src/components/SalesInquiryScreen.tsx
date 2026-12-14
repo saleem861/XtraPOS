@@ -31,6 +31,8 @@ interface SalesLine {
   cashier: string;
   stationNumber: number;
   modified: boolean;
+  /** من أرشيف النظام القديم: للقراءة فقط، بلا مستند. */
+  legacy?: boolean;
 }
 
 interface InquiryUser {
@@ -455,7 +457,9 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
               <tbody>
                 {message ? <tr><td colSpan={seeEarns ? 18 : 14}>{message}</td></tr> : lines.length === 0 ? <tr><td colSpan={seeEarns ? 18 : 14}>لا توجد مبيعات مطابقة.</td></tr> : lines.map((line, index) => (
                   <tr key={`${line.saleId}-${index}`}>
-                    <td><button type="button" className="sales-review-view" onClick={() => void openSale(line.saleId)}>عرض</button></td>
+                    <td>{line.legacy
+                      ? <span className="sales-review-legacy" title="من النظام القديم">قديم</span>
+                      : <button type="button" className="sales-review-view" onClick={() => void openSale(line.saleId)}>عرض</button>}</td>
                     <td>{line.saleNumber}</td>
                     <td>{line.itemNumber}</td>
                     <td className="is-name">{line.itemName}</td>
