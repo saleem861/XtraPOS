@@ -190,8 +190,9 @@ export function createInventoryReviewClient(session: DeviceSession) {
     },
     async report(filter: ReportFilter) {
       const params = new URLSearchParams();
-      if (filter.branchId === "all") params.set("allBranches", "true");
-      else if (filter.branchId) params.set("branchId", filter.branchId);
+      // allBranches يُرسل دائماً (true/false): الخادم القديم يعتبره إجبارياً ويرفض الطلب بدونه.
+      params.set("allBranches", filter.branchId === "all" ? "true" : "false");
+      if (filter.branchId && filter.branchId !== "all") params.set("branchId", filter.branchId);
       if (filter.from) params.set("from", filter.from);
       if (filter.to) params.set("to", filter.to);
       if (filter.type) params.set("type", filter.type);

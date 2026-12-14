@@ -94,7 +94,10 @@ public sealed class InventoryReviewService(
             WHERE {sessionScope}
               AND session.BusinessDate BETWEEN @from AND @to
               AND (@type IS NULL OR session.InventoryType = @type)
-              AND (@user IS NULL OR session.UserID = @user)
+              AND (@user IS NULL OR session.UserID = @user
+                   -- نفس الموظف قد يحمل رقماً على المركز وآخر على الفرع: الفلتر بالاسم أيضاً.
+                   OR session.UserName = (SELECT TOP (1) named.UserName FROM dbo.InventorySessions AS named
+                                          WHERE named.UserID = @user AND named.UserName IS NOT NULL))
               AND (@status IS NULL OR session.Status = @status)
               AND (@status IS NOT NULL OR session.Status <> N'Discarded')
             ORDER BY session.StartedAt DESC;

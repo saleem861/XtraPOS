@@ -99,6 +99,8 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
     try {
       setReport(await client.report(next));
     } catch (error) {
+      // لا تبقى نتائج الفلتر السابق ظاهرة كأنها نتيجة «عرض».
+      setReport(null);
       onMessage((error as Error).message);
     } finally {
       setLoading(false);
