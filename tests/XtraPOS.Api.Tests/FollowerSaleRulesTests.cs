@@ -39,7 +39,9 @@ public sealed class FollowerSaleRulesTests
     [InlineData("/api/cash-transfers", "POST", true, false)]
     [InlineData("/api/cash-expenses", "POST", true, false)]
     [InlineData("/api/cash-budgets", "POST", true, false)]
-    [InlineData("/api/central/refresh-prices", "POST", false, true)]
+    [InlineData("/api/central/refresh-prices", "POST", true, false)]
+    [InlineData("/api/pos/membership-verifications", "POST", true, false)]
+    [InlineData("/api/pos/membership-counter/watch", "POST", true, false)]
     [InlineData("/api/quick-items/manage", "PUT", true, false)]
     [InlineData("/api/device-settings", "PUT", true, false)]
     [InlineData("/api/users", "POST", true, false)]
@@ -57,6 +59,20 @@ public sealed class FollowerSaleRulesTests
     {
         Assert.Equal(central, CentralFollowerRoute.RoutesToCentral(new PathString(path), method));
         Assert.Equal(unavailable, CentralFollowerRoute.IsUnavailablePath(new PathString(path), method));
+    }
+
+    [Theory]
+    [InlineData("/api/local-printer/print-receipt", true)]
+    [InlineData("/api/local-printer/open-drawer", true)]
+    [InlineData("/api/local-printer/printers", true)]
+    [InlineData("/api/pos/checkout", false)]
+    public void Follower_pc_prints_from_the_browser_instead_of_the_branch_agent(string path, bool browser)
+    {
+        Assert.Equal(browser, CentralFollowerRoute.IsLocalPrinterPath(new PathString(path)));
+        var answer = System.Text.Json.JsonSerializer.SerializeToElement(CentralFollowerRoute.BrowserPrintAnswer);
+        Assert.True(answer.GetProperty("unsupported").GetBoolean());
+        Assert.False(answer.GetProperty("ok").GetBoolean());
+        Assert.False(answer.GetProperty("supported").GetBoolean());
     }
 
     [Fact]
