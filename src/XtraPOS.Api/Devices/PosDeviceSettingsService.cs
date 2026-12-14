@@ -104,7 +104,10 @@ public sealed class PosDeviceSettingsService(
         var current = await CurrentPointAsync(branch, null, actor, cancellationToken);
 
         // المركز أولًا: نقرأ نقاطه وقيمه ونحدّث نسخة الفرع، وعند الفشل نكمل بنسخة الفرع.
-        var snapshot = await TryReadCentralAsync(canManageAll ? null : current.DeviceId, canManageAll, cancellationToken);
+        // الجهاز التابع بلا قاعدة: «قاعدة الفرع» هي المركز نفسه، فالنقاط والقيم تُقرأ منه مباشرة.
+        var snapshot = IsFollower
+            ? new CentralSnapshot(canManageAll ? await CentralPointListAsync(branch, null, cancellationToken) : [], [], null)
+            : await TryReadCentralAsync(canManageAll ? null : current.DeviceId, canManageAll, cancellationToken);
         if (snapshot.Settings.Count > 0)
         {
             await RefreshLocalFromCentralAsync(branch, current, snapshot.Settings, cancellationToken);
@@ -370,6 +373,11 @@ public sealed class PosDeviceSettingsService(
 
         var operationId = Guid.NewGuid();
         await using var branch = await OpenBranchAsync(cancellationToken);
+        if (IsFollower)
+        {
+            return await SaveOnCentralAsync(branch, actor, request, allPoints, targetDevice, targets, changes, operationId, cancellationToken);
+        }
+
         await using (var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken))
         {
             if (!allPoints)
@@ -434,6 +442,45 @@ public sealed class PosDeviceSettingsService(
                 ? $"تم حفظ القيم الأولية لجميع النقاط ({targets.Count}) على هذا الفرع، وأُضيفت إلى سجل الترحيل."
                 : "تم حفظ القيم الأولية لهذه النقطة، وأُضيفت إلى سجل الترحيل.");
     }
+
+    /// <summary>
+    /// الجهاز التابع بلا قاعدة: الحفظ يُطبَّق على المركز فوراً كما لو وصلت عملية الترحيل من فرع،
+    /// فتسحبه الفروع كالعادة (SyncChangeLog)، ولا يوجد سجل ترحيل يُرسل مرة ثانية.
+    /// </summary>
+    private static async Task<DeviceSettingsSaveResult> SaveOnCentralAsync(
+        SqlConnection central,
+        PosDeviceContext actor,
+        DeviceSettingsSaveRequest request,
+        bool allPoints,
+        Guid targetDevice,
+        IReadOnlyList<PosPointInfo> targets,
+        SortedDictionary<string, PosDeviceSettingEntry> changes,
+        Guid operationId,
+        CancellationToken cancellationToken)
+    {
+        if (!allPoints)
+        {
+            var known = targetDevice == actor.DeviceId
+                ? await CurrentPointAsync(central, null, actor, cancellationToken)
+                : (await ReadRowAsync(central, null, targetDevice, cancellationToken))?.Point
+                    ?? (await CentralPointListAsync(central, null, cancellationToken)).FirstOrDefault(point => point.DeviceId == targetDevice)
+                    ?? (request.Point is { } given && given.DeviceId == targetDevice && given.BranchId != Guid.Empty ? given : null);
+            targets = known is null
+                ? throw new PosDeviceSettingsException("هذه النقطة غير معروفة. أعد فتح القائمة واخترها مرة أخرى.", StatusCodes.Status404NotFound)
+                : [known];
+        }
+
+        var operation = new DeviceSettingsOperation(allPoints ? ScopeAll : ScopeDevice, targets, changes, actor.UserId, actor.DisplayName);
+        var written = await ApplyOperationToCentralAsync(central, operationId, actor.BranchId, operation, cancellationToken);
+        return new DeviceSettingsSaveResult(
+            operationId,
+            Math.Max(written, targets.Count),
+            allPoints
+                ? $"تم حفظ القيم الأولية لجميع النقاط ({Math.Max(written, targets.Count)}) على المركز مباشرة."
+                : "تم حفظ القيم الأولية لهذه النقطة على المركز مباشرة.");
+    }
+
+    private static bool IsFollower => XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null;
 
     public static string Describe(DeviceSettingsOperation operation)
     {
@@ -984,7 +1031,8 @@ public sealed class PosDeviceSettingsService(
     {
         var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
-        if (!await TableExistsAsync(connection, null, "dbo.PosDeviceSettings", cancellationToken))
+        var table = IsFollower ? "dbo.CentralPosDeviceSettings" : "dbo.PosDeviceSettings";
+        if (!await TableExistsAsync(connection, null, table, cancellationToken))
         {
             await connection.DisposeAsync();
             throw new PosDeviceSettingsException("قاعدة هذا الفرع لم تُحدَّث بعد للقيم الأولية (الترحيل 050).", StatusCodes.Status503ServiceUnavailable);
@@ -1007,16 +1055,18 @@ public sealed class PosDeviceSettingsService(
             transaction);
         command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.DeviceId;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        // الجهاز التابع: رقم محطته على المركز 100000+رقم النقطة، والرقم الظاهر هو رقم النقطة نفسه.
+        var followerPos = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current?.PosNumber;
         if (!await reader.ReadAsync(cancellationToken))
         {
-            return new PosPointInfo(actor.DeviceId, actor.BranchId, null, null, null);
+            return new PosPointInfo(actor.DeviceId, actor.BranchId, null, followerPos, null);
         }
 
         return new PosPointInfo(
             actor.DeviceId,
             actor.BranchId,
             reader.IsDBNull(0) ? null : reader.GetString(0),
-            reader.IsDBNull(1) ? null : reader.GetInt32(1),
+            followerPos ?? (reader.IsDBNull(1) ? null : reader.GetInt32(1)),
             reader.IsDBNull(2) ? null : reader.GetString(2));
     }
 
@@ -1028,11 +1078,13 @@ public sealed class PosDeviceSettingsService(
         bool lockRow = false)
     {
         await using var command = new SqlCommand(
-            $"""
-            SELECT DeviceID, BranchID, BranchName, PosNumber, DeviceName, SettingsJson, CentralVersion, SyncedAtUtc, UpdatedSource
-            FROM dbo.PosDeviceSettings{(lockRow ? " WITH (UPDLOCK, HOLDLOCK)" : "")}
-            WHERE DeviceID = @device;
-            """,
+            IsFollower
+                ? $"{CentralRowsSql} WHERE c.DeviceID = @device;"
+                : $"""
+                SELECT DeviceID, BranchID, BranchName, PosNumber, DeviceName, SettingsJson, CentralVersion, SyncedAtUtc, UpdatedSource
+                FROM dbo.PosDeviceSettings{(lockRow ? " WITH (UPDLOCK, HOLDLOCK)" : "")}
+                WHERE DeviceID = @device;
+                """,
             branch,
             transaction);
         command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
@@ -1043,7 +1095,9 @@ public sealed class PosDeviceSettingsService(
     private static async Task<Dictionary<Guid, LocalRow>> ReadAllRowsAsync(SqlConnection branch, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "SELECT DeviceID, BranchID, BranchName, PosNumber, DeviceName, SettingsJson, CentralVersion, SyncedAtUtc, UpdatedSource FROM dbo.PosDeviceSettings;",
+            IsFollower
+                ? CentralRowsSql + ";"
+                : "SELECT DeviceID, BranchID, BranchName, PosNumber, DeviceName, SettingsJson, CentralVersion, SyncedAtUtc, UpdatedSource FROM dbo.PosDeviceSettings;",
             branch);
         var result = new Dictionary<Guid, LocalRow>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -1055,6 +1109,15 @@ public sealed class PosDeviceSettingsService(
 
         return result;
     }
+
+    /// <summary>الجهاز التابع: صفوف المركز نفسها بشكل صفوف الفرع (النسخة = SettingsVersion، ومتزامنة دائماً).</summary>
+    private const string CentralRowsSql =
+        """
+        SELECT c.DeviceID, c.BranchID, b.BranchName, c.PosNumber, c.DeviceName, c.SettingsJson, c.SettingsVersion,
+               CAST(c.UpdatedAtUtc AS datetime2(3)), c.UpdatedSource
+        FROM dbo.CentralPosDeviceSettings AS c
+        LEFT JOIN dbo.Branches AS b ON b.BranchID = c.BranchID
+        """;
 
     private static LocalRow ReadRow(SqlDataReader reader) =>
         new(

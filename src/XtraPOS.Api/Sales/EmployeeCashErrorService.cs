@@ -118,6 +118,15 @@ public sealed class EmployeeCashErrorService(
             throw new CashErrorException("قاعدة هذا الفرع لم تُحدَّث بعد لأخطاء الموظفين (الترحيل 051).", StatusCodes.Status503ServiceUnavailable);
         }
 
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الجهاز التابع بلا قاعدة: الإجراء يُكتب على المركز مباشرة مُرحَّلاً، فلا سجل ترحيل.
+            await using var direct = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken);
+            await InsertActionAsync(branch, direct, actionId, draft, actor, relayed: true, cancellationToken);
+            await direct.CommitAsync(cancellationToken);
+            return new { actionId, type = draft.Type, amount = draft.Amount, relayed = true, message = "تم الحفظ على الإدارة المركزية مباشرة." };
+        }
+
         await using (var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken))
         {
             await InsertActionAsync(branch, transaction, actionId, draft, actor, relayed: false, cancellationToken);

@@ -311,6 +311,15 @@ public sealed class CustomerPurchasesService(
         }
 
         var id = Guid.NewGuid();
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الجهاز التابع بلا قاعدة: تُكتب الحدود على المركز مباشرة مُرحَّلةً، فلا سجل ترحيل.
+            await using var direct = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken);
+            await InsertThresholdsAsync(branch, direct, id, actor.BusinessId, wanted, actor.UserId, actor.DisplayName, "Branch", relayed: true, DateTime.UtcNow, cancellationToken);
+            await direct.CommitAsync(cancellationToken);
+            return new { thresholdId = id, relayed = true, message = "تم حفظ حدود النجوم على الإدارة المركزية مباشرة." };
+        }
+
         await using (var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken))
         {
             await InsertThresholdsAsync(branch, transaction, id, actor.BusinessId, wanted, actor.UserId, actor.DisplayName, "Branch", relayed: false, DateTime.UtcNow, cancellationToken);

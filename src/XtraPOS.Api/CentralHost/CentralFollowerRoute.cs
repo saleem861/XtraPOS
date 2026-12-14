@@ -97,9 +97,17 @@ public sealed record CentralFollowerRoute(
             "/api/items",
             "/api/quick-items/current",
             "/api/customers",
-            "/api/device-settings/current",
+            // القيم الأولية: تُقرأ وتُحفظ على المركز مباشرة (CentralPosDeviceSettings).
+            "/api/device-settings",
             // تحويل البضاعة يعمل أصلاً على المركز: من الحاسوب التابع يُكتب عليه مباشرة (13 ديسمبر 2026).
             "/api/transfers",
+            // ديسمبر 2026 (المالك: «اجعل كل هذه متاحة»): ما يكتب على المركز مباشرة بالشكل الذي تصل به عمليات الفروع.
+            "/api/quick-items",
+            "/api/cash-errors",
+            "/api/users",
+            "/api/finance",
+            "/api/pos/wifi",
+            "/api/ai",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }

@@ -398,7 +398,11 @@ public sealed class UserAdministrationService(
                 await using var transaction = (SqlTransaction)await remote.BeginTransactionAsync(cancellationToken);
                 await change(remote, transaction, false);
                 await transaction.CommitAsync(cancellationToken);
-                await CopyToBranchAsync(central, targetUserId, clearLockout, cancellationToken);
+                // الجهاز التابع: «قاعدة الفرع» هي المركز نفسه، فلا نسخة فرع تُحدَّث.
+                if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null)
+                {
+                    await CopyToBranchAsync(central, targetUserId, clearLockout, cancellationToken);
+                }
             }
         }
         catch (UserAdministrationException)
@@ -992,6 +996,12 @@ public sealed class UserAdministrationService(
 
     private async Task<SqlEndpointSettings?> LinkedCentralAsync(CancellationToken cancellationToken)
     {
+        // الجهاز التابع بلا قاعدة: المستخدمون على المركز نفسه، فيُدار المستخدم هناك كما من أي فرع مربوط.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is { } follower)
+        {
+            return follower.Central;
+        }
+
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         await using var syncTable = new SqlCommand("SELECT OBJECT_ID(N'dbo.SyncEndpoints', N'U');", connection);
