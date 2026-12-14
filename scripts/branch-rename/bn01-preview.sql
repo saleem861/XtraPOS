@@ -3,8 +3,11 @@
 -- @Apply = 0: معاينة فقط. ينفّذ التغيير داخل معاملة ويعرض النتيجة ثم يتراجع عنها (لا يُحفظ شيء).
 -- @Apply = 1: تنفيذ وحفظ. كله في معاملة واحدة: أي خطأ يلغي كل شيء.
 -- ما يفعله:
---   1) dbo.Branches: الاسم القديم بالضبط ← الجديد (فرع بكود غير المتوقع يأخذ الاسم الجديد + كوده بين قوسين حتى لا يتكرر الاسم).
+--   1) dbo.Branches: كل صف اسمه القديم بالضبط ← الاسم الجديد نفسه، مهما كان كوده. للفرع الواحد أكثر من صف (BranchID قديم وجديد)،
+--      والتقارير (الجوارير، أخطاء الحسابات، الجرد، الميزانيات، النفقات، التحويلات) تجمع الصفوف بالاسم، فيجب أن تحمل كلها الاسم الجديد.
+--      كل صف فيه الاسم القديم ضمن اسم أطول يُستبدل فيه الاسم ككلمة في الخطوة 2.
 --   2) كل عمود نصي في كل جدول: يستبدل الاسم القديم ككلمة كاملة فقط (Store داخل StoreRoom لا يتغير، Shop1 لا يتغير).
+--      يشمل أخطاء حسابات الموظفين (EmployeeCashErrors وإجراءاتها) والجوارير والجرد والنواقص والميزانيات والنفقات وجهاتها والتحويلات النقدية والمخزنية.
 --   3) لا يلمس: أرشيف النظام القديم (Legacy*) لأن Shop2 هناك اسم قاعدة قديمة، طوابير المزامنة، بيانات الأصناف والزبائن والموردين والمستخدمين،
 --      وأعمدة الأكواد والمفاتيح وJSON وأسماء القواعد والإعدادات (LegacyItemSpeedSource = Shop2 اسم قاعدة قديمة). تظهر في المعاينة كـ «تخطٍّ» مع السبب.
 SET NOCOUNT ON;
@@ -17,11 +20,11 @@ IF DB_NAME() IN (N'master', N'model', N'msdb', N'tempdb', N'Shop1', N'Shop2', N'
 IF OBJECT_ID(N'dbo.Branches', N'U') IS NULL
     THROW 50002, N'لا يوجد dbo.Branches في هذه القاعدة.', 1;
 
-DECLARE @Map TABLE (OldName nvarchar(50) NOT NULL, NewName nvarchar(100) NOT NULL, ExpectedCode nvarchar(10) NOT NULL);
+DECLARE @Map TABLE (OldName nvarchar(50) NOT NULL, NewName nvarchar(100) NOT NULL);
 INSERT INTO @Map VALUES
-    (N'Shop1P2', N'الفرع الاول', N'03'),
-    (N'Shop2', N'الفرع الثاني', N'02'),
-    (N'Store', N'المخزن', N'04');
+    (N'Shop1P2', N'الفرع الاول'),
+    (N'Shop2', N'الفرع الثاني'),
+    (N'Store', N'المخزن');
 
 SELECT N'قبل' AS [المرحلة], DB_NAME() AS [القاعدة], BranchCode, BranchName, BranchType, IsActive FROM dbo.Branches ORDER BY BranchCode;
 
@@ -35,14 +38,15 @@ INSERT INTO #Cols (SchemaName, TableName, ColumnName, MaxChars, Skip)
 SELECT s.name, t.name, c.name,
        CASE WHEN c.max_length = -1 THEN 2147483647 WHEN ty.name IN (N'nvarchar', N'nchar') THEN c.max_length / 2 ELSE c.max_length END,
        CASE
-           WHEN t.name = N'Branches' AND c.name = N'BranchName' THEN N'يُعالَج أولاً بالكود'
            WHEN t.name LIKE N'%Backup%' THEN N'جدول نسخة احتياطية'
            WHEN t.name IN (N'DatabaseSchemaHistory', N'AiActivityLog') THEN N'سجل الترحيلات أو سجل المساعد (نص تاريخي)'
            WHEN t.name LIKE N'Legacy%' THEN N'أرشيف النظام القديم (Shop2 فيه اسم قاعدة قديمة)'
            WHEN t.name LIKE N'%Sync%' OR t.name LIKE N'%Outbox%' OR t.name LIKE N'%Inbox%' OR t.name LIKE N'%Queue%'
                 OR t.name LIKE N'%Migration%' OR t.name = N'SchemaVersions' OR t.name LIKE N'%Import%' THEN N'مزامنة/ترحيل/سجل استيراد'
-           WHEN t.name LIKE N'Item%' OR t.name LIKE N'Customer%' OR t.name LIKE N'Supplier%' OR t.name LIKE N'Provider%'
-                OR t.name LIKE N'User%' OR t.name LIKE N'Employee%' THEN N'بيانات أساسية (أصناف/زبائن/موردين/مستخدمين)'
+           WHEN (t.name LIKE N'Item%' AND t.name NOT LIKE N'%Inventory%' AND t.name NOT LIKE N'%Stock%')
+                OR t.name LIKE N'Customer%' OR t.name LIKE N'Supplier%' OR t.name LIKE N'Provider%'
+                OR t.name LIKE N'User%' OR t.name IN (N'Employees', N'EmployeeProfiles')
+                THEN N'بيانات أساسية (أصناف/زبائن/موردين/مستخدمين)'
            WHEN c.name LIKE N'%Code%' OR c.name LIKE N'%Database%' OR c.name LIKE N'%Catalog%' OR c.name LIKE N'%SourceDb%'
                 OR c.name LIKE N'%Legacy%' OR c.name LIKE N'%Hash%' OR c.name LIKE N'%Password%' OR c.name LIKE N'%Token%'
                 OR c.name LIKE N'%Key%' OR c.name LIKE N'%Json%' OR c.name LIKE N'%Payload%' OR c.name LIKE N'%Login%'
@@ -63,12 +67,12 @@ BEGIN TRY
     -- 1) جدول الفروع
     SET @Where = N'dbo.Branches';
     UPDATE b
-    SET BranchName = CASE WHEN b.BranchCode = m.ExpectedCode THEN m.NewName ELSE m.NewName + N' (' + ISNULL(b.BranchCode, N'?') + N')' END,
+    SET BranchName = m.NewName,
         UpdatedAt = SYSUTCDATETIME()
     FROM dbo.Branches AS b
     JOIN @Map AS m ON LTRIM(RTRIM(b.BranchName)) = m.OldName COLLATE Latin1_General_CI_AS;
     INSERT INTO #Hits (TableName, ColumnName, OldName, NewName, Action, RowsFound, Replacements)
-    VALUES (N'dbo.Branches', N'BranchName', N'*', N'*', N'تغيير بالكود', @@ROWCOUNT, NULL);
+    VALUES (N'dbo.Branches', N'BranchName', N'*', N'*', N'كل صفوف الاسم القديم ← الاسم الجديد', @@ROWCOUNT, NULL);
 
     -- 2) بقية الأعمدة النصية
     DECLARE @Id int = 0, @Schema sysname, @Table sysname, @Col sysname, @Max int, @Skip nvarchar(200), @Full nvarchar(300), @Q nvarchar(300);
