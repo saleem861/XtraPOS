@@ -72,6 +72,9 @@ describe("profit and loss report", () => {
     render(<ProfitLossScreen session={session} onBack={() => undefined} />);
     expect(await screen.findByText("خسارة ₪ 973")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).not.toContain("branchId");
+    const day = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Hebron" });
+    expect((screen.getByLabelText("من تاريخ") as HTMLInputElement).value).toBe(day);
+    expect((screen.getByLabelText("إلى تاريخ") as HTMLInputElement).value).toBe(day);
     expect(screen.getByText(report.recommendation)).toBeTruthy();
     expect(screen.getByText(report.reasons[0])).toBeTruthy();
     expect(screen.getByText("حسب الفرع")).toBeTruthy();
