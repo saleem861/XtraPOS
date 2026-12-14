@@ -20,6 +20,23 @@ public static class LegacySalesInquiry
         WHERE
         """ + " ";
 
+    /// <summary>
+    /// مجاميع أرشيف النظام القديم لكل فرع بين تاريخين محليين (لتقرير الربح والخسارة).
+    /// الأعمدة: BranchID، عدد الفواتير، المبيعات، المبيعات ذات التكلفة، الربح.
+    /// </summary>
+    public const string BranchTotalsSql =
+        """
+        SELECT legacy.BranchID, COUNT(*), COALESCE(SUM(legacy.ItemsTotal), 0), COALESCE(SUM(legacy.ItemsTotal), 0), COALESCE(SUM(legacy.ProfitTotal), 0)
+        FROM dbo.LegacySalesInvoices AS legacy
+        WHERE legacy.BusinessID = @business AND legacy.SaleDate >= @from AND legacy.SaleDate <= @to AND legacy.LineCount > 0
+        GROUP BY legacy.BranchID;
+        """;
+
+    public static (int Count, decimal Sales, decimal Costed, decimal Earn) AddTotals(
+        (int Count, decimal Sales, decimal Costed, decimal Earn) current,
+        (int Count, decimal Sales, decimal Costed, decimal Earn) legacy) =>
+        (current.Count + legacy.Count, current.Sales + legacy.Sales, current.Costed + legacy.Costed, current.Earn + legacy.Earn);
+
     public sealed record Criteria(
         Guid BusinessId,
         string? SelectedBranch,
