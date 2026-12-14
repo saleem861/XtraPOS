@@ -69,5 +69,11 @@ export async function fetchSalesGrowth(session: DeviceSession, config: GrowthCon
   const query = new URLSearchParams({ formula: config.formula, calendar: config.calendar, shiftStart: config.shiftStart });
   const response = await fetch(`/api/pos/sales-growth?${query}`, { headers: deviceHeaders(session), signal });
   if (!response.ok) throw new Error("تعذر قراءة مؤشر النمو.");
-  return await response.json() as SalesGrowth;
+  const data = await response.json() as Partial<SalesGrowth> | null;
+  if (!data || !isGauge(data.day) || !isGauge(data.shift)) throw new Error("تعذر قراءة مؤشر النمو.");
+  return data as SalesGrowth;
+}
+
+function isGauge(value: unknown): value is GrowthGauge {
+  return typeof value === "object" && value !== null && typeof (value as GrowthGauge).label === "string" && typeof (value as GrowthGauge).actual === "number";
 }
