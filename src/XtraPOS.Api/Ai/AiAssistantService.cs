@@ -42,7 +42,7 @@ public static class AiAssistantService
     /// <summary>جداول المركز المهمة (أسماء فقط لتوفير الرموز؛ الأعمدة عند الحاجة بأداة describe_table).</summary>
     public const string TableHint =
         "Businesses, Branches, POSStations, Users, Items, ItemUnits, ItemPrices, PriceTypes, ItemPriceHistory, ItemBranchInventory, " +
-        "BranchStockBalances, BranchStockMovements, ItemInventorySettings, Customers, CustomerClassifications, CustomerReceivables, " +
+        "BranchStockSnapshots, BranchStockMovements, ItemInventorySettings, Customers, CustomerClassifications, CustomerReceivables, " +
         "CustomerCreditLedger, Sales, SaleItems, SalePayments, Suppliers, SupplierLedger, SupplierPayments, PurchaseInvoices, " +
         "PurchaseInvoiceLines, StockTransfers, StockTransferLines, CashDrawerCounts, CashExpenses, CashExpenseDestinations, " +
         "CashTransfers, FinanceFixedCosts, FinanceCostHistory, QuickItemSets, QuickItemSetLines, CustomerStarThresholds";
@@ -52,6 +52,8 @@ public static class AiAssistantService
         أنت مساعد بيانات لنظام نقاط البيع VellPOS. قاعدة البيانات SQL Server (قاعدة المركز، كل الفروع). أجب بالعربية باختصار ووضوح.
         المنشأة الحالية BusinessID = '{caller.BusinessId}'. صفِّ بها حين يوجد العمود. التواريخ مخزنة بتوقيت UTC.
         الجداول المهمة: {TableHint}.
+        - كمية صنف في الفروع (المخزون): استعمل أداة item_stock مباشرة (برقم الصنف أو اسمه، واسم الفرع إن ذُكر). رصيد الفروع على المركز في BranchStockSnapshots (OnHandQuantity)، و BranchStockBalances فارغ على المركز. الصنف بلا رصيد في فرع = صفر.
+        - الصنف: Items.ItemNumber (رقم الصنف) و Items.ItemName. الفرع: Branches.BranchName.
         - اعرف الأعمدة بأداة describe_table قبل كتابة الاستعلام. لا تخمن أسماء الأعمدة.
         - اقرأ بأداة run_select (جملة SELECT واحدة). كل نتيجة تُقص عند 50 صفاً: اجمع بـ SUM/COUNT/GROUP BY و TOP بدل جلب صفوف كثيرة.
         - للتعديل استعمل propose_change فقط (جملة UPDATE/INSERT/DELETE واحدة مع وصف عربي). لا يُنفَّذ شيء قبل موافقة المدير على الشاشة. لا تقل إن التعديل تم.
@@ -137,6 +139,21 @@ public static class AiAssistantService
         },
     };
 
+    private static readonly Tool ItemStock = new()
+    {
+        Name = "item_stock",
+        Description = "كمية صنف في كل فرع (من رصيد المركز). ابحث برقم الصنف أو جزء من اسمه، ويمكن تحديد اسم الفرع.",
+        InputSchema = new()
+        {
+            Properties = new Dictionary<string, JsonElement>
+            {
+                ["item"] = JsonSerializer.SerializeToElement(new { type = "string", description = "رقم الصنف أو جزء من اسمه" }),
+                ["branch"] = JsonSerializer.SerializeToElement(new { type = "string", description = "اسم الفرع أو جزء منه (اختياري)" }),
+            },
+            Required = ["item"],
+        },
+    };
+
     private static readonly Tool RunSelect = new()
     {
         Name = "run_select",
@@ -188,7 +205,7 @@ public static class AiAssistantService
                 Model = model,
                 MaxTokens = 1500,
                 System = SystemPrompt(caller),
-                Tools = finalStep ? null : [DescribeTable, RunSelect, ProposeChange],
+                Tools = finalStep ? null : [ItemStock, DescribeTable, RunSelect, ProposeChange],
                 Messages = messages,
                 OutputConfig = new OutputConfig { Effort = Effort.Low },
             }, cancellationToken: cancellationToken);
@@ -257,6 +274,13 @@ public static class AiAssistantService
     {
         switch (name)
         {
+            case "item_stock":
+            {
+                var item = Arg(input, "item").Trim();
+                if (item.Length == 0) throw new AiAssistantException("اكتب رقم الصنف أو اسمه.");
+                await using var central = await openCentral(cancellationToken);
+                return await ItemStockAsync(central, caller.BusinessId, item, Arg(input, "branch").Trim(), cancellationToken);
+            }
             case "describe_table":
             {
                 var table = Arg(input, "table").Replace("dbo.", "", StringComparison.OrdinalIgnoreCase).Trim('[', ']', ' ');
@@ -295,6 +319,64 @@ public static class AiAssistantService
 
     private static string Arg(IReadOnlyDictionary<string, JsonElement> input, string key) =>
         input.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+
+    /// <summary>
+    /// كمية الصنف في الفروع من مرجع المركز (BranchStockSnapshots)؛ لا رصيد = صفر.
+    /// رقم الصنف يطابق تماماً، أو بعد حذف الأصفار في أوله (00599 = 599)؛ وإلا يُبحث في الاسم (أول 5 أصناف).
+    /// </summary>
+    public const string ItemStockSql =
+        """
+        DECLARE @trimmed nvarchar(100) = CASE WHEN @item NOT LIKE N'%[^0-9]%' AND @item <> N'' THEN ISNULL(NULLIF(SUBSTRING(@item, PATINDEX(N'%[^0]%', @item + N'.'), 100), N''), N'0') ELSE @item END;
+        DECLARE @items TABLE (ItemID uniqueidentifier PRIMARY KEY, ItemNumber nvarchar(100), ItemName nvarchar(500));
+        INSERT INTO @items
+        SELECT TOP (5) ItemID, ItemNumber, ItemName FROM dbo.Items
+        WHERE ItemNumber = @item
+           OR (@trimmed <> @item AND ItemNumber = @trimmed)
+           OR (ItemNumber NOT LIKE N'%[^0-9]%' AND @item NOT LIKE N'%[^0-9]%' AND ItemNumber <> N''
+               AND ISNULL(NULLIF(SUBSTRING(ItemNumber, PATINDEX(N'%[^0]%', ItemNumber + N'.'), 100), N''), N'0') = @trimmed);
+        IF NOT EXISTS (SELECT 1 FROM @items)
+            INSERT INTO @items
+            SELECT TOP (5) ItemID, ItemNumber, ItemName FROM dbo.Items
+            WHERE REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(ItemName, N'أ', N'ا'), N'إ', N'ا'), N'آ', N'ا'), N'ة', N'ه'), N'ى', N'ي'), N' ', N'') LIKE N'%' + REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(@item, N'أ', N'ا'), N'إ', N'ا'), N'آ', N'ا'), N'ة', N'ه'), N'ى', N'ي'), N' ', N'') + N'%' ORDER BY IsActive DESC, ItemName;
+        SELECT i.ItemNumber, i.ItemName, b.BranchName,
+               CAST(ISNULL(s.OnHandQuantity, 0) AS decimal(18, 2)) AS Quantity,
+               s.BalanceUpdatedAt
+        FROM @items i
+        CROSS JOIN dbo.Branches b
+        LEFT JOIN dbo.BranchStockSnapshots s ON s.ItemID = i.ItemID AND s.BranchID = b.BranchID
+        WHERE b.BusinessID = @business AND b.IsActive = 1 AND (@branch = N'' OR REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(b.BranchName, N'أ', N'ا'), N'إ', N'ا'), N'آ', N'ا'), N'ة', N'ه'), N'ى', N'ي'), N' ', N'') LIKE N'%' + REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(@branch, N'أ', N'ا'), N'إ', N'ا'), N'آ', N'ا'), N'ة', N'ه'), N'ى', N'ي'), N' ', N'') + N'%')
+        ORDER BY i.ItemNumber, b.BranchName;
+        """;
+
+    private static async Task<string> ItemStockAsync(SqlConnection central, Guid businessId, string item, string branch, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(ItemStockSql, central) { CommandTimeout = 20 };
+        command.Parameters.Add("@item", SqlDbType.NVarChar, 100).Value = item.Length > 100 ? item[..100] : item;
+        command.Parameters.Add("@branch", SqlDbType.NVarChar, 200).Value = branch.Length > 200 ? branch[..200] : branch;
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+        var lines = new List<string> { "ItemNumber|ItemName|Branch|Quantity|UpdatedAtUtc" };
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken) && lines.Count <= AiCostEstimator.MaxRowsPerQuery)
+            {
+                lines.Add(string.Join('|', Enumerable.Range(0, reader.FieldCount).Select(index => Cell(reader.GetValue(index)))));
+            }
+        }
+        catch (SqlException error)
+        {
+            throw new AiAssistantException("خطأ SQL: " + error.Message);
+        }
+
+        if (lines.Count == 1)
+        {
+            return string.IsNullOrEmpty(branch)
+                ? $"لا يوجد صنف برقم أو اسم «{item}»."
+                : $"لا يوجد صنف «{item}» أو لا يوجد فرع نشط اسمه يشبه «{branch}». جرّب بدون اسم الفرع.";
+        }
+
+        return string.Join('\n', lines);
+    }
 
     private static async Task<string> DescribeAsync(SqlConnection central, string table, CancellationToken cancellationToken)
     {

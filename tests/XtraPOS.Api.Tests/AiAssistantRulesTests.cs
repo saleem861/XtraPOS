@@ -81,6 +81,16 @@ public sealed class AiAssistantRulesTests
     public void KeyHint_ShowsOnlyLastFour() => Assert.Equal("…wxyz", AiAssistantEndpoints.KeyHint("sk-ant-api03-abcdefwxyz"));
 
     [Fact]
+    public void ItemStock_ReadsCentralBranchSnapshots_AndNeverWrites()
+    {
+        Assert.Contains("dbo.BranchStockSnapshots", AiAssistantService.ItemStockSql);
+        Assert.DoesNotContain("BranchStockBalances", AiAssistantService.ItemStockSql);
+        Assert.DoesNotContain("UPDATE ", AiAssistantService.ItemStockSql, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DELETE ", AiAssistantService.ItemStockSql, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("BranchStockSnapshots", AiAssistantService.TableHint);
+    }
+
+    [Fact]
     public void CentralMigration_063_IsAdditive()
     {
         var assembly = typeof(CentralMigrationRunner).Assembly;
