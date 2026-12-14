@@ -930,3 +930,10 @@ html.is-phone .ai-actions > button {
   width: 100%;
   flex-basis: 100%;
 }
+
+/* بعد إتمام البيع على الهاتف: الأرقام كبيرة لكن تتسع للشاشة. */
+html.is-phone .pos-sale-done { gap: 6px; padding: 6px 8px; }
+html.is-phone .pos-sale-done-title { flex-basis: 100%; font-size: 15px; }
+html.is-phone .pos-sale-done-figure { padding: 3px 8px; gap: 5px; }
+html.is-phone .pos-sale-done-figure small { font-size: 14px; }
+html.is-phone .pos-sale-done-figure b { font-size: 22px; }

@@ -2696,6 +2696,82 @@ html.pos-pro-shell .topbar {
   vertical-align: middle;
 }
 
+/* تلميح F3 على «رقم الزبون»: شارة واضحة بجانب الرقم. */
+.pos-info.pos-pro > div button.pos-customer-number {
+  position: relative;
+  padding-inline-end: 52px;
+}
+
+.pos-key-hint.pos-key-hint-f3 {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  margin: 0;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--teal-dark);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  opacity: 1;
+  letter-spacing: 0.5px;
+}
+
+/* بعد إتمام البيع: المجموع والمدفوع والباقي بخط كبير. */
+.pos-sale-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 6px 0;
+  padding: 8px 14px;
+  border: 1px solid #bfe3dd;
+  border-radius: 10px;
+  background: #eef8f6;
+}
+
+.pos-sale-done-title {
+  flex: 1 1 220px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.pos-sale-done-figure {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 14px;
+  border-radius: 8px;
+  background: #fff;
+  white-space: nowrap;
+}
+
+.pos-sale-done-figure small {
+  color: #4a6274;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.pos-sale-done-figure b {
+  color: #17324d;
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1.1;
+  unicode-bidi: isolate;
+}
+
+.pos-sale-done-figure.is-change {
+  background: var(--teal-dark);
+}
+
+.pos-sale-done-figure.is-change small,
+.pos-sale-done-figure.is-change b {
+  color: #fff;
+}
+
 /* نافذة الدفع مضغوطة لتظهر كاملة داخل إطارها بلا تمرير على شاشات الحاسوب. */
 @media (pointer: fine) {
   .pos-modal.pos-checkout-modal {
