@@ -52,6 +52,13 @@ public static class BranchOperationLog
         BranchOperationDraft draft,
         CancellationToken cancellationToken)
     {
+        // الجهاز التابع بلا قاعدة: «قاعدة الفرع» هي المركز نفسه، فالعملية مكتوبة في مكانها النهائي
+        // ولا يوجد ما يُرحَّل. لا يُترك سطر «معلّق» في جدول المركز لا يرسله أحد.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            return;
+        }
+
         await using (var exists = new SqlCommand("SELECT COUNT(*) FROM dbo.BranchOperationLog WHERE OperationID = @operation;", branch, transaction))
         {
             exists.Parameters.Add("@operation", SqlDbType.UniqueIdentifier).Value = draft.OperationId;

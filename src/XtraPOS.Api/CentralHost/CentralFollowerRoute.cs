@@ -108,6 +108,11 @@ public sealed record CentralFollowerRoute(
             "/api/finance",
             "/api/pos/wifi",
             "/api/ai",
+            // الجرار: العدّ والقرار وفئات النقد وتحويل المال والنفقات والميزانية (تُكتب على المركز مُرحَّلة).
+            "/api/cash-drawer",
+            "/api/cash-transfers",
+            "/api/cash-expenses",
+            "/api/cash-budgets",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }

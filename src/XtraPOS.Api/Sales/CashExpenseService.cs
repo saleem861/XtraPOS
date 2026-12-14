@@ -133,11 +133,13 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             VALUES
             (
                 @id, @business, @branch, @station, @device, @session, @destination, @destinationName,
-                @amount, @note, @user, @userName, SYSUTCDATETIME(), NULL
+                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END
             );
             """,
             local))
         {
+            // الجهاز التابع بلا قاعدة: النفقة كُتبت على المركز نفسه، فهي مُرحَّلة.
+            insert.Parameters.AddWithValue("@direct", XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null);
             insert.Parameters.AddWithValue("@id", requestId);
             insert.Parameters.AddWithValue("@business", actor.BusinessId);
             insert.Parameters.AddWithValue("@branch", actor.BranchId);
