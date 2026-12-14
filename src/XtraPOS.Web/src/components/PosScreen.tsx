@@ -1615,7 +1615,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
+        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
         <div><button type="button" onClick={openCustomerSearch}><span>اسم الزبون</span><strong title={saleCustomer?.name ?? "زبون عادي"}>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
@@ -1722,7 +1722,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         ))}
         </div>
       </div>
-      {receipt ? <p className="status-ok">تمت عملية البيع بنجاح. رقم الفاتورة {receipt.saleNumber}. المجموع {receipt.total} ₪.{receipt.payments.some((payment) => Number(payment.changeAmount) > 0) ? ` الباقي ${receipt.payments.find((payment) => payment.method === "Cash")?.changeAmount ?? ""} ₪.` : ""}</p> : null}
+      {receipt ? (
+        <div className="status-ok pos-sale-done" role="status">
+          <span className="pos-sale-done-title">تمت عملية البيع بنجاح · فاتورة {receipt.saleNumber}</span>
+          <span className="pos-sale-done-figure"><small>المجموع</small><b>{formatPosMoney(receipt.total)} ₪</b></span>
+          <span className="pos-sale-done-figure"><small>المدفوع</small><b>{formatPosMoney(receipt.payments.reduce((sum, payment) => addDecimals(sum, payment.tenderedAmount ?? payment.amount), "0"))} ₪</b></span>
+          <span className="pos-sale-done-figure is-change"><small>الباقي</small><b>{formatPosMoney(receipt.payments.reduce((sum, payment) => Number(payment.changeAmount) > 0 ? addDecimals(sum, payment.changeAmount) : sum, "0"))} ₪</b></span>
+        </div>
+      ) : null}
       {message && !searchOpen ? <p className="status-error">{message}</p> : null}
       <QuickItemsStrip session={session} onPick={(itemNumber) => void submitEntry(itemNumber)} />
       <div className="actions pos-action-bar" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
