@@ -102,6 +102,9 @@ public static class VendorEndpoints
         group.MapPost("/licenses/{licenseId:guid}/join-code/renew", (Guid licenseId, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
             Authorized(http, async _ => Results.Ok(await licenses.VendorJoinCodeAsync(licenseId, true, Address(http), cancellationToken))));
 
+        group.MapPost("/licenses/{licenseId:guid}/link-qr", (Guid licenseId, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
+            Authorized(http, async _ => Results.Ok(await licenses.VendorLinkQrAsync(licenseId, Address(http), cancellationToken))));
+
         group.MapPost("/central-test", (CentralTestRequest request, HttpContext http, CancellationToken cancellationToken) =>
             Authorized(http, async _ => Results.Ok(await VendorService.TestCentralAsync(
                 request.Server, request.Port, request.Database, request.User, request.Password, cancellationToken))));

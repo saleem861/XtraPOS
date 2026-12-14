@@ -127,6 +127,41 @@ describe("VendorApp", () => {
     expect(urls).toContain(`POST /api/vendor/licenses/${license.licenseId}/join-code/renew`);
   });
 
+  it("QR ربط جهاز: رابط ‎/?link=‎ لجهاز واحد مع العد التنازلي (المالك 14 ديسمبر)", async () => {
+    const urls: string[] = [];
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      urls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url === "/api/vendor/me") return reply(200, { username: "saleem" });
+      if (url === "/api/vendor/licenses") return reply(200, [{ ...license, status: "Active", activatedAt: "2026-12-01T10:00:00Z" }]);
+      if (url.endsWith("/link-qr")) return reply(200, { companyName: "عالم المدخن", ticket: "XQ-abc123", expiresAt });
+      return reply(404, { message: "?" });
+    }));
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    render(<VendorApp />);
+    await userEvent.click(await screen.findByRole("button", { name: "QR ربط جهاز" }));
+    expect(await screen.findByText("ربط جهاز بشركة «عالم المدخن»")).toBeTruthy();
+    expect(screen.getByText(/صالح لجهاز واحد، وينتهي بعد (10:00|9:5\d)/)).toBeTruthy();
+    expect(urls).toContain(`POST /api/vendor/licenses/${license.licenseId}/link-qr`);
+    await userEvent.click(screen.getByRole("button", { name: "نسخ الرابط" }));
+    expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/?link=XQ-abc123`);
+    await screen.findByAltText("رمز QR لربط جهاز");
+  });
+
+  it("لا QR ربط لترخيص موقوف", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/vendor/me") return reply(200, { username: "saleem" });
+      if (url === "/api/vendor/licenses") return reply(200, [{ ...license, status: "Suspended", activatedAt: "2026-12-01T10:00:00Z" }]);
+      return reply(404, { message: "?" });
+    }));
+    render(<VendorApp />);
+    await screen.findByRole("button", { name: "استئناف" });
+    expect(screen.queryByRole("button", { name: "QR ربط جهاز" })).toBeNull();
+  });
+
   it("lists the company's registered devices so the vendor can confirm live points before signed enforcement", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);

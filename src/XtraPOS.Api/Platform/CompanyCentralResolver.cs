@@ -129,31 +129,67 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         }
     }
 
-    /// <summary>تذاكر «فرع تابع» بعد إدخال المركز يدوياً: XT-… ← الشركة، لمدة 30 دقيقة.</summary>
+    /// <summary>
+    /// تذاكر «فرع تابع» بعد إدخال المركز يدوياً: XT-… ← الشركة، لمدة 30 دقيقة.
+    /// وتذاكر QR ربط الجهاز من صفحة البائع: XQ-… ← الشركة، لمدة 10 دقائق، ويُفتح بها ربط جهاز واحد فقط
+    /// بلا اسم مدير ولا كلمة مرور (طلب المالك 14 ديسمبر 2026).
+    /// </summary>
     private static readonly ConcurrentDictionary<string, (Guid CompanyId, DateTime ExpiresAt)> FollowerTickets = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> ClaimedLinkTickets = new(StringComparer.Ordinal);
     public const string FollowerTicketPrefix = "XT-";
+    public const string LinkTicketPrefix = "XQ-";
+    public const int LinkTicketMinutes = 10;
+    public const string LinkTicketExpired = "انتهت صلاحية رمز QR أو استُعمل لجهاز آخر. اطلب رمزاً جديداً.";
     public const string UnknownCentral = "هذا المركز غير مسجّل بترخيص مركزي في VellPOS. استعمل رمز الترخيص أو رمز الشركة.";
 
-    public static string IssueFollowerTicket(Guid companyId)
+    public static string IssueFollowerTicket(Guid companyId) => IssueTicket(FollowerTicketPrefix, companyId, TimeSpan.FromMinutes(30));
+
+    /// <summary>QR ربط جهاز (صفحة البائع): تذكرة قصيرة لجهاز واحد.</summary>
+    public static (string Ticket, DateTime ExpiresAt) IssueLinkTicket(Guid companyId)
+    {
+        var ticket = IssueTicket(LinkTicketPrefix, companyId, TimeSpan.FromMinutes(LinkTicketMinutes));
+        return (ticket, FollowerTickets[ticket].ExpiresAt);
+    }
+
+    public static bool IsLinkTicket(string? value) =>
+        (value ?? "").Trim().StartsWith(LinkTicketPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// يُستعمل QR مرة واحدة: أول جهاز يمسحه يأخذه، وأي مسح بعده يُرفض. تبقى التذكرة تعرّف الشركة
+    /// حتى انتهاء مهلتها ليُكمل الجهاز نفسه تسجيله.
+    /// </summary>
+    public static bool ClaimLinkTicket(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (!IsLinkTicket(text)) return false;
+        if (!FollowerTickets.TryGetValue(text, out var entry) || entry.ExpiresAt <= DateTime.UtcNow) return false;
+        return ClaimedLinkTickets.TryAdd(text, 0);
+    }
+
+    private static string IssueTicket(string prefix, Guid companyId, TimeSpan life)
     {
         var now = DateTime.UtcNow;
         foreach (var stale in FollowerTickets.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
         {
             FollowerTickets.TryRemove(stale, out _);
+            ClaimedLinkTickets.TryRemove(stale, out _);
         }
 
-        var ticket = FollowerTicketPrefix + XtraPOS.Api.CentralHost.CentralHostRules.NewToken(24);
-        FollowerTickets[ticket] = (companyId, now.AddMinutes(30));
+        var ticket = prefix + XtraPOS.Api.CentralHost.CentralHostRules.NewToken(24);
+        FollowerTickets[ticket] = (companyId, now + life);
         return ticket;
     }
 
     private static Guid? FollowerTicketCompany(string? value)
     {
         var text = (value ?? "").Trim();
-        if (!text.StartsWith(FollowerTicketPrefix, StringComparison.Ordinal)) return null;
+        var link = text.StartsWith(LinkTicketPrefix, StringComparison.Ordinal);
+        if (!link && !text.StartsWith(FollowerTicketPrefix, StringComparison.Ordinal)) return null;
         if (!FollowerTickets.TryGetValue(text, out var entry) || entry.ExpiresAt <= DateTime.UtcNow)
         {
-            throw new CentralHostException("انتهت مهلة الربط. أدخل المركز من جديد.", StatusCodes.Status401Unauthorized);
+            throw new CentralHostException(
+                link ? LinkTicketExpired : "انتهت مهلة الربط. أدخل المركز من جديد.",
+                StatusCodes.Status401Unauthorized);
         }
 
         return entry.CompanyId;

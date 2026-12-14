@@ -544,6 +544,41 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         return new VendorJoinCode(companyName, joinCode!, renewed);
     }
 
+    /// <summary>
+    /// QR ربط جهاز من صفحة البائع (طلب المالك 14 ديسمبر 2026): تذكرة XQ- قصيرة لجهاز واحد لشركة هذا الترخيص.
+    /// الترخيص يجب أن يكون مفعّلاً وغير موقوف.
+    /// </summary>
+    public async Task<VendorLinkQr> VendorLinkQrAsync(Guid licenseId, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        Guid companyId;
+        string companyName;
+        await using (var read = new SqlCommand(
+            """
+            SELECT company.CompanyID, COALESCE(company.DisplayName, company.Name), license.SuspendedAt
+            FROM dbo.Companies AS company
+            JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+            WHERE company.LicenseID = @license;
+            """,
+            connection))
+        {
+            read.Parameters.Add("@license", SqlDbType.UniqueIdentifier).Value = licenseId;
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new PlatformException("هذا الترخيص لم يُفعَّل بعد، فلا توجد شركة لربط الأجهزة بها.", StatusCodes.Status404NotFound);
+            }
+
+            if (!reader.IsDBNull(2)) throw new PlatformException("الترخيص موقوف. استأنفه أولاً.", StatusCodes.Status409Conflict);
+            companyId = reader.GetGuid(0);
+            companyName = reader.GetString(1);
+        }
+
+        var (ticket, expiresAt) = CompanyCentralResolver.IssueLinkTicket(companyId);
+        await VendorService.LogAsync(connection, licenseId, companyId, "DeviceLinkQrIssued", companyName, address, cancellationToken);
+        return new VendorLinkQr(companyName, ticket, expiresAt);
+    }
+
     public async Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
@@ -667,3 +702,4 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
 }
 
 public sealed record VendorJoinCode(string CompanyName, string JoinCode, bool Renewed);
+public sealed record VendorLinkQr(string CompanyName, string Ticket, DateTime ExpiresAt);
