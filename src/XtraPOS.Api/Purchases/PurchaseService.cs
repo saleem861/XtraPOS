@@ -2,6 +2,7 @@ using System.Data;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Catalog;
+using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Inventory;
 using XtraPOS.Api.Security;
@@ -567,6 +568,11 @@ public sealed class PurchaseService(
                 var ownerQuantity = line.Quantity * resolution.BaseQuantityFactor;
                 var ownerCost = PurchaseRules.Round4(line.LineTotal / ownerQuantity);
                 var postedLineId = Guid.NewGuid();
+                if (CentralFollowerRoute.Current is { } follower)
+                {
+                    await PostFollowerStockAsync(session, actor, follower, header, resolution.StockOwnerItemId, postedLineId, StockSourceTypes.Purchase, ownerQuantity, token);
+                }
+                else
                 await stock.PostDeltaAsync(
                     new StockDeltaRequest(
                         actor.BranchId,
@@ -603,7 +609,8 @@ public sealed class PurchaseService(
             }
 
             // الحركة تحسب متوسط هذا الفرع وحده. تكلفة الشركة تُكتب بعدها لكل مالك، ومنه لكل وحداته.
-            foreach (var (owner, cost) in after)
+            // الحاسوب التابع: «الفرع» هو المركز، والتكلفة الجديدة تُكتب لكل فروع المنشأة عند الإرسال (SendAsync) فوراً.
+            foreach (var (owner, cost) in CentralFollowerRoute.Current is null ? after : [])
             {
                 await stock.SetOwnerCostAsync(session, actor.BranchId, owner, cost, token);
             }
@@ -704,6 +711,11 @@ public sealed class PurchaseService(
             foreach (var line in lines)
             {
                 var reversalLineId = Guid.NewGuid();
+                if (CentralFollowerRoute.Current is { } follower)
+                {
+                    await PostFollowerStockAsync(session, actor, follower, current, line.OwnerItemId!.Value, reversalLineId, StockSourceTypes.PurchaseReturn, -line.OwnerQuantity!.Value, token);
+                }
+                else
                 await stock.PostDeltaAsync(
                     new StockDeltaRequest(
                         actor.BranchId,
@@ -723,7 +735,7 @@ public sealed class PurchaseService(
                 await update.ExecuteNonQueryAsync(token);
             }
 
-            foreach (var (owner, cost) in restored)
+            foreach (var (owner, cost) in CentralFollowerRoute.Current is null ? restored : [])
             {
                 await stock.SetOwnerCostAsync(session, actor.BranchId, owner, cost, token);
             }
@@ -1230,6 +1242,43 @@ public sealed class PurchaseService(
         Id(command, "@id", outboxId);
         Text(command, "@error", error, 1000);
         await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// الحاسوب التابع بلا قاعدة (قرار المالك 12 ديسمبر): الكمية تُثبَّت على رصيد المركز فوراً بالفارق،
+    /// وحاسوب الفرع الرئيسي يأخذها في أول مزامنة (طلب تصحيح)، كما في البيع من الحاسوب التابع.
+    /// </summary>
+    private static async Task PostFollowerStockAsync(
+        StockPostingSession session,
+        PosDeviceContext actor,
+        CentralFollowerRoute follower,
+        InvoiceHeader header,
+        Guid ownerItemId,
+        Guid requestId,
+        string sourceType,
+        decimal delta,
+        CancellationToken cancellationToken)
+    {
+        await CentralStock.RequireReadyAsync(session.Connection, session.Transaction, cancellationToken);
+        var (counted, expected) = XtraPOS.Api.Sales.FollowerSaleStock.CorrectionFor(delta);
+        var reason = sourceType == StockSourceTypes.Purchase
+            ? $"فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}"
+            : $"إلغاء تثبيت فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}";
+        await CentralStock.PostCorrectionAsync(
+            session.Connection,
+            session.Transaction,
+            new CentralStock.CorrectionInput(
+                actor.BranchId,
+                ownerItemId,
+                requestId,
+                sourceType,
+                header.InvoiceId,
+                counted,
+                expected,
+                reason,
+                actor.UserId,
+                actor.DisplayName),
+            cancellationToken);
     }
 
     private static async Task EnqueueAsync(

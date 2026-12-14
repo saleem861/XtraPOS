@@ -33,6 +33,8 @@ public sealed class FollowerSaleRulesTests
     [InlineData("/api/pos/credit-collections", "POST", true, false)]
     [InlineData("/api/pos/credit-debt-reversals", "POST", true, false)]
     [InlineData("/api/pos/credit-reversals", "POST", true, false)]
+    [InlineData("/api/purchases", "POST", true, false)]
+    [InlineData("/api/purchases/payments", "POST", true, false)]
     [InlineData("/api/cash-drawer/counts", "POST", true, false)]
     [InlineData("/api/cash-transfers", "POST", true, false)]
     [InlineData("/api/cash-expenses", "POST", true, false)]

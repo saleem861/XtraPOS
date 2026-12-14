@@ -171,6 +171,12 @@ public sealed class CentralMigrationRunner
     // database/central/legacy-sales scripts. Additive, central only.
     public const string LegacySalesArchiveMigrationId = "065_CentralLegacySalesArchive";
     public const string LegacySalesArchiveMigrationName = "Archive of legacy sales (Shop1, Shop2, swstore)";
+    // Purchase invoices entered on a follower point with no database of its own (it works on central directly).
+    // Same SQL files as branch 060 and 061: new tables only, safe to run again. Back up first.
+    public const string FollowerPurchaseInvoicesMigrationId = "066_CentralFollowerPurchaseInvoices";
+    public const string FollowerPurchaseInvoicesMigrationName = "Purchase invoices entered on follower points (same tables as branch 060)";
+    public const string FollowerPurchaseDocumentNumberMigrationId = "067_CentralFollowerPurchaseDocumentNumber";
+    public const string FollowerPurchaseDocumentNumberMigrationName = "Company purchase invoice number on follower invoices (same as branch 061)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -240,6 +246,8 @@ public sealed class CentralMigrationRunner
         (AiAssistantMigrationId, AiAssistantMigrationName, "XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql"),
         (CashBudgetsMigrationId, CashBudgetsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgets.sql"),
         (LegacySalesArchiveMigrationId, LegacySalesArchiveMigrationName, "XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql"),
+        (FollowerPurchaseInvoicesMigrationId, FollowerPurchaseInvoicesMigrationName, "XtraPOS.Api.Data.Migrations.060_PurchaseInvoices.sql"),
+        (FollowerPurchaseDocumentNumberMigrationId, FollowerPurchaseDocumentNumberMigrationName, "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
     ];
 
     private static readonly string ApplicationVersion =
