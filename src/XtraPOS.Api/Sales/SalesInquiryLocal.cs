@@ -21,6 +21,10 @@ public static class SalesInquiryLocal
         return string.Equals(deviceBranch.Trim(), requested.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>فرع محدد ومختار في الفلتر: المصدر الأول هو المركز (ثم قاعدة الفرع إن كان فرع الجهاز).</summary>
+    public static bool ReadsCentralFirst(bool? useBranch, string? branchName) =>
+        useBranch == true && !string.IsNullOrWhiteSpace(branchName);
+
     public const char ClassSeparator = '\u001e';
 
     public static string[] SplitClasses(string? raw)

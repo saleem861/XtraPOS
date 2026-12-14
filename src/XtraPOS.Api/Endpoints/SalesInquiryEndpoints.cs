@@ -76,11 +76,30 @@ public static class SalesInquiryEndpoints
             return Results.Json(new { message = "تاريخ البداية أكبر من تاريخ النهاية." }, statusCode: StatusCodes.Status400BadRequest);
         }
 
-        var otherBranch = useBranch == true && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, branchName);
-        if (otherBranch)
+        // قرار المالك 14 ديسمبر 2026: عند تحديد فرع تُجلب البيانات من المركز أولاً. إن فشل المركز وكان الفرع المختار
+        // هو فرع هذا الجهاز تُقرأ من قاعدة الفرع؛ لفرع آخر تظهر رسالة «غير متاحة».
+        var branchSelected = SalesInquiryLocal.ReadsCentralFirst(useBranch, branchName);
+        var otherBranch = branchSelected && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, branchName);
+        if (branchSelected)
         {
             var central = await OpenCentralAsync(http, cancellationToken);
-            if (central is null)
+            if (central is not null)
+            {
+                await using (central)
+                {
+                    try
+                    {
+                        return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, cancellationToken);
+                    }
+                    catch (SqlException exception) when (!otherBranch)
+                    {
+                        http.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("SalesInquiry")
+                            .LogWarning(exception, "Central sales inquiry failed; reading the device branch database.");
+                    }
+                }
+            }
+
+            if (otherBranch)
             {
                 return Results.Ok(new InquiryResponse
                 {
@@ -92,11 +111,6 @@ public static class SalesInquiryEndpoints
                     lines = [],
                     options = optionPayload,
                 });
-            }
-
-            await using (central)
-            {
-                return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, cancellationToken);
             }
         }
 
