@@ -623,6 +623,46 @@ public sealed class CentralHostIdentity(
             MustChangePassword = user.MustChangePassword,
         };
 
+    /// <summary>
+    /// تغيير كلمة المرور من الجهاز التابع: المستخدم على المركز (مرجع المستخدمين)، فتُحدَّث كلمة مروره هناك
+    /// مباشرة كما ترفعها الفروع (UserAdministrationService.PublishPasswordChangeAsync)، ثم تنسخها الفروع.
+    /// </summary>
+    public async Task<LoginResult?> ChangePasswordAsync(HttpContext http, string currentPassword, string newPassword, CancellationToken cancellationToken)
+    {
+        var session = await SessionAsync(http, cancellationToken);
+        if (session is null) return null;
+        await using var central = await OpenAsync(cancellationToken);
+        string? hash;
+        await using (var read = new SqlCommand("SELECT PasswordHash FROM dbo.Users WHERE UserID = @id AND IsActive = 1;", central))
+        {
+            read.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = session.User.UserId;
+            hash = await read.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        var account = new AppUser { UserId = session.User.UserId, Username = session.User.Username };
+        if (hash is null || passwords.Verify(account, hash, currentPassword) == PasswordVerificationResult.Failed)
+        {
+            return LoginResult.Fail(InvalidCredentials);
+        }
+
+        await using (var write = new SqlCommand(
+            """
+            UPDATE dbo.Users
+            SET PasswordHash = @hash, MustChangePassword = 0, FailedLoginCount = 0, LockoutEndAt = NULL, UpdatedAt = SYSUTCDATETIME()
+            WHERE UserID = @id;
+            """,
+            central))
+        {
+            write.Parameters.Add("@hash", SqlDbType.NVarChar, -1).Value = passwords.Hash(account, newPassword);
+            write.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = session.User.UserId;
+            await write.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        var user = session.User with { MustChangePassword = false };
+        http.Items.Remove(CacheKey);
+        return LoginResult.Ok(await ProfileAsync(central, user, session.Device, session.Permissions, cancellationToken));
+    }
+
     public async Task<PosDeviceContext?> GetPosDeviceContextAsync(HttpContext http, CancellationToken cancellationToken)
     {
         var session = await SessionAsync(http, cancellationToken);

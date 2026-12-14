@@ -53,12 +53,20 @@ public sealed class CustomerWifiStore(SqlConnectionFactory connections)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>
+    /// الجهاز التابع بلا قاعدة: إعدادات المركز مشتركة بين كل الفروع، فشبكة الزبائن تُحفظ هناك لكل فرع بمفتاح خاص به.
+    /// </summary>
+    private static string Key =>
+        XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is { } follower
+            ? $"{CustomerWifiRules.SettingKey}:{follower.BranchId:N}"
+            : CustomerWifiRules.SettingKey;
+
     public async Task<CustomerWifiSettings?> ReadAsync(CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         await using var command = new SqlCommand("SELECT SettingValue FROM dbo.SystemSettings WHERE SettingKey = @key;", connection);
-        command.Parameters.AddWithValue("@key", CustomerWifiRules.SettingKey);
+        command.Parameters.AddWithValue("@key", Key);
         if (await command.ExecuteScalarAsync(cancellationToken) is not string json || string.IsNullOrWhiteSpace(json)) return null;
         try
         {
@@ -81,7 +89,7 @@ public sealed class CustomerWifiStore(SqlConnectionFactory connections)
             WHEN MATCHED THEN UPDATE SET SettingValue = @value, UpdatedAt = SYSUTCDATETIME()
             WHEN NOT MATCHED THEN INSERT (SettingKey, SettingValue, UpdatedAt) VALUES (@key, @value, SYSUTCDATETIME());
             """, connection);
-        command.Parameters.AddWithValue("@key", CustomerWifiRules.SettingKey);
+        command.Parameters.AddWithValue("@key", Key);
         command.Parameters.AddWithValue("@value", JsonSerializer.Serialize(settings, Json));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

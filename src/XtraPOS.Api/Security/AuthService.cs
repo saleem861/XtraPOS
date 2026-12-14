@@ -171,8 +171,8 @@ public sealed class AuthService(
         ChangePasswordRequest? request,
         CancellationToken cancellationToken)
     {
-        var session = await RequireSessionAsync(http, cancellationToken);
-        if (session is null)
+        var session = centralHost?.Handles(http) == true ? null : await RequireSessionAsync(http, cancellationToken);
+        if (session is null && centralHost?.Handles(http) != true)
         {
             return null;
         }
@@ -194,6 +194,12 @@ public sealed class AuthService(
         if (!string.Equals(newPassword, confirmPassword, StringComparison.Ordinal))
         {
             return LoginResult.Fail("تأكيد كلمة المرور غير مطابق.");
+        }
+
+        // الجهاز التابع: المستخدم وكلمة مروره على المركز.
+        if (session is null)
+        {
+            return await centralHost!.ChangePasswordAsync(http, currentPassword, newPassword, cancellationToken);
         }
 
         var (user, device) = session.Value;

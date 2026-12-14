@@ -1737,7 +1737,14 @@ public sealed class InventoryCountService(
 
     internal async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
     {
-        if (centralHost?.HandlesCurrent() == true) throw new InventoryException(CentralHostLocalTool, StatusCodes.Status409Conflict);
+        // الجهاز التابع بلا قاعدة (موبايل أو حاسوب): كتالوجه هو المركز نفسه، فأدوات المراجعة (البحث عن صنف،
+        // التصنيف، تصحيح الكمية) تعمل عليه مباشرة؛ التصحيح يُثبَّت على المركز بالفارق كما من أي فرع.
+        if (centralHost?.HandlesCurrent() == true)
+        {
+            return await OpenCentralAsync(cancellationToken)
+                ?? throw new InventoryException(CentralRequired, StatusCodes.Status503ServiceUnavailable);
+        }
+
         var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         return connection;

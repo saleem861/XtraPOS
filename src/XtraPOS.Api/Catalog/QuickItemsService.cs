@@ -178,6 +178,21 @@ public sealed class QuickItemsService(
 
         var setId = Guid.NewGuid();
         var set = new QuickItemSet(setId, branchId, branchName, DateTime.UtcNow, actor.DisplayName, lines);
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الجهاز التابع بلا قاعدة: «قاعدة الفرع» هي المركز، فتُكتب القائمة عليه مُرحَّلةً كما تصل من أي فرع.
+            await using var direct = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken);
+            await InsertSetAsync(branch, direct, set, actor.BusinessId, actor.UserId, "Branch", relayed: true, cancellationToken);
+            await direct.CommitAsync(cancellationToken);
+            return new
+            {
+                setId,
+                relayed = true,
+                count = lines.Count,
+                message = "تم حفظ الأصناف السريعة على الإدارة المركزية مباشرة، وتصل إلى الفروع خلال دقيقة.",
+            };
+        }
+
         await using (var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken))
         {
             await InsertSetAsync(branch, transaction, set, actor.BusinessId, actor.UserId, "Branch", relayed: false, cancellationToken);
@@ -522,7 +537,9 @@ public sealed class QuickItemsService(
     {
         if (await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken) is null)
         {
-            return (await OpenLocalAsync(cancellationToken), "local", null);
+            // الجهاز التابع: «قاعدته» هي المركز نفسه.
+            var follower = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null;
+            return (await OpenLocalAsync(cancellationToken), follower ? "central" : "local", null);
         }
 
         var central = await OpenCentralAsync(cancellationToken);
