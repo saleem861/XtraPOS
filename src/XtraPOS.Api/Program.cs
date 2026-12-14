@@ -1,3 +1,4 @@
+using XtraPOS.Api.Ai;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -1570,6 +1571,7 @@ app.MapCheckoutEndpoints();
 app.MapHeldSaleEndpoints();
 app.MapSalesInquiryEndpoints();
 app.MapProfitLossEndpoints();
+app.MapAiAssistantEndpoints();
 app.MapCreditEndpoints();
 app.MapCreditCollectionEndpoints();
 app.MapCreditReversalEndpoints();
