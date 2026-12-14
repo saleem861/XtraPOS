@@ -1,5 +1,6 @@
 $ErrorActionPreference = "Stop"
-Set-Location D:\Google\XtraPOS
+# Run from the repo this script belongs to (any folder, any PC).
+Set-Location (Split-Path -Parent $PSScriptRoot)
 $serial = Get-Date -Format "yyyyMMdd-HHmmss"
 $env:VITE_RELEASE_SERIAL = $serial
 $publish = Join-Path $PWD "artifacts\branch-agent-release-$serial"

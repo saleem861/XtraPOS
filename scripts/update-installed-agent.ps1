@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$source = "D:\Google\XtraPOS\artifacts\branch-agent-publish"
+$source = Join-Path (Split-Path -Parent $PSScriptRoot) "artifacts\branch-agent-publish"
 $dest = "C:\Program Files\XtraPOS\BranchAgent"
 if (-not (Test-Path (Join-Path $source "XtraPOS.Api.exe"))) {
     throw "Agent publish was not found."

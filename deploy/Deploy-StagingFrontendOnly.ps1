@@ -13,7 +13,8 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Bash = "C:\Program Files\Git\bin\bash.exe"
-$Key = Join-Path $env:USERPROFILE ".ssh\xtrapos_staging_deploy"
+$Key = if ($env:XTRAPOS_DEPLOY_KEY) { $env:XTRAPOS_DEPLOY_KEY } else { Join-Path $env:USERPROFILE ".ssh\xtrapos_staging_deploy" }
+$KeyBash = "/" + $Key.Substring(0, 1).ToLower() + ($Key.Substring(2) -replace '\\', '/')
 $Target = "xtrapos-deploy@69.197.178.239"
 $StagingRoot = "/opt/xtrapos-staging"
 $LiveWeb = "$StagingRoot/current/web"
@@ -48,7 +49,7 @@ function Invoke-Staging([string]$RemoteCommand) {
     [System.IO.File]::WriteAllText($file, $text)
     $bashPath = $file.Replace("\", "/")
     if ($bashPath -match "^([A-Za-z]):") { $bashPath = "/$($Matches[1].ToLower())$($bashPath.Substring(2))" }
-    & $Bash -lc "ssh -i '/c/Users/Saleem Jayousi/.ssh/xtrapos_staging_deploy' -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $Target bash -s < '$bashPath'"
+    & $Bash -lc "ssh -i '$KeyBash' -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $Target bash -s < '$bashPath'"
     if ($LASTEXITCODE -ne 0) { throw "Staging SSH command failed." }
 }
 
@@ -56,7 +57,7 @@ function Copy-Staging([string]$LocalPath, [string]$RemotePath) {
     Assert-SafePath $RemotePath
     $local = $LocalPath.Replace("\", "/")
     if ($local -match "^([A-Za-z]):") { $local = "/$($Matches[1].ToLower())$($local.Substring(2))" }
-    & $Bash -lc "scp -i '/c/Users/Saleem Jayousi/.ssh/xtrapos_staging_deploy' -o BatchMode=yes -o IdentitiesOnly=yes -r '$local/.' '${Target}:${RemotePath}/'"
+    & $Bash -lc "scp -i '$KeyBash' -o BatchMode=yes -o IdentitiesOnly=yes -r '$local/.' '${Target}:${RemotePath}/'"
     if ($LASTEXITCODE -ne 0) { throw "Frontend copy failed before the live web root was changed." }
 }
 
@@ -198,7 +199,7 @@ function Invoke-FrontendApply([string]$Id, [string]$Action) {
     Set-Content -Path $apply -Value ($remoteApply -replace "`r`n", "`n") -Encoding ascii
     $bashApply = $apply.Replace("\", "/")
     if ($bashApply -match "^([A-Za-z]):") { $bashApply = "/$($Matches[1].ToLower())$($bashApply.Substring(2))" }
-    & $Bash -lc "ssh -i '/c/Users/Saleem Jayousi/.ssh/xtrapos_staging_deploy' -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $Target 'bash -s -- $Id $Action' < '$bashApply'"
+    & $Bash -lc "ssh -i '$KeyBash' -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $Target 'bash -s -- $Id $Action' < '$bashApply'"
     if ($LASTEXITCODE -ne 0) { throw "Frontend $Action failed. The shared current symlink was not changed." }
 }
 
