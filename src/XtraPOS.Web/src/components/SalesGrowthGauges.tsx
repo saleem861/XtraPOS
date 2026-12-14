@@ -68,15 +68,24 @@ function useAnimatedNumber(target: number, duration = ANIMATION_MS) {
   return value;
 }
 
-function Gauge({ gauge, title }: { gauge: GrowthGauge; title: string }) {
-  const percent = achievementPercent(gauge);
-  const tone = growthTone(percent);
+/** نسبة ما تحقق من مبيعات الأساس الكاملة (اليوم كله أو الوردية كلها)، كشريطي النظام القديم. */
+export function targetPercent(gauge: Pick<GrowthGauge, "actual" | "baselineFull">): number | null {
+  if (gauge.baselineFull === null || gauge.baselineFull <= 0) return null;
+  return Math.round((gauge.actual / gauge.baselineFull) * 100);
+}
+
+/**
+ * العقرب والرقم = ما تحقق من هدف اليوم كاملاً (أو الوردية كاملة)، كما في النظام القديم، فيختلف مؤشر اليوم عن مؤشر الوردية.
+ * اللون = الوتيرة مقابل أيام المقارنة حتى نفس الساعة: أخضر إن سبقناها، أصفر قريب، أحمر متأخر.
+ */
+function Gauge({ gauge, title, target }: { gauge: GrowthGauge; title: string; target: string }) {
+  const percent = targetPercent(gauge);
+  const pace = achievementPercent(gauge);
+  const tone = growthTone(pace);
   // العقرب والقوس بمقدار النسبة: يتحركان من الصفر إليها عند الظهور، ومن القديمة إلى الجديدة عند كل تحديث.
   const moving = useAnimatedNumber(Math.max(0, Math.min(100, percent ?? 0)));
   const shown = useAnimatedNumber(percent ?? 0);
   const needle = point(moving, 40);
-  const progressTarget = gauge.progressPercent === null ? 0 : Math.max(0, Math.min(100, gauge.progressPercent));
-  const progress = useAnimatedNumber(progressTarget);
   return (
     <div className={`pos-growth-gauge is-${tone}`} role="group" aria-label={`${title}: ${growthText(percent)}`}>
       <span className="pos-growth-title">{title}</span>
@@ -88,24 +97,21 @@ function Gauge({ gauge, title }: { gauge: GrowthGauge; title: string }) {
       </svg>
       <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
       {percent === null ? (
-        <small>{gauge.samples === 0 ? "لا توجد مبيعات سابقة للمقارنة" : "لا مبيعات سابقة حتى هذه الساعة"}</small>
+        <small>{gauge.samples === 0 ? "لا توجد مبيعات سابقة للمقارنة" : "لا مبيعات سابقة للمقارنة"}</small>
       ) : (
-        <small>
-          <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baseline ?? 0)}</span>
-        </small>
+        <>
+          <small title={target}>
+            <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
+          </small>
+          {pace !== null ? <small className="pos-growth-pace">حتى هذه الساعة: <span dir="ltr">{pace}%</span></small> : null}
+        </>
       )}
-      {gauge.progressPercent !== null ? (
-        <span className="pos-growth-progress" title={`تحقق ${gauge.progressPercent}% من مبيعات اليوم الكامل (${money.format(gauge.baselineFull ?? 0)})`}>
-          <span style={{ width: `${progress}%` }} />
-        </span>
-      ) : null}
     </div>
   );
 }
 
 /**
- * «مؤشر النمو اليومي والوردية» بين أزرار الإجراءات ولوحة الأرقام. النمو مقابل الأساس حتى نفس الساعة،
- * والشريط الرفيع تحت الرقم = ما تحقق من مبيعات الأساس لليوم/الوردية كاملاً (شريط النظام القديم).
+ * «مؤشر النمو اليومي والوردية» بين أزرار الإجراءات ولوحة الأرقام: مؤشر لليوم كاملاً ومؤشر للوردية الحالية كاملة.
  */
 export function SalesGrowthGauges({ session, config, refreshKey }: {
   session: DeviceSession;
@@ -143,8 +149,8 @@ export function SalesGrowthGauges({ session, config, refreshKey }: {
       {data ? (
         <>
           <div className="pos-growth-row">
-            <Gauge gauge={data.day} title="اليوم" />
-            <Gauge gauge={data.shift} title={data.shift.label} />
+            <Gauge gauge={data.day} title="اليوم كاملاً" target="من معدل مبيعات اليوم كاملاً" />
+            <Gauge gauge={data.shift} title={data.shift.label} target="من معدل مبيعات هذه الوردية كاملة" />
           </div>
           <small className="pos-growth-basis">{data.basis}</small>
         </>

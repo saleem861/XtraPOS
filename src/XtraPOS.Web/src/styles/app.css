@@ -8214,5 +8214,6 @@ html.pos-fit .app:has(.pos-workspace) {
 .pos-growth-gauge.is-down .pos-growth-value { color: #c43c3c; }
 .pos-growth-progress { display: block; width: 86%; height: 7px; margin-top: 3px; border-radius: 999px; background: #e1e9ee; overflow: hidden; }
 .pos-growth-progress > span { display: block; height: 100%; border-radius: inherit; background: #178d96; }
+.pos-growth-gauge small.pos-growth-pace { font-size: 13px; font-weight: 600; color: #4b6375; }
 .pos-growth-basis { display: block; margin-top: 6px; color: #34495a; font-size: 13.5px; line-height: 1.4; text-align: center; }
 html.is-phone .pos-growth-card { display: none; }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { achievementPercent, growthText, growthTone, SalesGrowthGauges } from "./SalesGrowthGauges";
+import { achievementPercent, growthText, growthTone, SalesGrowthGauges, targetPercent } from "./SalesGrowthGauges";
 import { readGrowthConfig } from "../api/salesGrowth";
 import type { DeviceSession } from "../types/setup";
 
@@ -14,6 +14,7 @@ describe("SalesGrowthGauges", () => {
     expect(growthText(null)).toBe("—");
     expect(achievementPercent({ actual: 480, baseline: 1000 })).toBe(48);
     expect(achievementPercent({ actual: 500, baseline: null })).toBeNull();
+    expect(targetPercent({ actual: 899, baselineFull: 1897 })).toBe(47);
     expect(growthTone(120)).toBe("up");
     expect(growthTone(95)).toBe("near");
     expect(growthTone(48)).toBe("down");
@@ -33,9 +34,10 @@ describe("SalesGrowthGauges", () => {
     }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
-    await waitFor(() => expect(screen.getByText("120%")).toBeTruthy());
-    expect(screen.getByText("75%")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("40%")).toBeTruthy());
+    expect(screen.getByText("38%")).toBeTruthy();
     expect(screen.getByText("الوردية الصباحية")).toBeTruthy();
+    expect(screen.getByText("اليوم كاملاً")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
   });
 
