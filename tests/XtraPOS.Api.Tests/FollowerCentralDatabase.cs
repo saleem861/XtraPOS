@@ -60,7 +60,10 @@ internal sealed class FollowerCentralDatabase : IAsyncDisposable
                     ('{OtherBranch}', '{Business}', N'02', N'Shop2', N'Retail', 1, SYSUTCDATETIME());
              INSERT INTO dbo.Users (UserID, Username, NormalizedUsername, DisplayName, PasswordHash, IsActive, MustChangePassword, CreatedAt)
              VALUES ('{User}', N'follower', N'FOLLOWER', N'كاشير تابع', N'x', 1, 0, SYSUTCDATETIME());
-             INSERT INTO dbo.UserRoles (UserID, RoleID) SELECT '{User}', RoleID FROM dbo.Roles WHERE RoleCode = N'Admin';
+             -- الأدوار تصل المركز من قاعدة الفرع عند إعداده (SharedDataSync)؛ قاعدة الاختبار تبدأ بلا أدوار.
+             IF NOT EXISTS (SELECT 1 FROM dbo.Roles WHERE RoleCode = N'Admin')
+                 INSERT INTO dbo.Roles (RoleID, RoleCode, RoleName, IsSystemRole, IsActive, CreatedAt) VALUES (NEWID(), N'Admin', N'مدير', 1, 1, SYSUTCDATETIME());
+             INSERT INTO dbo.UserRoles (UserID, RoleID, AssignedAt) SELECT '{User}', RoleID, SYSUTCDATETIME() FROM dbo.Roles WHERE RoleCode = N'Admin';
              INSERT INTO dbo.UserBranchAccess (UserID, BranchID, IsActive, GrantedAt) VALUES ('{User}', '{Branch}', 1, SYSUTCDATETIME()), ('{User}', '{OtherBranch}', 1, SYSUTCDATETIME());
              """);
         await using (var connection = await database.OpenAsync())

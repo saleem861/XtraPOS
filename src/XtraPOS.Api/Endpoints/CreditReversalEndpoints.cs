@@ -180,7 +180,7 @@ public static class CreditReversalEndpoints
 
     private static async Task<Microsoft.Data.SqlClient.SqlConnection?> OpenCentralAsync(SyncEndpointStore centralStore, CancellationToken cancellationToken)
     {
-        var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
         if (settings is null) return null;
         var connection = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         await connection.OpenAsync(cancellationToken);

@@ -245,6 +245,9 @@ public sealed class CreditCollectionService
             insert.Parameters["@amount"].Scale = 4;
             insert.Parameters.Add("@payload", SqlDbType.NVarChar, 2000).Value = Payload(request);
             await insert.ExecuteNonQueryAsync(cancellationToken);
+            // الحاسوب التابع: «الفرع» هو المركز، فقيد التسديد وتوزيعه على الديون يكتبهما التثبيت المركزي مرة واحدة.
+            if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null)
+            {
             await using var ledger = new SqlCommand(
                 """
                 IF OBJECT_ID(N'dbo.CustomerCreditLedger', N'U') IS NULL
@@ -282,6 +285,7 @@ public sealed class CreditCollectionService
             money.Value = request.Amount;
             ledger.Parameters.Add("@ledgerKey", SqlDbType.NVarChar, 80).Value = "collection:" + request.OperationId.ToString("N");
             await ledger.ExecuteNonQueryAsync(cancellationToken);
+            }
         }
 
         await BranchOperationLog.EnqueueAsync(branch, transaction, new BranchOperationDraft(

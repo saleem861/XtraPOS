@@ -55,7 +55,8 @@ public static class CreditEndpoints
             return Results.Json(new { state = "Pending", message = "جهة الائتمان المركزية غير متاحة." }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
 
-        var central = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        // الحاسوب التابع بلا قاعدة: «الفرع» هو المركز نفسه، والدين يُحجز ويُثبَّت على المركز مباشرة.
+        var central = await centralStore.ReadCreditCentralAsync(cancellationToken);
         Microsoft.Data.SqlClient.SqlConnection? centralConnection = null;
         var centralReachable = false;
         if (central is not null)

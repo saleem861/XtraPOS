@@ -687,13 +687,23 @@ public sealed class CheckoutService(
         CancellationToken cancellationToken)
     {
         var session = new StockPostingSession(connection, transaction);
-        await InsertSaleAsync(session, actor, cartId, customerId, prepared.CashSessionId, saleId, prepared.Total, cancellationToken, SaleStatuses.CreditPending);
+        var saleNumber = await InsertSaleAsync(session, actor, cartId, customerId, prepared.CashSessionId, saleId, prepared.Total, cancellationToken, SaleStatuses.CreditPending);
+        var follower = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current;
         var lineNumber = 1;
         foreach (var line in prepared.Lines)
         {
             await InsertItemAsync(session, saleId, lineNumber, line, cancellationToken);
             lineNumber++;
-            await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, cancellationToken);
+            if (follower is null)
+            {
+                await stock.PostDeltaAsync(StockRequest(actor, saleId, line), session, cancellationToken);
+            }
+        }
+
+        if (follower is not null)
+        {
+            // مثل البيع النقدي من الحاسوب التابع: الخصم من رصيد المركز فوراً.
+            await FollowerSaleStock.PostAsync(session, actor, saleId, saleNumber, follower.PosNumber, prepared.Lines, cancellationToken);
         }
 
         if (immediatePayment > 0m)
