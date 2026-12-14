@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
-import { Building2, Monitor, Printer, type LucideIcon } from "lucide-react";
+import { Building2, Monitor, Printer, TrendingUp, type LucideIcon } from "lucide-react";
 import {
   ALL_POINTS,
   CASH_DRAWER_MODE,
@@ -31,6 +31,16 @@ import {
   type LocalPrinterList,
   type PaperWidth,
 } from "../pos/receiptPrinter";
+import {
+  GROWTH_CALENDAR,
+  GROWTH_CALENDARS,
+  GROWTH_ENABLED,
+  GROWTH_FORMULA,
+  GROWTH_FORMULAS,
+  GROWTH_SHIFT_START,
+  GROWTH_SHIFT_STARTS,
+  readGrowthConfig,
+} from "../api/salesGrowth";
 import { createTransferClient, type TransferSettings } from "../api/transfers";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
@@ -73,18 +83,24 @@ const DRAWER_OPTIONS: { value: DrawerMode; label: string; hint: string }[] = [
   { value: "none", label: "لا يوجد درج", hint: "لا يُرسل أي أمر لفتح الدرج." },
 ];
 
-type Section = "display" | "printer" | "company";
+type Section = "display" | "printer" | "growth" | "company";
 
 /** بطاقات شاشة القيم الأولية: كل بطاقة تفتح شاشة مستقلة لإعدادها. */
 const SECTIONS: { id: Section; title: string; hint: string; icon: LucideIcon }[] = [
   { id: "display", title: "شاشة الزبون", hint: "تفعيلها على الشاشة الثانية لكل نقطة", icon: Monitor },
   { id: "printer", title: "طابعة الوصولات ودرج النقود", hint: "الطباعة وعرض الورق وفتح الدرج لكل نقطة", icon: Printer },
+  { id: "growth", title: "مؤشر النمو في شاشة البيع", hint: "معادلة المقارنة والشهر الميلادي أو الهجري والوردية", icon: TrendingUp },
   { id: "company", title: "إعدادات الشركة", hint: "تأكيد استلام التحويل بين الفروع (كل الفروع)", icon: Building2 },
 ];
 
 function valuesOf(settings: DeviceSettingValue[] | undefined): DeviceSettingChanges {
   const config = readReceiptConfig(settings);
+  const growth = readGrowthConfig(settings);
   return {
+    [GROWTH_ENABLED]: growth.enabled,
+    [GROWTH_FORMULA]: growth.formula,
+    [GROWTH_CALENDAR]: growth.calendar,
+    [GROWTH_SHIFT_START]: growth.shiftStart,
     [CUSTOMER_DISPLAY_ENABLED]: settingValue(settings, CUSTOMER_DISPLAY_ENABLED),
     [RECEIPT_PRINTER_ENABLED]: config.enabled,
     [RECEIPT_PRINT_ALWAYS]: config.printAlways,
@@ -285,6 +301,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
   }
 
   const displaySetting = point?.settings.find((item) => item.key === CUSTOMER_DISPLAY_ENABLED);
+  const growthSetting = latestOf(point?.settings, [GROWTH_ENABLED, GROWTH_FORMULA, GROWTH_CALENDAR, GROWTH_SHIFT_START]);
   const printerSetting = latestOf(point?.settings, [RECEIPT_PRINTER_ENABLED, RECEIPT_PRINT_ALWAYS, RECEIPT_PAPER_WIDTH, CASH_DRAWER_MODE]);
   const locked = pending || !selected;
 
@@ -484,6 +501,75 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
           <ul>{behavior.map((line) => <li key={line}>{line}</li>)}</ul>
         </div>
         {point ? <small>{describeChange(printerSetting)}</small> : null}
+      </section>
+    ),
+    growth: (
+      <section className="iv-card" aria-label="مؤشر النمو في شاشة البيع">
+        <h3 className="iv-card-title"><TrendingUp aria-hidden="true" />مؤشر النمو في شاشة البيع</h3>
+        <label className="iv-switch">
+          <input
+            type="checkbox"
+            checked={values[GROWTH_ENABLED] !== false}
+            disabled={locked}
+            onChange={(event) => change({ [GROWTH_ENABLED]: event.target.checked })}
+          />
+          <span>إظهار مؤشري النمو (اليوم والوردية)</span>
+        </label>
+        <small>مؤشران بين أزرار الإجراءات ولوحة الأرقام: نسبة نمو مبيعات الفرع كله أو تراجعها حتى هذه الساعة.</small>
+
+        <fieldset className="iv-field iv-choices">
+          <legend className="iv-field-label">معادلة المقارنة</legend>
+          {GROWTH_FORMULAS.map((option) => (
+            <label key={option.value} className={values[GROWTH_FORMULA] === option.value ? "iv-choice is-selected" : "iv-choice"}>
+              <input
+                type="radio"
+                name="iv-growth-formula"
+                value={option.value}
+                checked={values[GROWTH_FORMULA] === option.value}
+                disabled={locked}
+                onChange={() => change({ [GROWTH_FORMULA]: option.value })}
+              />
+              <span>
+                <strong>{option.label}</strong>
+                <small>{option.hint}</small>
+              </span>
+            </label>
+          ))}
+        </fieldset>
+
+        <div className="iv-field">
+          <span className="iv-field-label" id="iv-growth-calendar">الشهر المعتمد في الحسابات</span>
+          <div className="iv-segment" role="radiogroup" aria-labelledby="iv-growth-calendar">
+            {GROWTH_CALENDARS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={values[GROWTH_CALENDAR] === option.value}
+                className={values[GROWTH_CALENDAR] === option.value ? "is-selected" : undefined}
+                disabled={locked}
+                onClick={() => change({ [GROWTH_CALENDAR]: option.value })}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+          <small>الهجري يقارن رمضان برمضان والأعياد بالأعياد في معادلة النظام القديم و«العام الماضي».</small>
+        </div>
+
+        <label className="iv-select">
+          <span className="iv-field-label">بداية الوردية المسائية</span>
+          <select
+            value={String(values[GROWTH_SHIFT_START] ?? "16:00")}
+            disabled={locked}
+            onChange={(event) => change({ [GROWTH_SHIFT_START]: event.target.value })}
+          >
+            {GROWTH_SHIFT_STARTS.map((time) => <option key={time} value={time}>{time}</option>)}
+          </select>
+        </label>
+        <small>قبلها الوردية الصباحية، وبعدها المسائية حتى آخر اليوم (كالنظام القديم: 16:00).</small>
+        <small>النمو = (مبيعات اليوم حتى الآن − مبيعات الأساس حتى نفس الساعة) ÷ مبيعات الأساس. الأخضر نمو والأحمر تراجع، والشريط الرفيع ما تحقق من مبيعات يوم الأساس كاملاً.</small>
+        {point ? <small>{describeChange(growthSetting)}</small> : null}
       </section>
     ),
     company: (

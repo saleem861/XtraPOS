@@ -36,6 +36,12 @@ public static class PosDeviceSettingsCatalog
     public const string CashDrawerPaperSource = "cashDrawer.paperSource";
     public const string ReceiptPaperSource = "receiptPrinter.paperSource";
 
+    // «مؤشر النمو اليومي والوردية» في شاشة البيع (المالك 14 ديسمبر 2026). الافتراضي معادلة النظام القديم والشهر الميلادي.
+    public const string GrowthEnabled = "growth.enabled";
+    public const string GrowthFormula = "growth.formula";
+    public const string GrowthCalendar = "growth.calendar";
+    public const string GrowthShiftStart = "growth.shiftStart";
+
     public static readonly IReadOnlyList<PosDeviceSettingDefinition> All =
     [
         new(CustomerDisplayEnabled, "تفعيل شاشة الزبون", BooleanKind, JsonValue.Create(false)!),
@@ -59,6 +65,28 @@ public static class PosDeviceSettingsCatalog
         new(CashDrawerPrinter, "طابعة الوصولات والدرج", TextKind, JsonValue.Create("")!),
         new(CashDrawerPaperSource, "مصدر الورق لفتح الدرج", TextKind, JsonValue.Create("")!),
         new(ReceiptPaperSource, "مصدر الورق لطباعة الوصل", TextKind, JsonValue.Create("")!),
+        new(GrowthEnabled, "إظهار مؤشري النمو في شاشة البيع", BooleanKind, JsonValue.Create(true)!),
+        new(GrowthFormula, "معادلة مقارنة المبيعات", ChoiceKind, JsonValue.Create("legacy")!,
+        [
+            new("legacy", "معادلة النظام القديم"),
+            new("lastWeek", "نفس اليوم من الأسبوع الماضي"),
+            new("fourWeeks", "متوسط نفس اليوم في آخر 4 أسابيع"),
+            new("lastYear", "نفس اليوم من العام الماضي"),
+        ]),
+        new(GrowthCalendar, "الشهر المعتمد في الحسابات", ChoiceKind, JsonValue.Create("gregorian")!,
+        [
+            new("gregorian", "ميلادي"),
+            new("hijri", "هجري"),
+        ]),
+        new(GrowthShiftStart, "بداية الوردية المسائية", ChoiceKind, JsonValue.Create("16:00")!,
+        [
+            new("13:00", "13:00"),
+            new("14:00", "14:00"),
+            new("15:00", "15:00"),
+            new("16:00", "16:00"),
+            new("17:00", "17:00"),
+            new("18:00", "18:00"),
+        ]),
     ];
 
     public static PosDeviceSettingDefinition? Find(string key) =>

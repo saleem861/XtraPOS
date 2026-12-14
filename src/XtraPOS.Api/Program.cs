@@ -1572,6 +1572,7 @@ app.MapCheckoutEndpoints();
 app.MapHeldSaleEndpoints();
 app.MapSalesInquiryEndpoints();
 app.MapProfitLossEndpoints();
+app.MapSalesGrowthEndpoints();
 app.MapAiAssistantEndpoints();
 app.MapCreditEndpoints();
 app.MapCreditCollectionEndpoints();
