@@ -35,6 +35,18 @@ public static class ItemStockRules
         [StockSourceTypes.CostAdjustment] = "تعديل تكلفة",
     };
 
+    /// <summary>
+    /// الفرع الذي تُقرأ كميته وحركاته من مرجع المركز (BranchStockSnapshots/BranchStockMovements)، أو null لقراءة قاعدة الجهاز.
+    /// فرع آخر: من المركز دائماً. فرع الجهاز نفسه: من قاعدته، إلا الجهاز التابع (الموبايل والحاسوب التابع)، فقاعدته هي
+    /// المركز ولا رصيد فروع فيها (BranchStockBalances فارغ على المركز)، فكان يعرض صفراً لا يتغير بعد تحويل أو بيع
+    /// (المالك 14 ديسمبر 2026: تحويل من المخزن على الموبايل زاد المستلِم ولم يظهر النقص عند المرسِل).
+    /// </summary>
+    public static Guid? CentralStockBranch(Guid callerBranchId, Guid? requestedBranchId, bool isFollower)
+    {
+        var branch = requestedBranchId is Guid requested && requested != Guid.Empty ? requested : callerBranchId;
+        return branch != callerBranchId || isFollower ? branch : null;
+    }
+
     /// <summary>اسم الحركة بالعربية من رمز مصدرها على المركز؛ الرمز نفسه إن لم يُعرف.</summary>
     public static string MovementName(string sourceType) =>
         MovementNames.TryGetValue(sourceType, out var name) ? name : sourceType;
