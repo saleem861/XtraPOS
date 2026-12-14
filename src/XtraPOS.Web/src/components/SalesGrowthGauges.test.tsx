@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { growthText, growthTone, SalesGrowthGauges } from "./SalesGrowthGauges";
+import { achievementPercent, growthText, growthTone, SalesGrowthGauges } from "./SalesGrowthGauges";
 import { readGrowthConfig } from "../api/salesGrowth";
 import type { DeviceSession } from "../types/setup";
 
@@ -10,12 +10,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("SalesGrowthGauges", () => {
   it("formats growth and tone", () => {
-    expect(growthText(12)).toBe("+12%");
-    expect(growthText(-7)).toBe("−7%");
+    expect(growthText(48)).toBe("48%");
     expect(growthText(null)).toBe("—");
-    expect(growthTone(5)).toBe("up");
-    expect(growthTone(-5)).toBe("down");
-    expect(growthTone(0)).toBe("flat");
+    expect(achievementPercent({ actual: 480, baseline: 1000 })).toBe(48);
+    expect(achievementPercent({ actual: 500, baseline: null })).toBeNull();
+    expect(growthTone(120)).toBe("up");
+    expect(growthTone(95)).toBe("near");
+    expect(growthTone(48)).toBe("down");
   });
 
   it("defaults to the legacy formula, Gregorian month and 16:00", () => {
@@ -32,8 +33,8 @@ describe("SalesGrowthGauges", () => {
     }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
-    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy());
-    expect(screen.getByText("−25%")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("120%")).toBeTruthy());
+    expect(screen.getByText("75%")).toBeTruthy();
     expect(screen.getByText("الوردية الصباحية")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
   });
