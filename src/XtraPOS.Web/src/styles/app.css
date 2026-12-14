@@ -2828,12 +2828,13 @@ html.pos-pro-shell .topbar {
   -webkit-overflow-scrolling: touch;
 }
 
+/* إتمام البيع بنفس ارتفاع وخط زري «مسح السلة» و«تحديث الأسعار» (48px / 18px). */
 .pos-action-bar .pos-commit {
-  height: 34px;
-  min-height: 34px;
-  max-height: 34px;
-  padding: 0 10px;
-  font-size: 13px;
+  height: 48px;
+  min-height: 48px;
+  max-height: 48px;
+  padding: 0 16px;
+  font-size: 18px;
 }
 
 .pos-top,

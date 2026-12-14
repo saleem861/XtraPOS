@@ -646,6 +646,14 @@ describe("POS cashier screen", () => {
     expect(css).toContain("justify-content: center");
   });
 
+  it("sizes the desktop complete-sale button like the clear-cart and refresh-prices buttons", () => {
+    const css = readFileSync(resolve("src/styles/app.css"), "utf8");
+    const rule = css.match(/\n\.pos-action-bar \.pos-commit \{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toContain("height: 48px;");
+    expect(rule).toContain("min-height: 48px;");
+    expect(rule).toContain("font-size: 18px;");
+  });
+
   it("shows the entered number when an item does not exist and leaves the cart unchanged", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
