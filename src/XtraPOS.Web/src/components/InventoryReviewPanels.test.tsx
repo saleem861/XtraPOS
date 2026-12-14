@@ -247,3 +247,41 @@ describe("inventory report across branches", () => {
     expect(screen.queryByRole("button", { name: "الفروقات فقط" })).toBeNull();
   });
 });
+
+describe("inventory report filters", () => {
+  it("sends every filter on «عرض», including this branch", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url === "/api/inventory/report/branches") {
+        return reply({ centralReachable: true, branches: [
+          { branchId: "br", branchName: "فرع نابلس", current: true, lastPushAt: null, stale: false },
+          { branchId: "br2", branchName: "فرع رام الله", current: false, lastPushAt: null, stale: false },
+        ] });
+      }
+      if (url.startsWith("/api/inventory/report/sessions?")) return reply(report);
+      return reply({});
+    }));
+
+    render(<InventoryScreen session={device} permissions={["Inventory.Count", "Inventory.Review"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^تقرير الجرد/ }));
+    await screen.findByRole("option", { name: "أحمد" });
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /^الفرع/ }), "");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /^النوع/ }), "Important");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /^الموظف/ }), "u1");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /^الحالة/ }), "Open");
+    const before = calls.length;
+    await userEvent.click(screen.getByRole("button", { name: "عرض" }));
+    const sent = calls.slice(before).find((url) => url.startsWith("/api/inventory/report/sessions?"));
+    const params = new URL(sent!, "http://x").searchParams;
+    // هذا الفرع: allBranches=false صراحةً (الخادم كان يرفض الطلب بدونه فلا تتغير النتائج).
+    expect(params.get("allBranches")).toBe("false");
+    expect(params.get("branchId")).toBeNull();
+    expect(params.get("type")).toBe("Important");
+    expect(params.get("userId")).toBe("u1");
+    expect(params.get("status")).toBe("Open");
+    expect(params.get("from")).toBeTruthy();
+    expect(params.get("to")).toBeTruthy();
+  });
+});
