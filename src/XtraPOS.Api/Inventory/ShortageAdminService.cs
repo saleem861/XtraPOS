@@ -136,8 +136,18 @@ public sealed class ShortageAdminService(ShortageService shortages)
             SELECT TOP ({limit + 1}) item.ItemID, item.ItemNumber, item.ItemName
             FROM owners
             INNER JOIN dbo.Items AS item ON item.ItemID = owners.ItemID
+            -- 14 ديسمبر 2026: شرط «ليس أباً لصنف» بـ NOT EXISTS كان يمسح جدول الأصناف لكل نتيجة
+            -- (≈60 ثانية على المركز لبحث «دخان») فينقطع الطلب ويظهر «تعذر البحث عن الأصناف».
+            -- قائمة الآباء تُقرأ مرة واحدة بربط HASH؛ نفس النتائج فوراً (نفس شروط StockOwnerSql).
+            LEFT HASH JOIN (SELECT parentRow.ParentItemID
+                            FROM dbo.Items AS parentRow
+                            WHERE parentRow.ParentItemID IS NOT NULL
+                            GROUP BY parentRow.ParentItemID) AS parent ON parent.ParentItemID = item.ItemID
             WHERE item.IsActive = 1
-              AND {InventoryRelayRules.StockOwnerSql("item")}
+              AND parent.ParentItemID IS NULL
+              AND NOT EXISTS (SELECT 1 FROM dbo.ItemUnits AS ownerUnit
+                              WHERE ownerUnit.ItemID = item.ItemID AND ownerUnit.IsActive = 1
+                                AND ownerUnit.InternalUnitItemID IS NOT NULL AND ownerUnit.InternalUnitItemID <> item.ItemID)
             ORDER BY CASE WHEN item.ItemNumber = @exact THEN 0
                           WHEN item.ItemNumber LIKE @prefix ESCAPE N'!' THEN 1
                           WHEN item.ItemName LIKE @prefix ESCAPE N'!' THEN 2 ELSE 3 END,
