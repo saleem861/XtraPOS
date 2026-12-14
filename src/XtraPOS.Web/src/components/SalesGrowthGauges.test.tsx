@@ -23,6 +23,8 @@ describe("SalesGrowthGauges", () => {
   });
 
   it("shows the day and shift gauges from the API", async () => {
+    // الحركة تُطفأ هنا (تقليل الحركة) فيظهر الرقم النهائي فوراً ولا يتأثر الاختبار ببطء الجهاز.
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }));
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
       formula: "legacy", calendar: "gregorian", basis: "مقابل متوسط نفس اليوم", source: "central", asOf: "11:30",
       day: { label: "اليوم", actual: 1200, baseline: 1000, baselineFull: 3000, growthPercent: 20, progressPercent: 40, samples: 3 },
@@ -30,9 +32,8 @@ describe("SalesGrowthGauges", () => {
     }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
-    // الرقم يتحرك من الصفر إلى النسبة ثم يستقر عليها.
-    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy(), { timeout: 3000 });
-    await waitFor(() => expect(screen.getByText("−25%")).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy());
+    expect(screen.getByText("−25%")).toBeTruthy();
     expect(screen.getByText("الوردية الصباحية")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
   });
