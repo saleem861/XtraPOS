@@ -167,6 +167,10 @@ public sealed class CentralMigrationRunner
     // Budgets (ميزانية) paid out of the cash drawer + destinations (central master data). Same SQL file as branch 074.
     public const string CashBudgetsMigrationId = "064_CentralCashBudgets";
     public const string CashBudgetsMigrationName = "Budgets paid out of the cash drawer";
+    // Archive of legacy Shop1/Shop2/swstore sales (history only: no stock, quantities or sales rates). Filled by
+    // database/central/legacy-sales scripts. Additive, central only.
+    public const string LegacySalesArchiveMigrationId = "065_CentralLegacySalesArchive";
+    public const string LegacySalesArchiveMigrationName = "Archive of legacy sales (Shop1, Shop2, swstore)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -235,6 +239,7 @@ public sealed class CentralMigrationRunner
         (FinanceCostsMigrationId, FinanceCostsMigrationName, "XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql"),
         (AiAssistantMigrationId, AiAssistantMigrationName, "XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql"),
         (CashBudgetsMigrationId, CashBudgetsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgets.sql"),
+        (LegacySalesArchiveMigrationId, LegacySalesArchiveMigrationName, "XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql"),
     ];
 
     private static readonly string ApplicationVersion =
