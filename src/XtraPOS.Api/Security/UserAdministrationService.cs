@@ -148,7 +148,7 @@ public sealed class UserAdministrationService(
             async (connection, transaction, branchSchema) =>
             {
                 await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
-                await EnsureMirrorReadyAsync(branchSchema, roleCode, branchIds, cancellationToken);
+                await EnsureMirrorReadyAsync(branchSchema, roleCode, cancellationToken);
                 await EnsureAvailableAsync(connection, transaction, userId, username, employeeNumber, cancellationToken);
                 var everyBranch = await AllBranchIdsAsync(connection, transaction, cancellationToken);
                 foreach (var branchId in branchIds)
@@ -250,7 +250,7 @@ public sealed class UserAdministrationService(
             {
                 await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
                 await RequireUserAsync(connection, transaction, userId, cancellationToken);
-                await EnsureMirrorReadyAsync(branchSchema, role, [], cancellationToken);
+                await EnsureMirrorReadyAsync(branchSchema, role, cancellationToken);
                 if (!string.Equals(role, RoleCodes.Admin, StringComparison.Ordinal)
                     && await IsLastActiveAdminAsync(connection, transaction, userId, cancellationToken))
                 {
@@ -275,7 +275,7 @@ public sealed class UserAdministrationService(
             {
                 await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
                 await RequireUserAsync(connection, transaction, userId, cancellationToken);
-                await EnsureMirrorReadyAsync(branchSchema, null, branches, cancellationToken);
+                await EnsureMirrorReadyAsync(branchSchema, null, cancellationToken);
                 await EnsureBranchesAsync(connection, transaction, branches, cancellationToken);
                 await ReplaceBranchesAsync(connection, transaction, userId, branches, cancellationToken);
                 await TouchAsync(connection, transaction, userId, cancellationToken);
@@ -505,6 +505,17 @@ public sealed class UserAdministrationService(
 
         await using var branch = new SqlConnection(connections.CreateBranchConnectionString());
         await branch.OpenAsync(cancellationToken);
+        var localBranches = new HashSet<Guid>();
+        await using (var known = new SqlCommand("SELECT BranchID FROM dbo.Branches;", branch))
+        await using (var knownReader = await known.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await knownReader.ReadAsync(cancellationToken))
+            {
+                localBranches.Add(knownReader.GetGuid(0));
+            }
+        }
+
+        branches.RemoveAll(access => !localBranches.Contains(access.BranchId));
         await using var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken);
         await using (var upsert = Command(
             branch,
@@ -718,7 +729,9 @@ public sealed class UserAdministrationService(
         return branches;
     }
 
-    private async Task EnsureMirrorReadyAsync(bool branchSchema, string? roleCode, IReadOnlyCollection<Guid> branchIds, CancellationToken cancellationToken)
+    // Branches the branch copy does not hold yet (a new central branch, a warehouse) do not block a save:
+    // central keeps the full grant and CopyOnceAsync mirrors only the branches this copy has.
+    private async Task EnsureMirrorReadyAsync(bool branchSchema, string? roleCode, CancellationToken cancellationToken)
     {
         if (branchSchema)
         {
@@ -734,16 +747,6 @@ public sealed class UserAdministrationService(
             if ((int)(await role.ExecuteScalarAsync(cancellationToken) ?? 0) != 1)
             {
                 throw new UserAdministrationException("الدور غير متاح في الفرع.", StatusCodes.Status503ServiceUnavailable);
-            }
-        }
-
-        foreach (var branchId in branchIds)
-        {
-            await using var branch = new SqlCommand("SELECT COUNT(*) FROM dbo.Branches WHERE BranchID = @id;", connection);
-            branch.Parameters.AddWithValue("@id", branchId);
-            if ((int)(await branch.ExecuteScalarAsync(cancellationToken) ?? 0) != 1)
-            {
-                throw new UserAdministrationException("أحد الفروع غير موجود في نسخة الفرع.", StatusCodes.Status503ServiceUnavailable);
             }
         }
     }
