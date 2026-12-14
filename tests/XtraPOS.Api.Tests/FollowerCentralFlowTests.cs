@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.FileProviders;
@@ -128,6 +129,77 @@ public sealed class FollowerCentralFlowTests
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.CashTransfers WHERE Status = N'Accepted' AND RelayedAt IS NOT NULL;"));
         Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.CashDrawerCounts WHERE RelayedAt IS NOT NULL;"));
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.EmployeeCashErrors;"));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
+    }
+
+    [Fact]
+    public async Task Credit_sale_and_collection_are_written_on_central_once()
+    {
+        await using var central = await FollowerCentralDatabase.CreateAsync("Credit");
+        if (central is null) return;
+        var actor = FollowerCentralDatabase.Actor;
+        var customer = Guid.Parse("60000000-0000-4000-8000-0000000000f1");
+        var item = Guid.Parse("70000000-0000-4000-8000-0000000000f1");
+        var session = Guid.Parse("80000000-0000-4000-8000-0000000000f1");
+        await central.ExecuteAsync(
+            $"""
+             -- صلاحيات الدين تصل المركز من قاعدة الفرع عند إعداده (SharedDataSync).
+             INSERT INTO dbo.Permissions (PermissionID, PermissionCode, PermissionName, Module, IsActive, CreatedAt)
+             SELECT NEWID(), code, code, N'Credit', 1, SYSUTCDATETIME() FROM (VALUES (N'Credit.Create'), (N'Credit.Collect')) AS codes(code)
+             WHERE NOT EXISTS (SELECT 1 FROM dbo.Permissions WHERE PermissionCode = codes.code);
+             INSERT INTO dbo.RolePermissions (RoleID, PermissionID, GrantedAt)
+             SELECT role.RoleID, permission.PermissionID, SYSUTCDATETIME()
+             FROM dbo.Roles AS role CROSS JOIN dbo.Permissions AS permission
+             WHERE role.RoleCode = N'Admin' AND permission.PermissionCode IN (N'Credit.Create', N'Credit.Collect')
+               AND NOT EXISTS (SELECT 1 FROM dbo.RolePermissions AS existing WHERE existing.RoleID = role.RoleID AND existing.PermissionID = permission.PermissionID);
+             INSERT INTO dbo.Customers (CustomerID, BusinessID, Name, IsActive, CreatedAt, UpdatedAt)
+             VALUES ('{customer}', '{FollowerCentralDatabase.Business}', N'زبون دين', 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.CustomerCreditPolicies (CustomerID, CreditEnabled, CreditLimit, PaymentTermDays, CreditStatus, CreatedAt, UpdatedAt)
+             VALUES ('{customer}', 1, 1000, 30, N'Active', SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.Items (ItemID, ItemNumber, ItemName, IsActive, IsProhibited, IsPublishedOnline, CreatedAt, UpdatedAt) VALUES ('{item}', N'CR-1', N'صنف دين', 1, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
+             SELECT NEWID(), '{item}', PriceTypeID, '{FollowerCentralDatabase.Branch}', 10, 1, SYSUTCDATETIME(), SYSUTCDATETIME() FROM dbo.PriceTypes WHERE PriceCode = N'Price0';
+             INSERT INTO dbo.POSCashSessions (CashSessionID, BusinessID, BranchID, POSStationID, DeviceID, OpenedByUserID, OpenedAt, OpeningCashAmount, Status)
+             VALUES ('{session}', '{FollowerCentralDatabase.Business}', '{FollowerCentralDatabase.Branch}', '{FollowerCentralDatabase.Device}', '{FollowerCentralDatabase.Device}', '{FollowerCentralDatabase.User}', SYSUTCDATETIME(), 0, N'Open');
+             """);
+
+        var endpoints = Endpoints(central);
+        var connections = central.Connections;
+        var pricing = new XtraPOS.Api.Catalog.PricingResolver(connections, endpoints);
+        var variable = new XtraPOS.Api.Catalog.VariableValuePricingResolver(connections, endpoints);
+        var stock = new XtraPOS.Api.Catalog.StockPostingService(connections);
+        var payments = new XtraPOS.Api.Sales.SalePaymentService(connections);
+        var database = new XtraPOS.Api.Data.BranchDbContext(new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<XtraPOS.Api.Data.BranchDbContext>()
+            .UseSqlServer(central.ConnectionString).Options);
+        var checkout = new XtraPOS.Api.Sales.CheckoutService(connections, pricing, variable, stock, payments, new XtraPOS.Api.Security.PermissionService(database));
+        var coordinator = new XtraPOS.Api.Credit.CreditSaleCoordinator(new XtraPOS.Api.Credit.CreditReservationService(), new XtraPOS.Api.Credit.CreditSaleDocumentWriter(checkout));
+        var collections = new XtraPOS.Api.Credit.CreditCollectionService();
+
+        var sale = new XtraPOS.Api.Credit.CreditSaleRequest(
+            Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), FollowerCentralDatabase.Business, FollowerCentralDatabase.Branch,
+            actor.StationId, actor.DeviceId, session, customer, actor.UserId, Guid.Empty, 30m, 0m, 30m,
+            [new XtraPOS.Api.Credit.CreditSaleLine(item, 3m)]);
+        var collection = new XtraPOS.Api.Credit.CreditCollectionRequest(
+            Guid.NewGuid(), customer, FollowerCentralDatabase.Branch, actor.DeviceId, actor.UserId, session, 12m, "Cash", null, false);
+
+        await central.AsFollowerAsync(async () =>
+        {
+            await using var centralConnection = await central.OpenAsync();
+            await using var branch = await central.OpenAsync();
+            var result = await coordinator.StageAsync(centralConnection, branch, sale, true, false, false, null, CancellationToken.None);
+            Assert.True(result.Outcome == XtraPOS.Api.Credit.CreditSaleOutcome.Completed, result.Outcome + " " + result.Message);
+            var collected = await collections.CollectAsync(centralConnection, branch, collection, true, false, false, CancellationToken.None);
+            Assert.Equal(XtraPOS.Api.Credit.CreditCollectionOutcome.Completed, collected);
+        });
+
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.Sales WHERE SaleID = '{sale.SaleId}' AND Status = N'Completed';"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.CustomerReceivables WHERE SourceSaleID = '{sale.SaleId}';"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.CustomerCreditLedger WHERE TransactionType = N'CreditSale';"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.CustomerCreditLedger WHERE TransactionType = N'Repayment';"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.CreditAuthorizations WHERE Status = N'Completed';"));
+        Assert.Equal(18m, Convert.ToDecimal(await central.ScalarAsync($"SELECT OutstandingAmount FROM dbo.CustomerReceivables WHERE SourceSaleID = '{sale.SaleId}';")));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchDebtCollections WHERE Status = N'Completed';"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.BranchStockMovements WHERE SourceDocumentID = '{sale.SaleId}' AND QuantityDelta = -3;"));
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
     }
 

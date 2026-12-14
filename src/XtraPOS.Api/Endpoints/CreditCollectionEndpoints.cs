@@ -36,7 +36,7 @@ public static class CreditCollectionEndpoints
     {
         var actor = await ActorAsync(http, auth, permissions, PermissionCodes.CreditView, cancellationToken);
         if (actor.Error is not null) return actor.Error;
-        var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
         if (settings is null) return Results.Json(new { centralReachable = false }, statusCode: StatusCodes.Status503ServiceUnavailable);
         await using var central = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         await central.OpenAsync(cancellationToken);
@@ -170,7 +170,7 @@ public static class CreditCollectionEndpoints
 
     private static async Task<Microsoft.Data.SqlClient.SqlConnection?> OpenCentralAsync(SyncEndpointStore centralStore, CancellationToken cancellationToken)
     {
-        var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
         if (settings is null) return null;
         var connection = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         await connection.OpenAsync(cancellationToken);

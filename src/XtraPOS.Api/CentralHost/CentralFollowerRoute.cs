@@ -113,6 +113,11 @@ public sealed record CentralFollowerRoute(
             "/api/cash-transfers",
             "/api/cash-expenses",
             "/api/cash-budgets",
+            // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
+            "/api/pos/credit-sales",
+            "/api/pos/credit-collections",
+            "/api/pos/credit-reversals",
+            "/api/pos/credit-debt-reversals",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }

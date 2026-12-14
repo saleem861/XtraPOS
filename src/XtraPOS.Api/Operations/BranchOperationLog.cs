@@ -112,7 +112,8 @@ public static class BranchOperationLog
 
     public static async Task<bool> HasEarlierIncompleteAsync(SqlConnection branch, Guid operationId, CancellationToken cancellationToken)
     {
-        if (!await TableExistsAsync(branch, cancellationToken))
+        // الحاسوب التابع لا طابور له: سجل المركز ليس سجله.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null || !await TableExistsAsync(branch, cancellationToken))
         {
             return false;
         }

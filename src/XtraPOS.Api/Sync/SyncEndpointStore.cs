@@ -133,6 +133,14 @@ public sealed class SyncEndpointStore(SqlConnectionFactory connections, IDataPro
             reader.IsDBNull(11) ? null : reader.GetString(11));
     }
 
+    /// <summary>
+    /// جهة الدين المركزية: للحاسوب التابع بلا قاعدة هي المركز نفسه (قاعدة «الفرع» لطلبه)،
+    /// فالحجز والتحصيل والإلغاء تُكتب هناك مرة واحدة. لغيره: إعداد المركز المعتاد.
+    /// </summary>
+    public async Task<SqlEndpointSettings?> ReadCreditCentralAsync(CancellationToken cancellationToken) =>
+        XtraPOS.Api.CentralHost.CentralFollowerRoute.Current?.Central
+        ?? await ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+
     public async Task<SqlEndpointSettings?> ReadSettingsAsync(string databaseRole, CancellationToken cancellationToken)
     {
         // بيع من حاسوب «الفرع التابع»: قاعدة «الفرع» لهذا الطلب هي المركز نفسه، فلا مركز آخر يُكتب إليه مرة ثانية

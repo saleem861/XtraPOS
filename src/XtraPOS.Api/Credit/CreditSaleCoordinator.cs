@@ -363,6 +363,8 @@ public sealed class CreditSaleCoordinator(CreditReservationService credit, Credi
             request.BranchId,
             request.ActorUserId,
             request.StationId), cancellationToken);
+        // الحاسوب التابع: «الفرع» هو المركز، فقيد الدين يكتبه التثبيت المركزي (FinalizeAsync) مرة واحدة.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null)
         await BranchCreditLedger.RecordCreditSaleAsync(
             branch,
             transaction,

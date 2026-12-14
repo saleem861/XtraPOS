@@ -49,7 +49,7 @@ public static class CreditHistoryEndpoints
         Microsoft.Data.SqlClient.SqlConnection? central = null;
         try
         {
-            var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+            var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
             if (settings is not null)
             {
                 central = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
@@ -99,7 +99,7 @@ public static class CreditHistoryEndpoints
         Microsoft.Data.SqlClient.SqlConnection? central = null;
         try
         {
-            var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+            var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
             if (settings is not null)
             {
                 central = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
@@ -138,7 +138,7 @@ public static class CreditHistoryEndpoints
         }
 
         var branchConnection = connections.TryCreateBranchConnectionString();
-        var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
         if (branchConnection is null || settings is null)
         {
             return Results.Json(new { stale = true, message = "جهة الائتمان المركزية غير متاحة." }, statusCode: StatusCodes.Status503ServiceUnavailable);
@@ -188,7 +188,7 @@ public static class CreditHistoryEndpoints
         }
 
         var branchConnection = connections.TryCreateBranchConnectionString();
-        var settings = await centralStore.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
         if (branchConnection is null || settings is null)
         {
             return Results.Json(new { state = "CentralUnavailable", message = "جهة الائتمان المركزية غير متاحة. لم يُعكس الدين." }, statusCode: StatusCodes.Status503ServiceUnavailable);
