@@ -55,4 +55,13 @@ public class SalesInquiryLocalTests
         Assert.True(joined.IndexOf("ownerBalance", StringComparison.Ordinal) < joined.IndexOf("WHERE", StringComparison.Ordinal));
         Assert.Contains("ownerInventory", joined, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(true, "Shop2", true)]
+    [InlineData(true, "  ", false)]
+    [InlineData(true, null, false)]
+    [InlineData(false, "Shop2", false)]
+    [InlineData(null, "Shop2", false)]
+    public void SelectedBranch_ReadsCentralFirst(bool? useBranch, string? branchName, bool expected) =>
+        Assert.Equal(expected, SalesInquiryLocal.ReadsCentralFirst(useBranch, branchName));
 }
