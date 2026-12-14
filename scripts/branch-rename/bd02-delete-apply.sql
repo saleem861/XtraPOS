@@ -43,7 +43,7 @@ INTO #Refs
 FROM sys.columns AS c
 JOIN sys.tables AS t ON t.object_id = c.object_id
 JOIN sys.schemas AS s ON s.schema_id = t.schema_id
-WHERE t.is_ms_shipped = 0 AND c.system_type_id = 36 AND c.name LIKE N'%BranchID' AND t.name <> N'Branches';
+WHERE t.is_ms_shipped = 0 AND c.system_type_id = 36 AND c.name LIKE N'%BranchID' AND t.name <> N'Branches' AND t.name NOT LIKE N'%Backup%';  -- جداول النسخ الاحتياطية لا تُلمس
 
 DECLARE @Failed nvarchar(4000) = NULL, @Pass int = 0, @Progress int, @Left int, @Id int, @Sql nvarchar(max), @N int;
 BEGIN TRANSACTION;
