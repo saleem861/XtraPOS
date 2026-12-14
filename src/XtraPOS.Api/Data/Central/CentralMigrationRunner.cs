@@ -161,6 +161,9 @@ public sealed class CentralMigrationRunner
     // «التكاليف الثابتة» + variable cost history for the profit/loss report (central only, additive).
     public const string FinanceCostsMigrationId = "062_CentralFinanceCosts";
     public const string FinanceCostsMigrationName = "Fixed costs and cost history for the profit/loss report";
+    // «المساعد الذكي»: API key per business + log of every AI call and write (central only, additive).
+    public const string AiAssistantMigrationId = "063_CentralAiAssistant";
+    public const string AiAssistantMigrationName = "AI assistant settings and activity log";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -227,6 +230,7 @@ public sealed class CentralMigrationRunner
         (CashExpensesMigrationId, CashExpensesMigrationName, "XtraPOS.Api.Data.Shared.CashExpenses.sql"),
         (CashDrawerExpectedNegativeMigrationId, CashDrawerExpectedNegativeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerExpectedNegative.sql"),
         (FinanceCostsMigrationId, FinanceCostsMigrationName, "XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql"),
+        (AiAssistantMigrationId, AiAssistantMigrationName, "XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql"),
     ];
 
     private static readonly string ApplicationVersion =

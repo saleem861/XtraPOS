@@ -919,3 +919,14 @@ html.is-phone .topbar:not(:has(.topbar-logout)) .brand { display: flex; }
 html.is-phone .topbar:not(:has(.topbar-logout)) .brand-ar { font-size: 22px; }
 html.is-phone .topbar:not(:has(.topbar-logout)) .release-serial { font-size: 11px; }
 html.is-phone .topbar:not(:has(.topbar-logout)) .topbar-title { text-align: end; }
+
+/* «الذكاء الاصطناعي» على الموبايل: الأزرار بعرض الشاشة. */
+html.is-phone .ai-screen {
+  gap: 10px;
+}
+
+html.is-phone .ai-analyze,
+html.is-phone .ai-actions > button {
+  width: 100%;
+  flex-basis: 100%;
+}
