@@ -59,10 +59,6 @@ function today() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Hebron" });
 }
 
-function monthStart(value: string) {
-  return `${value.slice(0, 8)}01`;
-}
-
 export function money(value: number | null | undefined) {
   if (value == null || Number.isNaN(value)) return "—";
   return Math.round(value).toLocaleString("en-US");
@@ -80,9 +76,9 @@ export function resultTone(result: string) {
  * المبيعات والربح من المركز؛ المصاريف الثابتة من «التكاليف الثابتة»، والمتغيرة مقدّرة من الفترة الماضية.
  */
 export function ProfitLossScreen({ session, onBack, onFixedCosts }: { session: DeviceSession; onBack: () => void; onFixedCosts?: () => void }) {
-  const end = today();
-  const [dateFrom, setDateFrom] = useState(monthStart(end));
-  const [dateTo, setDateTo] = useState(end);
+  // الافتراضي: من اليوم إلى اليوم (التوقيت المحلي).
+  const [dateFrom, setDateFrom] = useState(today);
+  const [dateTo, setDateTo] = useState(today);
   const [branchId, setBranchId] = useState("");
   const [branches, setBranches] = useState<BranchOption[]>([]);
   const [report, setReport] = useState<ProfitLossReport | null>(null);
