@@ -192,6 +192,12 @@ public static class CentralEndpoints
             return denied;
         }
 
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الحاسوب التابع يقرأ الأسعار والتكاليف من المركز مباشرة: كل شيء محدَّث أصلاً.
+            return Results.Ok(new { follower = true, message = "الأسعار والتكاليف تُقرأ من المركز مباشرة." });
+        }
+
         var view = await store.GetAsync(DatabaseRole.Central, cancellationToken);
         var settings = await store.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
         if (view is null || settings is null)
@@ -216,6 +222,12 @@ public static class CentralEndpoints
             return denied;
         }
 
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الحاسوب التابع يقرأ الأسعار والتكاليف من المركز مباشرة: كل شيء محدَّث أصلاً.
+            return Results.Ok(new { follower = true, message = "الأسعار والتكاليف تُقرأ من المركز مباشرة." });
+        }
+
         var view = await store.GetAsync(DatabaseRole.Central, cancellationToken);
         var settings = await store.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
         if (view is null || settings is null)
@@ -237,6 +249,12 @@ public static class CentralEndpoints
         if (await auth.GetCurrentAsync(http, cancellationToken) is null)
         {
             return Results.Unauthorized();
+        }
+
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الحاسوب التابع يقرأ الأسعار والتكاليف من المركز مباشرة: كل شيء محدَّث أصلاً.
+            return Results.Ok(new { follower = true, message = "الأسعار والتكاليف تُقرأ من المركز مباشرة." });
         }
 
         var view = await store.GetAsync(DatabaseRole.Central, cancellationToken);

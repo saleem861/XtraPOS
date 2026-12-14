@@ -1276,6 +1276,13 @@ if (app.Environment.IsHostedSite() && centralHostMode is null)
             return;
         }
 
+        if (CentralFollowerRoute.IsLocalPrinterPath(context.Request.Path))
+        {
+            // لا برنامج فرع خلف الموقع: الشاشة تطبع الوصل من المتصفح، والدرج بالمنفذ التسلسلي أو مع الطباعة.
+            await context.Response.WriteAsJsonAsync(CentralFollowerRoute.BrowserPrintAnswer);
+            return;
+        }
+
         if (CentralFollowerRoute.IsUnavailablePath(context.Request.Path, context.Request.Method))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;

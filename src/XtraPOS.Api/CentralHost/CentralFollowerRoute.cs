@@ -120,6 +120,11 @@ public sealed record CentralFollowerRoute(
             "/api/pos/credit-debt-reversals",
             // المشتريات: الفواتير على المركز (الترحيل 066)، والكمية على رصيد المركز فوراً، ودفعات التجار على المركز أصلاً.
             "/api/purchases",
+            // التحقق من العضوية بالـQR أثناء البيع: الطلب على مركز الشركة، وصفحة الزبون تكمله عليه.
+            "/api/pos/membership-verifications",
+            "/api/pos/membership-counter",
+            // «تحديث الأسعار»: الحاسوب التابع يقرأ أسعار المركز مباشرة، فلا شيء يُسحب (جواب فوري).
+            "/api/central/refresh-prices",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }
@@ -127,6 +132,26 @@ public sealed record CentralFollowerRoute(
     /// <summary>
     /// مسارات خاصة بالموقع نفسه (الدخول، ربط الجهاز، الترخيص، التحديث...): لا تُوجَّه للمركز.
     /// </summary>
+    /// <summary>طابعة جهاز الكاشير ودرجه عبر برنامج الفرع (/api/local-printer).</summary>
+    public static bool IsLocalPrinterPath(PathString path) =>
+        path.StartsWithSegments("/api/local-printer", StringComparison.OrdinalIgnoreCase);
+
+    public const string BrowserPrintMessage =
+        "النقطة التابعة تعمل من المتصفح بلا برنامج الفرع: يُطبع الوصل من نافذة طباعة المتصفح، ويُفتح الدرج بالمنفذ التسلسلي أو مع طباعة الوصل.";
+
+    /// <summary>
+    /// جواب /api/local-printer للحاسوب التابع: «غير مدعوم» بدل 403، فتطبع الشاشة الوصل من المتصفح
+    /// (printReceipt) وتعرض سبب عدم ظهور الطابعات (listLocalPrinters).
+    /// </summary>
+    public static readonly object BrowserPrintAnswer = new
+    {
+        ok = false,
+        unsupported = true,
+        supported = false,
+        printers = Array.Empty<object>(),
+        message = BrowserPrintMessage,
+    };
+
     public static bool IsSiteOwnPath(PathString path)
     {
         string[] prefixes =
