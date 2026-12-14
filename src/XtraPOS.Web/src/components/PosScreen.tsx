@@ -70,6 +70,8 @@ import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
+import { SalesGrowthGauges } from "./SalesGrowthGauges";
+import { readGrowthConfig, type GrowthConfig } from "../api/salesGrowth";
 import { buildDisplayState, customerDisplayChannel, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { Waiting } from "./Waiting";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
@@ -364,6 +366,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [creditDeferred, setCreditDeferred] = useState("");
   const [invoiceQr, setInvoiceQr] = useState("");
   const [displayEnabled, setDisplayEnabled] = useState(false);
+  const [growthConfig, setGrowthConfig] = useState<GrowthConfig | null>(null);
+  const [growthRefresh, setGrowthRefresh] = useState(0);
   // طابعة الوصولات ودرج النقود لهذه النقطة (الإعدادات، القيم الأولية)، ووصل آخر بيعة لزر «طباعة وصل».
   const [printerConfig, setPrinterConfig] = useState<ReceiptPrinterConfig>(NO_PRINTER);
   const [lastReceipt, setLastReceipt] = useState<ReceiptData | null>(null);
@@ -1098,6 +1102,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         payments: completed.payments,
       } : null;
       setLastReceipt(saleReceipt);
+      setGrowthRefresh((value) => value + 1);
       runPrinterAction(saleAction(printerConfig), saleReceipt);
       focusEntry();
     } catch (error) {
@@ -1312,6 +1317,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       .then((current) => {
         if (stop) return;
         setDisplayEnabled(settingValue(current.settings, CUSTOMER_DISPLAY_ENABLED));
+        setGrowthConfig(readGrowthConfig(current.settings));
         const config = readReceiptConfig(current.settings);
         setPrinterConfig(config);
         // يجهّز برنامج الفرع قائمة الطابعات مسبقاً، فلا يتأخر أول فتح للدرج أو أول وصل.
@@ -1775,6 +1781,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
             <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
         </section>
+        {growthConfig && !phone ? <SalesGrowthGauges session={session} config={growthConfig} refreshKey={growthRefresh} /> : null}
         <PosPadCard
           onKey={pressPad}
           extra={finePointerShell ? (

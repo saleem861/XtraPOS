@@ -1,0 +1,43 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { growthText, growthTone, SalesGrowthGauges } from "./SalesGrowthGauges";
+import { readGrowthConfig } from "../api/salesGrowth";
+import type { DeviceSession } from "../types/setup";
+
+const session = { deviceId: "d1", deviceToken: "t1" } as DeviceSession;
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("SalesGrowthGauges", () => {
+  it("formats growth and tone", () => {
+    expect(growthText(12)).toBe("+12%");
+    expect(growthText(-7)).toBe("−7%");
+    expect(growthText(null)).toBe("—");
+    expect(growthTone(5)).toBe("up");
+    expect(growthTone(-5)).toBe("down");
+    expect(growthTone(0)).toBe("flat");
+  });
+
+  it("defaults to the legacy formula, Gregorian month and 16:00", () => {
+    expect(readGrowthConfig(undefined)).toEqual({ enabled: true, formula: "legacy", calendar: "gregorian", shiftStart: "16:00" });
+  });
+
+  it("shows the day and shift gauges from the API", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      formula: "legacy", calendar: "gregorian", basis: "مقابل متوسط نفس اليوم", source: "central", asOf: "11:30",
+      day: { label: "اليوم", actual: 1200, baseline: 1000, baselineFull: 3000, growthPercent: 20, progressPercent: 40, samples: 3 },
+      shift: { label: "الوردية الصباحية", actual: 600, baseline: 800, baselineFull: 1600, growthPercent: -25, progressPercent: 38, samples: 3 },
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
+    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy());
+    expect(screen.getByText("−25%")).toBeTruthy();
+    expect(screen.getByText("الوردية الصباحية")).toBeTruthy();
+    expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
+  });
+
+  it("renders nothing when turned off", () => {
+    const { container } = render(<SalesGrowthGauges session={session} config={{ ...readGrowthConfig(undefined), enabled: false }} refreshKey={0} />);
+    expect(container.innerHTML).toBe("");
+  });
+});
