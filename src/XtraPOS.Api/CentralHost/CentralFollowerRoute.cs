@@ -118,6 +118,8 @@ public sealed record CentralFollowerRoute(
             "/api/pos/credit-collections",
             "/api/pos/credit-reversals",
             "/api/pos/credit-debt-reversals",
+            // المشتريات: الفواتير على المركز (الترحيل 066)، والكمية على رصيد المركز فوراً، ودفعات التجار على المركز أصلاً.
+            "/api/purchases",
         ];
         return prefixes.Any(prefix => path.StartsWithSegments(prefix, StringComparison.OrdinalIgnoreCase));
     }

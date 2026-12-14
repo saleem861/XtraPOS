@@ -203,6 +203,50 @@ public sealed class FollowerCentralFlowTests
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
     }
 
+    [Fact]
+    public async Task Purchase_invoice_is_saved_approved_and_unapproved_on_central()
+    {
+        await using var central = await FollowerCentralDatabase.CreateAsync("Purchase");
+        if (central is null) return;
+        var actor = FollowerCentralDatabase.Actor;
+        var item = Guid.Parse("70000000-0000-4000-8000-0000000000f2");
+        await central.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.Items (ItemID, ItemNumber, ItemName, IsActive, IsProhibited, IsPublishedOnline, CreatedAt, UpdatedAt)
+             VALUES ('{item}', N'PU-1', N'صنف شراء', 1, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+             """);
+        var connections = central.Connections;
+        var endpoints = Endpoints(central);
+        var stock = new XtraPOS.Api.Catalog.StockPostingService(connections);
+        var counting = new XtraPOS.Api.Inventory.InventoryCountService(connections, endpoints, stock, new XtraPOS.Api.Inventory.InventoryFinalizeSignal(), NullLogger<XtraPOS.Api.Inventory.InventoryCountService>.Instance);
+        var purchases = new XtraPOS.Api.Purchases.PurchaseService(connections, stock, counting);
+
+        await central.AsFollowerAsync(async () =>
+        {
+            await purchases.SaveAsync(actor, new XtraPOS.Api.Purchases.PurchaseService.SaveRequest
+            {
+                SupplierName = "تاجر تجربة",
+                PaymentMethod = "Credit",
+                InvoiceDate = DateOnly.FromDateTime(DateTime.Today),
+                Lines = [new XtraPOS.Api.Purchases.PurchaseService.LineRequest { ItemId = item, Quantity = 5m, UnitCost = 4m }],
+            }, CancellationToken.None);
+            var invoice = (Guid)(await central.ScalarAsync("SELECT TOP (1) InvoiceID FROM dbo.PurchaseInvoices;"))!;
+            await purchases.ListAsync(actor, null, null, null, null, null, CancellationToken.None);
+            await purchases.ApproveAsync(actor, invoice, CancellationToken.None);
+            Assert.Equal(5m, Convert.ToDecimal(await central.ScalarAsync($"SELECT OnHandQuantity FROM dbo.BranchStockSnapshots WHERE BranchID = '{FollowerCentralDatabase.Branch}' AND ItemID = '{item}';")));
+            Assert.Equal(20m, Convert.ToDecimal(await central.ScalarAsync("SELECT SUM(Amount) FROM dbo.SupplierLedger;")));
+            await purchases.UnapproveAsync(actor, invoice, CancellationToken.None);
+        });
+
+        Assert.Equal(0m, Convert.ToDecimal(await central.ScalarAsync($"SELECT OnHandQuantity FROM dbo.BranchStockSnapshots WHERE BranchID = '{FollowerCentralDatabase.Branch}' AND ItemID = '{item}';")));
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.SupplierLedger;"));
+        Assert.Equal(0m, Convert.ToDecimal(await central.ScalarAsync("SELECT SUM(Amount) FROM dbo.SupplierLedger;")));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.PurchaseCentralOutbox WHERE SentAt IS NULL;"));
+        Assert.Equal(2, await central.CountAsync($"SELECT COUNT(*) FROM dbo.InventoryCorrectionRequests WHERE ItemID = '{item}';"));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StockMovements;"));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
+    }
+
     internal static SyncEndpointStore Endpoints(FollowerCentralDatabase central)
     {
         var protection = new EphemeralDataProtectionProvider();

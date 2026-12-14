@@ -1756,7 +1756,9 @@ public sealed class InventoryCountService(
         timeout.CancelAfter(CentralTimeout);
         try
         {
-            var settings = await endpoints.ReadSettingsAsync(DatabaseRole.Central, timeout.Token);
+            // الحاسوب التابع بلا قاعدة: المركز هو قاعدة طلبه نفسها (المشتريات ودفعات التجار تُكتب عليه مباشرة).
+            var settings = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current?.Central
+                ?? await endpoints.ReadSettingsAsync(DatabaseRole.Central, timeout.Token);
             if (settings is null) return null;
             var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
             {
