@@ -6,39 +6,42 @@ import { fetchSalesGrowth, type GrowthConfig, type GrowthGauge, type SalesGrowth
 /** يُحدَّث المؤشران كل 5 دقائق، وبعد كل بيعة (refreshKey) بعد مهلة قصيرة. */
 const REFRESH_MS = 5 * 60 * 1000;
 const AFTER_SALE_MS = 15 * 1000;
-/** مدى القوس: من −50% إلى +50%؛ ما زاد يُعرض رقمه ويقف القوس عند طرفه. */
-const RANGE = 50;
 /** مدة حركة الإبرة والقوس والرقم. */
 const ANIMATION_MS = 1200;
 
 const money = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
-export function growthTone(percent: number | null): "up" | "down" | "flat" | "none" {
+/**
+ * نسبة الإنجاز (المالك 14 ديسمبر): مبيعات الآن ÷ مبيعات الأساس حتى نفس الساعة × 100، دائماً موجبة.
+ * 48% = بعنا 48% مما بيع في أيام المقارنة حتى هذه الساعة، و120% = زدنا عليها 20%.
+ */
+export function achievementPercent(gauge: Pick<GrowthGauge, "actual" | "baseline">): number | null {
+  if (gauge.baseline === null || gauge.baseline <= 0) return null;
+  return Math.round((gauge.actual / gauge.baseline) * 100);
+}
+
+export function growthTone(percent: number | null): "up" | "near" | "down" | "none" {
   if (percent === null) return "none";
-  if (percent >= 1) return "up";
-  if (percent <= -1) return "down";
-  return "flat";
+  if (percent >= 100) return "up";
+  if (percent >= 90) return "near";
+  return "down";
 }
 
 export function growthText(percent: number | null) {
-  if (percent === null) return "—";
-  if (percent > 0) return `+${percent}%`;
-  if (percent < 0) return `−${Math.abs(percent)}%`;
-  return "0%";
+  return percent === null ? "—" : `${percent}%`;
 }
 
-/** نقطة على نصف الدائرة: الزاوية 180° يسار (−50%) و0° يمين (+50%). */
+/** نقطة على نصف الدائرة: 0% يسار، 100% يمين؛ ما زاد على 100% يقف عند الطرف ويظهر رقمه. */
 function point(percent: number, radius: number) {
-  const clamped = Math.max(-RANGE, Math.min(RANGE, percent));
-  const angle = Math.PI * (1 - (clamped + RANGE) / (2 * RANGE));
+  const clamped = Math.max(0, Math.min(100, percent));
+  const angle = Math.PI * (1 - clamped / 100);
   return { x: 60 + radius * Math.cos(angle), y: 60 - radius * Math.sin(angle) };
 }
 
 function arc(from: number, to: number, radius: number) {
   const a = point(from, radius);
   const b = point(to, radius);
-  const sweep = to > from ? 1 : 0;
-  return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${radius} ${radius} 0 0 ${sweep} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
+  return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${radius} ${radius} 0 0 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
 /** يعدّ الرقم من القيمة السابقة إلى الجديدة خلال مدة الحركة (يتوقف إن طلب النظام تقليل الحركة). */
@@ -66,35 +69,33 @@ function useAnimatedNumber(target: number, duration = ANIMATION_MS) {
 }
 
 function Gauge({ gauge, title }: { gauge: GrowthGauge; title: string }) {
-  const tone = growthTone(gauge.growthPercent);
-  const target = gauge.growthPercent ?? 0;
-  // الإبرة والقوس يتحركان من الصفر إلى النسبة عند الظهور، ومن النسبة القديمة إلى الجديدة عند كل تحديث.
-  const moving = useAnimatedNumber(Math.max(-RANGE, Math.min(RANGE, target)));
-  const shown = useAnimatedNumber(target);
+  const percent = achievementPercent(gauge);
+  const tone = growthTone(percent);
+  // العقرب والقوس بمقدار النسبة: يتحركان من الصفر إليها عند الظهور، ومن القديمة إلى الجديدة عند كل تحديث.
+  const moving = useAnimatedNumber(Math.max(0, Math.min(100, percent ?? 0)));
+  const shown = useAnimatedNumber(percent ?? 0);
   const needle = point(moving, 40);
   const progressTarget = gauge.progressPercent === null ? 0 : Math.max(0, Math.min(100, gauge.progressPercent));
   const progress = useAnimatedNumber(progressTarget);
-  const shownPercent = gauge.growthPercent === null ? null : Math.round(shown);
   return (
-    <div className={`pos-growth-gauge is-${tone}`} role="group" aria-label={`${title}: ${growthText(gauge.growthPercent)}`}>
+    <div className={`pos-growth-gauge is-${tone}`} role="group" aria-label={`${title}: ${growthText(percent)}`}>
       <span className="pos-growth-title">{title}</span>
       <svg viewBox="0 0 120 68" aria-hidden="true">
-        <path className="pos-growth-track" d={arc(-RANGE, RANGE, 48)} />
-        {gauge.growthPercent !== null && Math.abs(moving) >= 0.5 ? <path className="pos-growth-fill" d={moving > 0 ? arc(0, moving, 48) : arc(moving, 0, 48)} /> : null}
-        <line className="pos-growth-zero" x1="60" y1="6" x2="60" y2="16" />
-        {gauge.growthPercent !== null ? <line className="pos-growth-needle" x1="60" y1="60" x2={needle.x.toFixed(2)} y2={needle.y.toFixed(2)} /> : null}
+        <path className="pos-growth-track" d={arc(0, 100, 48)} />
+        {percent !== null && moving >= 0.5 ? <path className="pos-growth-fill" d={arc(0, moving, 48)} /> : null}
+        {percent !== null ? <line className="pos-growth-needle" x1="60" y1="60" x2={needle.x.toFixed(2)} y2={needle.y.toFixed(2)} /> : null}
         <circle className="pos-growth-hub" cx="60" cy="60" r="4" />
       </svg>
-      <strong className="pos-growth-value" dir="ltr">{growthText(shownPercent)}</strong>
-      {gauge.growthPercent === null ? (
+      <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
+      {percent === null ? (
         <small>{gauge.samples === 0 ? "لا توجد مبيعات سابقة للمقارنة" : "لا مبيعات سابقة حتى هذه الساعة"}</small>
       ) : (
         <small>
-          <span dir="ltr">{money.format(gauge.actual)}</span> مقابل <span dir="ltr">{money.format(gauge.baseline ?? 0)}</span>
+          <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baseline ?? 0)}</span>
         </small>
       )}
       {gauge.progressPercent !== null ? (
-        <span className="pos-growth-progress" title={`تحقق ${gauge.progressPercent}% من المعدل الكامل (${money.format(gauge.baselineFull ?? 0)})`}>
+        <span className="pos-growth-progress" title={`تحقق ${gauge.progressPercent}% من مبيعات اليوم الكامل (${money.format(gauge.baselineFull ?? 0)})`}>
           <span style={{ width: `${progress}%` }} />
         </span>
       ) : null}
