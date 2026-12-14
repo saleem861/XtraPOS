@@ -427,7 +427,7 @@ public static class ItemEndpoints
             return caller.Result;
         }
 
-        if (branchId is Guid other && other != caller.Caller!.BranchId)
+        if (ItemStockRules.CentralStockBranch(caller.Caller!.BranchId, branchId, XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null) is Guid other)
         {
             return await ExecuteAsync(async () =>
             {
@@ -455,7 +455,7 @@ public static class ItemEndpoints
             return caller.Result;
         }
 
-        if (branchId is Guid other && other != caller.Caller!.BranchId)
+        if (ItemStockRules.CentralStockBranch(caller.Caller!.BranchId, branchId, XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null) is Guid other)
         {
             return await ExecuteAsync(async () =>
             {
