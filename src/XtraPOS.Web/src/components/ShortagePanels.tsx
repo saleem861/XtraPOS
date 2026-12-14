@@ -1743,7 +1743,6 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
               defaultSupplierId={defaultSupplierId}
               onDefaultSupplier={setDefaultSupplierId}
               onAct={act}
-              onMessage={onMessage}
               onConfirm={onConfirm}
             />
           ) : (
@@ -1889,14 +1888,13 @@ function LegacyTaskCard({ client, row, tab, canApprove, onAct, onConfirm }: {
 }
 
 /** بطاقة «مطلوب شراء» كالقديم، والزر الأحمر «إحالة لتاجر» بعرض كامل يفتح نافذة التاجر (مع اقتراحات). */
-function LegacyPurchaseCard({ client, row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onMessage, onConfirm }: {
+function LegacyPurchaseCard({ client, row, suppliers, defaultSupplierId, onDefaultSupplier, onAct, onConfirm }: {
   client: ShortageClient;
   row: PurchaseRow;
   suppliers: Supplier[];
   defaultSupplierId: string;
   onDefaultSupplier: (supplierId: string) => void;
   onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
-  onMessage: (message: string) => void;
   onConfirm: PanelProps["onConfirm"];
 }) {
   const [dialog, setDialog] = useState<"warehouse" | "refer" | "quantities" | null>(null);
@@ -1950,7 +1948,6 @@ function LegacyPurchaseCard({ client, row, suppliers, defaultSupplierId, onDefau
           onDefaultSupplier={onDefaultSupplier}
           onClose={() => setDialog(null)}
           onAct={onAct}
-          onMessage={onMessage}
         />,
         document.body,
       ) : null}
@@ -2078,7 +2075,7 @@ function TaskQuantitiesDialog({ client, itemId, runId, itemNumber, itemName, onC
   );
 }
 
-function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefaultSupplier, onClose, onAct, onMessage }: {
+function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefaultSupplier, onClose, onAct }: {
   kind: "warehouse" | "refer";
   row: PurchaseRow;
   suppliers: Supplier[];
@@ -2086,7 +2083,6 @@ function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefau
   onDefaultSupplier: (supplierId: string) => void;
   onClose: () => void;
   onAct: (body: Parameters<ShortageClient["taskAction"]>[0]) => Promise<void>;
-  onMessage: (message: string) => void;
 }) {
   const [quantity, setQuantity] = useState(String(row.quantity ?? 0));
   const [typed, setTyped] = useState<string | null>(null);
@@ -2094,14 +2090,23 @@ function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefau
   const supplierText = typed ?? defaultName;
   const supplier = findSupplier(suppliers, supplierText);
   const title = kind === "warehouse" ? "المخزن" : "إحالة لتاجر";
+  // الملاحظة داخل النافذة: رسالة الشاشة تكون خلف النافذة فيبدو الزر كأنه لا يستجيب.
+  const [note, setNote] = useState("");
+  const [sending, setSending] = useState(false);
   function accept() {
+    if (sending) return;
     if (kind === "warehouse") {
       const value = parseCountInput(quantity);
-      if (!value) { onMessage("أدخل الكمية المحوّلة للمخزن."); return; }
+      if (!value) { setNote("أدخل الكمية المحوّلة للمخزن."); return; }
+      setSending(true);
       void onAct({ action: "toWarehouse", itemId: row.itemId, quantity: value }).then(onClose);
       return;
     }
-    if (!supplier) { onMessage("اختر التاجر من الاقتراحات."); return; }
+    if (!supplier) {
+      setNote(supplierText.trim() ? `لا يوجد تاجر فعّال باسم «${supplierText.trim()}». اختر من الاقتراحات أو أضفه من «طلبات التزويد ← التجار».` : "اكتب اسم التاجر واختره من الاقتراحات.");
+      return;
+    }
+    setSending(true);
     void onAct({ action: "refer", itemId: row.itemId, supplierId: supplier.supplierId }).then(onClose);
   }
   return (
@@ -2119,7 +2124,10 @@ function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefau
               placeholder="اسم التاجر"
               aria-label={`التاجر ${row.itemNumber}`}
               value={supplierText}
+              autoComplete="off"
+              onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); accept(); } }}
               onChange={(event) => {
+                setNote("");
                 setTyped(event.target.value);
                 const match = findSupplier(suppliers, event.target.value);
                 if (match) onDefaultSupplier(match.supplierId);
@@ -2128,9 +2136,11 @@ function FollowPurchaseDialog({ kind, row, suppliers, defaultSupplierId, onDefau
             <datalist id={`suppliers-${row.itemId}`}>
               {suggestSuppliers(suppliers, supplierText).map((entry) => <option key={entry.supplierId} value={entry.name} />)}
             </datalist>
+            {supplier && supplierKey(supplier.name) !== supplierKey(supplierText) ? <p className="shortage-action-note">التاجر: {supplier.name}</p> : null}
           </div>
         )}
-        <DialogActions accept="تثبيت" onAccept={accept} disabled={kind === "refer" && !supplier} onCancel={onClose} />
+        {note ? <p className="shortage-action-note" role="alert">{note}</p> : null}
+        <DialogActions accept={sending ? "جارٍ التثبيت…" : "تثبيت"} onAccept={accept} disabled={sending} onCancel={onClose} />
       </div>
     </div>
   );
@@ -2166,13 +2176,23 @@ function auditWhatsAppLink(created: { requestId: string; employee: string; branc
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
 
-function supplierKey(text: string): string {
-  return normalizeDigits(text).trim().replace(/\s+/g, " ").replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").toLowerCase();
+/** مفتاح المقارنة: بلا مسافات أو أسطر أو رموز اتجاه/تطويل خفية (أسماء التجار المستوردة قد تحملها، والاقتراحات تحذف الأسطر). */
+function supplierKey(text: string | null | undefined): string {
+  return normalizeDigits(text ?? "")
+    .replace(/[\s\u0640\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, "")
+    .replace(/[أإآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").toLowerCase();
 }
 
+/** التاجر المطابق للنص؛ وإن لم يطابق تماماً وكان اقتراح واحد فقط يبدأ به أو يحتويه فهو المقصود. */
 function findSupplier(suppliers: Supplier[], text: string): Supplier | undefined {
   const key = supplierKey(text);
-  return key ? suppliers.find((entry) => supplierKey(entry.name) === key) : undefined;
+  if (!key) return undefined;
+  const exact = suppliers.find((entry) => supplierKey(entry.name) === key);
+  if (exact) return exact;
+  const starts = suppliers.filter((entry) => supplierKey(entry.name).startsWith(key));
+  if (starts.length === 1) return starts[0];
+  const contains = suppliers.filter((entry) => supplierKey(entry.name).includes(key));
+  return contains.length === 1 ? contains[0] : undefined;
 }
 
 /** أقرب الأسماء: ما يبدأ بالنص أولاً، ثم ما يحتويه، ثم الباقي؛ 8 اقتراحات. */
