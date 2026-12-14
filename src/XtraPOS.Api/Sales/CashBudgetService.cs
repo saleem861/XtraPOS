@@ -46,7 +46,7 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
         await using (var update = new SqlCommand(
             """
             UPDATE dbo.CashBudgets
-            SET Approved = 1, ApprovedByUserID = @user, ApprovedByName = @userName, ApprovedAt = SYSUTCDATETIME(), RelayedAt = NULL
+            SET Approved = 1, ApprovedByUserID = @user, ApprovedByName = @userName, ApprovedAt = SYSUTCDATETIME(), RelayedAt = CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END
             WHERE BudgetID = @id AND Approved = 0 AND POSStationID = @station;
             SELECT @@ROWCOUNT;
             """,
@@ -55,6 +55,7 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             update.Parameters.AddWithValue("@id", budgetId);
             update.Parameters.AddWithValue("@station", actor.StationId);
             update.Parameters.AddWithValue("@user", actor.UserId);
+            update.Parameters.AddWithValue("@direct", XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null);
             update.Parameters.AddWithValue("@userName", Trim(string.IsNullOrWhiteSpace(actor.DisplayName) ? "—" : actor.DisplayName.Trim(), 150));
             var changed = Convert.ToInt32(await update.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture);
             if (changed == 0)
@@ -172,11 +173,13 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             VALUES
             (
                 @id, @business, @branch, @station, @device, @session, @destination, @destinationName,
-                @amount, @note, @user, @userName, SYSUTCDATETIME(), NULL
+                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END
             );
             """,
             local))
         {
+            // الجهاز التابع بلا قاعدة: الميزانية كُتبت على المركز نفسه، فهي مُرحَّلة.
+            insert.Parameters.AddWithValue("@direct", XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null);
             insert.Parameters.AddWithValue("@id", requestId);
             insert.Parameters.AddWithValue("@business", actor.BusinessId);
             insert.Parameters.AddWithValue("@branch", actor.BranchId);

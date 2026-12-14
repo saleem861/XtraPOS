@@ -203,9 +203,11 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             SELECT station.StationID, station.StationNumber, station.StationName, branch.BranchID, branch.BranchName
             FROM dbo.POSStations AS station
             INNER JOIN dbo.Branches AS branch ON branch.BranchID = station.BranchID
-            WHERE station.IsActive = 1 AND branch.IsActive = 1;
+            WHERE station.IsActive = 1 AND branch.IsActive = 1 AND station.StationNumber < @followerBase;
             """,
             connection);
+        // محطات الأجهزة التابعة على المركز (100000+رقم النقطة) تظهر من سجل النقاط برقمها الحقيقي، فلا تتكرر.
+        command.Parameters.AddWithValue("@followerBase", XtraPOS.Api.CentralHost.CentralFollowerRoute.StationNumberBase);
         var rows = new List<StationInfo>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -220,7 +222,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
     {
         await using var command = new SqlCommand("SELECT StationNumber FROM dbo.POSStations WHERE StationID = @station;", local);
         command.Parameters.AddWithValue("@station", stationId);
-        return await command.ExecuteScalarAsync(cancellationToken) is int number ? number : 0;
+        return await command.ExecuteScalarAsync(cancellationToken) is int number ? PointNumber(number) : 0;
     }
 
     public async Task<object> ListAsync(PosDeviceContext actor, CancellationToken cancellationToken)
@@ -343,6 +345,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         await TryRelayAsync(local, central, cancellationToken);
+        await MarkFollowerRelayedAsync(local, requestId, cancellationToken);
         var saved = await ReadRowAsync(local, requestId, cancellationToken);
         return new { transfer = saved!.ToView(actor.StationId), duplicate = false, message = "تم التحويل وخُصم المبلغ من الجرار." };
     }
@@ -404,6 +407,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         await TryRelayAsync(local, central, cancellationToken);
+        await MarkFollowerRelayedAsync(local, transferId, cancellationToken);
         var saved = await ReadRowAsync(local, transferId, cancellationToken);
         return new { transfer = saved!.ToView(actor.StationId), message = "تم الاستلام وأُضيف المبلغ إلى الجرار." };
     }
@@ -491,6 +495,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         await TryRelayAsync(local, central, cancellationToken);
+        await MarkFollowerRelayedAsync(local, transferId, cancellationToken);
+        await MarkFollowerRelayedAsync(local, returnId, cancellationToken);
         var saved = await ReadRowAsync(local, transferId, cancellationToken);
         return new { transfer = saved!.ToView(actor.StationId), returnId, message = "تم الرفض وأُعيد المبلغ إلى المرسل." };
     }
@@ -920,6 +926,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         return rows;
     }
 
+    /// <summary>الجهاز التابع بلا قاعدة: التحويل كُتب على المركز نفسه، فهو مُرحَّل.</summary>
+    private static async Task MarkFollowerRelayedAsync(SqlConnection local, Guid transferId, CancellationToken cancellationToken)
+    {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            await MarkRelayedAsync(local, transferId, cancellationToken);
+        }
+    }
+
     private static async Task MarkRelayedAsync(SqlConnection local, Guid transferId, CancellationToken cancellationToken)
     {
         await using var mark = new SqlCommand(
@@ -1027,9 +1042,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         command.Parameters.AddWithValue("@station", stationId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken)
-            ? new StationInfo(reader.GetGuid(0), reader.GetInt32(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4))
+            ? new StationInfo(reader.GetGuid(0), PointNumber(reader.GetInt32(1)), reader.GetString(2), reader.GetGuid(3), reader.GetString(4))
             : null;
     }
+
+    /// <summary>رقم النقطة الظاهر: محطة الجهاز التابع على المركز 100000+رقمها، ورقمها الحقيقي هو الباقي.</summary>
+    internal static int PointNumber(int stationNumber) =>
+        stationNumber >= XtraPOS.Api.CentralHost.CentralFollowerRoute.StationNumberBase
+            ? stationNumber - XtraPOS.Api.CentralHost.CentralFollowerRoute.StationNumberBase
+            : stationNumber;
 
     private static async Task<string> ReferenceAsync(SqlConnection connection, SqlTransaction? transaction, Guid branchId, int stationNumber, CancellationToken cancellationToken)
     {
@@ -1110,6 +1131,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         if (CentralOpenerForTests is not null)
         {
             return await CentralOpenerForTests(cancellationToken);
+        }
+
+        // الجهاز التابع بلا قاعدة: «قاعدته» هي المركز، فالمركز متاح بالاتصال نفسه (للوجهات وسجل النقاط).
+        // كل نسخ بين القاعدتين يصبح بلا أثر لأن السطر موجود أصلاً.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is { } follower)
+        {
+            var direct = new SqlConnection(follower.ConnectionString);
+            await direct.OpenAsync(cancellationToken);
+            return direct;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

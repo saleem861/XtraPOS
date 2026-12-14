@@ -623,7 +623,12 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             await central.DisposeAsync();
         }
 
-        if (wroteLocal)
+        if (wroteLocal && XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الجهاز التابع: القرار كُتب على المركز نفسه.
+            await MarkRelayedAsync(local, countId, cancellationToken);
+        }
+        else if (wroteLocal)
         {
             await FinishDrawerLogAsync(local, decisionId, countId, decision: true, cancellationToken);
         }
@@ -963,6 +968,13 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
     /// <returns>null عند النجاح أو عند عدم توفر المركز؛ وإلا نص خطأ SQL ليظهر في سجل العمليات.</returns>
     private async Task<string?> RelayCountAsync(SqlConnection local, Guid countId, CancellationToken cancellationToken)
     {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            // الجهاز التابع بلا قاعدة: الجرد كُتب على المركز نفسه، فهو مُرحَّل.
+            await MarkRelayedAsync(local, countId, cancellationToken);
+            return null;
+        }
+
         var central = await OpenCentralAsync(cancellationToken);
         if (central is null)
         {
@@ -1000,16 +1012,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 countId,
                 cancellationToken);
             await CopyChildrenAsync(local, central, countId, cancellationToken);
-            await using var mark = new SqlCommand(
-                """
-                UPDATE dbo.CashDrawerCounts SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id;
-                UPDATE dbo.CashDrawerCountLines SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id;
-                UPDATE dbo.EmployeeCashErrors SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id;
-                UPDATE dbo.CashDrawerDecisions SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id;
-                """,
-                local);
-            mark.Parameters.AddWithValue("@id", countId);
-            await mark.ExecuteNonQueryAsync(cancellationToken);
+            await MarkRelayedAsync(local, countId, cancellationToken);
             return null;
         }
         catch (SqlException exception)
@@ -1017,6 +1020,20 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             // Leave RelayedAt empty so the next sync retries.
             return "تعذر ترحيل الجرد: " + SalesInquiryLocal.SqlFailure(exception.Number, exception.Message);
         }
+    }
+
+    private static async Task MarkRelayedAsync(SqlConnection local, Guid countId, CancellationToken cancellationToken)
+    {
+        await using var mark = new SqlCommand(
+            """
+            UPDATE dbo.CashDrawerCounts SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id AND RelayedAt IS NULL;
+            UPDATE dbo.CashDrawerCountLines SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id AND RelayedAt IS NULL;
+            UPDATE dbo.EmployeeCashErrors SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id AND RelayedAt IS NULL;
+            UPDATE dbo.CashDrawerDecisions SET RelayedAt = SYSUTCDATETIME() WHERE CountID = @id AND RelayedAt IS NULL;
+            """,
+            local);
+        mark.Parameters.AddWithValue("@id", countId);
+        await mark.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task EnsureCountReferencesAsync(SqlConnection local, SqlConnection central, Guid countId, CancellationToken cancellationToken)
