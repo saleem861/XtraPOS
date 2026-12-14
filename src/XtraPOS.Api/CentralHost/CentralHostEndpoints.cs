@@ -36,6 +36,7 @@ public static class CentralHostEndpoints
         group.MapPost("/company", CompanyAsync);
         group.MapPost("/company/manual", ManualCentralAsync);
         group.MapPost("/pairing", PairAsync);
+        group.MapPost("/pairing/link", PairByLinkAsync);
         group.MapPost("/devices", RegisterAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
         group.MapPost("/auth/login", LoginAsync);
@@ -336,6 +337,56 @@ public static class CentralHostEndpoints
             return Results.Ok(new
             {
                 pairingToken = pairings.Issue(user.UserId, admin, company?.CompanyId),
+                nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
+                branches = branches.Select(branch => new
+                {
+                    branchId = branch.BranchId,
+                    branchName = branch.BranchName,
+                    businessName = branch.BusinessDisplayName ?? branch.BusinessName,
+                }),
+            });
+        });
+    }
+
+    /// <summary>
+    /// QR ربط الجهاز (طلب المالك 14 ديسمبر 2026): صفحة البائع تُصدر تذكرة XQ- لشركة الترخيص (10 دقائق، جهاز واحد).
+    /// الجهاز الذي يمسحها يرسلها في رأس رمز الشركة، فيأخذ رمز ربط كمدير المركز بلا اسم ولا كلمة مرور،
+    /// ثم يختار المستخدم الفرع فقط. المسح الثاني للتذكرة نفسها يُرفض.
+    /// </summary>
+    private static async Task<IResult> PairByLinkAsync(
+        HttpContext http,
+        CentralHostIdentity identity,
+        CentralHostPairings pairings,
+        CentralHostThrottle throttle,
+        CancellationToken cancellationToken)
+    {
+        var ticket = http.Request.Headers[CentralHostIdentity.CompanyJoinHeader].ToString().Trim();
+        var key = CentralHostThrottle.Key("link-qr", http.Connection.RemoteIpAddress?.ToString());
+        var now = DateTime.UtcNow;
+        if (throttle.IsBlocked(key, now)) return Problem(AuthService.LockedMessage, StatusCodes.Status429TooManyRequests);
+        if (!identity.RequiresJoinCode || !XtraPOS.Api.Platform.CompanyCentralResolver.IsLinkTicket(ticket))
+        {
+            return Problem("رمز QR غير صالح.", StatusCodes.Status404NotFound);
+        }
+
+        if (!XtraPOS.Api.Platform.CompanyCentralResolver.ClaimLinkTicket(ticket))
+        {
+            throttle.Fail(key, now);
+            return Problem(XtraPOS.Api.Platform.CompanyCentralResolver.LinkTicketExpired, StatusCodes.Status401Unauthorized);
+        }
+
+        throttle.Succeed(key);
+        return await GuardAsync(async () =>
+        {
+            var company = await identity.CurrentCompanyAsync(cancellationToken);
+            if (company is null) return Problem(JoinCodeFirst, StatusCodes.Status400BadRequest);
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var branches = await CentralHostIdentity.BranchesForAsync(central, Guid.Empty, true, cancellationToken);
+            if (branches.Count == 0) return Problem("لا توجد فروع فعالة في هذه الشركة.", StatusCodes.Status409Conflict);
+            return Results.Ok(new
+            {
+                companyName = company.CompanyName,
+                pairingToken = pairings.Issue(Guid.Empty, true, company.CompanyId),
                 nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
                 branches = branches.Select(branch => new
                 {

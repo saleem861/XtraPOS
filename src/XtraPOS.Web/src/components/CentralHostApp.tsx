@@ -15,12 +15,15 @@ import {
   followerLogout,
   followerMe,
   getCentralHostStatus,
+  clearLinkTicketFromUrl,
   joinCodeFromUrl,
+  linkTicketFromUrl,
   readFollowerDevice,
   registerFollower,
   saveCentralHostSetup,
   saveFollowerDevice,
   startPairing,
+  startPairingByLink,
   type CentralHostStatus,
   type Pairing,
 } from "../api/centralHost";
@@ -107,7 +110,14 @@ export function CentralHostApp({
         return;
       }
       const stored = readFollowerDevice();
+      const linkTicket = linkTicketFromUrl();
+      if (linkTicket) clearLinkTicketFromUrl();
       if (!stored) {
+        // QR ربط جهاز من صفحة البائع (‎/?link=‎): بلا رمز شركة ولا مدير، اختيار الفرع فقط.
+        if (next.companyJoin && linkTicket) {
+          setView({ kind: "choose", pairing: await startPairingByLink(linkTicket) });
+          return;
+        }
         // رابط QR من حاسوب الشركة (‎/?join=‎): مباشرة إلى ربط الجهاز برمز الشركة.
         if (next.companyJoin && joinCodeFromUrl()) {
           setView({ kind: "pair" });
@@ -539,6 +549,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   return (
     <section className="card">
       <ScreenHeader title="الفرع الأصيل" onBack={onBack} />
+      {pairing.companyName ? <header className="card-header"><p className="follower-company">{pairing.companyName}</p></header> : null}
       <form className="form" onSubmit={(event) => void submit(event)}>
         <BranchCardPicker
           label="الفرع الأصيل"

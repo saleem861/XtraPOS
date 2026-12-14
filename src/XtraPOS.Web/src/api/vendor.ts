@@ -145,6 +145,21 @@ export const companyJoinCode = (licenseId: string) =>
 export const renewCompanyJoinCode = (licenseId: string) =>
   send<VendorJoinCode>(`/api/vendor/licenses/${licenseId}/join-code/renew`, { method: "POST" }, "تعذر تجديد رمز الشركة.");
 
+/** QR ربط جهاز: تذكرة لجهاز واحد ولمدة قصيرة، يُربط بها الجهاز بلا اسم مدير ولا كلمة مرور. */
+export interface VendorLinkQr {
+  companyName: string;
+  ticket: string;
+  expiresAt: string;
+}
+
+export const createLinkQr = (licenseId: string) =>
+  send<VendorLinkQr>(`/api/vendor/licenses/${licenseId}/link-qr`, { method: "POST" }, "تعذر إنشاء QR الربط.");
+
+/** رابط QR: يفتح الموقع على الجهاز الجديد مباشرة على اختيار الفرع. */
+export function linkQrUrl(ticket: string, origin: string = window.location.origin): string {
+  return `${origin}/?link=${encodeURIComponent(ticket)}`;
+}
+
 /** أجهزة شركة الترخيص كما يعرفها الموقع (للتأكد أن كل نقطة حية مسجّلة وتتصل). */
 export interface VendorDevice {
   deviceId: string;
@@ -212,6 +227,7 @@ export const eventLabel: Record<string, string> = {
   ActivationOverLimit: "تفعيل مرفوض: فوق الحد",
   JoinCodeRenewed: "تجديد رمز الشركة",
   JoinCodeViewedByVendor: "عرض رمز الشركة (البائع)",
+  DeviceLinkQrIssued: "QR ربط جهاز (البائع)",
   JoinCodeRenewedByVendor: "تجديد رمز الشركة (البائع)",
   ComputerRegistered: "تسجيل حاسوب تلقائياً",
   FingerprintMismatch: "بصمة جهاز مختلفة",

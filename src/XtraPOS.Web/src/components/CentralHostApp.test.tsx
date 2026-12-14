@@ -272,6 +272,37 @@ describe("central host (note 21)", () => {
       window.history.pushState({}, "", "/");
     }
   });
+
+  it("QR ربط جهاز من صفحة البائع: الموبايل يختار الفرع فقط، بلا رمز ولا مدير", async () => {
+    asPhone();
+    const ticket = "XQ-abcDEF123_-xyzABC456789";
+    window.history.pushState({}, "", `/?link=${ticket}`);
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: true, publicOrigin: window.location.origin, databaseName: null, setupTokenPending: false, companyJoin: true });
+      if (call.url === "/api/central-host/pairing/link") {
+        return reply({ companyName: "شركة النور", pairingToken: "pair-q", nextPosNumber: 9, branches: [{ branchId: device.branchId, branchName: "الرئيسي", businessName: "شركة النور" }] });
+      }
+      if (call.url === "/api/central-host/devices") return reply(device);
+      return undefined;
+    });
+    try {
+      render(<CentralHostApp phone onNavigate={() => undefined} />);
+
+      await screen.findByText(/رقم النقطة الجديد: 9/);
+      expect(document.querySelector(".follower-company")?.textContent).toBe("شركة النور");
+      expect(window.location.search).toBe("");
+      expect(calls.find((call) => call.url === "/api/central-host/pairing/link")!.headers["x-company-join"]).toBe(ticket);
+      expect(calls.some((call) => call.url === "/api/central-host/pairing")).toBe(false);
+
+      await userEvent.click(screen.getByRole("button", { name: "إنهاء الإعداد" }));
+      await screen.findByText("تسجيل الدخول");
+      const register = calls.find((call) => call.url === "/api/central-host/devices")!;
+      expect(register.headers["x-company-join"]).toBe(ticket);
+      expect(JSON.parse(register.body)).toMatchObject({ pairingToken: "pair-q", branchId: device.branchId });
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });
 
 describe("فرع تابع على حاسوب", () => {

@@ -1,9 +1,12 @@
+import QRCode from "qrcode";
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   companyJoinCode,
+  createLinkQr,
   eventLabel,
   issueLicense,
   kindLabel,
+  linkQrUrl,
   listDevices,
   listEvents,
   listLicenses,
@@ -24,6 +27,7 @@ import {
   type VendorEvent,
   type VendorJoinCode,
   type VendorLicense,
+  type VendorLinkQr,
 } from "../api/vendor";
 import { DateInput } from "./DateInput";
 import { formatDateTime } from "../dateFormat";
@@ -238,6 +242,19 @@ function LicenseList({
     }
   };
 
+  const [linkQr, setLinkQr] = useState<(VendorLinkQr & { licenseId: string }) | null>(null);
+
+  const showLinkQr = async (license: VendorLicense) => {
+    setBusyId(license.licenseId);
+    try {
+      setLinkQr({ ...(await createLinkQr(license.licenseId)), licenseId: license.licenseId });
+    } catch (caught) {
+      onError(caught, "تعذر إنشاء QR الربط.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const [devices, setDevices] = useState<{ licenseId: string; rows: VendorDevice[] } | null>(null);
 
   const showDevices = async (license: VendorLicense) => {
@@ -313,6 +330,9 @@ function LicenseList({
                     {license.activatedAt ? (
                       <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showCode(license, false)}>رمز الشركة</button>
                     ) : null}
+                    {license.activatedAt && license.status !== "Suspended" ? (
+                      <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showLinkQr(license)}>QR ربط جهاز</button>
+                    ) : null}
                     {license.activatedAt ? (
                       <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showDevices(license)}>الأجهزة</button>
                     ) : null}
@@ -339,6 +359,18 @@ function LicenseList({
                     </td>
                   </tr>
                 ) : null}
+                {linkQr?.licenseId === license.licenseId ? (
+                  <tr className="vendor-link-qr-row">
+                    <td colSpan={9}>
+                      <LinkQrPanel
+                        qr={linkQr}
+                        busy={busyId === license.licenseId}
+                        onRenew={() => void showLinkQr(license)}
+                        onClose={() => setLinkQr(null)}
+                      />
+                    </td>
+                  </tr>
+                ) : null}
                 {devices?.licenseId === license.licenseId ? (
                   <tr className="vendor-devices-row">
                     <td colSpan={9}>
@@ -353,6 +385,55 @@ function LicenseList({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * QR ربط جهاز (طلب المالك 14 ديسمبر 2026): يُمسح من الموبايل أو التابلت أو الحاسوب، فيُفتح الموقع مباشرة على
+ * اختيار الفرع واسم النقطة، بلا رمز شركة ولا اسم مدير ولا كلمة مرور. لجهاز واحد ولعشر دقائق.
+ */
+export function LinkQrPanel({ qr, busy, onRenew, onClose }: {
+  qr: VendorLinkQr;
+  busy: boolean;
+  onRenew: () => void;
+  onClose: () => void;
+}) {
+  const url = linkQrUrl(qr.ticket);
+  const [image, setImage] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    let cancelled = false;
+    void QRCode.toDataURL(url, { margin: 1, width: 240 })
+      .then((value) => { if (!cancelled) setImage(value); })
+      .catch(() => { if (!cancelled) setImage(""); });
+    return () => { cancelled = true; };
+  }, [url]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const left = Math.max(0, Math.floor((new Date(qr.expiresAt).getTime() - now) / 1000));
+  const expired = left === 0;
+  const minutes = Math.floor(left / 60);
+  const seconds = String(left % 60).padStart(2, "0");
+
+  return (
+    <div className="vendor-link-qr" role="group" aria-label={`QR ربط جهاز لشركة ${qr.companyName}`}>
+      {image && !expired ? <img src={image} alt="رمز QR لربط جهاز" width={240} height={240} /> : null}
+      <div className="vendor-link-qr-text">
+        <strong>ربط جهاز بشركة «{qr.companyName}»</strong>
+        <span>امسح الرمز بكاميرا الجهاز الجديد: يفتح التطبيق ويطلب اختيار الفرع فقط، ثم يدخل مباشرة.</span>
+        <span>{expired ? "انتهت صلاحية الرمز." : `صالح لجهاز واحد، وينتهي بعد ${minutes}:${seconds}.`}</span>
+        <div className="vendor-link-qr-actions">
+          <button type="button" className="primary-button" disabled={busy} onClick={onRenew}>QR جديد</button>
+          <button type="button" className="ghost-button" onClick={() => void navigator.clipboard?.writeText(url)}>نسخ الرابط</button>
+          <button type="button" className="ghost-button" onClick={onClose}>إخفاء</button>
+        </div>
+      </div>
+    </div>
   );
 }
 

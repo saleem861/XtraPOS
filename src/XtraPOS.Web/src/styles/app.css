@@ -7209,6 +7209,19 @@ html.pos-fit .app:has(.pos-workspace) {
 .vendor-table .vendor-actions .primary-button,
 .vendor-table .vendor-actions .danger-button { min-height: 40px; padding: 6px 12px; }
 .vendor-muted { color: var(--muted); font-size: 14px; margin: 0; }
+/* QR ربط جهاز (صفحة البائع) */
+.vendor-link-qr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 8px 0;
+}
+.vendor-link-qr img { border-radius: 12px; background: #fff; padding: 8px; box-shadow: var(--shadow); }
+.vendor-link-qr-text { display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.vendor-link-qr-text strong { font-size: 18px; }
+.vendor-link-qr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.vendor-link-qr-actions button { min-height: 40px; padding: 6px 14px; }
 .vendor-status {
   display: inline-block;
   border-radius: 999px;

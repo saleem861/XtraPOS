@@ -46,7 +46,14 @@ import { visibleSteps } from "./setup/wizardFlow";
 import { GlobalWaiting } from "./components/GlobalWaiting";
 import { CentralHostApp } from "./components/CentralHostApp";
 import { FollowerBranchSetup } from "./components/FollowerBranchSetup";
-import { clearFollowerDevice, currentFollower, readFollowerDevice, saveFollowerDevice } from "./api/centralHost";
+import {
+  clearFollowerDevice,
+  clearLinkTicketFromUrl,
+  currentFollower,
+  linkTicketFromUrl,
+  readFollowerDevice,
+  saveFollowerDevice,
+} from "./api/centralHost";
 import { isMobileDevice } from "./centralHost/mobile";
 import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
 
@@ -54,7 +61,7 @@ type Phase =
   | { kind: "loading" }
   | { kind: "centralHost" }
   | { kind: "phone" }
-  | { kind: "followerSetup" }
+  | { kind: "followerSetup"; linkTicket?: string }
   | { kind: "offline" }
   | { kind: "error"; message: string }
   | { kind: "choice"; configuredBranch?: LocalBranchConfiguration | null; localAppUrl?: string | null }
@@ -216,8 +223,15 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       // «فرع تابع» على حاسوب أو تابليت (قرار المالك 13 ديسمبر 2026): تطبيق الفرع كاملاً بكل شاشاته،
       // وكل بياناته من المركز مباشرة باسم الفرع المربوط ورقم واسم النقطة التابعة.
       const follower = readFollowerDevice();
+      const linkTicket = linkTicketFromUrl();
+      if (linkTicket) clearLinkTicketFromUrl();
       if (follower) {
         await openFollower(follower);
+        return;
+      }
+      // QR ربط جهاز من صفحة البائع (طلب المالك 14 ديسمبر 2026): اختيار الفرع والنقطة فقط، بلا رموز ولا مدير.
+      if (linkTicket) {
+        setPhase({ kind: "followerSetup", linkTicket });
         return;
       }
       const storedEarly = status.status === "DatabaseUnavailable" ? await loadPersistedDevice() : null;
@@ -677,6 +691,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         ) : null}
         {phase.kind === "followerSetup" ? (
           <FollowerBranchSetup
+            linkTicket={phase.linkTicket}
             onCancel={() => void refresh()}
             onRegistered={(session) => {
               saveFollowerDevice(session);

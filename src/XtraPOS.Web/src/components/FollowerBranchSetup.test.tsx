@@ -98,6 +98,40 @@ describe("«فرع تابع»", () => {
     expect(onRegistered.mock.calls[0][0]).toMatchObject({ follower: true, deviceToken: "pc-token" });
   });
 
+  it("QR ربط جهاز: يبدأ من اختيار الفرع بلا رمز ولا مدير", async () => {
+    const user = userEvent.setup();
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/pairing/link") return reply({ ...pairing, companyName: "Smoker World" });
+      if (call.url === "/api/central-host/devices") return reply(session);
+      return undefined;
+    });
+    const onRegistered = vi.fn();
+    render(<FollowerBranchSetup linkTicket="XQ-ticket-1234567890abcdef" onCancel={() => undefined} onRegistered={onRegistered} />);
+
+    await screen.findByText("Shop1P2");
+    expect(document.querySelector(".follower-company")?.textContent).toBe("Smoker World");
+    expect(screen.queryByLabelText("اسم المدير")).toBeNull();
+    await user.click(screen.getByText("Shop2"));
+    await user.click(screen.getByRole("button", { name: "ربط الحاسوب" }));
+
+    await vi.waitFor(() => expect(onRegistered).toHaveBeenCalled());
+    expect(calls.find((call) => call.url === "/api/central-host/pairing/link")!.headers["x-company-join"]).toBe("XQ-ticket-1234567890abcdef");
+    const register = calls.find((call) => call.url === "/api/central-host/devices")!;
+    expect(register.headers["x-company-join"]).toBe("XQ-ticket-1234567890abcdef");
+    expect(JSON.parse(register.body)).toMatchObject({ pairingToken: "pair-1", posNumber: 12, deviceName: "كاونتر 12" });
+  });
+
+  it("QR مستعمل أو منتهٍ: رسالة واضحة وزر الربط برمز الشركة", async () => {
+    stub((call) => {
+      if (call.url === "/api/central-host/pairing/link") return reply({ message: "انتهت صلاحية رمز QR أو استُعمل لجهاز آخر. اطلب رمزاً جديداً." }, 401);
+      return undefined;
+    });
+    render(<FollowerBranchSetup linkTicket="XQ-ticket-1234567890abcdef" onCancel={() => undefined} onRegistered={() => undefined} />);
+
+    expect(await screen.findByText(/استُعمل لجهاز آخر/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ربط برمز الشركة" })).toBeTruthy();
+  });
+
   it("manual central sends the ticket instead of a company code", async () => {
     const user = userEvent.setup();
     const calls = stub((call) => {

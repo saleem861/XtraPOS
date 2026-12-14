@@ -36,6 +36,8 @@ export interface Pairing {
   branches: PairingBranch[];
   /** رمز الشركة الذي بدأ به الربط (يُرسل مع تسجيل الجهاز ليصل لمركز نفس الشركة). */
   joinCode?: string;
+  /** اسم الشركة (يأتي مع QR ربط الجهاز). */
+  companyName?: string;
 }
 
 /** رأس رمز الشركة: يحدد مركز الشركة قبل أن يُربط الجهاز. */
@@ -47,6 +49,28 @@ export function joinCodeFromUrl(search: string = window.location.search): string
     return (new URLSearchParams(search).get("join") ?? "").trim().toUpperCase().slice(0, 20);
   } catch {
     return "";
+  }
+}
+
+/** QR ربط الجهاز من صفحة البائع (‎/?link=XQ-…‎). حروفه كما هي (لا تُكبّر). */
+export function linkTicketFromUrl(search: string = window.location.search): string {
+  try {
+    const value = (new URLSearchParams(search).get("link") ?? "").trim();
+    return /^XQ-[A-Za-z0-9_-]{16,64}$/.test(value) ? value : "";
+  } catch {
+    return "";
+  }
+}
+
+/** يُزال الرمز من شريط العنوان بعد استعماله، فلا يُعاد عند التحديث. */
+export function clearLinkTicketFromUrl(): void {
+  try {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("link")) return;
+    url.searchParams.delete("link");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  } catch {
+    // لا شيء: الرمز لمرة واحدة على الخادم على أي حال.
   }
 }
 
@@ -123,6 +147,16 @@ export async function startPairing(username: string, password: string, joinCode?
     "تعذر دخول المدير.",
   );
   return joinCode ? { ...pairing, joinCode } : pairing;
+}
+
+/** QR ربط الجهاز: رمز ربط كمدير المركز بلا اسم ولا كلمة مرور (لجهاز واحد). */
+export async function startPairingByLink(ticket: string): Promise<Pairing> {
+  const pairing = await send<Pairing>(
+    "/api/central-host/pairing/link",
+    { method: "POST", headers: joinHeaders(ticket), body: "{}" },
+    "تعذر فتح رمز QR.",
+  );
+  return { ...pairing, joinCode: ticket };
 }
 
 export function registerFollower(

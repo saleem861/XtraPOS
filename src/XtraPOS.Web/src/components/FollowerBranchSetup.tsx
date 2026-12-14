@@ -1,10 +1,11 @@
 import { KeyRound, Server } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   findCentralManually,
   findCompany,
   registerFollower,
   startPairing,
+  startPairingByLink,
   type Pairing,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
@@ -12,7 +13,7 @@ import type { DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { ScreenHeader } from "./ScreenHeader";
 
-type Step = "source" | "code" | "manual" | "admin" | "branch";
+type Step = "source" | "code" | "manual" | "admin" | "branch" | "link";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof SetupClientError || error instanceof Error ? error.message || fallback : fallback;
@@ -33,13 +34,16 @@ export function parsePointNumber(value: string): number | null {
  * باسم الفرع المختار واسم ورقم النقطة الجديدة، ويتوقف بانقطاع الإنترنت.
  */
 export function FollowerBranchSetup({
+  linkTicket,
   onCancel,
   onRegistered,
 }: {
+  /** QR ربط جهاز من صفحة البائع: يتخطى الرمز والمدير، ويبدأ من اختيار الفرع. */
+  linkTicket?: string;
   onCancel: () => void;
   onRegistered: (session: DeviceSession) => void;
 }) {
-  const [step, setStep] = useState<Step>("source");
+  const [step, setStep] = useState<Step>(linkTicket ? "link" : "source");
   const [code, setCode] = useState("");
   const [server, setServer] = useState("");
   const [port, setPort] = useState("");
@@ -56,6 +60,34 @@ export function FollowerBranchSetup({
   const [pointName, setPointName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+
+  const linkStarted = useRef(false);
+  useEffect(() => {
+    if (!linkTicket || linkStarted.current) return;
+    linkStarted.current = true;
+    void (async () => {
+      setPending(true);
+      try {
+        const paired = await startPairingByLink(linkTicket);
+        setCompany(paired.companyName ?? "");
+        setJoinCode(linkTicket);
+        choosePairing(paired);
+      } catch (failure) {
+        setError(errorText(failure, "تعذر فتح رمز QR."));
+      } finally {
+        setPending(false);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkTicket]);
+
+  function choosePairing(paired: Pairing) {
+    setPairing(paired);
+    setBranchId(paired.branches.length === 1 ? paired.branches[0].branchId : "");
+    setPointNumber(String(paired.nextPosNumber));
+    setPointName(`كاونتر ${paired.nextPosNumber}`);
+    go("branch");
+  }
 
   function go(next: Step) {
     setError("");
@@ -110,12 +142,8 @@ export function FollowerBranchSetup({
     event.preventDefault();
     void run(async () => {
       const paired = await startPairing(username.trim(), password, joinCode);
-      setPairing(paired);
-      setBranchId(paired.branches.length === 1 ? paired.branches[0].branchId : "");
-      setPointNumber(String(paired.nextPosNumber));
-      setPointName(`كاونتر ${paired.nextPosNumber}`);
       setPassword("");
-      go("branch");
+      choosePairing(paired);
     }, "تعذر دخول المدير.");
   }
 
@@ -142,6 +170,23 @@ export function FollowerBranchSetup({
   }
 
   const errorLine = error ? <p className="form-error" role="alert">{error}</p> : null;
+
+  if (step === "link") {
+    return (
+      <section className="card">
+        <ScreenHeader title="ربط الجهاز برمز QR" onBack={onCancel} />
+        <header className="card-header">
+          <p>{pending ? "جاري فتح رمز QR..." : "تعذر فتح رمز QR. اطلب رمزاً جديداً من صفحة البائع، أو اربط الجهاز برمز الشركة."}</p>
+        </header>
+        {errorLine}
+        {!pending ? (
+          <div className="wizard-actions">
+            <button className="primary-button" type="button" onClick={() => go("source")}>ربط برمز الشركة</button>
+          </div>
+        ) : null}
+      </section>
+    );
+  }
 
   if (step === "source") {
     return (
@@ -238,7 +283,7 @@ export function FollowerBranchSetup({
 
   return (
     <section className="card">
-      <ScreenHeader title="اختيار الفرع" onBack={() => go("admin")} />
+      <ScreenHeader title="اختيار الفرع" onBack={linkTicket ? onCancel : () => go("admin")} />
       <header className="card-header">
         {company ? <p className="follower-company">{company}</p> : null}
         <p>يعمل هذا الحاسوب على قاعدة المركز مباشرة باسم الفرع المختار واسم ورقم النقطة الجديدة، ويحتاج الإنترنت دائماً.</p>
