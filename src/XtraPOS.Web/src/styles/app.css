@@ -8006,6 +8006,10 @@ html.pos-fit .app:has(.pos-workspace) {
 .drawer-quick-button svg { width: 26px; height: 26px; }
 .drawer-quick-button.is-expense { grid-column: 1 / -1; background: linear-gradient(180deg, #f3f0ff, #e6e0ff); border-color: #b7a8f0; color: #4b2aa8; }
 .drawer-quick-button.is-expense:hover { box-shadow: 0 4px 12px rgb(75 42 168 / 18%); }
+.drawer-quick-button.is-budget { grid-column: 1 / -1; background: linear-gradient(180deg, #eef6ff, #dbeafe); border-color: #93c5fd; color: #1d4ed8; }
+.drawer-quick-button.is-budget:hover { box-shadow: 0 4px 12px rgb(29 78 216 / 18%); }
+.drawer-quick:has(.is-expense):has(.is-budget) .drawer-quick-button.is-expense,
+.drawer-quick:has(.is-expense):has(.is-budget) .drawer-quick-button.is-budget { grid-column: auto; }
 .drawer-side .drawer-action { min-height: 64px; font-size: 20px; font-weight: 800; border-radius: 14px; width: 100%; }
 .drawer-side article.drawer-total, .drawer-side article.drawer-expected { justify-items: center; text-align: center; padding: 10px 8px; }
 .drawer-side article.drawer-total span, .drawer-side article.drawer-expected span { font-size: 18px; font-weight: 800; color: #14365c; }
@@ -8037,6 +8041,13 @@ html.pos-fit .app:has(.pos-workspace) {
 .cash-expenses-list { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 6px; padding: 10px 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; }
 .cash-expenses-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .cash-expenses-list li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eef2f7; }
+.cash-budgets .cash-expenses-list li { align-items: center; }
+.cash-budgets .cash-expenses-list li > span { flex: 1; display: grid; gap: 2px; }
+.cash-budgets .cash-expenses-list li small { color: #5b6b7f; font-size: 13px; font-weight: 600; }
+.cash-budgets .cash-expenses-list li.is-approved { background: #f4f6f9; }
+.cash-budgets-approve { min-height: 40px; padding: 4px 12px; font-weight: 800; }
+.cash-budgets .cash-expenses-tile.is-selected { border-color: #1d4ed8; background: #eef6ff; color: #1d4ed8; box-shadow: 0 0 0 2px rgb(29 78 216 / 20%); }
+.cash-budgets .cash-expenses-target { background: #eef6ff; color: #1d4ed8; }
 @media (max-width: 899px) { .cash-expenses-body { grid-template-columns: 1fr; overflow: auto; } }
 
 /* «تقرير الربح والخسارة» و«التكاليف الثابتة» */

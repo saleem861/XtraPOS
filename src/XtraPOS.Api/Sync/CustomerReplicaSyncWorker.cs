@@ -88,6 +88,15 @@ public sealed class CustomerReplicaSyncWorker(IServiceProvider services, SyncSta
             logger.LogWarning(exception, "Cash expenses sync did not finish.");
         }
 
+        try
+        {
+            await provider.GetRequiredService<XtraPOS.Api.Sales.CashBudgetService>().SynchronizeAsync(stoppingToken);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Cash budgets sync did not finish.");
+        }
+
         if (state is SharedDataSync.ReplicaNotInitialized or SharedDataSync.ReplicaBootstrapping
             || await sync.CatalogMissingAsync(settings, stoppingToken))
         {

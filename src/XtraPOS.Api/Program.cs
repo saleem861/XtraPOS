@@ -301,6 +301,7 @@ builder.Services.AddScoped<CashSessionService>();
 builder.Services.AddScoped<CashDrawerService>();
 builder.Services.AddScoped<CashTransferService>();
 builder.Services.AddScoped<CashExpenseService>();
+builder.Services.AddScoped<CashBudgetService>();
 builder.Services.AddScoped<EmployeeCashErrorService>();
 builder.Services.AddScoped<XtraPOS.Api.Customers.CustomerPurchasesService>();
 builder.Services.AddScoped<XtraPOS.Api.Catalog.QuickItemsService>();

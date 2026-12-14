@@ -165,6 +165,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Expected drawer amount may be negative (transfers/expenses). Same SQL file as central 062.
     public const string CashDrawerExpectedNegativeMigrationId = "073_CashDrawerExpectedNegative";
     public const string CashDrawerExpectedNegativeMigrationName = "Cash drawer expected amount may be negative";
+    // Budgets (ميزانية) paid out of the cash drawer + destinations + manager audit. Same SQL file as central 063.
+    public const string CashBudgetsMigrationId = "074_CashBudgets";
+    public const string CashBudgetsMigrationName = "Budgets paid out of the cash drawer";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -467,6 +470,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CashDrawerExpectedNegativeMigrationId,
             CashDrawerExpectedNegativeMigrationName,
             "XtraPOS.Api.Data.Shared.CashDrawerExpectedNegative.sql"),
+        new(
+            CashBudgetsMigrationId,
+            CashBudgetsMigrationName,
+            "XtraPOS.Api.Data.Shared.CashBudgets.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
