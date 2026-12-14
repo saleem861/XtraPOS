@@ -30,8 +30,9 @@ describe("SalesGrowthGauges", () => {
     }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
-    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy());
-    expect(screen.getByText("−25%")).toBeTruthy();
+    // الرقم يتحرك من الصفر إلى النسبة ثم يستقر عليها.
+    await waitFor(() => expect(screen.getByText("+20%")).toBeTruthy(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByText("−25%")).toBeTruthy(), { timeout: 3000 });
     expect(screen.getByText("الوردية الصباحية")).toBeTruthy();
     expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
   });

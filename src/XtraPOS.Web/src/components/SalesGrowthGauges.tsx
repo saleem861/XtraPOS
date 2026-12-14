@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import type { DeviceSession } from "../types/setup";
 import { fetchSalesGrowth, type GrowthConfig, type GrowthGauge, type SalesGrowth } from "../api/salesGrowth";
@@ -8,6 +8,8 @@ const REFRESH_MS = 5 * 60 * 1000;
 const AFTER_SALE_MS = 15 * 1000;
 /** مدى القوس: من −50% إلى +50%؛ ما زاد يُعرض رقمه ويقف القوس عند طرفه. */
 const RANGE = 50;
+/** مدة حركة الإبرة والقوس والرقم. */
+const ANIMATION_MS = 1200;
 
 const money = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
 
@@ -39,22 +41,51 @@ function arc(from: number, to: number, radius: number) {
   return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${radius} ${radius} 0 0 ${sweep} ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
+/** يعدّ الرقم من القيمة السابقة إلى الجديدة خلال مدة الحركة (يتوقف إن طلب النظام تقليل الحركة). */
+function useAnimatedNumber(target: number, duration = ANIMATION_MS) {
+  const [value, setValue] = useState(0);
+  const from = useRef(0);
+  useEffect(() => {
+    const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce || typeof window.requestAnimationFrame !== "function") { from.current = target; setValue(target); return undefined; }
+    const start = from.current;
+    const began = performance.now();
+    let frame = 0;
+    const step = (now: number) => {
+      const t = Math.min(1, (now - began) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const current = start + (target - start) * eased;
+      from.current = current;
+      setValue(current);
+      if (t < 1) frame = window.requestAnimationFrame(step);
+    };
+    frame = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(frame);
+  }, [target, duration]);
+  return value;
+}
+
 function Gauge({ gauge, title }: { gauge: GrowthGauge; title: string }) {
   const tone = growthTone(gauge.growthPercent);
-  const value = gauge.growthPercent ?? 0;
-  const needle = point(value, 40);
-  const progress = gauge.progressPercent === null ? null : Math.max(0, Math.min(100, gauge.progressPercent));
+  const target = gauge.growthPercent ?? 0;
+  // الإبرة والقوس يتحركان من الصفر إلى النسبة عند الظهور، ومن النسبة القديمة إلى الجديدة عند كل تحديث.
+  const moving = useAnimatedNumber(Math.max(-RANGE, Math.min(RANGE, target)));
+  const shown = useAnimatedNumber(target);
+  const needle = point(moving, 40);
+  const progressTarget = gauge.progressPercent === null ? 0 : Math.max(0, Math.min(100, gauge.progressPercent));
+  const progress = useAnimatedNumber(progressTarget);
+  const shownPercent = gauge.growthPercent === null ? null : Math.round(shown);
   return (
     <div className={`pos-growth-gauge is-${tone}`} role="group" aria-label={`${title}: ${growthText(gauge.growthPercent)}`}>
       <span className="pos-growth-title">{title}</span>
       <svg viewBox="0 0 120 68" aria-hidden="true">
         <path className="pos-growth-track" d={arc(-RANGE, RANGE, 48)} />
-        {gauge.growthPercent !== null && value !== 0 ? <path className="pos-growth-fill" d={value > 0 ? arc(0, value, 48) : arc(value, 0, 48)} /> : null}
+        {gauge.growthPercent !== null && Math.abs(moving) >= 0.5 ? <path className="pos-growth-fill" d={moving > 0 ? arc(0, moving, 48) : arc(moving, 0, 48)} /> : null}
         <line className="pos-growth-zero" x1="60" y1="6" x2="60" y2="16" />
         {gauge.growthPercent !== null ? <line className="pos-growth-needle" x1="60" y1="60" x2={needle.x.toFixed(2)} y2={needle.y.toFixed(2)} /> : null}
         <circle className="pos-growth-hub" cx="60" cy="60" r="4" />
       </svg>
-      <strong className="pos-growth-value" dir="ltr">{growthText(gauge.growthPercent)}</strong>
+      <strong className="pos-growth-value" dir="ltr">{growthText(shownPercent)}</strong>
       {gauge.growthPercent === null ? (
         <small>{gauge.samples === 0 ? "لا توجد مبيعات سابقة للمقارنة" : "لا مبيعات سابقة حتى هذه الساعة"}</small>
       ) : (
@@ -62,7 +93,7 @@ function Gauge({ gauge, title }: { gauge: GrowthGauge; title: string }) {
           <span dir="ltr">{money.format(gauge.actual)}</span> مقابل <span dir="ltr">{money.format(gauge.baseline ?? 0)}</span>
         </small>
       )}
-      {progress !== null ? (
+      {gauge.progressPercent !== null ? (
         <span className="pos-growth-progress" title={`تحقق ${gauge.progressPercent}% من المعدل الكامل (${money.format(gauge.baselineFull ?? 0)})`}>
           <span style={{ width: `${progress}%` }} />
         </span>
