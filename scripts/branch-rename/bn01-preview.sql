@@ -37,6 +37,7 @@ SELECT s.name, t.name, c.name,
        CASE
            WHEN t.name = N'Branches' AND c.name = N'BranchName' THEN N'يُعالَج أولاً بالكود'
            WHEN t.name LIKE N'%Backup%' THEN N'جدول نسخة احتياطية'
+           WHEN t.name IN (N'DatabaseSchemaHistory', N'AiActivityLog') THEN N'سجل الترحيلات أو سجل المساعد (نص تاريخي)'
            WHEN t.name LIKE N'Legacy%' THEN N'أرشيف النظام القديم (Shop2 فيه اسم قاعدة قديمة)'
            WHEN t.name LIKE N'%Sync%' OR t.name LIKE N'%Outbox%' OR t.name LIKE N'%Inbox%' OR t.name LIKE N'%Queue%'
                 OR t.name LIKE N'%Migration%' OR t.name = N'SchemaVersions' OR t.name LIKE N'%Import%' THEN N'مزامنة/ترحيل/سجل استيراد'
