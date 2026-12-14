@@ -2720,6 +2720,21 @@ html.pos-pro-shell .topbar {
   letter-spacing: 0.5px;
 }
 
+/* تلميح F2 على «بحث عن صنف»: شارة كبيرة مقروءة مثل F3. */
+.pos-key-hint.pos-key-hint-big {
+  margin-inline-start: 10px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--teal-dark);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  opacity: 1;
+  letter-spacing: 0.5px;
+}
+
 /* بعد إتمام البيع: المجموع والمدفوع والباقي بخط كبير. */
 .pos-sale-done {
   display: flex;

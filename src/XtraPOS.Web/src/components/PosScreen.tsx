@@ -608,12 +608,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   }, [quantityTarget, priceEdit, paying, searchOpen, customerOpen, missingItem]);
 
   // اختصارات لوحة المفاتيح: F9 = إتمام البيع ثم تأكيد الدفع، F8 = مسح السلة (ضغطة ثانية للتأكيد)،
-  // F3 = فتح شاشة رقم الزبون (مثل النقر على «رقم الزبون»)؛ على الحاسوب فقط.
+  // F3 = فتح شاشة رقم الزبون (مثل النقر على «رقم الزبون»)، F2 = فتح «بحث عن صنف»؛ على الحاسوب فقط.
   // قارئ الباركود يرسل Enter فقط، فلا تعارض مع مفاتيح F.
   const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   shortcutRef.current = (event: KeyboardEvent) => {
-    if (event.key !== "F9" && event.key !== "F8" && event.key !== "F3") return;
-    if (event.key === "F3" && phone) return;
+    if (event.key !== "F9" && event.key !== "F8" && event.key !== "F3" && event.key !== "F2") return;
+    if ((event.key === "F3" || event.key === "F2") && phone) return;
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     if (event.repeat || !cart) return;
@@ -623,6 +623,16 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     }
     const otherScreenOpen = surfaceOpen || creditOpen || registerOpen || membershipOpen || heldOpen || printSheet || debtCustomer
       || document.querySelector(".pos-overlay, .pos-drawer, [role='dialog'], [aria-modal='true']") !== null;
+    if (event.key === "F2") {
+      if (paying) return;
+      if (searchOpen) {
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (otherScreenOpen) return;
+      setSearchOpen(true);
+      return;
+    }
     if (event.key === "F3") {
       if (paying) return;
       if (customerOpen) {
@@ -1607,7 +1617,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           />
           <button className="nav-button" type="submit"><CirclePlus className="pos-pro-icon" aria-hidden="true" />إضافة</button>
         </form>
-        <button className="nav-button" type="button" onClick={() => setSearchOpen((open) => !open)}><Search className="pos-pro-icon" aria-hidden="true" />بحث عن صنف</button>
+        <button className="nav-button pos-item-search" type="button" aria-keyshortcuts={phone ? undefined : "F2"} onClick={() => setSearchOpen((open) => !open)}><Search className="pos-pro-icon" aria-hidden="true" />بحث عن صنف{phone ? null : <kbd className="pos-key-hint pos-key-hint-big" aria-hidden="true">F2</kbd>}</button>
         <p className="pos-meta">{!cart.customerId ? "الزبون: زبون عادي · " : customerIdentity ? `الزبون: ${customerIdentity} · ` : null}<span className={connected ? "status-ok" : "status-error"}>{connected ? "متصل بخادم الفرع" : "خادم الفرع غير متاح. السلة محفوظة."}</span></p>
       </div>
       <p id="pos-fast-help" className="pos-help">من 1 إلى 300 تُحسب قيمة ميزان. لإضافة صنف برقمه استخدم # مثل #224.</p>
