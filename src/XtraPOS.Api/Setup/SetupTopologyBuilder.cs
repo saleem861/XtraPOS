@@ -53,6 +53,8 @@ public static class SetupTopologyBuilder
             request.CashboxNumber,
             operationalBranchOverride ?? SelectedBranchTarget.FromRequest(request),
             request.BranchDataDirectory,
-            request.RemoteDataDirectory);
+            request.RemoteDataDirectory,
+            Guid.TryParse(request.AdoptBranchId, out var adopt) && adopt != Guid.Empty ? adopt : null,
+            request.CounterDatabase);
     }
 }

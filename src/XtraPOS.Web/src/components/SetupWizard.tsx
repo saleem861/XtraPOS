@@ -2067,7 +2067,7 @@ function triggerInstallerDownload() {
   link.remove();
 }
 
-function NewLocalBranchDatabase({
+export function NewLocalBranchDatabase({
   databaseName,
   agentId,
   branchInstance,
@@ -2078,6 +2078,7 @@ function NewLocalBranchDatabase({
   onMessage,
   onSimulate,
   onConfirm,
+  confirmLabel = "تأكيد اسم القاعدة",
 }: {
   databaseName: string;
   agentId: string;
@@ -2089,6 +2090,7 @@ function NewLocalBranchDatabase({
   onMessage: (message: string) => void;
   onSimulate: () => void;
   onConfirm: () => void;
+  confirmLabel?: string;
 }) {
   const [status, setStatus] = useState<LocalAgentStatus | null>(null);
   const [expectedVersion, setExpectedVersion] = useState("0.3.0");
@@ -2311,7 +2313,7 @@ function NewLocalBranchDatabase({
             return;
           }
           onConfirm();
-        }}>تأكيد اسم القاعدة</button>
+        }}>{confirmLabel}</button>
       )}
     </div>
   );

@@ -309,6 +309,16 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         DeviceCache.TryRemove(device.DeviceId, out _);
     }
 
+    /// <summary>نقطة تابعة أُلغي ربطها: لا تُحسب بعد الآن من حد أجهزة الترخيص.</summary>
+    public async Task DeactivateDeviceAsync(Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("UPDATE dbo.CompanyDevices SET IsActive = 0 WHERE DeviceID = @device;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        DeviceCache.TryRemove(deviceId, out _);
+    }
+
     /// <summary>
     /// حاسوب غير مسجّل في المنصّة يسأل عن ترخيصه: إن كان نقطة بيع فعّالة في مركز شركة مفعّلة (ترخيص مركزي)،
     /// يُسجَّل تلقائياً ضمن حد الأجهزة والفروع. هكذا تُسجَّل نقاط الشركة التي أُعدّت بعد التفعيل، وكل حاسوب ينضم لاحقاً.

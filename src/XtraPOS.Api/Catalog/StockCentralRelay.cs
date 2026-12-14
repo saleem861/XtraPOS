@@ -206,7 +206,14 @@ public static class StockCentralRelay
 
         try
         {
-            await ApplyCentralAsync(central, pending, cancellationToken);
+            if (await Setup.CounterDatabase.PosNumberAsync(local, cancellationToken) is int counter)
+            {
+                await ApplyCounterAsync(central, counter, pending, cancellationToken);
+            }
+            else
+            {
+                await ApplyCentralAsync(central, pending, cancellationToken);
+            }
         }
         catch (Exception exception) when (exception is SqlException or InvalidOperationException)
         {
@@ -449,6 +456,96 @@ public static class StockCentralRelay
             throw;
         }
     }
+
+    /// <summary>
+    /// كاونتر بقاعدة خاصة لفرع موجود (<see cref="Setup.CounterDatabase"/>): كل حركة تُثبَّت على رصيد المركز بفارقها
+    /// كطلب تصحيح مطبَّق على المركز (معرّفه = معرّف الحركة، فإعادة الإرسال لا تكرر)، ويأخذ حاسوب الفرع الفارق
+    /// في أول مزامنة؛ حين يرجع صداه لا يُضاف ثانية. الرصيد المطلق (جرد على الكاونتر) وحركات السرعة فقط لا تُرسل.
+    /// </summary>
+    private static async Task ApplyCounterAsync(SqlConnection central, int posNumber, IReadOnlyList<PendingMovement> pending, CancellationToken cancellationToken)
+    {
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            if (!await Inventory.CentralStock.IsReadyAsync(central, transaction, cancellationToken))
+            {
+                throw new InvalidOperationException(Inventory.CentralStock.NotReady);
+            }
+
+            var sold = new List<(Guid Branch, Guid Item, DateTime At)>();
+            foreach (var movement in pending)
+            {
+                if (!CounterMovementPosts(movement.HistoryOnly, movement.PostingMode, movement.QuantityDelta)) continue;
+                var (counted, expected) = Sales.FollowerSaleStock.CorrectionFor(movement.QuantityDelta);
+                try
+                {
+                    await Inventory.CentralStock.PostCorrectionAsync(
+                        central,
+                        transaction,
+                        new Inventory.CentralStock.CorrectionInput(
+                            movement.BranchId,
+                            movement.ItemId,
+                            movement.Id,
+                            movement.SourceType,
+                            movement.SourceDocumentId,
+                            counted,
+                            expected,
+                            Setup.CounterDatabase.Reason(posNumber, Label(movement.SourceType)),
+                            Guid.Empty,
+                            $"الكاونتر {posNumber}"),
+                        cancellationToken);
+                }
+                catch (Inventory.InventoryException exception) when (exception.StatusCode == StatusCodes.Status404NotFound)
+                {
+                    // صنف غير موجود في المركز (أُنشئ محلياً ولم يصل بعد): لا يوقف بقية الحركات.
+                    continue;
+                }
+
+                if (movement.SourceType is StockSourceTypes.Sale or StockSourceTypes.SaleReturn)
+                {
+                    sold.Add((movement.BranchId, movement.ItemId, movement.OccurredAt));
+                }
+            }
+
+            foreach (var branch in sold.GroupBy(row => row.Branch))
+            {
+                await using (var first = new SqlCommand(
+                    """
+                    MERGE dbo.BranchSnapshotStatus AS status
+                    USING (SELECT @branch AS BranchID, @first AS FirstSale) AS sales ON status.BranchID = sales.BranchID
+                    WHEN MATCHED AND (status.FirstSaleAt IS NULL OR status.FirstSaleAt > sales.FirstSale)
+                        THEN UPDATE SET FirstSaleAt = sales.FirstSale
+                    WHEN NOT MATCHED
+                        THEN INSERT (BranchID, LastPushAt, FirstSaleAt) VALUES (sales.BranchID, SYSUTCDATETIME(), sales.FirstSale);
+                    """,
+                    central,
+                    transaction))
+                {
+                    first.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch.Key;
+                    first.Parameters.Add("@first", SqlDbType.DateTime2).Value = branch.Min(row => row.At);
+                    await first.ExecuteNonQueryAsync(cancellationToken);
+                }
+
+                await Inventory.CentralStock.RecomputeRatesAsync(
+                    central,
+                    transaction,
+                    branch.Key,
+                    branch.Select(row => row.Item).Distinct().ToList(),
+                    cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            throw;
+        }
+    }
+
+    /// <summary>حركة كاونتر تُثبَّت على المركز: فارق حقيقي، لا رصيد مطلق ولا حركة سرعة فقط.</summary>
+    public static bool CounterMovementPosts(bool historyOnly, string postingMode, decimal delta) =>
+        !historyOnly && delta != 0m && !string.Equals(postingMode, StockPostingModes.Absolute, StringComparison.Ordinal);
 
     private static async Task MarkSentAsync(SqlConnection local, IReadOnlyList<PendingMovement> pending, CancellationToken cancellationToken)
     {

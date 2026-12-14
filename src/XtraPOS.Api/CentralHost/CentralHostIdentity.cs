@@ -358,13 +358,124 @@ public sealed class CentralHostIdentity(
         return CentralHostRules.DistinctBranches(rows);
     }
 
-    public static async Task<int> SuggestPosNumberAsync(SqlConnection central, CancellationToken cancellationToken)
+    public static async Task<int> SuggestPosNumberAsync(SqlConnection central, CancellationToken cancellationToken) =>
+        PosNumberAllocator.SuggestNext(await UsedPointNumbersAsync(central, null, cancellationToken));
+
+    /// <summary>
+    /// الأرقام المستعملة: سجل نقاط المركز، ونقاط البيع (POSStations) وصناديق الفروع التي وصلت المركز،
+    /// فلا يأخذ كاونتر جديد رقم نقطة حاسوب الفرع الرئيسي (المركز يرفض تكرار رقم النقطة أو الصندوق في الفرع).
+    /// </summary>
+    private static async Task<List<int>> UsedPointNumbersAsync(SqlConnection central, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
         var used = new List<int>();
-        await using var command = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry;", central);
+        await using var command = new SqlCommand(
+            $"""
+            SELECT PosNumber FROM dbo.CentralPosRegistry{(transaction is null ? "" : " WITH (UPDLOCK, HOLDLOCK)")};
+            IF OBJECT_ID(N'dbo.POSStations', N'U') IS NOT NULL SELECT StationNumber FROM dbo.POSStations;
+            IF OBJECT_ID(N'dbo.Cashboxes', N'U') IS NOT NULL SELECT CashboxNumber FROM dbo.Cashboxes;
+            """,
+            central,
+            transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
-        return PosNumberAllocator.SuggestNext(used);
+        do
+        {
+            while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
+        }
+        while (await reader.NextResultAsync(cancellationToken));
+        return used;
+    }
+
+    /// <summary>
+    /// كاونتر بقاعدة خاصة: يحجز رقم نقطة جديداً للفرع في سجل نقاط المركز (بلا جهاز بعد؛ يربطه الإعداد بجهاز الحاسوب).
+    /// إعادة المحاولة بنفس الرقم لنفس الفرع قبل اكتمال الإعداد تأخذ نفس الحجز.
+    /// </summary>
+    public static async Task<int> ReserveCounterPointAsync(SqlConnection central, Guid branchId, int? requestedNumber, string posName, CancellationToken cancellationToken)
+    {
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        try
+        {
+            if (requestedNumber is int retry and > 0)
+            {
+                await using var pending = new SqlCommand(
+                    "SELECT COUNT(*) FROM dbo.CentralPosRegistry WHERE PosNumber = @number AND BranchID = @branch AND DeviceID IS NULL;",
+                    central,
+                    transaction);
+                pending.Parameters.Add("@number", SqlDbType.Int).Value = retry;
+                pending.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+                if (Convert.ToInt32(await pending.ExecuteScalarAsync(cancellationToken)) > 0)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                    return retry;
+                }
+            }
+
+            var used = await UsedPointNumbersAsync(central, transaction, cancellationToken);
+            if (CentralHostRules.PointNumberProblem(requestedNumber, used) is { } numberProblem)
+            {
+                throw new CentralHostException(numberProblem, StatusCodes.Status409Conflict);
+            }
+
+            var number = requestedNumber ?? PosNumberAllocator.SuggestNext(used);
+            await using (var insert = new SqlCommand(
+                """
+                INSERT INTO dbo.CentralPosRegistry (PosNumber, BranchID, PosName, Status)
+                VALUES (@number, @branch, @name, N'Active');
+                """,
+                central,
+                transaction))
+            {
+                insert.Parameters.Add("@number", SqlDbType.Int).Value = number;
+                insert.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+                insert.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = posName;
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return number;
+        }
+        catch
+        {
+            if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>إلغاء ربط نقطة تابعة: الجهاز غير فعّال، ورقمها يُحرَّر من سجل النقاط (يمكن استعماله لنقطة جديدة).</summary>
+    public static async Task ReleaseAsync(SqlConnection central, HostDevice device, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            UPDATE dbo.CentralMobileDevices SET IsActive = 0 WHERE DeviceID = @device;
+            DELETE FROM dbo.CentralPosRegistry WHERE DeviceID = @device AND PosNumber = @number;
+            """,
+            central);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = device.DeviceId;
+        command.Parameters.Add("@number", SqlDbType.Int).Value = device.PosNumber;
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>مدير قاعدة الكاونتر: المدير الذي ربط الجهاز إن كان مديراً، وإلا أول مدير فعّال في المركز (ربط QR).</summary>
+    public static async Task<Guid?> CounterAdminAsync(SqlConnection central, Guid preferredUserId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT TOP (1) u.UserID
+            FROM dbo.Users AS u
+            INNER JOIN dbo.UserRoles AS ur ON ur.UserID = u.UserID
+            INNER JOIN dbo.Roles AS r ON r.RoleID = ur.RoleID AND r.RoleCode = N'Admin'
+            WHERE u.IsActive = 1
+            ORDER BY CASE WHEN u.UserID = @preferred THEN 0 ELSE 1 END, u.Username;
+            """,
+            central);
+        command.Parameters.Add("@preferred", SqlDbType.UniqueIdentifier).Value = preferredUserId;
+        return await command.ExecuteScalarAsync(cancellationToken) as Guid?;
+    }
+
+    public static async Task<string?> BranchCodeAsync(SqlConnection central, Guid branchId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT BranchCode FROM dbo.Branches WHERE BranchID = @branch;", central);
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     /// <summary>

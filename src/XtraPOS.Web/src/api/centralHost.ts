@@ -1,5 +1,5 @@
-import type { CurrentUser, DeviceSession } from "../types/setup";
-import { deviceHeaders, SetupClientError } from "./client";
+import type { CurrentUser, DeviceSession, SetupStreamEvent } from "../types/setup";
+import { deviceHeaders, readSetupStream, SetupClientError } from "./client";
 
 /** الملاحظة 21: خادم المركز الذي يتصل به الموبايل «الجهاز التابع» مباشرة. */
 export interface CentralHostStatus {
@@ -171,6 +171,44 @@ export function registerFollower(
     "/api/central-host/devices",
     { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId, deviceName, platform, posNumber }) },
     "تعذر ربط هذا الجهاز.",
+  );
+}
+
+/** «إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)»: كاونتر جديد للفرع بقاعدة محلية على هذا الحاسوب. */
+export interface CounterDatabaseInput {
+  pairingToken: string;
+  branchId: string;
+  posNumber: number;
+  posName: string;
+  branchAgentId: string;
+  branchInstance: string;
+  branchDatabaseName: string;
+}
+
+export async function createCounterDatabase(
+  input: CounterDatabaseInput,
+  joinCode: string | undefined,
+  onEvent: (event: SetupStreamEvent) => void,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch("/api/central-host/counter-database", {
+      method: "POST",
+      headers: { ...joinHeaders(joinCode), Accept: "application/x-ndjson" },
+      body: JSON.stringify(input),
+    });
+  } catch {
+    throw new SetupClientError("تعذر الاتصال بالموقع. تأكد من الإنترنت ثم أعد المحاولة.");
+  }
+  await readSetupStream(response, onEvent);
+}
+
+/** «إعادة تهيئة النقطة» على النقطة التابعة: مدير مسجّل الدخول يلغي ربط هذا الجهاز ويحرّر رقم نقطته. */
+export async function releaseFollowerDevice(session: DeviceSession): Promise<void> {
+  await send(
+    "/api/central-host/devices/current/release",
+    { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" },
+    "تعذر إعادة تهيئة هذه النقطة.",
   );
 }
 

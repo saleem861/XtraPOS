@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { FollowerBranchSetup, parsePointNumber } from "./FollowerBranchSetup";
+import { counterDatabaseName, FollowerBranchSetup, parsePointNumber } from "./FollowerBranchSetup";
 
 type Call = { url: string; method: string; body: string; headers: Record<string, string> };
 
@@ -121,6 +121,47 @@ describe("«فرع تابع»", () => {
     expect(JSON.parse(register.body)).toMatchObject({ pairingToken: "pair-1", posNumber: 12, deviceName: "كاونتر 12" });
   });
 
+  it("بعد اختيار الفرع: سؤال نوع الربط، و«ربط بقاعدة البيانات» كما كان", async () => {
+    const user = userEvent.setup();
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/pairing/link") return reply({ ...pairing, companyName: "Smoker World" });
+      if (call.url === "/api/central-host/devices") return reply(session);
+      return undefined;
+    });
+    const onRegistered = vi.fn();
+    const onOwnDatabase = vi.fn();
+    render(<FollowerBranchSetup linkTicket="XQ-ticket-1234567890abcdef" onCancel={() => undefined} onRegistered={onRegistered} onOwnDatabase={onOwnDatabase} />);
+
+    await screen.findByText("Shop1P2");
+    await user.click(screen.getByText("Shop2"));
+    await user.click(screen.getByRole("button", { name: "متابعة" }));
+
+    expect(screen.getByRole("button", { name: /إنشاء قاعدة بيانات خاصة \(جهاز مبيعات وفوترة\)/ })).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/central-host/devices")).toBe(false);
+    await user.click(screen.getByRole("button", { name: /ربط بقاعدة البيانات \(جرد واستطلاع فقط\)/ }));
+
+    await vi.waitFor(() => expect(onRegistered).toHaveBeenCalled());
+    expect(onOwnDatabase).not.toHaveBeenCalled();
+    expect(JSON.parse(calls.find((call) => call.url === "/api/central-host/devices")!.body)).toMatchObject({ posNumber: 12 });
+  });
+
+  it("«إنشاء قاعدة بيانات خاصة» يفتح خطوة قاعدة هذا الحاسوب باسم مقترح", async () => {
+    const user = userEvent.setup();
+    stub((call) => {
+      if (call.url === "/api/central-host/pairing/link") return reply({ ...pairing, companyName: "Smoker World" });
+      return undefined;
+    });
+    render(<FollowerBranchSetup linkTicket="XQ-ticket-1234567890abcdef" onCancel={() => undefined} onRegistered={vi.fn()} onOwnDatabase={vi.fn()} />);
+
+    await screen.findByText("Shop1P2");
+    await user.click(screen.getByText("Shop2"));
+    await user.click(screen.getByRole("button", { name: "متابعة" }));
+    await user.click(screen.getByRole("button", { name: /إنشاء قاعدة بيانات خاصة/ }));
+
+    expect((screen.getByLabelText("اسم قاعدة البيانات") as HTMLInputElement).value).toBe("XtraPOS_Point12");
+    expect(screen.getByRole("button", { name: "إنشاء القاعدة والربط" })).toBeTruthy();
+  });
+
   it("QR مستعمل أو منتهٍ: رسالة واضحة وزر الربط برمز الشركة", async () => {
     stub((call) => {
       if (call.url === "/api/central-host/pairing/link") return reply({ message: "انتهت صلاحية رمز QR أو استُعمل لجهاز آخر. اطلب رمزاً جديداً." }, 401);
@@ -168,6 +209,10 @@ describe("«فرع تابع»", () => {
     await user.type(screen.getByLabelText("رمز الترخيص أو رمز الشركة"), "XJ-AAAA-BBBB");
     await user.click(screen.getByRole("button", { name: "متابعة" }));
     expect((await screen.findByRole("alert")).textContent).toContain("رمز الشركة غير صحيح");
+  });
+
+  it("suggested counter database name", () => {
+    expect(counterDatabaseName(12)).toBe("XtraPOS_Point12");
   });
 
   it("point number must be a positive whole number", () => {

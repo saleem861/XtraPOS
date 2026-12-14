@@ -40,7 +40,9 @@ public sealed record TopologyPlan(
     int? CashboxNumber = null,
     SqlEndpointSettings? OperationalBranch = null,
     string? BranchDataDirectory = null,
-    string? RemoteDataDirectory = null);
+    string? RemoteDataDirectory = null,
+    Guid? AdoptBranchId = null,
+    bool CounterDatabase = false);
 
 public sealed class CreateBranchRequest
 {
@@ -100,6 +102,13 @@ public sealed class CreateBranchRequest
     public string? LicenseCode { get; set; }
     /// <summary>إصدار اتفاقية الترخيص الذي وافق عليه المدير عند إدخال الرمز.</summary>
     public string? EulaVersion { get; set; }
+    /// <summary>
+    /// «فرع تابع» بقاعدة بيانات خاصة (المالك 14 ديسمبر 2026): فرع المركز الذي ينضم إليه هذا الحاسوب
+    /// كنقطة مبيعات جديدة (كاونتر جديد). يملؤه الموقع من رمز الربط، لا المتصفح.
+    /// </summary>
+    public string? AdoptBranchId { get; set; }
+    /// <summary>قاعدة كاونتر لفرع موجود: لا تأخذ جرد الفرع ولا تحويلاته، وحركات مخزونها تُثبَّت على المركز ويأخذها حاسوب الفرع.</summary>
+    public bool CounterDatabase { get; set; }
 }
 
 public sealed record AdminAccount(
