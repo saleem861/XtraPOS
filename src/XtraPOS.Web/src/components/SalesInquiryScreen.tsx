@@ -164,6 +164,8 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
       saleNumber: source.saleNumber,
       useBranch: String(source.useBranch),
       branchName: source.branchName,
+      // الرمز يحدد الفرع في المركز حتى لو اختلف اسمه هناك عن اسمه في قاعدة هذا الجهاز.
+      branchCode: options.branches?.find((branch) => branch.branchName.trim() === source.branchName.trim())?.branchCode ?? "",
       useClass: String(source.useClass && source.classifications.length > 0),
       classifications: source.classifications.join("\u001e"),
       modifiedOnly: String(source.modifiedOnly),
