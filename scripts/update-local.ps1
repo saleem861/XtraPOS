@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Continue"
-$root = "D:\Google\XtraPOS"
+$root = Split-Path -Parent $PSScriptRoot
 $log = Join-Path $root "artifacts\update-local.log"
 $lock = Join-Path $root "artifacts\update-local.lock"
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
