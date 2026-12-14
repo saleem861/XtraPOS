@@ -1,0 +1,54 @@
+using XtraPOS.Api.Sales;
+using Xunit;
+
+namespace XtraPOS.Api.Tests;
+
+public class LegacySalesInquiryTests
+{
+    private static LegacySalesInquiry.Criteria Criteria(string? code = "03", string? item = null, bool match = false, DateOnly? day = null, bool modified = false, string[]? classes = null) =>
+        new(Guid.NewGuid(), "الفرع الاول", code, day, day, null, null, null, item, match, null, null, null, null, null, classes ?? [], modified);
+
+    [Fact]
+    public void Build_FiltersBranchByCodeOtherwiseByName()
+    {
+        var byCode = LegacySalesInquiry.Build(Criteria());
+        Assert.Contains("branch.BranchCode = @lgBranchCode", byCode.Where);
+        Assert.DoesNotContain("BranchName", byCode.Where);
+
+        var byName = LegacySalesInquiry.Build(Criteria(code: ""));
+        Assert.Contains("branch.BranchName = @lgBranchName", byName.Where);
+    }
+
+    [Fact]
+    public void Build_UsesLocalSaleDatesAndOptionalFilters()
+    {
+        var filter = LegacySalesInquiry.Build(Criteria(item: "36510", day: new DateOnly(2026, 12, 1), modified: true, classes: ["ألبان"]));
+        Assert.Contains("legacyLine.SaleDate >= @lgDateFrom AND legacyLine.SaleDate <= @lgDateTo", filter.Where);
+        Assert.Contains("legacyLine.ParentItemNumber = @lgItem", filter.Where);
+        Assert.Contains("legacyLine.IsModified = 1", filter.Where);
+        Assert.Contains("@lgClass0", filter.Where);
+        Assert.All(filter.Parameters, parameter => Assert.StartsWith("@lg", parameter.ParameterName));
+
+        var exact = LegacySalesInquiry.Build(Criteria(item: "36510", match: true));
+        Assert.Contains("legacyLine.ItemNumber = @lgItem", exact.Where);
+        Assert.DoesNotContain("ParentItemNumber", exact.Where);
+    }
+
+    [Theory]
+    [InlineData(30, 0, 50, 0, 30, 0, 20)]
+    [InlineData(30, 50, 50, 30, 0, 20, 50)]
+    [InlineData(0, 100, 50, 0, 0, 100, 50)]
+    [InlineData(120, 50, 50, 50, 50, 0, 0)]
+    public void SplitPage_PutsVellPosSalesFirstThenArchive(int newTotal, int skip, int take, int newSkip, int newTake, int legacySkip, int legacyTake) =>
+        Assert.Equal((newSkip, newTake, legacySkip, legacyTake), LegacySalesInquiry.SplitPage(newTotal, skip, take));
+
+    [Fact]
+    public void LocalToUtc_ConvertsPalestineLocalTime()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Test-Plus-Two", TimeSpan.FromHours(2), "Test-Plus-Two", "Test-Plus-Two");
+        var utc = LegacySalesInquiry.LocalToUtc(new DateTime(2026, 12, 1, 18, 0, 0), zone);
+        Assert.Equal(new DateTime(2026, 12, 1, 16, 0, 0, DateTimeKind.Utc), utc);
+        Assert.Equal(DateTimeKind.Utc, utc!.Value.Kind);
+        Assert.Null(LegacySalesInquiry.LocalToUtc(null, zone));
+    }
+}
