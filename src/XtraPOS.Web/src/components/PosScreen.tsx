@@ -607,11 +607,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [quantityTarget, priceEdit, paying, searchOpen, customerOpen, missingItem]);
 
-  // اختصارات لوحة المفاتيح: F9 = إتمام البيع ثم تأكيد الدفع، F8 = مسح السلة (ضغطة ثانية للتأكيد).
+  // اختصارات لوحة المفاتيح: F9 = إتمام البيع ثم تأكيد الدفع، F8 = مسح السلة (ضغطة ثانية للتأكيد)،
+  // F3 = فتح شاشة رقم الزبون (مثل النقر على «رقم الزبون»)؛ على الحاسوب فقط.
   // قارئ الباركود يرسل Enter فقط، فلا تعارض مع مفاتيح F.
   const shortcutRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
   shortcutRef.current = (event: KeyboardEvent) => {
-    if (event.key !== "F9" && event.key !== "F8") return;
+    if (event.key !== "F9" && event.key !== "F8" && event.key !== "F3") return;
+    if (event.key === "F3" && phone) return;
     if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     if (event.repeat || !cart) return;
@@ -621,6 +623,17 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     }
     const otherScreenOpen = surfaceOpen || creditOpen || registerOpen || membershipOpen || heldOpen || printSheet || debtCustomer
       || document.querySelector(".pos-overlay, .pos-drawer, [role='dialog'], [aria-modal='true']") !== null;
+    if (event.key === "F3") {
+      if (paying) return;
+      if (customerOpen) {
+        customerInputRef.current?.focus();
+        return;
+      }
+      if (otherScreenOpen) return;
+      setCustomerTarget("sale");
+      openCustomerSearch();
+      return;
+    }
     if (otherScreenOpen) return;
     if (event.key === "F9") {
       if (cart.lines.length === 0 || checkoutPending) return;
@@ -1602,7 +1615,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div><button type="button" className="pos-customer-number" onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
+        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
         <div><button type="button" onClick={openCustomerSearch}><span>اسم الزبون</span><strong title={saleCustomer?.name ?? "زبون عادي"}>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>

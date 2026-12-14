@@ -534,6 +534,23 @@ describe("POS cashier screen", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "كمية صنف منخفض" })).toBeNull());
   });
 
+  it("opens the customer number search with F3", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const chip = await screen.findByRole("button", { name: /رقم الزبون/ });
+    expect(chip.getAttribute("aria-keyshortcuts")).toBe("F3");
+    await cashier.keyboard("{F3}");
+    const input = await screen.findByLabelText("بحث عن زبون", { selector: "input" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+  });
+
   it("edits quantity from the current value with the keyboard and keypad", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
