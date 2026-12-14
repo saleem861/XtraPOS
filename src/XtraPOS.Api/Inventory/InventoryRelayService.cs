@@ -44,6 +44,12 @@ public sealed class InventoryRelayService(
         if (branchId is not Guid branch) return none;
 
         var today = InventoryCalendar.Today();
+        // كاونتر بقاعدة خاصة: جرد الفرع وتصحيحاته وتحويلاته لحاسوب الفرع وحده؛ هنا سرعة البيع المحلية فقط.
+        if (await XtraPOS.Api.Setup.CounterDatabase.PosNumberAsync(local, cancellationToken) is not null)
+        {
+            return none with { RatesUpdated = await RefreshSalesRatesAsync(local, branch, today, cancellationToken) };
+        }
+
         var central = await counting.OpenCentralAsync(cancellationToken);
         try
         {

@@ -53,6 +53,8 @@ import {
   linkTicketFromUrl,
   readFollowerDevice,
   saveFollowerDevice,
+  createCounterDatabase,
+  type CounterDatabaseInput,
 } from "./api/centralHost";
 import { isMobileDevice } from "./centralHost/mobile";
 import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
@@ -180,6 +182,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
   const onboardingAuthorization = useRef(readOnboardingAuthorization());
   const organizationReady = useRef(false);
   const runId = useRef(0);
+  const counterSetup = useRef(false);
   const offlineAttempts = useRef(0);
 
   // برنامج الفرع قد يكون ما زال يبدأ (بعد تشغيل الجهاز أو بلا إنترنت): يُعاد الاتصال تلقائياً
@@ -353,6 +356,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
 
   async function startSetup(input: BranchSetupInput) {
     const id = ++runId.current;
+    counterSetup.current = false;
     setDraft(input);
     if (input.deviceRole === "CentralOnly") {
       setPhase({
@@ -396,6 +400,31 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         return;
       }
 
+      setPhase((current) =>
+        current.kind === "progress"
+          ? { ...current, running: false, error: message, steps: markActiveAsError(current.steps), existingBranch: null }
+          : current,
+      );
+    }
+  }
+
+  /** «فرع تابع» ← «إنشاء قاعدة بيانات خاصة»: نفس شاشة تقدم الإعداد، والإعداد على خدمة VellPOS في هذا الحاسوب. */
+  async function startCounterSetup(input: CounterDatabaseInput, joinCode: string) {
+    const id = ++runId.current;
+    counterSetup.current = true;
+    setPhase({ kind: "progress", steps: pendingSteps(), error: "", running: true, existingBranch: null, remoteCompleted: "" });
+    try {
+      await createCounterDatabase(input, joinCode || undefined, (event) => {
+        if (runId.current !== id) {
+          return;
+        }
+        applySetupEvent(event);
+      });
+    } catch (error) {
+      if (runId.current !== id) {
+        return;
+      }
+      const message = error instanceof SetupClientError ? error.message : "تعذر إنشاء قاعدة هذا الحاسوب.";
       setPhase((current) =>
         current.kind === "progress"
           ? { ...current, running: false, error: message, steps: markActiveAsError(current.steps), existingBranch: null }
@@ -697,6 +726,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
               saveFollowerDevice(session);
               void openFollower(session).catch(() => setPhase({ kind: "offline" }));
             }}
+            onOwnDatabase={(input, joinCode) => void startCounterSetup(input, joinCode)}
           />
         ) : null}
         {phase.kind === "wizard" ? (
@@ -718,8 +748,23 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             running={phase.running}
             existingBranch={phase.existingBranch}
             remoteCompleted={phase.remoteCompleted}
-            onRetry={() => void startSetup(draft)}
-            onEdit={() => setPhase({ kind: "wizard" })}
+            onRetry={() => {
+              // كاونتر بقاعدة خاصة: رمز الربط استُعمل، فإعادة المحاولة تبدأ من ربط الحاسوب من جديد.
+              if (counterSetup.current) {
+                counterSetup.current = false;
+                setPhase({ kind: "followerSetup" });
+                return;
+              }
+              void startSetup(draft);
+            }}
+            onEdit={() => {
+              if (counterSetup.current) {
+                counterSetup.current = false;
+                setPhase({ kind: "followerSetup" });
+                return;
+              }
+              setPhase({ kind: "wizard" });
+            }}
             onRefresh={() => void refresh()}
             onRelink={() => setPhase({ kind: "unregistered", intent: "join" })}
           />

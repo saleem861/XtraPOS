@@ -1,10 +1,11 @@
-import { KeyRound, Server } from "lucide-react";
+import { Database, KeyRound, Server, Wifi } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   findCentralManually,
   findCompany,
   registerFollower,
   startPairing,
+  type CounterDatabaseInput,
   startPairingByLink,
   type Pairing,
 } from "../api/centralHost";
@@ -12,8 +13,10 @@ import { SetupClientError } from "../api/client";
 import type { DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { ScreenHeader } from "./ScreenHeader";
+import { NewLocalBranchDatabase } from "./SetupWizard";
+import { branchDatabaseNameReady } from "../setup/connectionContext";
 
-type Step = "source" | "code" | "manual" | "admin" | "branch" | "link";
+type Step = "source" | "code" | "manual" | "admin" | "branch" | "mode" | "database" | "link";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof SetupClientError || error instanceof Error ? error.message || fallback : fallback;
@@ -27,21 +30,31 @@ export function parsePointNumber(value: string): number | null {
   return number > 0 ? number : null;
 }
 
+/** اسم مقترح لقاعدة الكاونتر على هذا الحاسوب (حروف لاتينية وأرقام فقط). */
+export function counterDatabaseName(pointNumber: number | null): string {
+  return `XtraPOS_Point${pointNumber ?? ""}`;
+}
+
 /**
  * «فرع تابع» (المالك 12 ديسمبر 2026): حاسوب إضافي لفرع موجود.
  * رمز الترخيص (أو رمز الشركة) أو إدخال المركز يدوياً ← اسم وكلمة مرور المدير ← كل الفروع بلا تكرار ←
  * الفرع واسم ورقم النقطة الجديدة ← الربط. الشركة المركزية: يعمل الحاسوب على قاعدة المركز مباشرة
  * باسم الفرع المختار واسم ورقم النقطة الجديدة، ويتوقف بانقطاع الإنترنت.
+ * بعد اختيار الفرع (المالك 14 ديسمبر 2026): «إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)» ← قاعدة فرع محلية
+ * على هذا الحاسوب كنقطة مبيعات جديدة (كاونتر جديد) للفرع، أو «ربط بقاعدة البيانات (جرد واستطلاع فقط)» كما كان.
  */
 export function FollowerBranchSetup({
   linkTicket,
   onCancel,
   onRegistered,
+  onOwnDatabase,
 }: {
   /** QR ربط جهاز من صفحة البائع: يتخطى الرمز والمدير، ويبدأ من اختيار الفرع. */
   linkTicket?: string;
   onCancel: () => void;
   onRegistered: (session: DeviceSession) => void;
+  /** «إنشاء قاعدة بيانات خاصة»: الإعداد يجري على خدمة VellPOS في هذا الحاسوب، ويتابعه التطبيق بشاشة التقدم. */
+  onOwnDatabase?: (input: CounterDatabaseInput, joinCode: string) => void;
 }) {
   const [step, setStep] = useState<Step>(linkTicket ? "link" : "source");
   const [code, setCode] = useState("");
@@ -60,6 +73,9 @@ export function FollowerBranchSetup({
   const [pointName, setPointName] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [counterDb, setCounterDb] = useState("");
+  const [agentId, setAgentId] = useState("");
+  const [agentInstance, setAgentInstance] = useState("");
 
   const linkStarted = useRef(false);
   useEffect(() => {
@@ -163,10 +179,43 @@ export function FollowerBranchSetup({
       setError("اكتب اسم النقطة.");
       return;
     }
+    if (!counterDb) setCounterDb(counterDatabaseName(number));
+    if (onOwnDatabase) go("mode");
+    else linkCentral(number);
+  }
+
+  /** «ربط بقاعدة البيانات (جرد واستطلاع فقط)»: كما كان، الحاسوب يعمل على قاعدة المركز مباشرة. */
+  function linkCentral(number = parsePointNumber(pointNumber)) {
+    if (!pairing || number === null) return;
     void run(async () => {
       const session = await registerFollower(pairing.pairingToken, branchId, pointName.trim(), "windows", joinCode, number);
       onRegistered({ ...session, follower: true });
     }, "تعذر ربط هذا الحاسوب.");
+  }
+
+  function createOwnDatabase() {
+    const number = parsePointNumber(pointNumber);
+    if (!pairing || number === null || !onOwnDatabase) return;
+    if (!agentId.trim() || !agentInstance.trim()) {
+      setError("اختر خادم SQL على هذا الحاسوب.");
+      return;
+    }
+    if (!branchDatabaseNameReady(counterDb)) {
+      setError("اسم قاعدة البيانات غير صالح (حروف لاتينية وأرقام وشرطة سفلية).");
+      return;
+    }
+    onOwnDatabase(
+      {
+        pairingToken: pairing.pairingToken,
+        branchId,
+        posNumber: number,
+        posName: pointName.trim(),
+        branchAgentId: agentId,
+        branchInstance: agentInstance,
+        branchDatabaseName: counterDb.trim(),
+      },
+      joinCode,
+    );
   }
 
   const errorLine = error ? <p className="form-error" role="alert">{error}</p> : null;
@@ -281,12 +330,68 @@ export function FollowerBranchSetup({
     );
   }
 
+  if (step === "mode") {
+    return (
+      <section className="card follower-start">
+        <ScreenHeader title="نوع الربط" onBack={() => go("branch")} />
+        <header className="card-header">
+          {company ? <p className="follower-company">{company}</p> : null}
+          <p>{pointName.trim()} · رقم {pointNumber}</p>
+        </header>
+        <div className="setup-choice-grid">
+          <button className="setup-choice-card" type="button" disabled={pending} onClick={() => go("database")}>
+            <Database aria-hidden="true" />
+            <strong>إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)</strong>
+            <span>قاعدة على هذا الحاسوب، ويُعتمد نقطة مبيعات جديدة للفرع (كاونتر جديد): مبيعات وجارور وآجل وطباعة، ويعمل دون إنترنت ويزامن مع المركز.</span>
+          </button>
+          <button className="setup-choice-card" type="button" disabled={pending} onClick={() => linkCentral()}>
+            <Wifi aria-hidden="true" />
+            <strong>ربط بقاعدة البيانات (جرد واستطلاع فقط)</strong>
+            <span>بلا قاعدة على هذا الحاسوب: يعمل على قاعدة المركز مباشرة ويحتاج الإنترنت دائماً.</span>
+          </button>
+        </div>
+        {pending ? <p className="form-notice">جاري الربط...</p> : null}
+        {errorLine}
+      </section>
+    );
+  }
+
+  if (step === "database") {
+    return (
+      <section className="card">
+        <ScreenHeader title="قاعدة بيانات خاصة" onBack={() => go("mode")} />
+        <header className="card-header">
+          {company ? <p className="follower-company">{company}</p> : null}
+          <p>{pointName.trim()} · رقم {pointNumber}: تُنشأ قاعدة فرع على خادم SQL في هذا الحاسوب، وتأخذ بيانات الفرع من المركز.</p>
+        </header>
+        <div className="form">
+          <NewLocalBranchDatabase
+            databaseName={counterDb}
+            agentId={agentId}
+            branchInstance={agentInstance}
+            preview={false}
+            pending={pending}
+            onDatabase={(value) => { setCounterDb(value); setError(""); }}
+            onAgent={(id, instance) => { setAgentId(id); setAgentInstance(instance); }}
+            onMessage={setError}
+            onSimulate={() => undefined}
+            onConfirm={createOwnDatabase}
+            confirmLabel="إنشاء القاعدة والربط"
+          />
+          {errorLine}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="card">
       <ScreenHeader title="اختيار الفرع" onBack={linkTicket ? onCancel : () => go("admin")} />
       <header className="card-header">
         {company ? <p className="follower-company">{company}</p> : null}
-        <p>يعمل هذا الحاسوب على قاعدة المركز مباشرة باسم الفرع المختار واسم ورقم النقطة الجديدة، ويحتاج الإنترنت دائماً.</p>
+        <p>{onOwnDatabase
+          ? "اختر الفرع واسم ورقم النقطة الجديدة، ثم نوع الربط."
+          : "يعمل هذا الحاسوب على قاعدة المركز مباشرة باسم الفرع المختار واسم ورقم النقطة الجديدة، ويحتاج الإنترنت دائماً."}</p>
       </header>
       <form className="form" onSubmit={submitBranch}>
         <BranchCardPicker
@@ -299,7 +404,7 @@ export function FollowerBranchSetup({
         <label className="field"><span>اسم النقطة</span><input value={pointName} onChange={(event) => { setPointName(event.target.value); setError(""); }} maxLength={150} disabled={pending} /></label>
         {errorLine}
         <div className="wizard-actions">
-          <button className="primary-button" type="submit" disabled={pending}>{pending ? "جاري الربط..." : "ربط الحاسوب"}</button>
+          <button className="primary-button" type="submit" disabled={pending}>{pending ? "جاري الربط..." : onOwnDatabase ? "متابعة" : "ربط الحاسوب"}</button>
         </div>
       </form>
     </section>

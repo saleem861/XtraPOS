@@ -248,6 +248,11 @@ export async function createBranch(
     }),
   });
 
+  await readSetupStream(response, onEvent);
+}
+
+/** سطور تقدم الإعداد (ndjson) حتى «completed» أو «failed». */
+export async function readSetupStream(response: Response, onEvent: (event: SetupStreamEvent) => void): Promise<void> {
   if (!response.ok) {
     throw new SetupClientError(await readMessage(response, "تعذر بدء الإعداد."));
   }

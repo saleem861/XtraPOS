@@ -38,7 +38,9 @@ public static class CentralHostEndpoints
         group.MapPost("/pairing", PairAsync);
         group.MapPost("/pairing/link", PairByLinkAsync);
         group.MapPost("/devices", RegisterAsync);
+        group.MapPost("/counter-database", CounterDatabaseAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
+        group.MapPost("/devices/current/release", ReleaseCurrentDeviceAsync);
         group.MapPost("/auth/login", LoginAsync);
         group.MapGet("/auth/me", MeAsync);
         group.MapPost("/auth/logout", LogoutAsync);
@@ -444,6 +446,170 @@ public static class CentralHostEndpoints
             return Results.Ok(SessionView(device, token));
         });
     }
+
+    public sealed class CounterDatabaseBody
+    {
+        public string? PairingToken { get; set; }
+        public Guid BranchId { get; set; }
+        public int? PosNumber { get; set; }
+        public string? PosName { get; set; }
+        public string? BranchAgentId { get; set; }
+        public string? BranchInstance { get; set; }
+        public string? BranchDatabaseName { get; set; }
+    }
+
+    /// <summary>
+    /// «فرع تابع» ← «إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)» (المالك 14 ديسمبر 2026):
+    /// رمز الربط (دخول المدير أو QR) ← يُحجز رقم نقطة جديد للفرع المختار في سجل نقاط المركز، ثم يُرسل إعداد قاعدة
+    /// فرع محلية إلى خدمة VellPOS على هذا الحاسوب: تنضم لنفس الفرع (بمعرّفه) كنقطة بيع جديدة (كاونتر جديد)،
+    /// مربوطة بمركز الشركة الذي يحدده الموقع (لا المتصفح)، ومديرها من مدراء المركز. الرد سطور تقدم الإعداد كالمعالج.
+    /// </summary>
+    private static async Task CounterDatabaseAsync(
+        HttpContext http,
+        CentralHostIdentity identity,
+        CentralHostPairings pairings,
+        CancellationToken cancellationToken)
+    {
+        CounterDatabaseBody? body;
+        try
+        {
+            body = await http.Request.ReadFromJsonAsync<CounterDatabaseBody>(cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            body = null;
+        }
+
+        var relay = http.RequestServices.GetService<XtraPOS.Api.Setup.BranchAgentRelay>();
+        XtraPOS.Api.Setup.CreateBranchRequest? request = null;
+        var agentId = Guid.Empty;
+        var problem = relay is null
+            ? Problem("إنشاء قاعدة خاصة غير متاح على هذا الموقع.", StatusCodes.Status404NotFound)
+            : await GuardAsync(async () =>
+            {
+                var prepared = await PrepareCounterDatabaseAsync(body, http, identity, pairings, cancellationToken);
+                request = prepared.Request;
+                agentId = prepared.AgentId;
+                return Results.Ok();
+            });
+        if (request is null)
+        {
+            await problem.ExecuteAsync(http);
+            return;
+        }
+
+        http.Response.StatusCode = StatusCodes.Status200OK;
+        http.Response.ContentType = "application/x-ndjson; charset=utf-8";
+        http.Response.Headers.CacheControl = "no-store";
+        await relay!.StreamAsync(http, request, agentId, cancellationToken);
+    }
+
+    private static async Task<(XtraPOS.Api.Setup.CreateBranchRequest Request, Guid AgentId)> PrepareCounterDatabaseAsync(
+        CounterDatabaseBody? body,
+        HttpContext http,
+        CentralHostIdentity identity,
+        CentralHostPairings pairings,
+        CancellationToken cancellationToken)
+    {
+        var grant = pairings.Peek(body?.PairingToken)
+            ?? throw new CentralHostException("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
+        if (body!.BranchId == Guid.Empty) throw new CentralHostException("يرجى اختيار الفرع.");
+        if (!Guid.TryParse(body.BranchAgentId, out var agentId) || agentId == Guid.Empty)
+        {
+            throw new CentralHostException("خدمة VellPOS على هذا الحاسوب غير مربوطة بالموقع بعد.");
+        }
+
+        var databaseName = (body.BranchDatabaseName ?? "").Trim();
+        if (databaseName.Length == 0) throw new CentralHostException("اكتب اسم قاعدة البيانات.");
+        var posName = CentralHostRules.NormalizeDeviceName(body.PosName, body.PosNumber ?? 0)
+            ?? throw new CentralHostException("اسم النقطة طويل جداً.");
+
+        var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
+        var company = await identity.CurrentCompanyAsync(cancellationToken);
+        if (identity.RequiresJoinCode && company is null) throw new CentralHostException(JoinCodeFirst);
+        if (grant.CompanyId != company?.CompanyId)
+        {
+            throw new CentralHostException("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
+        }
+
+        if (company is not null) await companies!.EnsureDeviceRoomAsync(company, cancellationToken);
+        var settings = await identity.ReadSettingsAsync(cancellationToken)
+            ?? throw new CentralHostException("لم يُربط الموقع بالإدارة المركزية بعد.", StatusCodes.Status503ServiceUnavailable);
+        await using var central = await identity.OpenAsync(cancellationToken);
+        var branch = (await CentralHostIdentity.BranchesForAsync(central, grant.UserId, grant.Admin, cancellationToken))
+            .FirstOrDefault(item => item.BranchId == body.BranchId)
+            ?? throw new CentralHostException("الفرع غير متاح لهذا المدير.", StatusCodes.Status403Forbidden);
+        var adminId = await CentralHostIdentity.CounterAdminAsync(central, grant.UserId, cancellationToken)
+            ?? throw new CentralHostException("لا يوجد مدير فعال في المركز لنسخه إلى قاعدة الكاونتر.", StatusCodes.Status409Conflict);
+        var branchCode = await CentralHostIdentity.BranchCodeAsync(central, branch.BranchId, cancellationToken);
+        var number = await CentralHostIdentity.ReserveCounterPointAsync(central, branch.BranchId, body.PosNumber, posName, cancellationToken);
+        pairings.Consume(body.PairingToken);
+
+        var request = new XtraPOS.Api.Setup.CreateBranchRequest
+        {
+            BusinessName = branch.BusinessName,
+            BranchName = branch.BranchName,
+            BranchCode = branchCode,
+            BranchType = CentralHostRules.CounterBranchType(branch.BranchType),
+            StationNumber = number,
+            StationName = posName,
+            DeviceName = posName,
+            CashboxNumber = number,
+            OperatingMode = "CentralManagement",
+            CentralAction = "existing",
+            CentralLocation = SqlEndpointSettings.Remote,
+            CentralServer = settings.Server,
+            CentralInstance = settings.InstanceName,
+            CentralPort = settings.Port,
+            CentralDatabaseName = settings.DatabaseName,
+            CentralAuthentication = settings.AuthenticationType,
+            CentralUsername = settings.Username,
+            CentralPassword = settings.Password,
+            CentralEncrypt = settings.Encrypt,
+            CentralTrustServerCertificate = settings.TrustServerCertificate,
+            LinkToCentral = "yes",
+            CentralAdminUserId = adminId.ToString("D"),
+            BranchLocation = "Local",
+            BranchInstance = string.IsNullOrWhiteSpace(body.BranchInstance) ? null : body.BranchInstance.Trim(),
+            BranchDatabaseName = databaseName,
+            BranchAuthentication = SqlEndpointSettings.Integrated,
+            BranchAgentId = agentId.ToString("D"),
+            AdoptBranchId = branch.BranchId.ToString("D"),
+            CounterDatabase = true,
+        };
+        if (!XtraPOS.Api.Setup.BranchSetupValidator.TryValidate(request, out _, out var message))
+        {
+            throw new CentralHostException(message);
+        }
+
+        return (request, agentId);
+    }
+
+    /// <summary>
+    /// «إعادة تهيئة النقطة» على النقطة التابعة (طلب المالك 14 ديسمبر 2026): مدير مسجّل الدخول على هذا الجهاز يلغي ربطه
+    /// ويحرّر رقم نقطته في سجل المركز وفي أجهزة الترخيص، فيعود الجهاز لشاشة الإعداد ويُربط من جديد
+    /// (مثلاً بقاعدة بيانات خاصة). لا تُحذف مبيعات النقطة ولا حركاتها.
+    /// </summary>
+    private static async Task<IResult> ReleaseCurrentDeviceAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
+        await GuardAsync(async () =>
+        {
+            var user = await identity.GetCurrentAsync(http, cancellationToken);
+            if (user is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
+            if (!user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)
+                && !user.Permissions.Contains(PermissionCodes.DevicesManageAll, StringComparer.Ordinal))
+            {
+                return Problem("إعادة تهيئة النقطة تحتاج مدير المركز.", StatusCodes.Status403Forbidden);
+            }
+
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null) return Problem("هذا الجهاز غير مربوط أو أُلغي ربطه.", StatusCodes.Status401Unauthorized);
+            await CentralHostIdentity.ReleaseAsync(central, device, cancellationToken);
+            var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
+            if (companies is { Enabled: true }) await companies.DeactivateDeviceAsync(device.DeviceId, cancellationToken);
+            await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            return Results.Ok(new { released = true, posNumber = device.PosNumber });
+        });
 
     private static async Task<IResult> CurrentDeviceAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
         await GuardAsync(async () =>

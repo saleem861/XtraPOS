@@ -5,6 +5,7 @@ import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
 import { getLicenseGate, refreshLicenseGate, type LicenseGate } from "../api/license";
+import { clearFollowerDevice, releaseFollowerDevice } from "../api/centralHost";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
@@ -137,6 +138,18 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
 
   async function resetDevice() {
     setResetError("");
+    if (session.follower) {
+      // النقطة التابعة (طلب المالك 14 ديسمبر 2026): يُلغى ربطها في المركز ويُحرَّر رقمها، ثم تعود لشاشة الإعداد.
+      try {
+        await releaseFollowerDevice(session);
+      } catch (error) {
+        setResetError(error instanceof Error && error.message ? error.message : "تعذر إعادة تهيئة هذه النقطة.");
+        return;
+      }
+      clearFollowerDevice();
+      onReset(true);
+      return;
+    }
     const response = await fetch("/api/device/reset", {
       method: "POST",
       headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
@@ -356,11 +369,17 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
         />
         {resetOpen ? (
           <form className="form" onSubmit={(event) => { event.preventDefault(); void resetDevice(); }}>
-            <p>يُحذف تسجيل هذه النقطة في المركز، وتتوقف خدمة الجهاز وتُحذف ملفات التثبيت. قاعدة البيانات المحلية تبقى إلا إذا حددت حذفها.</p>
-            <label className="check-line">
-              <input type="checkbox" checked={deleteDatabase} onChange={(event) => setDeleteDatabase(event.target.checked)} />
-              <span>حذف قاعدة البيانات المحلية</span>
-            </label>
+            {session.follower ? (
+              <p>يُلغى ربط هذه النقطة التابعة في المركز ويُحرَّر رقمها، ثم يعود هذا الجهاز لشاشة الإعداد لتربطه من جديد (مثلاً بقاعدة بيانات خاصة). مبيعاتها السابقة تبقى في المركز.</p>
+            ) : (
+              <>
+                <p>يُحذف تسجيل هذه النقطة في المركز، وتتوقف خدمة الجهاز وتُحذف ملفات التثبيت. قاعدة البيانات المحلية تبقى إلا إذا حددت حذفها.</p>
+                <label className="check-line">
+                  <input type="checkbox" checked={deleteDatabase} onChange={(event) => setDeleteDatabase(event.target.checked)} />
+                  <span>حذف قاعدة البيانات المحلية</span>
+                </label>
+              </>
+            )}
             <label className="check-line">
               <input type="checkbox" required />
               <span>أؤكد إعادة تهيئة هذا الجهاز</span>
@@ -413,8 +432,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 <span><strong>ترخيص VellPOS</strong></span>
               </button>
             ) : null}
-            {/* النقطة التابعة تعمل على المركز: لا ربط مركزي ولا إعادة تهيئة لجهاز محلي. */}
-            {isAdmin && !session.follower ? (
+            {/* النقطة التابعة تعمل على المركز: لا ربط مركزي؛ إعادة التهيئة تلغي ربطها فقط (لا قاعدة محلية). */}
+            {isAdmin ? (
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => { setResetError(""); setDeleteDatabase(false); setResetOpen(true); }}>
                 <span className="home-nav-icon" aria-hidden="true"><RotateCcw /></span>
                 <span><strong>إعادة تهيئة النقطة</strong></span>

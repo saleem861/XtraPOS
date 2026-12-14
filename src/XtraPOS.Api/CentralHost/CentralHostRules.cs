@@ -51,6 +51,14 @@ public static class CentralHostRules
     /// <summary>اسم افتراضي للموبايل: «موبايل 7».</summary>
     public static string DefaultDeviceName(int posNumber) => $"موبايل {posNumber}";
 
+    /// <summary>نوع فرع قاعدة الكاونتر كما في المركز، وما لا يعرفه معالج الإعداد يُعدّ «Retail».</summary>
+    public static string CounterBranchType(string? centralType) =>
+        (centralType ?? "").Trim() switch
+        {
+            "Retail" or "Warehouse" or "RetailAndWarehouse" => centralType!.Trim(),
+            _ => "Retail",
+        };
+
     public static string? NormalizeDeviceName(string? value, int posNumber)
     {
         var text = (value ?? "").Trim();

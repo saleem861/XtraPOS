@@ -287,9 +287,20 @@ public sealed class SetupService(
             InstalledBranch installed;
             if (created)
             {
-                var adoptedBranch = linkedBusiness is null || topology?.Central is null || string.IsNullOrWhiteSpace(input.BranchCode)
+                if (topology?.CounterDatabase == true && (linkedBusiness is null || topology.AdoptBranchId is null))
+                {
+                    throw new SetupRejectedException("قاعدة الكاونتر تحتاج مركز الشركة وفرعاً موجوداً فيه.");
+                }
+
+                // «فرع تابع» بقاعدة خاصة: ينضم للفرع المختار بمعرّفه (الفروع المكررة بالاسم أو الرمز لا تلتبس).
+                var adoptedBranch = linkedBusiness is null || topology?.Central is null
                     ? null
-                    : await FindCentralBranchByCodeAsync(topology.Central, input.BranchCode, cancellationToken);
+                    : topology.AdoptBranchId is Guid adoptId
+                        ? await FindCentralBranchByIdAsync(topology.Central, adoptId, cancellationToken)
+                            ?? throw new SetupRejectedException("الفرع المختار غير موجود في المركز.")
+                        : string.IsNullOrWhiteSpace(input.BranchCode)
+                            ? null
+                            : await FindCentralBranchByCodeAsync(topology.Central, input.BranchCode, cancellationToken);
                 installed = await InstallAsync(input, emit, cancellationToken, linkedBusiness, adoptedBranch);
                 await emit(SetupEvent.Progress(SetupSteps.Verify, "started"), cancellationToken);
                 await VerifyInstallationAsync(installed, cancellationToken, linkedBusiness is null);
@@ -382,6 +393,13 @@ public sealed class SetupService(
                 await AdoptCentralBusinessAsync(centralBusiness, installed.BusinessId, cancellationToken);
                 installed = installed with { BusinessId = centralBusiness.BusinessId };
                 await RegisterBranchInCentralAsync(topology.Central!, installed, cancellationToken);
+                if (topology.CounterDatabase)
+                {
+                    await ClaimCounterPointAsync(topology.Central!, installed, cancellationToken);
+                    await using var local = new SqlConnection(connections.CreateBranchConnectionString());
+                    await local.OpenAsync(cancellationToken);
+                    await CounterDatabase.MarkAsync(local, installed.Input.StationNumber, cancellationToken);
+                }
             }
 
             if (topology.CentralAdminUserId is Guid selectedAdminId)
@@ -1537,7 +1555,63 @@ public sealed class SetupService(
         }
     }
 
-    private sealed record CentralBranchLink(Guid BranchId, string BranchCode, string BranchName, string BranchType);
+    private sealed record CentralBranchLink(Guid BranchId, string? BranchCode, string BranchName, string BranchType);
+
+    private async Task<CentralBranchLink?> FindCentralBranchByIdAsync(
+        SqlEndpointSettings central,
+        Guid branchId,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "SELECT BranchID, BranchCode, BranchName, BranchType FROM dbo.Branches WHERE BranchID = @id AND IsActive = 1;",
+            connection);
+        command.Parameters.AddWithValue("@id", branchId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new CentralBranchLink(
+            reader.GetGuid(0),
+            reader.IsDBNull(1) ? null : reader.GetString(1),
+            reader.GetString(2),
+            reader.IsDBNull(3) ? "Retail" : reader.GetString(3));
+    }
+
+    /// <summary>
+    /// كاونتر بقاعدة خاصة: رقم النقطة حجزه الموقع في سجل نقاط المركز قبل الإعداد؛ هنا يُربط بجهاز هذا الحاسوب
+    /// (فيعرفه الترخيص ونقل النقود كنقطة بيع فعّالة). إعادة المحاولة بنفس الرقم لنفس الفرع مسموحة.
+    /// </summary>
+    private static async Task ClaimCounterPointAsync(
+        SqlEndpointSettings central,
+        InstalledBranch installed,
+        CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            UPDATE dbo.CentralPosRegistry
+            SET DeviceID = @device, PosName = @name, Status = N'Active'
+            WHERE PosNumber = @number AND BranchID = @branch AND (DeviceID IS NULL OR DeviceID = @device);
+            IF @@ROWCOUNT = 0 AND NOT EXISTS (SELECT 1 FROM dbo.CentralPosRegistry WHERE PosNumber = @number)
+                INSERT INTO dbo.CentralPosRegistry (PosNumber, BranchID, DeviceID, PosName, Status)
+                VALUES (@number, @branch, @device, @name, N'Active');
+            SELECT COUNT(*) FROM dbo.CentralPosRegistry WHERE PosNumber = @number AND BranchID = @branch AND DeviceID = @device;
+            """,
+            connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = installed.DeviceId;
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = installed.BranchId;
+        command.Parameters.Add("@number", SqlDbType.Int).Value = installed.Input.StationNumber;
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = installed.Input.StationName;
+        if (Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 0)
+        {
+            throw new SetupRejectedException($"رقم النقطة {installed.Input.StationNumber} مستخدم في المركز لنقطة أخرى.");
+        }
+    }
 
     private async Task<CentralBranchLink?> FindCentralBranchByCodeAsync(
         SqlEndpointSettings central,
