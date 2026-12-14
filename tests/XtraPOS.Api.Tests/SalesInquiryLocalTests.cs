@@ -64,4 +64,30 @@ public class SalesInquiryLocalTests
     [InlineData(null, "Shop2", false)]
     public void SelectedBranch_ReadsCentralFirst(bool? useBranch, string? branchName, bool expected) =>
         Assert.Equal(expected, SalesInquiryLocal.ReadsCentralFirst(useBranch, branchName));
+
+    [Fact]
+    public void DeviceBranch_ComparesCodesWhenKnown()
+    {
+        Assert.True(SalesInquiryLocal.IsDeviceBranch("Shop1P2", "03", "الفرع الاول", "03"));
+        Assert.False(SalesInquiryLocal.IsDeviceBranch("الفرع الاول", "03", "الفرع الاول", "02"));
+        Assert.True(SalesInquiryLocal.IsDeviceBranch("الفرع الاول", "", "الفرع الأول", ""));
+    }
+
+    [Fact]
+    public void BranchName_NormalizesHamzaTaaAndSpaces()
+    {
+        Assert.Equal(SalesInquiryLocal.NormalizeBranchName("الفرع الاول"), SalesInquiryLocal.NormalizeBranchName("  الفرع   الأول "));
+        Assert.Equal(SalesInquiryLocal.NormalizeBranchName("مكتبة"), SalesInquiryLocal.NormalizeBranchName("مكتبه"));
+    }
+
+    [Fact]
+    public void BranchCode_ResolvesFromAnyListByName()
+    {
+        var central = new[] { ("Shop1P2", "03"), ("Shop2", "02") };
+        var local = new[] { ("الفرع الاول", "03"), ("الفرع الثاني", "02"), ("المخزن", "04") };
+        Assert.Equal("03", SalesInquiryLocal.ResolveBranchCode("الفرع الأول", null, central.Concat(local)));
+        Assert.Equal("04", SalesInquiryLocal.ResolveBranchCode("المخزن", "", central.Concat(local)));
+        Assert.Equal("02", SalesInquiryLocal.ResolveBranchCode("أي اسم", "02", central));
+        Assert.Equal("", SalesInquiryLocal.ResolveBranchCode("غير موجود", null, central));
+    }
 }

@@ -15,10 +15,68 @@ public static class SalesInquiryLocal
         return (int)zone.GetUtcOffset(local).TotalMinutes;
     }
 
-    public static bool IsDeviceBranch(string? deviceBranch, string? requested)
+    public static bool IsDeviceBranch(string? deviceBranch, string? requested) =>
+        IsDeviceBranch(deviceBranch, null, requested, null);
+
+    /// <summary>
+    /// فرع الجهاز هو الفرع المطلوب: بالرمز إن عُرف للطرفين (لا يتأثر بتغيير الأسماء)، وإلا بالاسم بعد توحيد الهمزات والتاء المربوطة.
+    /// </summary>
+    public static bool IsDeviceBranch(string? deviceBranch, string? deviceCode, string? requested, string? requestedCode)
     {
-        if (string.IsNullOrWhiteSpace(requested) || string.IsNullOrWhiteSpace(deviceBranch)) return true;
-        return string.Equals(deviceBranch.Trim(), requested.Trim(), StringComparison.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(requested) && string.IsNullOrWhiteSpace(requestedCode)) return true;
+        if (!string.IsNullOrWhiteSpace(deviceCode) && !string.IsNullOrWhiteSpace(requestedCode))
+        {
+            return string.Equals(deviceCode.Trim(), requestedCode.Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (string.IsNullOrWhiteSpace(deviceBranch)) return true;
+        return NormalizeBranchName(deviceBranch) == NormalizeBranchName(requested);
+    }
+
+    /// <summary>توحيد اسم الفرع للمقارنة: «الفرع الأول» = «الفرع الاول» = «الفرع  الاول».</summary>
+    public static string NormalizeBranchName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "";
+        var builder = new System.Text.StringBuilder(name.Length);
+        var space = false;
+        foreach (var raw in name.Trim())
+        {
+            if (char.IsWhiteSpace(raw))
+            {
+                space = true;
+                continue;
+            }
+
+            if (space && builder.Length > 0) builder.Append(' ');
+            space = false;
+            builder.Append(raw switch
+            {
+                'أ' or 'إ' or 'آ' or 'ٱ' => 'ا',
+                'ة' => 'ه',
+                'ى' => 'ي',
+                'ـ' => '\0',
+                _ => char.ToLowerInvariant(raw),
+            });
+        }
+
+        return builder.Replace("\0", "").ToString();
+    }
+
+    /// <summary>
+    /// رمز الفرع المطلوب: الرمز المرسل من الشاشة، وإلا رمز أول فرع يطابق اسمه (من قوائم المركز ثم الجهاز).
+    /// يبقى فارغاً إن لم يُعرف، فيُبحث بالاسم.
+    /// </summary>
+    public static string ResolveBranchCode(string? requested, string? requestedCode, IEnumerable<(string Name, string Code)> branches)
+    {
+        if (!string.IsNullOrWhiteSpace(requestedCode)) return requestedCode.Trim();
+        var wanted = NormalizeBranchName(requested);
+        if (wanted.Length == 0) return "";
+        foreach (var (name, code) in branches)
+        {
+            if (!string.IsNullOrWhiteSpace(code) && NormalizeBranchName(name) == wanted) return code.Trim();
+        }
+
+        return "";
     }
 
     /// <summary>فرع محدد ومختار في الفلتر: المصدر الأول هو المركز (ثم قاعدة الفرع إن كان فرع الجهاز).</summary>

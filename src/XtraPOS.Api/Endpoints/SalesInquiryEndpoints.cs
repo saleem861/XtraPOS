@@ -54,6 +54,7 @@ public static class SalesInquiryEndpoints
         string? saleNumber,
         bool? useBranch,
         string? branchName,
+        string? branchCode,
         bool? useClass,
         string? classifications,
         bool? modifiedOnly,
@@ -70,7 +71,7 @@ public static class SalesInquiryEndpoints
         await connection.OpenAsync(cancellationToken);
         var options = await SafeOptionsAsync(http, connection, actor.Context!.BusinessId, cancellationToken);
         var optionPayload = OptionsPayload(options);
-        var deviceBranch = (await LocalBranchAsync(connection, actor.Context.BranchId, cancellationToken)).Name;
+        var deviceRow = await LocalBranchAsync(connection, actor.Context.BranchId, cancellationToken);
         if (ReversedDates(useDate, dateFrom, dateTo))
         {
             return Results.Json(new { message = "تاريخ البداية أكبر من تاريخ النهاية." }, statusCode: StatusCodes.Status400BadRequest);
@@ -78,8 +79,10 @@ public static class SalesInquiryEndpoints
 
         // قرار المالك 14 ديسمبر 2026: عند تحديد فرع تُجلب البيانات من المركز أولاً. إن فشل المركز وكان الفرع المختار
         // هو فرع هذا الجهاز تُقرأ من قاعدة الفرع؛ لفرع آخر تظهر رسالة «غير متاحة».
+        // الفرع يُحدَّد برمزه لا باسمه، حتى لا يفرغ البحث إن اختلف اسم الفرع بين قاعدة الجهاز والمركز (مثلاً بعد تغيير الأسماء).
         var branchSelected = SalesInquiryLocal.ReadsCentralFirst(useBranch, branchName);
-        var otherBranch = branchSelected && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, branchName);
+        var selectedCode = branchSelected ? await SelectedBranchCodeAsync(connection, actor.Context.BusinessId, options, branchName, branchCode, cancellationToken) : "";
+        var otherBranch = branchSelected && !SalesInquiryLocal.IsDeviceBranch(deviceRow.Name, deviceRow.Code, branchName, selectedCode);
         if (branchSelected)
         {
             var central = await OpenCentralAsync(http, cancellationToken);
@@ -89,7 +92,7 @@ public static class SalesInquiryEndpoints
                 {
                     try
                     {
-                        return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, cancellationToken);
+                        return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, selectedCode, cancellationToken);
                     }
                     catch (SqlException exception) when (!otherBranch)
                     {
@@ -116,7 +119,7 @@ public static class SalesInquiryEndpoints
 
         try
         {
-            return await InquiryResultAsync(connection, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, false, null, cancellationToken);
+            return await InquiryResultAsync(connection, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, false, null, null, cancellationToken);
         }
         catch (SqlException exception)
         {
@@ -145,10 +148,11 @@ public static class SalesInquiryEndpoints
         bool? modifiedOnly,
         bool centralScope,
         string? selectedBranch,
+        string? selectedCode,
         CancellationToken cancellationToken)
     {
         var shape = await LoadShapeAsync(connection, cancellationToken);
-        var filter = BuildFilter(context, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, selectedBranch);
+        var filter = BuildFilter(context, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, selectedBranch, selectedCode);
         var (total, salesTotal, earnTotal) = await SummariesAsync(connection, filter, seeEarns, shape, cancellationToken);
         var lines = sumsOnly == true
             ? []
@@ -193,6 +197,7 @@ public static class SalesInquiryEndpoints
         string? saleNumber,
         bool? useBranch,
         string? branchName,
+        string? branchCode,
         bool? useClass,
         string? classifications,
         bool? modifiedOnly,
@@ -213,7 +218,8 @@ public static class SalesInquiryEndpoints
         var options = await SafeOptionsAsync(http, connection, actor.Context!.BusinessId, cancellationToken);
         var deviceBranchRow = await LocalBranchAsync(connection, actor.Context.BranchId, cancellationToken);
         var deviceBranch = deviceBranchRow.Name;
-        if (useBranch == true && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, branchName))
+        var exportCode = useBranch == true ? await SelectedBranchCodeAsync(connection, actor.Context.BusinessId, options, branchName, branchCode, cancellationToken) : "";
+        if (useBranch == true && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, deviceBranchRow.Code, branchName, exportCode))
         {
             return Results.Json(new { message = "بيانات الفرع المحدد غير متاحة من نقطة البيع الحالية." }, statusCode: StatusCodes.Status400BadRequest);
         }
@@ -224,7 +230,7 @@ public static class SalesInquiryEndpoints
         try
         {
             var shape = await LoadShapeAsync(connection, cancellationToken);
-            filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, false, null);
+            filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, false, null, null);
             (total, _, _) = await SummariesAsync(connection, filter, false, shape, cancellationToken);
             lines = await LinesAsync(connection, filter, seeEarns, shape, 0, ExportCap, cancellationToken);
         }
@@ -515,7 +521,8 @@ public static class SalesInquiryEndpoints
         bool? modifiedOnly,
         bool priceOverride,
         bool centralScope,
-        string? selectedBranch)
+        string? selectedBranch,
+        string? selectedCode)
     {
         var clauses = new List<string> { "sale.Status = N'Completed'", "sale.BusinessID = @business" };
         var parameters = new List<SqlParameter>
@@ -524,8 +531,16 @@ public static class SalesInquiryEndpoints
         };
         if (centralScope)
         {
-            clauses.Add("branch.BranchName = @selectedBranch");
-            parameters.Add(new("@selectedBranch", SqlDbType.NVarChar, 200) { Value = selectedBranch?.Trim() ?? "" });
+            if (!string.IsNullOrWhiteSpace(selectedCode))
+            {
+                clauses.Add("branch.BranchCode = @selectedCode");
+                parameters.Add(new("@selectedCode", SqlDbType.NVarChar, 50) { Value = selectedCode.Trim() });
+            }
+            else
+            {
+                clauses.Add("branch.BranchName = @selectedBranch");
+                parameters.Add(new("@selectedBranch", SqlDbType.NVarChar, 200) { Value = selectedBranch?.Trim() ?? "" });
+            }
         }
         else
         {
@@ -702,6 +717,21 @@ public static class SalesInquiryEndpoints
     }
 
     private sealed record LocalBranch(string Name, string Code);
+
+    private static async Task<string> SelectedBranchCodeAsync(SqlConnection local, Guid businessId, InquiryOptions options, string? branchName, string? branchCode, CancellationToken cancellationToken)
+    {
+        var candidates = options.Branches.Select(branch => (branch.Name, branch.Code)).ToList();
+        try
+        {
+            candidates.AddRange((await BranchesAsync(local, null, cancellationToken)).Select(branch => (branch.Name, branch.Code)));
+        }
+        catch (SqlException)
+        {
+            // قائمة المركز تكفي.
+        }
+
+        return SalesInquiryLocal.ResolveBranchCode(branchName, branchCode, candidates);
+    }
 
     private static async Task<LocalBranch> LocalBranchAsync(SqlConnection connection, Guid branchId, CancellationToken cancellationToken)
     {
