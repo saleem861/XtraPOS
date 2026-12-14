@@ -262,13 +262,17 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         DateTime? since = null)
     {
         // @since: only movements after the last final drawer count (null = the whole session).
-        // Opening cash + completed cash payments + cash transfers (sent = out at once, accepted = in) − expenses paid from the drawer.
+        // Opening cash + completed cash payments + cash transfers (sent = out at once, accepted = in) − expenses and budgets paid from the drawer.
         await using var command = new SqlCommand(
             """
             DECLARE @collections decimal(19, 4) = 0;
             DECLARE @reversals decimal(19, 4) = 0;
             DECLARE @transfers decimal(19, 4) = 0;
             DECLARE @expenses decimal(19, 4) = 0;
+            DECLARE @budgets decimal(19, 4) = 0;
+            IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session AND (@since IS NULL OR PaidAt > @since);',
+                    N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @budgets OUTPUT;
             IF OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session AND (@since IS NULL OR SpentAt > @since);',
                     N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @expenses OUTPUT;
@@ -281,7 +285,7 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             IF OBJECT_ID(N'dbo.BranchCollectionReversals', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.BranchCollectionReversals WHERE CashSessionID = @session AND BranchID = @branch AND Status IN (N''Pending'', N''Completed'', N''ReconciliationRequired'') AND (@since IS NULL OR CreatedAt > @since);',
                     N'@session uniqueidentifier, @branch uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @branch, @since, @reversals OUTPUT;
-            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4)) + @collections - @reversals + @transfers - @expenses
+            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4)) + @collections - @reversals + @transfers - @expenses - @budgets
             FROM dbo.SalePayments AS payment
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
             WHERE payment.CashSessionID = @session

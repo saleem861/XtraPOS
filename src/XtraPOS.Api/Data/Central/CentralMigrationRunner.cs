@@ -164,6 +164,9 @@ public sealed class CentralMigrationRunner
     // «المساعد الذكي»: API key per business + log of every AI call and write (central only, additive).
     public const string AiAssistantMigrationId = "063_CentralAiAssistant";
     public const string AiAssistantMigrationName = "AI assistant settings and activity log";
+    // Budgets (ميزانية) paid out of the cash drawer + destinations (central master data). Same SQL file as branch 074.
+    public const string CashBudgetsMigrationId = "064_CentralCashBudgets";
+    public const string CashBudgetsMigrationName = "Budgets paid out of the cash drawer";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -231,6 +234,7 @@ public sealed class CentralMigrationRunner
         (CashDrawerExpectedNegativeMigrationId, CashDrawerExpectedNegativeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerExpectedNegative.sql"),
         (FinanceCostsMigrationId, FinanceCostsMigrationName, "XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql"),
         (AiAssistantMigrationId, AiAssistantMigrationName, "XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql"),
+        (CashBudgetsMigrationId, CashBudgetsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgets.sql"),
     ];
 
     private static readonly string ApplicationVersion =

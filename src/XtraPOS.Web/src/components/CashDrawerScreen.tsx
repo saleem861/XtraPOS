@@ -5,6 +5,7 @@ import type { DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { CashBudgetsScreen } from "./CashBudgetsScreen";
 import { CashExpensesScreen } from "./CashExpensesScreen";
 import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon, cleanAmount } from "./CashTransferDialogs";
 
@@ -16,6 +17,14 @@ function ExpenseIcon() {
   );
 }
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+
+function BudgetIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
+      <path d="M3 10l9-5 9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
 
 interface Denomination {
   denominationId: string;
@@ -70,6 +79,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [expected, setExpected] = useState<number | null>(null);
   const [expensesEnabled, setExpensesEnabled] = useState(false);
   const [expensesOpen, setExpensesOpen] = useState(false);
+  const [budgetsEnabled, setBudgetsEnabled] = useState(false);
+  const [budgetsOpen, setBudgetsOpen] = useState(false);
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
@@ -92,12 +103,14 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           transfers?: TransferSummary | null;
           expected?: number | null;
           expensesEnabled?: boolean;
+          budgetsEnabled?: boolean;
         }>;
       })
       .then((payload) => {
         // كل شيء يظهر مرة واحدة بعد وصول البيانات، لا على أجزاء.
         setExpected(typeof payload.expected === "number" ? payload.expected : null);
         setExpensesEnabled(Boolean(payload.expensesEnabled));
+        setBudgetsEnabled(Boolean(payload.budgetsEnabled));
         setTransfers(payload.transfers?.enabled ? payload.transfers : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
@@ -208,6 +221,10 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     return <CashExpensesScreen session={session} desktop={desktop} onBack={() => { setExpensesOpen(false); void loadContext(false); }} />;
   }
 
+  if (budgetsOpen) {
+    return <CashBudgetsScreen session={session} desktop={desktop} onBack={() => { setBudgetsOpen(false); void loadContext(false); }} />;
+  }
+
   if (!loaded) {
     return (
       <section className="new-customer sales-review" dir="rtl" aria-label="جرد الجرار">
@@ -234,7 +251,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       ) : (
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
-            {transfers || expensesEnabled ? (
+            {transfers || expensesEnabled || budgetsEnabled ? (
               <div className="drawer-quick" role="group" aria-label="إجراءات سريعة">
                 {transfers ? (
                   <>
@@ -253,6 +270,12 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   <button className="drawer-quick-button is-expense" type="button" onClick={() => setExpensesOpen(true)}>
                     <ExpenseIcon />
                     <span>نفقات</span>
+                  </button>
+                ) : null}
+                {budgetsEnabled ? (
+                  <button className="drawer-quick-button is-budget" type="button" onClick={() => setBudgetsOpen(true)}>
+                    <BudgetIcon />
+                    <span>ميزانية</span>
                   </button>
                 ) : null}
               </div>

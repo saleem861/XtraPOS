@@ -25,7 +25,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         CancellationToken cancellationToken,
         object? transfers = null,
         bool expensesEnabled = false,
-        bool showExpected = false)
+        bool showExpected = false,
+        bool budgetsEnabled = false)
     {
         await using var connection = await OpenLocalAsync(cancellationToken);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
@@ -55,6 +56,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         {
             expected,
             expensesEnabled,
+            budgetsEnabled,
             shiftOpen = true,
             attempt = 1,
             parentCountId = (Guid?)null,

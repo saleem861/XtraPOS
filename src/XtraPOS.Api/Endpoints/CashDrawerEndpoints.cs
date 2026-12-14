@@ -24,6 +24,60 @@ public static class CashDrawerEndpoints
         app.MapGet("/api/cash-expenses", ExpensesAsync);
         app.MapPost("/api/cash-expenses", AddExpenseAsync);
         app.MapPost("/api/cash-expenses/destinations", AddExpenseDestinationAsync);
+        app.MapGet("/api/cash-budgets", BudgetsAsync);
+        app.MapPost("/api/cash-budgets", AddBudgetAsync);
+        app.MapPost("/api/cash-budgets/destinations", AddBudgetDestinationAsync);
+        app.MapPost("/api/cash-budgets/{budgetId:guid}/approve", ApproveBudgetAsync);
+    }
+
+    // ---------------------------------------------------------------- الميزانية (بديل BudgetsFormArabic)
+
+    private static async Task<IResult> BudgetsAsync(HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerBudget, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        var canApprove = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerBudgetApprove, cancellationToken);
+        return await BudgetResultAsync(() => budgets.ScreenAsync(actor.Context!, canApprove, cancellationToken));
+    }
+
+    private static async Task<IResult> AddBudgetAsync(ExpenseBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerBudget, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await BudgetResultAsync(() => budgets.AddBudgetAsync(
+            actor.Context!,
+            body?.RequestId ?? Guid.Empty,
+            body?.DestinationId ?? Guid.Empty,
+            body?.Amount,
+            body?.Note,
+            cancellationToken));
+    }
+
+    private static async Task<IResult> AddBudgetDestinationAsync(DestinationBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerBudget, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await BudgetResultAsync(() => budgets.AddDestinationAsync(body?.Name, cancellationToken));
+    }
+
+    private static async Task<IResult> ApproveBudgetAsync(Guid budgetId, HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerBudgetApprove, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await BudgetResultAsync(() => budgets.ApproveAsync(actor.Context!, budgetId, cancellationToken));
+    }
+
+    private static async Task<IResult> BudgetResultAsync(Func<Task<object>> action)
+    {
+        try
+        {
+            return Results.Ok(await action());
+        }
+        catch (CashBudgetException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
     }
 
     private static async Task<IResult> ExpensesAsync(HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
@@ -127,6 +181,7 @@ public static class CashDrawerEndpoints
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         var canSpend = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerExpense, cancellationToken);
         var canSeeExpected = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerViewExpected, cancellationToken);
+        var canBudget = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerBudget, cancellationToken);
         if (current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerTransfer, cancellationToken))
         {
             try
@@ -139,7 +194,7 @@ public static class CashDrawerEndpoints
             }
         }
 
-        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken, transferSummary, canSpend, canSeeExpected));
+        return Results.Ok(await drawer.ContextAsync(actor.Context!, cancellationToken, transferSummary, canSpend, canSeeExpected, canBudget));
     }
 
     private static async Task<IResult> SubmitAsync(CountBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
