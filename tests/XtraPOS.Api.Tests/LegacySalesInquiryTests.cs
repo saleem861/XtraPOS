@@ -51,4 +51,15 @@ public class LegacySalesInquiryTests
         Assert.Equal(DateTimeKind.Utc, utc!.Value.Kind);
         Assert.Null(LegacySalesInquiry.LocalToUtc(null, zone));
     }
+
+    [Fact]
+    public void AddTotals_AddsArchiveToVellPosBranchTotals() =>
+        Assert.Equal((12, 150m, 140m, 30m), LegacySalesInquiry.AddTotals((2, 50m, 40m, 10m), (10, 100m, 100m, 20m)));
+
+    [Fact]
+    public void BranchTotalsSql_GroupsInvoicesByBranchAndLocalDate()
+    {
+        Assert.Contains("GROUP BY legacy.BranchID", LegacySalesInquiry.BranchTotalsSql);
+        Assert.Contains("legacy.SaleDate >= @from AND legacy.SaleDate <= @to", LegacySalesInquiry.BranchTotalsSql);
+    }
 }

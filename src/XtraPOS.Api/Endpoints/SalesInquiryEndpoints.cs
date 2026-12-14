@@ -437,6 +437,23 @@ public static class SalesInquiryEndpoints
             }
         }
 
+        // مبيعات النظام القديم (أرشيف المركز): تواريخها محلية، وتكلفتها وربحها محفوظان مع كل فاتورة.
+        if (await LegacyArchiveExistsAsync(connection, cancellationToken))
+        {
+            await using var legacy = new SqlCommand(LegacySalesInquiry.BranchTotalsSql, connection) { CommandTimeout = 120 };
+            legacy.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            legacy.Parameters.Add("@from", SqlDbType.Date).Value = from.ToDateTime(TimeOnly.MinValue);
+            legacy.Parameters.Add("@to", SqlDbType.Date).Value = to.ToDateTime(TimeOnly.MinValue);
+            await using var reader = await legacy.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var id = reader.GetGuid(0);
+                totals[id] = LegacySalesInquiry.AddTotals(
+                    totals.TryGetValue(id, out var current) ? current : (0, 0m, 0m, 0m),
+                    (reader.GetInt32(1), reader.GetDecimal(2), reader.GetDecimal(3), reader.GetDecimal(4)));
+            }
+        }
+
         var branches = new List<BranchSales>();
         await using (var command = new SqlCommand(
             "SELECT BranchID, BranchName, ISNULL(BranchCode, N''), IsActive FROM dbo.Branches WHERE BusinessID = @business ORDER BY BranchCode, BranchName;", connection))
