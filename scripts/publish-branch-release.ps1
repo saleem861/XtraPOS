@@ -111,7 +111,10 @@ Set-Content -Path (Join-Path $PWD "artifacts\branch-agent-commit.txt") -Value ((
 $deviceSize = (Get-Item $deviceZip).Length
 Set-Content -Path (Join-Path $deviceDir "branch-agent.json") -Value (@{ version = "0.3.0"; sha256 = $hash; serial = $serial; size = $deviceSize } | ConvertTo-Json) -Encoding ascii
 $bash = "C:\Program Files\Git\bin\bash.exe"
-$key = Join-Path $PWD ".ssh\xtrapos_staging_deploy"
+# Deploy key: $env:XTRAPOS_DEPLOY_KEY, else the repo .ssh folder, else %USERPROFILE%\.ssh
+# (a PC whose repo sits in a cloud-synced folder keeps its own key out of the repo).
+$key = if ($env:XTRAPOS_DEPLOY_KEY) { $env:XTRAPOS_DEPLOY_KEY } else { Join-Path $PWD ".ssh\xtrapos_staging_deploy" }
+if (-not $env:XTRAPOS_DEPLOY_KEY -and -not (Test-Path $key)) { $key = Join-Path $env:USERPROFILE ".ssh\xtrapos_staging_deploy" }
 if (-not (Test-Path $bash)) { throw "Git Bash is required to update the new-device package. The update button release $tag is already published." }
 if (-not (Test-Path $key)) { throw "Staging SSH key was not found. The update button release $tag is already published." }
 function To-GitBashPath([string]$path) {

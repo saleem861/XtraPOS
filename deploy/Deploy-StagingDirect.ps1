@@ -11,7 +11,10 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $bash = "C:\Program Files\Git\bin\bash.exe"
-$key = Join-Path $root ".ssh\xtrapos_staging_deploy"
+# Deploy key: $env:XTRAPOS_DEPLOY_KEY, else the repo .ssh folder, else %USERPROFILE%\.ssh
+# (a PC whose repo sits in a cloud-synced folder keeps its own key out of the repo).
+$key = if ($env:XTRAPOS_DEPLOY_KEY) { $env:XTRAPOS_DEPLOY_KEY } else { Join-Path $root ".ssh\xtrapos_staging_deploy" }
+if (-not $env:XTRAPOS_DEPLOY_KEY -and -not (Test-Path $key)) { $key = Join-Path $env:USERPROFILE ".ssh\xtrapos_staging_deploy" }
 $target = "xtrapos-deploy@69.197.178.239"
 function To-GitBashPath([string]$path) {
     $full = [IO.Path]::GetFullPath($path)
