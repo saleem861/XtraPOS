@@ -38,6 +38,6 @@ public sealed class CashBudgetRulesTests
     public void BothRunnersUseTheSameSqlFile()
     {
         Assert.Equal("074_CashBudgets", MigrationRunner.CashBudgetsMigrationId);
-        Assert.Equal("063_CentralCashBudgets", CentralMigrationRunner.CashBudgetsMigrationId);
+        Assert.Equal("064_CentralCashBudgets", CentralMigrationRunner.CashBudgetsMigrationId);
     }
 }

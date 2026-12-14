@@ -8,7 +8,7 @@
 --   session) and is copied to central by the cash drawer sync (RelayedAt NULL = not copied yet).
 --   Approved = the manager's audit (legacy Budgets.Approved), set once, never undone; re-copied to central.
 -- No foreign keys to branches, stations, devices or users on purpose (central relay must never stop on FK 547).
--- Same file on the branch database and on XtraPOS_Central (branch 074, central 063). Safe to run again.
+-- Same file on the branch database and on XtraPOS_Central (branch 074, central 064). Safe to run again.
 
 SET ANSI_NULLS ON;
 SET QUOTED_IDENTIFIER ON;

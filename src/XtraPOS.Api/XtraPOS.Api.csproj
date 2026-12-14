@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.20.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.31" />
     <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.2.1" />
     <PackageReference Include="Microsoft.Extensions.Identity.Core" Version="8.0.31" />
@@ -408,6 +409,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\062_CentralFinanceCosts.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.062_CentralFinanceCosts.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\063_CentralAiAssistant.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>

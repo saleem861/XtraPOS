@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserRound, Users, UsersRound, Wallet } from "lucide-react";
+import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserRound, Users, UsersRound, Wallet } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
 import { getLicenseGate, refreshLicenseGate, type LicenseGate } from "../api/license";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { AiAssistantScreen } from "./AiAssistantScreen";
 import { CustomersMenuScreen } from "./CustomersMenuScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { CentralSetupScreen } from "./CentralSetupScreen";
@@ -62,6 +63,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showLicense, setShowLicense] = useState(false);
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
+  const [showAi, setShowAi] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [licenseGate, setLicenseGate] = useState<LicenseGate | null>(null);
   const [licenseChecking, setLicenseChecking] = useState(false);
@@ -88,6 +90,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const canManagePurchases = isAdmin || user.permissions.includes("Purchases.Manage");
   const canReversePayment = isAdmin || user.permissions.includes("Purchases.ReversePayment");
   const canManageTransfers = isAdmin || user.permissions.includes("Transfers.Manage");
+  // «الذكاء الاصطناعي»: للمدير فقط (مدير النظام أو دور «مدير»).
+  const isManager = isAdmin || user.roles.some((role) => role.roleCode === "Admin" || role.roleCode === "Manager" || role.roleName === "مدير" || role.roleName === "مدير النظام");
   const canConfigureDevice = isAdmin || user.permissions.includes("Devices.ConfigureCurrent") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
 
   useEffect(() => {
@@ -112,6 +116,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowLicense(false);
       setShowPurchases(false);
       setShowTransfers(false);
+      setShowAi(false);
       setResetOpen(false);
     };
     window.addEventListener("xtrapos-home", home);
@@ -186,6 +191,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
 
   if (showPos && canViewItems) {
     return <PosScreen session={session} user={user} onBack={() => setShowPos(false)} onLogout={onLogout} />;
+  }
+
+  if (showAi && isManager) {
+    return <AiAssistantScreen session={session} onBack={() => setShowAi(false)} />;
   }
 
   if (showPurchases && canManagePurchases) {
@@ -509,6 +518,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <small>إدارة الزبائن والحسابات</small>
           </span>
         </button>
+        {isManager ? (
+          <button className="home-nav-card" type="button" onClick={() => setShowAi(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
+            <span>
+              <strong>الذكاء الاصطناعي</strong>
+              <small>اسأل عن بياناتك أو اطلب تعديلاً</small>
+            </span>
+          </button>
+        ) : null}
         {isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars ? (
           <button className="home-nav-card" type="button" onClick={() => setShowSettings((open) => !open)}>
             <span className="home-nav-icon" aria-hidden="true"><Settings /></span>
