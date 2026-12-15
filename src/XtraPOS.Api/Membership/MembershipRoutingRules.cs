@@ -178,6 +178,22 @@ public sealed record CustomerRoutingFacts(int Count, decimal Total, decimal? Pro
 {
     public static CustomerRoutingFacts Empty { get; } = new(0, 0m, null, null, null);
 
+    /// <summary>
+    /// يضم فواتير مصدر آخر (أرشيف مبيعات النظام القديم) إلى فواتير VellPOS: العدد والمجموع والربح معاً،
+    /// وأول وآخر فاتورة من المصدرين (قرار المالك 15 ديسمبر 2026: المشتريات المؤرشفة تدخل في حساب الخصائص).
+    /// </summary>
+    public CustomerRoutingFacts Plus(CustomerRoutingFacts other)
+    {
+        if (other.Count <= 0) return this;
+        if (Count <= 0) return other;
+        return new CustomerRoutingFacts(
+            Count + other.Count,
+            Total + other.Total,
+            Profit is null && other.Profit is null ? null : (Profit ?? 0m) + (other.Profit ?? 0m),
+            First is DateTime a && other.First is DateTime b ? (a < b ? a : b) : First ?? other.First,
+            Last is DateTime c && other.Last is DateTime d ? (c > d ? c : d) : Last ?? other.Last);
+    }
+
     /// <summary>المدة بين أول وآخر فاتورة مقسومة على عدد الفترات بينها؛ يلزم فاتورتان على الأقل.</summary>
     public decimal? AverageDaysBetween =>
         Count < 2 || First is not DateTime first || Last is not DateTime last

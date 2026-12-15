@@ -273,6 +273,8 @@ public sealed class CustomerPurchasesService(
         }
 
         var profit = await ProfitExpressionAsync(connection, cancellationToken);
+        // أرشيف مبيعات النظام القديم موجود على المركز فقط (LegacySalesInvoices)، وأوقاته محلية.
+        var legacy = await TableExistsAsync(connection, "dbo.LegacySalesInvoices", cancellationToken);
         var now = DateTime.UtcNow;
         foreach (var window in wanted)
         {
@@ -291,14 +293,46 @@ public sealed class CustomerPurchasesService(
             command.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customer.CustomerId;
             command.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = (object?)customer.CustomerNumber ?? DBNull.Value;
             command.Parameters.Add("@since", SqlDbType.DateTime2).Value = now.AddDays(-window);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            await reader.ReadAsync(cancellationToken);
-            result[window] = new XtraPOS.Api.Membership.CustomerRoutingFacts(
-                reader.GetInt32(0),
-                reader.GetDecimal(1),
-                reader.IsDBNull(4) ? null : reader.GetDecimal(4),
-                reader.IsDBNull(2) ? null : reader.GetDateTime(2),
-                reader.IsDBNull(3) ? null : reader.GetDateTime(3));
+            XtraPOS.Api.Membership.CustomerRoutingFacts facts;
+            await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+            {
+                await reader.ReadAsync(cancellationToken);
+                facts = new XtraPOS.Api.Membership.CustomerRoutingFacts(
+                    reader.GetInt32(0),
+                    reader.GetDecimal(1),
+                    reader.IsDBNull(4) ? null : reader.GetDecimal(4),
+                    reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+                    reader.IsDBNull(3) ? null : reader.GetDateTime(3));
+            }
+
+            if (legacy)
+            {
+                await using var archive = new SqlCommand(
+                    """
+                    SELECT COUNT(*), COALESCE(SUM(invoice.ItemsTotal), 0), COALESCE(SUM(invoice.ProfitTotal), 0),
+                           MIN(COALESCE(invoice.SoldAtLocal, CAST(invoice.SaleDate AS datetime2(0)))),
+                           MAX(COALESCE(invoice.SoldAtLocal, CAST(invoice.SaleDate AS datetime2(0))))
+                    FROM dbo.LegacySalesInvoices AS invoice
+                    WHERE invoice.BusinessID = @business
+                      AND invoice.SaleDate >= @sinceDate
+                      AND invoice.CustomerID IN (SELECT c.CustomerID FROM dbo.Customers AS c WHERE c.BusinessID = @business AND (c.CustomerID = @customer OR (@number IS NOT NULL AND c.CustomerNumber = @number)));
+                    """,
+                    connection);
+                archive.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+                archive.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customer.CustomerId;
+                archive.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = (object?)customer.CustomerNumber ?? DBNull.Value;
+                archive.Parameters.Add("@sinceDate", SqlDbType.Date).Value = now.AddDays(-window).Date;
+                await using var reader = await archive.ExecuteReaderAsync(cancellationToken);
+                await reader.ReadAsync(cancellationToken);
+                facts = facts.Plus(new XtraPOS.Api.Membership.CustomerRoutingFacts(
+                    reader.GetInt32(0),
+                    reader.GetDecimal(1),
+                    reader.GetDecimal(2),
+                    reader.IsDBNull(3) ? null : reader.GetDateTime(3),
+                    reader.IsDBNull(4) ? null : reader.GetDateTime(4)));
+            }
+
+            result[window] = facts;
         }
 
         return result;
