@@ -116,7 +116,8 @@ else {
 }
 $deployKey = if ($env:XTRAPOS_DEPLOY_KEY) { $env:XTRAPOS_DEPLOY_KEY } else { Join-Path $env:USERPROFILE '.ssh\xtrapos_staging_deploy' }
 if (Test-Path -LiteralPath $deployKey) { Ok "deploy key found: $deployKey" } else { Bad "no deploy key at $deployKey : deploy requests will stop at the publish step on this PC" }
-foreach ($tool in @('git', 'dotnet', 'npx', 'bash')) {
+if (Test-Path -LiteralPath 'C:\Program Files\Git\bin\bash.exe') { Ok 'Git bash found' } else { Bad 'C:\Program Files\Git\bin\bash.exe not found (publish-branch-release.ps1 needs it)' }
+foreach ($tool in @('git', 'dotnet', 'npx')) {
     if (Get-Command $tool -ErrorAction SilentlyContinue) { Ok "$tool found" } else { Bad "$tool not found (needed by deploy)" }
 }
 

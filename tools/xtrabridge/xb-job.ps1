@@ -44,13 +44,15 @@ function Invoke-Ssh($cfg, [string]$command, [int]$timeoutSec) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'ssh.exe'
     $keyArg = if ($cfg.SshKey) { "-i `"$($cfg.SshKey)`" -o IdentitiesOnly=yes " } else { '' }
-    $psi.Arguments = "-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new $keyArg$($cfg.SshHost) `"" + ($command -replace '"', '\"') + "`""
+    $psi.Arguments = "-n -T -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new $keyArg$($cfg.SshHost) `"" + ($command -replace '"', '\"') + "`""
     $psi.UseShellExecute = $false
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
+    $psi.RedirectStandardInput = $true
     $psi.CreateNoWindow = $true
     $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
     $p = [System.Diagnostics.Process]::Start($psi)
+    $p.StandardInput.Close()
     $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
     if (-not $p.WaitForExit($timeoutSec * 1000)) { try { $p.Kill() } catch {}; return @{ Code = -1; Out = $so.Result; Err = "TIMEOUT after $timeoutSec s" } }
     $p.WaitForExit()
