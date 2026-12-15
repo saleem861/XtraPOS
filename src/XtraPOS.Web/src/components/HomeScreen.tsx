@@ -22,6 +22,7 @@ import { CashDenominationScreen } from "./CashDenominationScreen";
 import { CashDrawerReviewScreen } from "./CashDrawerReviewScreen";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
+import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
@@ -58,6 +59,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showAudit, setShowAudit] = useState(false);
   const [showSales, setShowSales] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
+  const [showExpenses, setShowExpenses] = useState(false);
   const [showProfitLoss, setShowProfitLoss] = useState(false);
   const [showFixedCosts, setShowFixedCosts] = useState(false);
   const [showStars, setShowStars] = useState(false);
@@ -114,6 +116,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowAudit(false);
       setShowSales(false);
       setShowErrors(false);
+      setShowExpenses(false);
       setShowStars(false);
       setShowRouting(false);
       setShowQuickItems(false);
@@ -285,6 +288,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <SalesInquiryScreen session={session} onBack={() => setShowSales(false)} />;
   }
 
+  if (showExpenses && canReviewDrawer) {
+    return <CashExpensesReviewScreen session={session} user={user} onBack={() => setShowExpenses(false)} />;
+  }
+
   if (showErrors && canReviewDrawer) {
     return <EmployeeCashErrorsScreen session={session} user={user} onBack={() => setShowErrors(false)} />;
   }
@@ -326,6 +333,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>مراجعة الجرد</strong>
               <small>عمليات جرار كل الفروع</small>
+            </span>
+          </button>
+          <button className="home-nav-card" type="button" onClick={() => setShowExpenses(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
+            <span>
+              <strong>النفقات</strong>
+              <small>تدقيق النفقات وعكسها</small>
             </span>
           </button>
           {canSeeProfit ? (
@@ -521,7 +535,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span className="home-nav-icon" aria-hidden="true"><ShieldCheck /></span>
             <span>
               <strong>التدقيق والمراجعة</strong>
-              <small>المبيعات والأخطاء ومراجعة الجرد</small>
+              <small>المبيعات والأخطاء والجرد والنفقات</small>
             </span>
           </button>
         ) : null}

@@ -57,4 +57,61 @@ public sealed class CashExpenseRulesTests
         Assert.Contains("CHECK (CountedAmount >= 0);", sql);
         Assert.DoesNotContain("CHECK (CountedAmount >= 0 AND ExpectedAmount", sql);
     }
+    [Fact]
+    public void ReversalNote_PrefixesTheReason()
+    {
+        Assert.Equal("عكس نفقة", CashExpenseReviewService.ReversalNote("  "));
+        Assert.Equal("عكس نفقة: سُجلت مرتين", CashExpenseReviewService.ReversalNote(" سُجلت مرتين "));
+        Assert.Equal(CashExpenseService.MaxNoteLength, CashExpenseReviewService.ReversalNote(new string('x', 400)).Length);
+    }
+
+    [Fact]
+    public void Summary_NetsReversalsToZero_AndStatusFilterSeparatesThem()
+    {
+        var at = new DateTime(2026, 12, 15, 8, 0, 0, DateTimeKind.Utc);
+        CashExpenseReviewItem Item(Guid id, decimal amount, Guid? reversalOf, Guid? reversedBy) =>
+            new(id, Guid.Empty, "الفرع", 1, "الصندوق", Guid.Empty, "منظفات", amount, null, Guid.Empty, "شادي", at, true, reversalOf, reversedBy, null, null);
+        var original = Guid.NewGuid();
+        var reversal = Guid.NewGuid();
+        var items = new[]
+        {
+            Item(original, 40m, null, reversal),
+            Item(reversal, -40m, original, null),
+            Item(Guid.NewGuid(), 25m, null, null),
+        };
+        var summary = CashExpenseReviewService.Summarize(items);
+        Assert.Equal(2, summary.Count);
+        Assert.Equal(65m, summary.Total);
+        Assert.Equal(1, summary.ReversedCount);
+        Assert.Equal(40m, summary.Reversed);
+        Assert.Equal(25m, summary.Net);
+        Assert.Single(items, item => CashExpenseReviewService.MatchesStatus(item, CashExpenseReviewService.StatusActive));
+        Assert.Single(items, item => CashExpenseReviewService.MatchesStatus(item, CashExpenseReviewService.StatusReversed));
+        Assert.Single(items, item => CashExpenseReviewService.MatchesStatus(item, CashExpenseReviewService.StatusReversal));
+        Assert.Equal(3, items.Count(item => CashExpenseReviewService.MatchesStatus(item, null)));
+    }
+
+    [Fact]
+    public void ReviewPeriod_DefaultsToOneDay_AndSwapsReversedDates()
+    {
+        var (from, to) = XtraPOS.Api.Endpoints.CashExpenseReviewEndpoints.Days(null, null);
+        Assert.Equal(from, to);
+        var (start, end) = XtraPOS.Api.Endpoints.CashExpenseReviewEndpoints.Days(new DateOnly(2026, 12, 15), new DateOnly(2026, 12, 1));
+        Assert.Equal(new DateOnly(2026, 12, 1), start);
+        Assert.Equal(new DateOnly(2026, 12, 15), end);
+    }
+
+    [Fact]
+    public void ReversalMigration_AllowsNegativeOnlyForReversals_OnBothDatabases()
+    {
+        var assembly = typeof(CashExpenseService).Assembly;
+        using var stream = assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.CashExpenseReversals.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("ADD ReversalOfExpenseID uniqueidentifier NULL", sql);
+        Assert.Contains("CHECK (Amount <> 0 AND (Amount > 0 OR ReversalOfExpenseID IS NOT NULL))", sql);
+        Assert.Contains("UX_CashExpenses_ReversalOf", sql);
+        Assert.Equal("076_CashExpenseReversals", XtraPOS.Api.Data.Migrations.MigrationRunner.CashExpenseReversalsMigrationId);
+        Assert.Equal("069_CentralCashExpenseReversals", XtraPOS.Api.Data.Central.CentralMigrationRunner.CashExpenseReversalsMigrationId);
+    }
 }
