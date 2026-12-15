@@ -127,6 +127,7 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
         branchId={view.branchId}
         onMessage={onMessage}
         onBusy={onBusy}
+        onConfirm={onConfirm}
         onOpenAudit={(auditId) => setView({ kind: "audit", auditId, sessionId: view.sessionId, branchId: view.branchId })}
       />
     );
@@ -217,15 +218,17 @@ export function InventoryReportPanel({ client, onMessage, onBusy, onConfirm, onR
   );
 }
 
-function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onOpenAudit }: {
+function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onConfirm, onOpenAudit }: {
   client: InventoryReviewClient;
   sessionId: string;
   branchId: string;
   onMessage: (message: string) => void;
   onBusy: (label: string) => void;
+  onConfirm: (confirmation: PanelConfirmation) => void;
   onOpenAudit: (auditId: string) => void;
 }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [tab, setTab] = useState<ReportLineTab>("differences");
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -263,8 +266,40 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onO
     }
   }
 
+  // المالك 15 ديسمبر: «إجراء ← إلغاء الجرد». المثبّت تُعكس فروقاته على رصيد فرعه نفسه.
+  function askCancel() {
+    if (!detail) return;
+    setActionsOpen(false);
+    const posted = detail.session.status === "Completed";
+    onConfirm({
+      title: "إلغاء الجرد",
+      message: posted
+        ? "سيُلغى هذا الجرد وتُعكس فروقاته على كميات الفرع نفسه (كل صنف يرجع بعكس الفارق الذي ثبّته الجرد). لا يمكن التراجع عن الإلغاء. هل تريد المتابعة؟"
+        : "سيُلغى هذا الجرد غير المثبّت. لم يغيّر أي كمية، فلا يوجد ما يُعكس. هل تريد المتابعة؟",
+      accept: "إلغاء الجرد",
+      onAccept: () => void cancelSession(),
+    });
+  }
+
+  async function cancelSession() {
+    onBusy("جاري إلغاء الجرد...");
+    onMessage("");
+    try {
+      const result = await client.cancelSession(sessionId, branchId);
+      setDetail(await client.session(sessionId, branchId));
+      onMessage(result.wasPosted
+        ? `تم إلغاء الجرد وعكس فروقات ${result.reversed} صنف على كميات الفرع.`
+        : "تم إلغاء الجرد.");
+    } catch (error) {
+      onMessage((error as Error).message);
+    } finally {
+      onBusy("");
+    }
+  }
+
   if (!detail) return <Waiting compact label="جاري تحميل الجرد..." />;
   const { session } = detail;
+  const cancellable = session.status === "Completed" || session.status === "Open";
   const counted = detail.items.filter((line) => line.isCounted).length;
   const differences = filterReportLines(detail.items, "differences").length;
   const openAudit = detail.audits.find((audit) => audit.status === "Open");
@@ -279,6 +314,15 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onO
         <span className="inventory-progress">
           تم جرد {counted}{session.inventoryType === "Manual" ? "" : ` من ${session.totalItems}`} · الفروقات {differences}
         </span>
+        <div className="inventory-session-actions">
+          <button type="button" className="ghost-button" aria-haspopup="menu" aria-expanded={actionsOpen} onClick={() => setActionsOpen((open) => !open)}>إجراء</button>
+          {actionsOpen ? (
+            <div className="inventory-session-menu" role="menu">
+              <button type="button" role="menuitem" className="danger-button" disabled={!cancellable} onClick={askCancel}>إلغاء الجرد</button>
+              {!cancellable ? <small>{session.status === "Discarded" ? "هذا الجرد ملغى." : "يُرحَّل الآن، حاول بعد دقيقة."}</small> : null}
+            </div>
+          ) : null}
+        </div>
       </header>
 
       {detail.remote ? <p className="inventory-hint">جرد فرع آخر: للعرض فقط، والتدقيق يتم من جهاز ذلك الفرع.</p> : null}

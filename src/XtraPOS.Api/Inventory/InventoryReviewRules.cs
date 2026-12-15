@@ -108,4 +108,28 @@ public static class InventoryReviewRules
 
         return (start, end);
     }
+
+    /// <summary>
+    /// «إلغاء الجرد»: المثبّت يُلغى مع عكس فروقاته، وغير المثبّت يُلغى بلا حركة.
+    /// null = يمكن الإلغاء، وإلا رسالة السبب.
+    /// </summary>
+    public static string? CancelProblem(string status) => status switch
+    {
+        InventorySessionStatuses.Completed or InventorySessionStatuses.Open => null,
+        InventorySessionStatuses.Discarded => "هذا الجرد ملغى من قبل.",
+        InventorySessionStatuses.Finalizing => "هذا الجرد يُرحَّل الآن في الخلفية. حاول الإلغاء بعد دقيقة.",
+        _ => "لا يمكن إلغاء هذا الجرد.",
+    };
+
+    /// <summary>سبب حركة العكس كما يظهر في سجل تصحيحات الصنف.</summary>
+    public static string CancelReason(string? branchName) =>
+        $"إلغاء جرد ({(string.IsNullOrWhiteSpace(branchName) ? "الفرع" : branchName.Trim())})";
+
+    /// <summary>سطر مصدر ثابت لعكس سطر جرد (يختلف عن سطر الترحيل نفسه)، فالإعادة لا تكرر العكس.</summary>
+    public static Guid CancelLineId(Guid sessionItemId)
+    {
+        var bytes = sessionItemId.ToByteArray();
+        for (var index = 0; index < bytes.Length; index++) bytes[index] ^= 0x5A;
+        return new Guid(bytes);
+    }
 }

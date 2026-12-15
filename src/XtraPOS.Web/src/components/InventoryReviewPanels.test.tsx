@@ -104,6 +104,33 @@ describe("inventory report and supervisor audit", () => {
     expect(within(done).getByText("غير متطابق")).toBeTruthy();
   });
 
+  it("«إجراء ← إلغاء الجرد» asks first, then cancels the count and shows how many items were reversed", async () => {
+    const calls: string[] = [];
+    let cancelled = false;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url === "/api/inventory/report/branches") return reply({ centralReachable: false, branches: [] });
+      if (url.startsWith("/api/inventory/report/sessions?")) return reply(report);
+      if (url === "/api/inventory/report/sessions/s1/cancel") { cancelled = true; return reply({ sessionId: "s1", status: "Discarded", reversed: 1, wasPosted: true }); }
+      if (url === "/api/inventory/report/sessions/s1") return reply(cancelled ? { ...detail, session: { ...detail.session, status: "Discarded" } } : detail);
+      return reply({});
+    }));
+
+    render(<InventoryScreen session={device} permissions={["Inventory.Count", "Inventory.Review", "Inventory.CorrectQuantity"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^تقرير الجرد/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /جرد الأصناف المهمة/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "إجراء" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "إلغاء الجرد" }));
+    const dialog = await screen.findByRole("dialog", { name: "إلغاء الجرد" });
+    expect(within(dialog).getByText(/تُعكس فروقاته على كميات الفرع نفسه/)).toBeTruthy();
+    expect(calls).not.toContain("POST /api/inventory/report/sessions/s1/cancel");
+    await userEvent.click(within(dialog).getByRole("button", { name: "إلغاء الجرد" }));
+    expect(await screen.findByText(/تم إلغاء الجرد وعكس فروقات 1 صنف/)).toBeTruthy();
+    expect(calls).toContain("POST /api/inventory/report/sessions/s1/cancel");
+    expect(await screen.findByText(/ملغى/)).toBeTruthy();
+  });
+
   it("hides the report card from a cashier", () => {
     vi.stubGlobal("fetch", vi.fn(() => reply(configuration)));
     render(<InventoryScreen session={device} permissions={["Inventory.Count"]} onBack={() => undefined} />);

@@ -90,4 +90,23 @@ public sealed class InventoryReviewRulesTests
         Assert.Throws<InventoryException>(() => InventoryReviewRules.ReportRange(today.AddDays(-92), today, today));
         Assert.Equal((today.AddDays(-91), today), InventoryReviewRules.ReportRange(today.AddDays(-91), today, today));
     }
+
+    [Fact]
+    public void Cancel_is_allowed_for_completed_and_open_counts_only()
+    {
+        Assert.Null(InventoryReviewRules.CancelProblem(InventorySessionStatuses.Completed));
+        Assert.Null(InventoryReviewRules.CancelProblem(InventorySessionStatuses.Open));
+        Assert.NotNull(InventoryReviewRules.CancelProblem(InventorySessionStatuses.Discarded));
+        Assert.NotNull(InventoryReviewRules.CancelProblem(InventorySessionStatuses.Finalizing));
+        Assert.Equal("إلغاء جرد (شارع القدس)", InventoryReviewRules.CancelReason(" شارع القدس "));
+        Assert.Equal("إلغاء جرد (الفرع)", InventoryReviewRules.CancelReason(null));
+    }
+
+    [Fact]
+    public void Cancel_line_id_is_stable_and_differs_from_the_count_line()
+    {
+        var line = Guid.NewGuid();
+        Assert.Equal(InventoryReviewRules.CancelLineId(line), InventoryReviewRules.CancelLineId(line));
+        Assert.NotEqual(line, InventoryReviewRules.CancelLineId(line));
+    }
 }
