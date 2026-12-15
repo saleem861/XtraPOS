@@ -177,6 +177,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
 
         await TrySyncDestinationsAsync(local, cancellationToken);
         await TryRelayAsync(local, cancellationToken);
+        await TryPullReversalsAsync(local, cancellationToken);
     }
 
     public static string? CheckAmount(decimal? amount)
@@ -283,9 +284,15 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
                 }
             }
 
+            var centralReversals = await HasReversalColumnAsync(central, cancellationToken);
             foreach (var id in pending)
             {
-                await CopyExpenseAsync(local, central, id, cancellationToken);
+                if (!await CopyExpenseAsync(local, central, id, centralReversals, cancellationToken))
+                {
+                    // قيد عكس والمركز لم يُحدَّث بعد: يبقى غير مُرحَّل حتى تحديث المركز.
+                    continue;
+                }
+
                 await using var mark = new SqlCommand("UPDATE dbo.CashExpenses SET RelayedAt = SYSUTCDATETIME() WHERE ExpenseID = @id;", local);
                 mark.Parameters.AddWithValue("@id", id);
                 await mark.ExecuteNonQueryAsync(cancellationToken);
@@ -297,10 +304,14 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
     }
 
-    private static async Task CopyExpenseAsync(SqlConnection local, SqlConnection central, Guid id, CancellationToken cancellationToken)
+    internal const string CopyColumns =
+        "ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName, Amount, Note, UserID, UserName, SpentAt";
+
+    /// <summary>ينسخ النفقة للمركز إن لم تكن فيه. false = قيد عكس والمركز بلا عمود العكس (لا يُعلَّم مُرحَّلاً).</summary>
+    private static async Task<bool> CopyExpenseAsync(SqlConnection local, SqlConnection central, Guid id, bool centralReversals, CancellationToken cancellationToken)
     {
-        const string columns =
-            "ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName, Amount, Note, UserID, UserName, SpentAt";
+        var localReversals = await HasReversalColumnAsync(local, cancellationToken);
+        var columns = localReversals ? CopyColumns + ", ReversalOfExpenseID" : CopyColumns;
         var values = new Dictionary<string, object?>();
         await using (var read = new SqlCommand($"SELECT {columns} FROM dbo.CashExpenses WHERE ExpenseID = @id;", local))
         {
@@ -308,13 +319,23 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             await using var reader = await read.ExecuteReaderAsync(cancellationToken);
             if (!await reader.ReadAsync(cancellationToken))
             {
-                return;
+                return true;
             }
 
             for (var index = 0; index < reader.FieldCount; index++)
             {
                 values[reader.GetName(index)] = reader.IsDBNull(index) ? null : reader.GetValue(index);
             }
+        }
+
+        if (values.TryGetValue("ReversalOfExpenseID", out var reversalOf) && !centralReversals)
+        {
+            if (reversalOf is not null)
+            {
+                return false;
+            }
+
+            values.Remove("ReversalOfExpenseID");
         }
 
         var names = values.Keys.ToArray();
@@ -337,7 +358,146 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             }
         }
 
-        await write.ExecuteNonQueryAsync(cancellationToken);
+        try
+        {
+            await write.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        {
+            // نفس النفقة عُكست على المركز وهنا قبل المزامنة: يبقى عكس المركز، ولا يتوقف الترحيل.
+        }
+
+        return true;
+    }
+
+    internal static async Task<bool> HasReversalColumnAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT COL_LENGTH(N'dbo.CashExpenses', N'ReversalOfExpenseID');", connection);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null and not DBNull;
+    }
+
+    /// <summary>
+    /// قيد العكس يُسجَّل على المركز حين تُعكس نفقة فرع آخر من «التدقيق والمراجعة». الفرع صاحب النفقة يسحبه هنا
+    /// فيرتفع المتوقع في جراره (على الجلسة المفتوحة لنفس الجهاز، وإلا جلسة النفقة الأصلية).
+    /// </summary>
+    private async Task TryPullReversalsAsync(SqlConnection local, CancellationToken cancellationToken)
+    {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null || !await HasReversalColumnAsync(local, cancellationToken))
+        {
+            return;
+        }
+
+        await using var central = await OpenCentralAsync(cancellationToken);
+        if (central is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (!await LocalReadyAsync(central, cancellationToken) || !await HasReversalColumnAsync(central, cancellationToken))
+            {
+                return;
+            }
+
+            var rows = new List<Dictionary<string, object?>>();
+            await using (var read = new SqlCommand(
+                $"""
+                SELECT TOP (500) {CopyColumns}, ReversalOfExpenseID
+                FROM dbo.CashExpenses
+                WHERE ReversalOfExpenseID IS NOT NULL AND SpentAt >= DATEADD(DAY, -90, SYSUTCDATETIME())
+                ORDER BY SpentAt DESC;
+                """,
+                central))
+            await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var row = new Dictionary<string, object?>();
+                    for (var index = 0; index < reader.FieldCount; index++)
+                    {
+                        row[reader.GetName(index)] = reader.IsDBNull(index) ? null : reader.GetValue(index);
+                    }
+
+                    rows.Add(row);
+                }
+            }
+
+            foreach (var row in rows)
+            {
+                await using (var check = new SqlCommand(
+                    """
+                    SELECT CASE
+                        WHEN EXISTS (SELECT 1 FROM dbo.CashExpenses WHERE ExpenseID = @id OR ReversalOfExpenseID = @original) THEN 0
+                        WHEN EXISTS (SELECT 1 FROM dbo.CashExpenses WHERE ExpenseID = @original) THEN 1
+                        ELSE 0 END;
+                    """,
+                    local))
+                {
+                    check.Parameters.AddWithValue("@id", row["ExpenseID"]!);
+                    check.Parameters.AddWithValue("@original", row["ReversalOfExpenseID"]!);
+                    if (Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) != 1)
+                    {
+                        continue;
+                    }
+                }
+
+                row["CashSessionID"] = await TargetSessionAsync(local, (Guid)row["BranchID"]!, (Guid)row["DeviceID"]!, row["CashSessionID"] as Guid?, cancellationToken);
+                await InsertCopyAsync(local, row, relayed: true, cancellationToken);
+            }
+        }
+        catch (SqlException)
+        {
+            // يُعاد في المزامنة التالية.
+        }
+    }
+
+    /// <summary>جلسة الجرار التي يُضاف إليها قيد العكس: المفتوحة الآن لنفس الجهاز، وإلا جلسة النفقة الأصلية.</summary>
+    internal static async Task<Guid?> TargetSessionAsync(SqlConnection connection, Guid branchId, Guid deviceId, Guid? fallback, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.POSCashSessions', N'U') IS NOT NULL
+                SELECT TOP (1) CashSessionID FROM dbo.POSCashSessions
+                WHERE BranchID = @branch AND DeviceID = @device AND Status = N'Open'
+                ORDER BY OpenedAt DESC;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@branch", branchId);
+        command.Parameters.AddWithValue("@device", deviceId);
+        return await command.ExecuteScalarAsync(cancellationToken) is Guid open ? open : fallback;
+    }
+
+    /// <summary>يدرج صف نفقة كما هو (أسماء الأعمدة مفاتيح القاموس). موجود مسبقاً = لا شيء.</summary>
+    internal static async Task InsertCopyAsync(SqlConnection connection, IReadOnlyDictionary<string, object?> row, bool relayed, CancellationToken cancellationToken)
+    {
+        var names = row.Keys.ToArray();
+        await using var insert = new SqlCommand(
+            $"""
+            INSERT INTO dbo.CashExpenses ({string.Join(", ", names)}, RelayedAt)
+            VALUES ({string.Join(", ", names.Select(name => "@" + name))}, {(relayed ? "SYSUTCDATETIME()" : "NULL")});
+            """,
+            connection);
+        foreach (var name in names)
+        {
+            if (name == "Amount")
+            {
+                AddMoney(insert, "@Amount", (decimal)row[name]!);
+            }
+            else
+            {
+                insert.Parameters.AddWithValue("@" + name, row[name] ?? DBNull.Value);
+            }
+        }
+
+        try
+        {
+            await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException exception) when (exception.Number is 2601 or 2627)
+        {
+            // موجود مسبقاً.
+        }
     }
 
     private static async Task UpsertDestinationAsync(SqlConnection connection, DestinationRow row, CancellationToken cancellationToken)
@@ -372,7 +532,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
 
     // ---------------------------------------------------------------- reads
 
-    private static async Task<List<DestinationRow>> ReadDestinationsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    internal static async Task<List<DestinationRow>> ReadDestinationsAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         var rows = new List<DestinationRow>();
         await using var command = new SqlCommand(
@@ -427,7 +587,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         return rows;
     }
 
-    private static async Task<bool> LocalReadyAsync(SqlConnection connection, CancellationToken cancellationToken)
+    internal static async Task<bool> LocalReadyAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
             "SELECT CASE WHEN OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.CashExpenseDestinations', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
@@ -443,14 +603,14 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
     }
 
-    private async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
     {
         var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         return connection;
     }
 
-    private async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CentralTimeout);
@@ -484,7 +644,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
     }
 
-    private static void AddMoney(SqlCommand command, string name, decimal value)
+    internal static void AddMoney(SqlCommand command, string name, decimal value)
     {
         var parameter = command.Parameters.Add(name, System.Data.SqlDbType.Decimal);
         parameter.Precision = 19;
@@ -492,7 +652,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         parameter.Value = value;
     }
 
-    private sealed record DestinationRow(
+    internal sealed record DestinationRow(
         Guid DestinationId,
         string Name,
         bool IsDefault,

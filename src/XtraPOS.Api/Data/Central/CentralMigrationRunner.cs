@@ -179,6 +179,9 @@ public sealed class CentralMigrationRunner
     public const string FollowerPurchaseDocumentNumberMigrationName = "Company purchase invoice number on follower invoices (same as branch 061)";
     public const string MembershipRoutingMigrationId = "068_CentralMembershipRoutingRules";
     public const string MembershipRoutingMigrationName = "Membership verification routing rules";
+    // «عكس النفقة»: negative reversal rows in CashExpenses. Same SQL file as branch 076. Back up first.
+    public const string CashExpenseReversalsMigrationId = "069_CentralCashExpenseReversals";
+    public const string CashExpenseReversalsMigrationName = "Cash expense reversals";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -251,6 +254,7 @@ public sealed class CentralMigrationRunner
         (FollowerPurchaseInvoicesMigrationId, FollowerPurchaseInvoicesMigrationName, "XtraPOS.Api.Data.Migrations.060_PurchaseInvoices.sql"),
         (FollowerPurchaseDocumentNumberMigrationId, FollowerPurchaseDocumentNumberMigrationName, "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
         (MembershipRoutingMigrationId, MembershipRoutingMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
+        (CashExpenseReversalsMigrationId, CashExpenseReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashExpenseReversals.sql"),
     ];
 
     private static readonly string ApplicationVersion =

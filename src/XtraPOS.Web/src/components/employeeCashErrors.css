@@ -274,3 +274,22 @@
 @media (max-width: 1100px) {
   .cash-errors-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* «النفقات» (التدقيق والمراجعة): زر الإجراء داخل سطر النفقة. */
+.cash-errors-row-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #fff;
+  color: #14365c;
+  font: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cash-errors-row-action:hover { background: #eef4fb; border-color: #0d63d8; }
+.cash-errors-row-action svg { width: 16px; height: 16px; }
