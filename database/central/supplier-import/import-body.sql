@@ -27,6 +27,7 @@ WHERE i.IsApproved = 1
               WHERE p.TransactionType = 'I' AND p.InvoiceNumber = i.InvoiceNumber AND p.TransactionAmount IS NOT NULL);
 
 UPDATE #inv SET InvoiceDate = '2018-11-07' WHERE InvoiceDate IS NULL;
+DELETE FROM #inv WHERE InvoiceNumber IN (SELECT InvoiceNumber FROM #skip);
 SELECT N'unmapped invoice supplier' AS chk, v.InvoiceNumber, v.Provider FROM #inv v WHERE NOT EXISTS (SELECT 1 FROM #map m WHERE m.Raw = v.Provider);
 IF EXISTS (SELECT 1 FROM #inv v WHERE NOT EXISTS (SELECT 1 FROM #map m WHERE m.Raw = v.Provider)) THROW 50003, N'invoice supplier without mapping', 1;
 
@@ -93,6 +94,7 @@ INTO #pmt
 FROM swstore.dbo.ProvidersMoneyTransactions AS p
 WHERE p.TransactionType IN ('I', 'P') AND p.TransactionAmount IS NOT NULL AND p.TransactionAmount <> 0 AND p.ProviderName IS NOT NULL;
 SELECT N'unmapped ledger supplier' AS chk, v.Serial, v.Provider FROM #pmt v WHERE NOT EXISTS (SELECT 1 FROM #map m WHERE m.Raw = v.Provider);
+DELETE FROM #pmt WHERE TransactionType = 'I' AND InvoiceNumber IN (SELECT InvoiceNumber FROM #skip);
 IF EXISTS (SELECT 1 FROM #pmt v WHERE NOT EXISTS (SELECT 1 FROM #map m WHERE m.Raw = v.Provider)) THROW 50004, N'ledger supplier without mapping', 1;
 
 INSERT INTO dbo.SupplierPayments
