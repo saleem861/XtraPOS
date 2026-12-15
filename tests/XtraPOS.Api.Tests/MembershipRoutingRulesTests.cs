@@ -117,6 +117,16 @@ public sealed class MembershipRoutingRulesTests
         Assert.Equal(lower, PricingStepDown.LowerCode(code));
     }
 
+    [Theory]
+    [InlineData("/api/customers/membership-routing", "GET")]
+    [InlineData("/api/customers/membership-routing", "PUT")]
+    [InlineData("/api/pos/membership-routing/6f1c1d2e-0000-0000-0000-000000000001", "GET")]
+    public void PhoneAndFollowerReachCentral(string path, string method)
+    {
+        // خلل 15 ديسمبر 2026: المسار تحت /api/membership بقي على الموقع نفسه، فظهر «تعذر قراءة قواعد توجيه التحقق» على الهاتف.
+        Assert.True(XtraPOS.Api.CentralHost.CentralFollowerRoute.RoutesToCentral(new Microsoft.AspNetCore.Http.PathString(path), method));
+    }
+
     [Fact]
     public void MigrationIdsAndResource()
     {

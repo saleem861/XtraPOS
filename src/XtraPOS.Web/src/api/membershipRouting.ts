@@ -97,11 +97,11 @@ export function createMembershipRoutingClient(session: DeviceSession) {
   const headers = deviceHeaders(session);
   return {
     async rules() {
-      const response = await fetch("/api/membership/routing-rules", { headers });
+      const response = await fetch("/api/customers/membership-routing", { headers });
       return readJson<RoutingRuleSet>(response, "تعذر قراءة قواعد توجيه التحقق.");
     },
     async save(rules: RoutingRule[]) {
-      const response = await fetch("/api/membership/routing-rules", {
+      const response = await fetch("/api/customers/membership-routing", {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
         body: JSON.stringify({ rules }),
