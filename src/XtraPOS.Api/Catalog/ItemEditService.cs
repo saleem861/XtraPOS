@@ -685,25 +685,28 @@ public sealed class ItemEditService(
     private async Task<BranchStateRow> ReadBranchStateAsync(Guid branchId, Guid itemId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenBranchAsync(cancellationToken);
-        await using var command = new SqlCommand(
+        var available = true;
+        var active = true;
+        await using (var command = new SqlCommand(
             """
-            SELECT UnitCost, IsAvailable, IsActive
+            SELECT IsAvailable, IsActive
             FROM dbo.ItemBranchInventory
             WHERE BranchID = @branch AND ItemID = @item;
             """,
-            connection);
-        command.Parameters.AddWithValue("@branch", branchId);
-        command.Parameters.AddWithValue("@item", itemId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken))
+            connection))
         {
-            return new BranchStateRow(null, true, true);
+            command.Parameters.AddWithValue("@branch", branchId);
+            command.Parameters.AddWithValue("@item", itemId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                available = reader.GetBoolean(0);
+                active = reader.GetBoolean(1);
+            }
         }
 
-        return new BranchStateRow(
-            reader.IsDBNull(0) ? null : reader.GetDecimal(0),
-            reader.GetBoolean(1),
-            reader.GetBoolean(2));
+        var cost = await ItemViewCost.ReadAsync(connection, branchId, itemId, cancellationToken);
+        return new BranchStateRow(cost, available, active);
     }
 
     private async Task<IReadOnlyList<ItemEditPrice>> ReadLocalPricesAsync(Guid branchId, Guid itemId, CancellationToken cancellationToken)
