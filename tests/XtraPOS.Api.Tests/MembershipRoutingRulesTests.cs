@@ -24,6 +24,22 @@ public sealed class MembershipRoutingRulesTests
         Assert.Null(new CustomerRoutingFacts(1, 50m, 5m, Now, Now).AverageDaysBetween);
     }
 
+    [Fact]
+    public void LegacyArchiveInvoicesJoinTheFacts()
+    {
+        // 10 فواتير VellPOS + 5 فواتير مؤرشفة بمجموع 600 وربح 90، أقدمها قبل 80 يوماً.
+        var archived = new CustomerRoutingFacts(5, 600m, 90m, Now.AddDays(-80), Now.AddDays(-50));
+        var all = Busy.Plus(archived);
+        Assert.Equal(15, all.Count);
+        Assert.Equal(2100m, all.Total);
+        Assert.Equal(390m, all.Profit);
+        Assert.Equal(Now.AddDays(-80), all.First);
+        Assert.Equal(Now, all.Last);
+        Assert.Equal(archived, CustomerRoutingFacts.Empty.Plus(archived));
+        Assert.Equal(Busy, Busy.Plus(CustomerRoutingFacts.Empty));
+        Assert.Equal(620m, new CustomerRoutingFacts(1, 20m, null, Now, Now).Plus(archived).Total);
+    }
+
     [Theory]
     [InlineData(MembershipRoutingRules.AverageSale, 150, true)]
     [InlineData(MembershipRoutingRules.AverageSale, 151, false)]
