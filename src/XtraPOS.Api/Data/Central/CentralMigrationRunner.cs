@@ -177,6 +177,8 @@ public sealed class CentralMigrationRunner
     public const string FollowerPurchaseInvoicesMigrationName = "Purchase invoices entered on follower points (same tables as branch 060)";
     public const string FollowerPurchaseDocumentNumberMigrationId = "067_CentralFollowerPurchaseDocumentNumber";
     public const string FollowerPurchaseDocumentNumberMigrationName = "Company purchase invoice number on follower invoices (same as branch 061)";
+    public const string MembershipRoutingMigrationId = "068_CentralMembershipRoutingRules";
+    public const string MembershipRoutingMigrationName = "Membership verification routing rules";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -248,6 +250,7 @@ public sealed class CentralMigrationRunner
         (LegacySalesArchiveMigrationId, LegacySalesArchiveMigrationName, "XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql"),
         (FollowerPurchaseInvoicesMigrationId, FollowerPurchaseInvoicesMigrationName, "XtraPOS.Api.Data.Migrations.060_PurchaseInvoices.sql"),
         (FollowerPurchaseDocumentNumberMigrationId, FollowerPurchaseDocumentNumberMigrationName, "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
+        (MembershipRoutingMigrationId, MembershipRoutingMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
     ];
 
     private static readonly string ApplicationVersion =

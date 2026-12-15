@@ -168,6 +168,8 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // Budgets (ميزانية) paid out of the cash drawer + destinations + manager audit. Same SQL file as central 063.
     public const string CashBudgetsMigrationId = "074_CashBudgets";
     public const string CashBudgetsMigrationName = "Budgets paid out of the cash drawer";
+    public const string MembershipRoutingMigrationId = "075_MembershipRoutingRules";
+    public const string MembershipRoutingMigrationName = "Membership verification routing rules";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -474,6 +476,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CashBudgetsMigrationId,
             CashBudgetsMigrationName,
             "XtraPOS.Api.Data.Shared.CashBudgets.sql"),
+        new(
+            MembershipRoutingMigrationId,
+            MembershipRoutingMigrationName,
+            "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

@@ -244,6 +244,66 @@ public sealed class CustomerPurchasesService(
         return CustomerStarRules.Standing(reader.GetDecimal(0), reader.GetDecimal(1), thresholds);
     }
 
+    /// <summary>
+    /// «توجيه التحقق»: مشتريات الزبون (بكل أرقامه) خلال آخر عدد من الأيام لكل مدة مطلوبة: العدد والمجموع والربح وأول وآخر فاتورة.
+    /// المركز أولاً (كل الفروع)، وإلا قاعدة الفرع.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<int, XtraPOS.Api.Membership.CustomerRoutingFacts>> RoutingFactsAsync(
+        Guid businessId,
+        Guid customerId,
+        IEnumerable<int> windows,
+        CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<int, XtraPOS.Api.Membership.CustomerRoutingFacts>();
+        var wanted = windows.Distinct().ToArray();
+        if (wanted.Length == 0) return result;
+        var (connection, source, _) = await OpenReadAsync(cancellationToken);
+        await using var lease = connection;
+        var customer = await ReadCustomerAsync(connection, businessId, customerId, cancellationToken);
+        if (customer is null && source == "central")
+        {
+            await using var local = await OpenLocalAsync(cancellationToken);
+            customer = await ReadCustomerAsync(local, businessId, customerId, cancellationToken);
+        }
+
+        if (customer is null)
+        {
+            foreach (var window in wanted) result[window] = XtraPOS.Api.Membership.CustomerRoutingFacts.Empty;
+            return result;
+        }
+
+        var profit = await ProfitExpressionAsync(connection, cancellationToken);
+        var now = DateTime.UtcNow;
+        foreach (var window in wanted)
+        {
+            await using var command = new SqlCommand(
+                $"""
+                 SELECT COUNT(*), COALESCE(SUM(sale.Total), 0), MIN(sale.CompletedAt), MAX(sale.CompletedAt),
+                        {(profit is null ? "CAST(NULL AS decimal(19, 4))" : $"(SELECT SUM({profit}) FROM dbo.SaleItems AS line WHERE line.SaleID IN (SELECT inner_sale.SaleID FROM dbo.Sales AS inner_sale WHERE inner_sale.Status = N'Completed' AND inner_sale.BusinessID = @business AND inner_sale.CompletedAt >= @since AND inner_sale.CustomerID IN (SELECT c.CustomerID FROM dbo.Customers AS c WHERE c.BusinessID = @business AND (c.CustomerID = @customer OR (@number IS NOT NULL AND c.CustomerNumber = @number)))))")}
+                 FROM dbo.Sales AS sale
+                 WHERE sale.Status = N'Completed'
+                   AND sale.BusinessID = @business
+                   AND sale.CompletedAt >= @since
+                   AND sale.CustomerID IN (SELECT c.CustomerID FROM dbo.Customers AS c WHERE c.BusinessID = @business AND (c.CustomerID = @customer OR (@number IS NOT NULL AND c.CustomerNumber = @number)));
+                 """,
+                connection);
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            command.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customer.CustomerId;
+            command.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = (object?)customer.CustomerNumber ?? DBNull.Value;
+            command.Parameters.Add("@since", SqlDbType.DateTime2).Value = now.AddDays(-window);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            result[window] = new XtraPOS.Api.Membership.CustomerRoutingFacts(
+                reader.GetInt32(0),
+                reader.GetDecimal(1),
+                reader.IsDBNull(4) ? null : reader.GetDecimal(4),
+                reader.IsDBNull(2) ? null : reader.GetDateTime(2),
+                reader.IsDBNull(3) ? null : reader.GetDateTime(3));
+        }
+
+        return result;
+    }
+
     public sealed record PurchaseCustomer(Guid CustomerId, string? CustomerNumber, string Name, string? Phone);
 
     private static async Task<PurchaseCustomer?> ReadCustomerAsync(SqlConnection connection, Guid businessId, Guid customerId, CancellationToken cancellationToken)
@@ -263,7 +323,7 @@ public sealed class CustomerPurchasesService(
     }
 
     /// <summary>ربح السطر كما حُفظ وقت البيع، أو السعر ناقص تكلفة الوحدة المحفوظة.</summary>
-    private static async Task<string?> ProfitExpressionAsync(SqlConnection connection, CancellationToken cancellationToken)
+    internal static async Task<string?> ProfitExpressionAsync(SqlConnection connection, CancellationToken cancellationToken)
     {
         var hasProfit = await ColumnExistsAsync(connection, "dbo.SaleItems", "LineProfitSnapshot", cancellationToken);
         var hasUnitCost = await ColumnExistsAsync(connection, "dbo.SaleItems", "UnitCostSnapshot", cancellationToken);
@@ -530,7 +590,7 @@ public sealed class CustomerPurchasesService(
     /// المركز أولاً. بلا مركز محفوظ (جهاز منفرد) تُقرأ القاعدة المحلية دون أي ملاحظة،
     /// ومع مركز محفوظ لا يجيب تظهر ملاحظة الانقطاع.
     /// </summary>
-    private async Task<(SqlConnection Connection, string Source, string? Notice)> OpenReadAsync(CancellationToken cancellationToken)
+    internal async Task<(SqlConnection Connection, string Source, string? Notice)> OpenReadAsync(CancellationToken cancellationToken)
     {
         if (await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken) is null)
         {
@@ -543,14 +603,14 @@ public sealed class CustomerPurchasesService(
             : (central, "central", null);
     }
 
-    private async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection> OpenLocalAsync(CancellationToken cancellationToken)
     {
         var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         return connection;
     }
 
-    private async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CentralTimeout);
@@ -591,7 +651,7 @@ public sealed class CustomerPurchasesService(
         }
     }
 
-    private static async Task<bool> TableExistsAsync(SqlConnection connection, string name, CancellationToken cancellationToken)
+    internal static async Task<bool> TableExistsAsync(SqlConnection connection, string name, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("SELECT OBJECT_ID(@name, N'U');", connection);
         command.Parameters.Add("@name", SqlDbType.NVarChar, 256).Value = name;

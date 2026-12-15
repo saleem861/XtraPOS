@@ -40,7 +40,7 @@ export function createCheckoutClient(session: DeviceSession) {
           method: "POST",
           credentials: "include",
           headers: { "Content-Type": "application/json", ...deviceHeaders(session) },
-          body: `{"cartId":"${cart.cartId}","customerId":${cart.customerId ? `"${cart.customerId}"` : "null"},"lines":[${lines.join(",")}],"payments":[${paymentJson.join(",")}]}`,
+          body: `{"cartId":"${cart.cartId}","customerId":${cart.customerId ? `"${cart.customerId}"` : "null"},"lines":[${lines.join(",")}],"payments":[${paymentJson.join(",")}]${cart.customerId && cart.pricingStepDown ? `,"pricingStepDown":true` : ""}}`,
         });
       } catch {
         throw new CheckoutClientError("خادم الفرع غير متاح. السلة محفوظة على هذا الجهاز.");

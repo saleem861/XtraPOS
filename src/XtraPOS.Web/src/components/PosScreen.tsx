@@ -116,6 +116,8 @@ import { nextScale, scaleLabel, setDisplayScale, useDesktopFit, useDisplayScale 
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { ItemListItem } from "../catalog/types";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { createMembershipRoutingClient, type RoutingDecision } from "../api/membershipRouting";
+import "./membershipRouting.css";
 
 interface PosScreenProps {
   session: DeviceSession;
@@ -306,6 +308,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const counterTokenRef = useRef("");
   saleCustomerRef.current = saleCustomer;
   cartIdRef.current = cart?.cartId ?? "";
+  // «توجيه التحقق»: قرار القواعد لزبون البيع (يجب التحقق أو إضافة العضوية، إجباري أو اختياري).
+  const routingClient = useMemo(() => createMembershipRoutingClient(session), [session]);
+  const [routing, setRouting] = useState<{ cartId: string; customerId: string; decision: RoutingDecision; open: boolean; skipped: boolean } | null>(null);
+  const routingRef = useRef(routing);
+  routingRef.current = routing;
   // استطلاع رمز العضوية يتوقف ما دامت شاشة الجرد مفتوحة فوق البيع (لا زبون أمام النقطة).
   const counterPausedRef = useRef(false);
   counterPausedRef.current = inventoryOpen;
@@ -647,8 +654,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     if (otherScreenOpen) return;
     if (event.key === "F9") {
       if (cart.lines.length === 0 || checkoutPending) return;
-      setPaying(true);
-      setReceipt(null);
+      startPay();
       return;
     }
     if (cart.lines.length === 0) return;
@@ -686,7 +692,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
 
   async function addItem(item: ItemListItem) {
     if (!cart) return false;
-    const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, "1");
+    const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, "1", true, Boolean(cart.pricingStepDown));
     const added = addFixedLine(cart, quote);
     await persist(added);
     setConnected(true);
@@ -696,7 +702,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
 
   async function addScale(value: string) {
     if (!cart) return false;
-    const quote = await pricing.resolveVariable(value, cart.customerId, "");
+    const quote = await pricing.resolveVariable(value, cart.customerId, "", Boolean(cart.pricingStepDown));
     let named = quote;
     try {
       const page = await items.loadItems({ search: quote.referenceItemNumber, activity: "active", page: 1, pageSize: 25, sort: "number" });
@@ -895,7 +901,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     void changeCustomer(null);
   }
 
-  async function linkAccount(customerId: string): Promise<boolean> {
+  async function linkAccount(customerId: string, viaRouting = false): Promise<boolean> {
     setLinkBusy(true);
     setLinkError("");
     try {
@@ -903,7 +909,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         method: "POST",
         credentials: "same-origin",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ customerId }),
+        body: JSON.stringify({ customerId, routing: viaRouting }),
       });
       if (response.ok) return true;
       const body = await response.json().catch(() => ({})) as { message?: string };
@@ -1246,11 +1252,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     return {
       resolveFixed: (itemId, nextCustomer, quantity) => {
         const line = current.lines.find((item): item is FixedCartLine => item.lineType === "Fixed" && item.itemId === itemId);
-        return pricing.resolveFixed(itemId, nextCustomer, line?.itemNumber ?? "", line?.itemName ?? "", quantity ?? line?.quantity ?? "1");
+        return pricing.resolveFixed(itemId, nextCustomer, line?.itemNumber ?? "", line?.itemName ?? "", quantity ?? line?.quantity ?? "1", true, Boolean(current.pricingStepDown));
       },
       resolveVariable: (entered, nextCustomer) => {
         const line = current.lines.find((item): item is VariableCartLine => item.lineType === "VariableValueByWeight" && item.enteredScaleValue === entered);
-        return pricing.resolveVariable(entered, nextCustomer, line?.referenceItemName ?? "");
+        return pricing.resolveVariable(entered, nextCustomer, line?.referenceItemName ?? "", Boolean(current.pricingStepDown));
       },
     };
   }
@@ -1271,9 +1277,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     await changeCustomer(cart.customerId);
   }
 
-  async function changeCustomer(customerId: string | null) {
+  async function changeCustomer(customerId: string | null, stepDown = false) {
     if (!cart) return;
-    const next = await repriceCart(cart, customerId, pricingGateway(cart));
+    // تغيير الزبون أو التحقق منه يعيد التسعير الكامل؛ «الزبون رفض» وحده يُنزله درجة.
+    const base: CartDraft = { ...cart, pricingStepDown: stepDown && Boolean(customerId) };
+    const next = await repriceCart(base, customerId, pricingGateway(base));
     await persist(next);
     setMessage(next.status === "NeedsReprice" ? "تعذر إعادة تسعير بعض الأسطر. السلة محفوظة." : "");
   }
@@ -1324,6 +1332,16 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       membershipSettled.current = true;
       setMembershipOpen(false);
       setLinkError("");
+      const current = saleCustomerRef.current;
+      const asked = routingRef.current;
+      if (current && asked && asked.customerId === current.customerId && asked.decision.action !== "None") {
+        // «توجيه التحقق»: الحساب الممسوح يُضاف لزبون البيع مباشرة (عضوية جديدة أو حساب إضافي له) ويتم التحقق.
+        void linkAccount(current.customerId, true).then((linked) => {
+          if (linked) chooseCustomer(current, true);
+          else setUnlinkedAccount(account);
+        });
+        return;
+      }
       setUnlinkedAccount(account);
       return;
     }
@@ -1502,6 +1520,61 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     };
   }, [session]);
 
+  // «توجيه التحقق»: عند إدخال زبون في البيع تُسأل القواعد مرة لكل فاتورة وزبون.
+  const routingCustomerId = saleCustomer?.customerId ?? null;
+  const routingCartId = cart?.cartId ?? "";
+  const routingSettled = !routingCustomerId || membershipVerifiedFor === routingCustomerId || Boolean(cart?.pricingStepDown);
+  useEffect(() => {
+    if (!routingCustomerId || !routingCartId) {
+      setRouting(null);
+      return;
+    }
+    const known = routingRef.current;
+    if (known && known.customerId === routingCustomerId && known.cartId === routingCartId) return;
+    if (routingSettled) return;
+    let stop = false;
+    setRouting(null);
+    void routingClient.decide(routingCustomerId)
+      .then((decision) => {
+        if (stop) return;
+        setRouting({ cartId: routingCartId, customerId: routingCustomerId, decision, open: decision.action !== "None", skipped: false });
+      })
+      .catch(() => undefined);
+    return () => { stop = true; };
+  }, [routingClient, routingCustomerId, routingCartId, routingSettled]);
+  useEffect(() => {
+    // تم التحقق (أو رفض الزبون): تختفي الشاشة تلقائياً.
+    if (routingSettled && routing?.open) setRouting((value) => value && { ...value, open: false });
+  }, [routingSettled, routing?.open]);
+  const routingPending = routing !== null && !routingSettled && !routing.skipped && routing.decision.action !== "None"
+    && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
+  const routingBlocks = routingPending && routing.decision.required;
+
+  async function refuseRouting() {
+    const asked = routingRef.current;
+    if (!asked || !cart?.customerId || cart.customerId !== asked.customerId) {
+      // التسعير الحالي عادي أصلاً (مثلاً التحقق مطلوب للأسعار الخاصة): لا شيء ينزل.
+      setRouting((value) => value && { ...value, open: false, skipped: true });
+      return;
+    }
+    setRouting((value) => value && { ...value, open: false });
+    await changeCustomer(asked.customerId, true);
+  }
+
+  function skipRouting() {
+    setRouting((value) => value && { ...value, open: false, skipped: true });
+  }
+
+  function startPay() {
+    if (routingBlocks) {
+      setRouting((value) => value && { ...value, open: true });
+      setMessage("التحقق إجباري لهذا الزبون: تحقق منه أو اضغط «الزبون رفض».");
+      return;
+    }
+    setPaying(true);
+    setReceipt(null);
+  }
+
   // شريط العضوية: يحل مكان اسم الزبون في شريط المجموع، ولا يغطي البيع (11 ديسمبر 2026).
   const linkDenied = canLinkAccounts ? undefined : "ليست لديك صلاحية إضافة زبون أو ربط حساب.";
   const memberBar: { tone: "warn" | "ask"; label?: string; text: ReactNode; error?: string; actions: { label: string; run: () => void; primary?: boolean; disabled?: boolean; title?: string }[] } | null =
@@ -1529,6 +1602,16 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         { label: "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "existing"; setCustomerTarget("sale"); openCustomerSearch(); } },
         { label: "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
         { label: "إلغاء", run: endAccountLink },
+      ],
+    } : routingPending && !routing.open ? {
+      tone: "warn",
+      label: routing.decision.required ? "تحقق إجباري" : "تحقق اختياري",
+      text: <>{routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</>,
+      actions: [
+        { label: "إظهار", primary: true, run: () => setRouting((value) => value && { ...value, open: true }) },
+        routing.decision.required
+          ? { label: "الزبون رفض", run: () => void refuseRouting() }
+          : { label: "تخطي", run: skipRouting },
       ],
     } : null;
 
@@ -1625,14 +1708,32 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
+        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
         <div><button type="button" onClick={openCustomerSearch}><span>اسم الزبون</span><strong title={saleCustomer?.name ?? "زبون عادي"}>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
-        <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
+        <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : cart.pricingStepDown && cart.customerId ? (priceTier || "—") : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
         <div><span><Store className="pos-pro-icon" aria-hidden="true" />النقطة</span><strong title={session.stationName}>{session.stationName || "—"}</strong></div>
         <div><span><UserRound className="pos-pro-icon" aria-hidden="true" />اسم الموظف</span><strong title={user.displayName}>{user.displayName}</strong></div>
-        <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : saleCustomer.variableValueDiscountPercent}</strong></div>
+        <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : cart.pricingStepDown && cart.customerId ? "أقل بدرجة" : saleCustomer.variableValueDiscountPercent}</strong></div>
       </div>
+      {routingPending && routing.open && !membershipOpen ? (
+        <div className="membership-dialog-backdrop" role="presentation">
+          <div className={`membership-dialog routing-dialog${routing.decision.required ? " is-required" : ""}`} role="dialog" aria-modal="true" aria-label="توجيه التحقق">
+            <h2>{routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
+            <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
+            {counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>}
+            <p>{routing.decision.action === "Enroll"
+              ? "اطلب من الزبون مسح الرمز بهاتفه وتسجيل الدخول بحسابه، فتُضاف عضويته لهذا الزبون وتختفي هذه الشاشة تلقائياً."
+              : "اطلب من الزبون مسح الرمز بهاتفه، فتتم مطابقة عضويته (أو إضافة حسابه الجديد له) وتختفي هذه الشاشة تلقائياً."}</p>
+            <div className="routing-dialog-actions">
+              {routing.decision.required
+                ? <button type="button" className="routing-refuse" onClick={() => void refuseRouting()}>الزبون رفض</button>
+                : <button type="button" className="ghost-button" onClick={skipRouting}>تخطي</button>}
+              <button type="button" className="ghost-button" onClick={() => setRouting((value) => value && { ...value, open: false })}>متابعة البيع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز التحقق">
@@ -1752,7 +1853,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         {phone ? (
           <button className="nav-button pos-phone-actions" type="button" aria-expanded={phoneActions} onClick={() => setPhoneActions((open) => !open)}><LayoutGrid className="pos-pro-icon" aria-hidden="true" />إجراءات</button>
         ) : null}
-        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={() => { setPaying(true); setReceipt(null); }}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
+        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={startPay}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
       </div>
       </div>
       {phone && phoneActions ? <div className="pos-phone-sheet-backdrop" role="presentation" onClick={() => setPhoneActions(false)} /> : null}
@@ -1797,6 +1898,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                     if (salesAction) { setSalesOpen(true); return; }
                     if (purchasesAction) { setPurchasesOpen(true); return; }
                     if (!creditAction || !creditAllowed) return;
+                    if (routingBlocks) {
+                      setRouting((value) => value && { ...value, open: true });
+                      return;
+                    }
+                    if (cart.pricingStepDown) {
+                      setMessage("البيع الآجل غير متاح لزبون رفض التحقق.");
+                      return;
+                    }
                     if (!creditOperationId) setCreditOperationId(crypto.randomUUID());
                     setCreditOpen(true);
                   }}><Icon aria-hidden="true" /><span>{label}</span></button>

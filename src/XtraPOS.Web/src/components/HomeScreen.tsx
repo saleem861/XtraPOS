@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserRound, Users, UsersRound, Wallet } from "lucide-react";
+import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -26,6 +26,7 @@ import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
+import { MembershipRoutingSettingsScreen } from "./MembershipRoutingSettingsScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
 import { PurchasesScreen } from "./PurchasesScreen";
@@ -60,6 +61,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showProfitLoss, setShowProfitLoss] = useState(false);
   const [showFixedCosts, setShowFixedCosts] = useState(false);
   const [showStars, setShowStars] = useState(false);
+  const [showRouting, setShowRouting] = useState(false);
   const [showQuickItems, setShowQuickItems] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [showPurchases, setShowPurchases] = useState(false);
@@ -113,6 +115,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowSales(false);
       setShowErrors(false);
       setShowStars(false);
+      setShowRouting(false);
       setShowQuickItems(false);
       setShowLicense(false);
       setShowPurchases(false);
@@ -348,6 +351,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     );
   }
 
+  if (showRouting && canManageStars) {
+    return <MembershipRoutingSettingsScreen session={session} onBack={() => setShowRouting(false)} />;
+  }
+
   if (showStars && canManageStars) {
     return <CustomerStarsSettingsScreen session={session} onBack={() => setShowStars(false)} />;
   }
@@ -412,6 +419,12 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowStars(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Star /></span>
                 <span><strong>نجوم الزبائن</strong></span>
+              </button>
+            ) : null}
+            {canManageStars ? (
+              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowRouting(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><UserCheck /></span>
+                <span><strong>توجيه التحقق</strong></span>
               </button>
             ) : null}
             {isAdmin ? (

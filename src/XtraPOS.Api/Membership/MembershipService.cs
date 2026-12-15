@@ -245,6 +245,24 @@ public sealed class MembershipService(
         await transaction.CommitAsync(cancellationToken);
     }
 
+    /// <summary>هل للزبون حساب عضوية نشط؟ null حين يتعذر الوصول إلى مكان العضوية.</summary>
+    public async Task<bool?> HasActiveIdentityAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await OpenCentralAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities WHERE CustomerID = @customer AND Status = N'Active') THEN 1 ELSE 0 END;",
+                connection);
+            command.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customerId;
+            return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     public async Task<MembershipSummary> SummaryAsync(Guid customerId, CancellationToken cancellationToken)
     {
         // من المكان نفسه الذي يُكتب فيه الربط (قاعدة الفرع على جهاز برنامج الفرع، وإلا المركز).

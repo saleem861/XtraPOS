@@ -114,6 +114,8 @@ export interface CartDraft {
   heldSaleId?: string | null;
   heldCartId?: string | null;
   heldRowVersion?: string | null;
+  /** «توجيه التحقق»: الزبون رفض التحقق الإجباري، فيُسعَّر بالمستوى الأدنى درجة. */
+  pricingStepDown?: boolean;
 }
 
 export interface CartTotals {
