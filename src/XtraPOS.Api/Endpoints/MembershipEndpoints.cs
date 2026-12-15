@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -73,6 +74,12 @@ public static class MembershipEndpoints
             http.Response.Cookies.Append(MembershipService.CsrfCookie, csrf, new CookieOptions { HttpOnly = false, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
             return membership.CounterStatusAsync(token, cancellationToken);
         });
+        // «لست أنا»: ينسى الموبايل الحساب المحفوظ فيختار الزبون حساباً آخر.
+        app.MapPost("/api/membership/forget", (HttpContext http) =>
+        {
+            http.Response.Cookies.Delete(MembershipRememberCookie.Name, new CookieOptions { Path = "/" });
+            return Results.Ok(new { forgotten = true });
+        });
         app.MapPost("/api/membership/counter/{token}/complete", (string token, HttpContext http, MembershipService membership, CancellationToken cancellationToken) => CompleteCounterAsync(token, http, membership, cancellationToken));
 
         app.MapGet("/api/pos/membership-counter", CounterTokenAsync);
@@ -140,6 +147,7 @@ public static class MembershipEndpoints
                     var counterToken = back[counterPrefix.Length..];
                     if (membership.CounterRelayRecognized(counterToken))
                     {
+                        RememberOnPhone(http, membership.CounterRelayIdentity(counterToken));
                         // نجح التحقق: الموبايل يعرض النجاح مباشرة، فلا يتأثر بالتقاط شاشة البيع للنتيجة ومسحها قبل رجوعه.
                         return Results.Redirect(back + "?verified=1");
                     }
@@ -413,6 +421,22 @@ public static class MembershipEndpoints
         return origin + path;
     }
 
+    /// <summary>يحفظ حساب الزبون على موبايله سنة، فيكفي المسح في المرات القادمة.</summary>
+    private static void RememberOnPhone(HttpContext http, MembershipRememberedIdentity? identity)
+    {
+        if (identity is null) return;
+        var protection = http.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        http.Response.Cookies.Append(MembershipRememberCookie.Name, MembershipRememberCookie.Protect(protection, identity), new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = http.Request.IsHttps,
+            SameSite = SameSiteMode.Lax,
+            IsEssential = true,
+            Path = "/",
+            MaxAge = MembershipRememberCookie.Lifetime,
+        });
+    }
+
     private static CookieOptions SessionCookie(HttpContext http)
     {
         var end = MembershipCalendar.EndOfTodayUtc();
@@ -684,9 +708,14 @@ public static class MembershipEndpoints
             return Results.Json(new { code = "MEMBERSHIP_CSRF" }, statusCode: StatusCodes.Status400BadRequest);
         }
         http.Request.Cookies.TryGetValue(MembershipService.SessionCookie, out var session);
+        http.Request.Cookies.TryGetValue(MembershipRememberCookie.Name, out var rememberedCookie);
+        var protection = http.RequestServices.GetRequiredService<IDataProtectionProvider>();
+        var remembered = MembershipRememberCookie.Unprotect(protection, rememberedCookie);
+        if (remembered is null && !string.IsNullOrWhiteSpace(rememberedCookie)) http.Response.Cookies.Delete(MembershipRememberCookie.Name, new CookieOptions { Path = "/" });
         try
         {
-            var status = await membership.CompleteCounterAsync(token, session, cancellationToken);
+            var status = await membership.CompleteCounterAsync(token, session, remembered, cancellationToken);
+            if (remembered is not null && status == "Sent") RememberOnPhone(http, remembered);
             if (!string.IsNullOrWhiteSpace(session))
             {
                 http.Response.Cookies.Append(MembershipService.SessionCookie, session, SessionCookie(http));

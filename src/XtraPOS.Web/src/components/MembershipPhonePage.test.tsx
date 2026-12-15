@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MembershipPhonePage } from "./MembershipPhonePage";
+import { MembershipPhonePage, phoneNavigation } from "./MembershipPhonePage";
 
 describe("MembershipPhonePage", () => {
   afterEach(() => {
@@ -92,5 +92,34 @@ describe("MembershipPhonePage", () => {
     render(<MembershipPhonePage pathname="/membership/verify/opaque-token" />);
     await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
     expect(screen.queryByText("عضويتك لدى")).toBeNull();
+  });
+
+  it("opens Google right away for the counter code, without a continue tap", async () => {
+    document.cookie = "xtrapos-membership-csrf=csrf";
+    const go = vi.spyOn(phoneNavigation, "go").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).endsWith("/complete")) return { ok: false, json: async () => ({ code: "MEMBERSHIP_SESSION_REQUIRED" }) };
+      return { ok: true, json: async () => ({ status: "Pending" }) };
+    }));
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/api/membership/auth/google/start?return=%2Fmembership%2Fcounter%2Fopaque-token"));
+    go.mockRestore();
+  });
+
+  it("a remembered phone is sent straight to the sale, with a not-me option", async () => {
+    document.cookie = "xtrapos-membership-csrf=csrf";
+    const go = vi.spyOn(phoneNavigation, "go").mockImplementation(() => undefined);
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).endsWith("/complete")) return { ok: true, json: async () => ({ status: "Sent" }) };
+      return { ok: true, json: async () => ({ status: "Pending" }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+    await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
+    expect(go).not.toHaveBeenCalled();
+    screen.getByRole("button", { name: /لست أنا/ }).click();
+    await waitFor(() => expect(go).toHaveBeenCalled());
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/membership/forget")).toBe(true);
+    go.mockRestore();
   });
 });
