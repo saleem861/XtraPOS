@@ -231,4 +231,24 @@ public sealed class MembershipRoutingRulesTests
         Assert.False(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [new(MembershipRoutingRules.AverageSale, 1, false)])));
         Assert.True(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [type with { Must = false }, new(MembershipRoutingRules.AverageSale, 1, false)])));
     }
+
+    [Fact]
+    public void EveryRegisteredMemberMustScanWhenTheOptionIsOn()
+    {
+        var none = MembershipRoutingDecision.None;
+        var forced = MembershipRoutingRules.WithAllMembers(none, true, true);
+        Assert.Equal(MembershipRoutingRules.ActionVerify, forced.Action);
+        Assert.True(forced.Required);
+        Assert.Equal(MembershipRoutingRules.AllMembersRuleName, forced.RuleName);
+        Assert.Equal(none, MembershipRoutingRules.WithAllMembers(none, false, true));
+        Assert.Equal(none, MembershipRoutingRules.WithAllMembers(none, null, true));
+        Assert.Equal(none, MembershipRoutingRules.WithAllMembers(none, true, false));
+        var optional = new MembershipRoutingDecision(MembershipRoutingRules.ActionVerify, false, "قاعدة", true);
+        Assert.True(MembershipRoutingRules.WithAllMembers(optional, true, true).Required);
+        Assert.Equal("قاعدة", MembershipRoutingRules.WithAllMembers(optional, true, true).RuleName);
+
+        Assert.Null(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.Serialize([Rule()])).AllMembers);
+        Assert.False(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([], [], false)).AllMembers);
+        Assert.True(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([], [])).AllMembers);
+    }
 }

@@ -2,6 +2,11 @@
 .settings-screen.routing-settings { width: min(1180px, 100%); }
 .routing-form { display: grid; gap: 14px; }
 .routing-hint { margin: 0; color: var(--muted); font-size: 16px; }
+.routing-all-members { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 2px solid var(--xp-border); border-radius: 14px; background: #fff; cursor: pointer; }
+.routing-all-members.is-on { border-color: #a33a00; background: #fff7f0; }
+.routing-all-members input { width: 24px; height: 24px; margin-top: 2px; flex: none; }
+.routing-all-members span { display: grid; gap: 4px; }
+.routing-all-members small { color: #3d556e; font-size: 14px; line-height: 1.6; }
 .routing-empty { margin: 0; padding: 18px; border: 2px dashed var(--line); border-radius: 12px; text-align: center; color: var(--muted); }
 .routing-rule { display: grid; gap: 10px; margin: 0; padding: 14px 16px; border: 1px solid var(--xp-border); border-radius: 14px; background: #f8fbfe; }
 .routing-rule.is-off { opacity: 0.65; }

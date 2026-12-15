@@ -31,6 +31,8 @@ export interface RoutingRuleSet {
   rules: RoutingRule[];
   /** زبائن مستثنون من التحقق (CustomerID). */
   excluded: string[];
+  /** كل من له عضوية مسجلة يمسح الرمز إجبارياً، ولا يأخذ خصمه قبل المسح. */
+  allMembers: boolean;
   isDefault: boolean;
   updatedAt: string | null;
   updatedByName: string | null;
@@ -228,19 +230,19 @@ export function createMembershipRoutingClient(session: DeviceSession) {
       const response = await fetch("/api/customers/membership-routing", { headers });
       return readJson<RoutingRuleSet>(response, "تعذر قراءة قواعد توجيه التحقق.");
     },
-    async save(rules: RoutingRule[], excluded: string[] = []) {
+    async save(rules: RoutingRule[], excluded: string[] = [], allMembers = true) {
       const response = await fetch("/api/customers/membership-routing", {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ rules, excluded }),
+        body: JSON.stringify({ rules, excluded, allMembers }),
       });
       return readJson<{ ruleSetId: string; relayed: boolean; message: string }>(response, "تعذر حفظ قواعد توجيه التحقق.");
     },
-    async preview(rules: RoutingRule[], excluded: string[]) {
+    async preview(rules: RoutingRule[], excluded: string[], allMembers = true) {
       const response = await fetch("/api/customers/membership-routing/preview", {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ rules, excluded }),
+        body: JSON.stringify({ rules, excluded, allMembers }),
       });
       return readJson<RoutingPreview>(response, "تعذر استعراض الزبائن.");
     },

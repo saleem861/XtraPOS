@@ -310,7 +310,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   cartIdRef.current = cart?.cartId ?? "";
   // «توجيه التحقق»: قرار القواعد لزبون البيع (يجب التحقق أو إضافة العضوية، إجباري أو اختياري).
   const routingClient = useMemo(() => createMembershipRoutingClient(session), [session]);
-  const [routing, setRouting] = useState<{ cartId: string; customerId: string; decision: RoutingDecision; open: boolean; skipped: boolean } | null>(null);
+  const [routing, setRouting] = useState<{ cartId: string; customerId: string; decision: RoutingDecision; open: boolean; skipped: boolean; refused?: boolean } | null>(null);
   const routingRef = useRef(routing);
   routingRef.current = routing;
   // استطلاع رمز العضوية يتوقف ما دامت شاشة الجرد مفتوحة فوق البيع (لا زبون أمام النقطة).
@@ -1309,6 +1309,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       membershipSettled.current = true;
       setMembershipOpen(false);
       const current = saleCustomerRef.current;
+      if (recognized && current && current.customerId !== recognized && memberMismatch(current.customerId)) {
+        // «توجيه التحقق»: للزبون عضوية، والحساب الممسوح عضوية زبون آخر: لا تطابق، فينزل التسعير درجة بصمت.
+        void refuseRouting(true);
+        return;
+      }
       if (recognized && current?.customerId !== recognized) {
         void customers.get(recognized).then((customer) => {
           if (!customer) return;
@@ -1334,6 +1339,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setLinkError("");
       const current = saleCustomerRef.current;
       const asked = routingRef.current;
+      if (current && memberMismatch(current.customerId)) {
+        // للزبون عضوية مسجلة والحساب الممسوح غير مربوط بها: لا يُربط، وينزل التسعير درجة بصمت (قرار المالك 15 ديسمبر 2026).
+        void refuseRouting(true);
+        return;
+      }
       if (current && asked && asked.customerId === current.customerId && asked.decision.action !== "None") {
         // «توجيه التحقق»: الحساب الممسوح يُضاف لزبون البيع مباشرة (عضوية جديدة أو حساب إضافي له) ويتم التحقق.
         void linkAccount(current.customerId, true).then((linked) => {
@@ -1523,7 +1533,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   // «توجيه التحقق»: عند إدخال زبون في البيع تُسأل القواعد مرة لكل فاتورة وزبون.
   const routingCustomerId = saleCustomer?.customerId ?? null;
   const routingCartId = cart?.cartId ?? "";
-  const routingSettled = !routingCustomerId || membershipVerifiedFor === routingCustomerId || Boolean(cart?.pricingStepDown);
+  // التسعير الأدنى قبل المسح لا يعني انتهاء التحقق؛ ينتهي بالتحقق أو بضغط «الزبون رفض».
+  const routingSettled = !routingCustomerId || membershipVerifiedFor === routingCustomerId
+    || (Boolean(cart?.pricingStepDown) && (routing === null || Boolean(routing.refused)));
   useEffect(() => {
     if (!routingCustomerId || !routingCartId) {
       setRouting(null);
@@ -1546,19 +1558,36 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     // تم التحقق (أو رفض الزبون): تختفي الشاشة تلقائياً.
     if (routingSettled && routing?.open) setRouting((value) => value && { ...value, open: false });
   }, [routingSettled, routing?.open]);
+  const memberNeedsScan = routing !== null && !routingSettled && !routing.refused && routing.decision.action === "Verify"
+    && routing.decision.required && routing.decision.hasMembership === true
+    && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
+  useEffect(() => {
+    // قرار المالك 15 ديسمبر 2026: زبون له عضوية أُدخل رقمه يدوياً لا يأخذ خصمه إلا بعد مسح يثبت أنه صاحب العضوية.
+    // حتى ذلك يُسعَّر بصمت درجة أدنى، ويعود سعره عند التحقق (اختيار الزبون متحققاً يعيد التسعير الكامل).
+    if (!memberNeedsScan || !routing || cart?.customerId !== routing.customerId || cart?.pricingStepDown) return;
+    void changeCustomer(routing.customerId, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberNeedsScan, cart?.customerId, cart?.pricingStepDown]);
   const routingPending = routing !== null && !routingSettled && !routing.skipped && routing.decision.action !== "None"
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
   const routingBlocks = routingPending && routing.decision.required;
 
-  async function refuseRouting() {
+  /** طلب التحقق قائم لزبون له عضوية مسجلة (تحقق، لا إضافة). */
+  function memberMismatch(customerId: string): boolean {
+    const asked = routingRef.current;
+    return Boolean(asked && asked.customerId === customerId && asked.decision.action === "Verify" && asked.decision.hasMembership === true);
+  }
+
+  async function refuseRouting(mismatch = false) {
     const asked = routingRef.current;
     if (!asked || !cart?.customerId || cart.customerId !== asked.customerId) {
       // التسعير الحالي عادي أصلاً (مثلاً التحقق مطلوب للأسعار الخاصة): لا شيء ينزل.
       setRouting((value) => value && { ...value, open: false, skipped: true });
       return;
     }
-    setRouting((value) => value && { ...value, open: false });
-    await changeCustomer(asked.customerId, true);
+    setRouting((value) => value && { ...value, open: false, refused: true });
+    if (!cart.pricingStepDown) await changeCustomer(asked.customerId, true);
+    if (mismatch) setMessage("الحساب الممسوح لا يطابق عضوية هذا الزبون: بقي التسعير أقل درجة دون إبلاغ الزبون.");
   }
 
   function skipRouting() {
