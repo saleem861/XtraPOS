@@ -69,6 +69,8 @@ export interface PurchaseInvoiceSummary {
   notes: string | null;
   centralPending: number;
   centralError: string | null;
+  /** مستوردة من النظام القديم: للعرض فقط. */
+  legacy?: boolean;
 }
 
 export interface PurchaseInvoice {
@@ -91,6 +93,8 @@ export interface PurchaseInvoice {
   unapprovedAt: string | null;
   centralPending: number;
   centralError: string | null;
+  /** مستوردة من النظام القديم: لم ترحّل مخزوناً ولا تكلفة، ولا يُلغى تثبيتها ولا تُحذف ولا تُحوَّل. */
+  legacy?: boolean;
   lines: PurchaseLine[];
 }
 
@@ -124,7 +128,7 @@ export interface InvoiceFilters {
   search: string;
 }
 
-export type LedgerEntryType = "Invoice" | "InvoiceReversal" | "Payment" | "PaymentReversal" | "OpeningBalance";
+export type LedgerEntryType = "Invoice" | "InvoiceReversal" | "Payment" | "PaymentReversal" | "OpeningBalance" | "Adjustment";
 
 export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
   Invoice: "فاتورة",
@@ -132,7 +136,21 @@ export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
   Payment: "دفعة شيك",
   PaymentReversal: "إلغاء دفعة",
   OpeningBalance: "رصيد افتتاحي",
+  Adjustment: "تسوية",
 };
+
+/** طريقة دفعة التاجر: الشيك، ومن النظام القديم النقدي والمسبق (من سحب درج). */
+export const SUPPLIER_PAYMENT_METHOD_TEXT: Record<string, string> = {
+  Cheque: "شيك",
+  Cash: "نقداً",
+  Prepaid: "مسبق من الدرج",
+};
+
+/** عنوان قيد الدفتر: «دفعة شيك» أو «دفعة نقداً»…، والباقي حسب نوعه. */
+export function ledgerEntryText(entryType: LedgerEntryType, method: string | null | undefined): string {
+  if (entryType === "Payment" && method && method !== "Cheque") return `دفعة ${SUPPLIER_PAYMENT_METHOD_TEXT[method] ?? method}`;
+  return LEDGER_TEXT[entryType] ?? entryType;
+}
 
 export interface LedgerEntry {
   entryId: string;
@@ -147,6 +165,8 @@ export interface LedgerEntry {
   createdByName: string | null;
   createdAt: string;
   branchName: string | null;
+  /** ملاحظة القيد (تسويات النظام القديم). */
+  notes?: string | null;
   /** تفاصيل الدفعة لقيدَي الدفعة وإلغائها، وإلا null (أو غائب من مركز قديم). */
   payment?: LedgerPayment | null;
 }
@@ -168,6 +188,8 @@ export interface LedgerPayment {
   receiverName: string | null;
   status: "Active" | "Reversed";
   reverseReason: string | null;
+  /** تفاصيل دفعة النظام القديم (الفواتير المغطاة، النقطة، التدقيق). */
+  notes?: string | null;
   invoices: LedgerPaymentInvoice[];
 }
 

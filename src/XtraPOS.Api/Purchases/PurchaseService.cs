@@ -24,6 +24,7 @@ public sealed class PurchaseService(
     private const string CentralRequired = "المركز غير متاح الآن. التثبيت وإلغاؤه يحتاجان كميات كل الفروع من المركز.";
     private const string CentralNotUpdated = "المركز لم يُحدَّث بعد لفواتير الشراء (الترحيل 049). شغّل النسخة المحدثة على المركز.";
     private const string NotFound = "الفاتورة غير موجودة.";
+    private const string LegacyLocked = "فاتورة مستوردة من النظام القديم: تبقى كما هي، فلا يُلغى تثبيتها ولا تُحذف. لتصحيحها أدخل فاتورة مرتجع جديدة.";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -78,7 +79,8 @@ public sealed class PurchaseService(
         decimal TotalCost,
         int ApprovalRound,
         DateTime? ApprovedAt,
-        int? DocumentNumber)
+        int? DocumentNumber,
+        bool Legacy = false)
     {
         /// <summary>رقم الفاتورة الظاهر: رقم الشركة من المركز، أو رقم هذا الجهاز لفاتورة أقدم منه.</summary>
         public int DisplayNumber => DocumentNumber ?? InvoiceNumber;
@@ -131,25 +133,86 @@ public sealed class PurchaseService(
     {
         // محاولة إرسال ما بقي للمركز بهدوء: الاستعراض لا يفشل إن كان المركز غير متاح.
         await TryPublishAsync(cancellationToken);
-        await using var connection = await OpenLocalAsync(cancellationToken);
-        var key = PurchaseRules.SupplierKey(supplier);
-        var text = (search ?? "").Trim();
-        int? number = int.TryParse(ArabicSearchNormalizer.NormalizeDigits(text), out var parsed) ? parsed : null;
-        var rows = new List<object>();
-        await using var command = new SqlCommand(
-            """
-            DELETE FROM dbo.PurchaseInvoices
-            WHERE BusinessID = @business AND Status = N'Draft' AND LineCount = 0 AND SupplierName = N''
-              AND CreatedAt < DATEADD(DAY, -1, SYSUTCDATETIME());
+        var filter = new ListFilter(from, to, PurchaseRules.SupplierKey(supplier), status, (search ?? "").Trim());
+        List<(DateOnly Date, DateTime CreatedAt, object Row)> rows;
+        await using (var connection = await OpenLocalAsync(cancellationToken))
+        {
+            await using (var cleanup = new SqlCommand(
+                """
+                DELETE FROM dbo.PurchaseInvoices
+                WHERE BusinessID = @business AND Status = N'Draft' AND LineCount = 0 AND SupplierName = N''
+                  AND CreatedAt < DATEADD(DAY, -1, SYSUTCDATETIME());
+                """,
+                connection))
+            {
+                Id(cleanup, "@business", actor.BusinessId);
+                await cleanup.ExecuteNonQueryAsync(cancellationToken);
+            }
 
+            rows = await ReadListAsync(connection, actor, filter, legacyBranchOnly: false, cancellationToken);
+        }
+
+        // الجهاز الرئيسي لفرع له قاعدة: فواتير الفرع المستوردة من النظام القديم محفوظة في المركز، فتُضاف إلى القائمة (للعرض).
+        // الجهاز التابع للمركز يقرأ المركز أصلاً.
+        if (CentralFollowerRoute.Current is null)
+        {
+            try
+            {
+                await using var central = await TryOpenCentralAsync(cancellationToken);
+                if (central is not null && await LegacyColumnAsync(central, cancellationToken))
+                {
+                    rows.AddRange(await ReadListAsync(central, actor, filter, legacyBranchOnly: true, cancellationToken));
+                }
+            }
+            catch (SqlException)
+            {
+                // المركز غير متاح: تُعرض فواتير هذا الجهاز وحدها.
+            }
+        }
+
+        return new
+        {
+            invoices = rows
+                .OrderByDescending(row => row.Date)
+                .ThenByDescending(row => row.CreatedAt)
+                .Take(300)
+                .Select(row => row.Row)
+                .ToList(),
+        };
+    }
+
+    private sealed record ListFilter(DateOnly? From, DateOnly? To, string SupplierKey, string? Status, string Text);
+
+    private static async Task<bool> LegacyColumnAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT CASE WHEN COL_LENGTH(N'dbo.PurchaseInvoices', N'LegacySource') IS NULL THEN 0 ELSE 1 END;",
+            connection);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    private static async Task<List<(DateOnly Date, DateTime CreatedAt, object Row)>> ReadListAsync(
+        SqlConnection connection,
+        PosDeviceContext actor,
+        ListFilter filter,
+        bool legacyBranchOnly,
+        CancellationToken cancellationToken)
+    {
+        var hasLegacy = legacyBranchOnly || await LegacyColumnAsync(connection, cancellationToken);
+        int? number = int.TryParse(ArabicSearchNormalizer.NormalizeDigits(filter.Text), out var parsed) ? parsed : null;
+        var rows = new List<(DateOnly, DateTime, object)>();
+        await using var command = new SqlCommand(
+            $"""
             SELECT TOP (300) invoice.InvoiceID, COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber), invoice.SupplierName, invoice.SupplierInvoiceNumber,
                    invoice.PaymentMethod, invoice.InvoiceDate, invoice.Status, invoice.TotalCost, invoice.LineCount,
                    invoice.CreatedByName, invoice.CreatedAt, invoice.ApprovedByName, invoice.ApprovedAt, invoice.Notes,
                    (SELECT COUNT(*) FROM dbo.PurchaseCentralOutbox AS pending WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL),
                    (SELECT TOP (1) pending.LastError FROM dbo.PurchaseCentralOutbox AS pending
-                    WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL ORDER BY pending.Sequence)
+                    WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL ORDER BY pending.Sequence),
+                   {(hasLegacy ? "CAST(CASE WHEN invoice.LegacySource IS NULL THEN 0 ELSE 1 END AS bit)" : "CAST(0 AS bit)")}
             FROM dbo.PurchaseInvoices AS invoice
             WHERE invoice.BusinessID = @business
+              {(legacyBranchOnly ? "AND invoice.BranchID = @branch AND invoice.LegacySource IS NOT NULL" : "")}
               AND NOT (invoice.Status = N'Draft' AND invoice.LineCount = 0 AND invoice.SupplierName = N'')
               AND (@from IS NULL OR invoice.InvoiceDate >= @from)
               AND (@to IS NULL OR invoice.InvoiceDate <= @to)
@@ -164,43 +227,63 @@ public sealed class PurchaseService(
             """,
             connection);
         Id(command, "@business", actor.BusinessId);
-        command.Parameters.Add("@from", SqlDbType.Date).Value = (object?)from?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
-        command.Parameters.Add("@to", SqlDbType.Date).Value = (object?)to?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
-        command.Parameters.Add("@key", SqlDbType.NVarChar, 200).Value = key;
-        command.Parameters.Add("@status", SqlDbType.NVarChar, 20).Value = status is PurchaseStatuses.Draft or PurchaseStatuses.Approved ? status : "";
-        command.Parameters.Add("@text", SqlDbType.NVarChar, 100).Value = text;
+        Id(command, "@branch", actor.BranchId);
+        command.Parameters.Add("@from", SqlDbType.Date).Value = (object?)filter.From?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
+        command.Parameters.Add("@to", SqlDbType.Date).Value = (object?)filter.To?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
+        command.Parameters.Add("@key", SqlDbType.NVarChar, 200).Value = filter.SupplierKey;
+        command.Parameters.Add("@status", SqlDbType.NVarChar, 20).Value =
+            filter.Status is PurchaseStatuses.Draft or PurchaseStatuses.Approved ? filter.Status : "";
+        command.Parameters.Add("@text", SqlDbType.NVarChar, 100).Value = filter.Text;
         command.Parameters.Add("@number", SqlDbType.Int).Value = (object?)number ?? DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            rows.Add(new
+            var invoiceDate = DateOnly.FromDateTime(reader.GetDateTime(5));
+            var createdAt = Utc(reader.GetDateTime(10));
+            rows.Add((invoiceDate, createdAt, new
             {
                 invoiceId = reader.GetGuid(0),
                 invoiceNumber = reader.GetInt32(1),
                 supplierName = reader.GetString(2),
                 supplierInvoiceNumber = NullableString(reader, 3),
                 paymentMethod = reader.GetString(4),
-                invoiceDate = DateOnly.FromDateTime(reader.GetDateTime(5)),
+                invoiceDate,
                 status = reader.GetString(6),
                 totalCost = reader.GetDecimal(7),
                 lineCount = reader.GetInt32(8),
                 createdByName = NullableString(reader, 9),
-                createdAt = Utc(reader.GetDateTime(10)),
+                createdAt,
                 approvedByName = NullableString(reader, 11),
                 approvedAt = reader.IsDBNull(12) ? (DateTime?)null : Utc(reader.GetDateTime(12)),
                 notes = NullableString(reader, 13),
                 centralPending = reader.GetInt32(14),
                 centralError = NullableString(reader, 15),
-            });
+                legacy = reader.GetBoolean(16),
+            }));
         }
 
-        return new { invoices = rows };
+        return rows;
     }
 
     public async Task<object> GetAsync(PosDeviceContext actor, Guid invoiceId, CancellationToken cancellationToken)
     {
-        await using var connection = await OpenLocalAsync(cancellationToken);
-        return await DetailAsync(connection, actor, invoiceId, cancellationToken);
+        await using (var connection = await OpenLocalAsync(cancellationToken))
+        {
+            if (CentralFollowerRoute.Current is not null || await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken) is not null)
+            {
+                return await DetailAsync(connection, actor, invoiceId, cancellationToken);
+            }
+        }
+
+        // فاتورة مستوردة من النظام القديم محفوظة في المركز، يفتحها الجهاز الرئيسي للفرع للعرض.
+        await using var central = await TryOpenCentralAsync(cancellationToken)
+            ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
+        if (!await LegacyColumnAsync(central, cancellationToken) || !await IsLegacyAsync(central, null, invoiceId, cancellationToken))
+        {
+            throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
+        }
+
+        return await DetailAsync(central, actor, invoiceId, cancellationToken);
     }
 
     // ------------------------------------------------------------------
@@ -694,6 +777,11 @@ public sealed class PurchaseService(
             throw new PurchaseException("الفاتورة غير مثبّتة.", StatusCodes.Status409Conflict);
         }
 
+        if (header.Legacy)
+        {
+            throw new PurchaseException(LegacyLocked, StatusCodes.Status409Conflict);
+        }
+
         if (lines.Any(line => line.OwnerItemId is null || line.OwnerQuantity is null))
         {
             throw new PurchaseException("بيانات تثبيت الفاتورة ناقصة. لا يمكن إلغاء التثبيت تلقائياً.", StatusCodes.Status409Conflict);
@@ -981,11 +1069,13 @@ public sealed class PurchaseService(
         var entries = new List<object>();
         decimal balance = 0;
         string? name = null;
+        var hasNotes = await LedgerNotesExistAsync(central, cancellationToken);
         await using (var command = new SqlCommand(
             $"""
             SELECT ledger.EntryID, ledger.EntryType, ledger.Amount, ledger.InvoiceID, ledger.InvoiceNumber, ledger.SupplierInvoiceNumber,
                    ledger.PaymentMethod, ledger.EntryDate, ledger.CreatedByName, ledger.CreatedAt, branch.BranchName, ledger.SupplierName,
-                   {(hasPayments ? "ledger.PaymentID" : "CAST(NULL AS uniqueidentifier)")}
+                   {(hasPayments ? "ledger.PaymentID" : "CAST(NULL AS uniqueidentifier)")},
+                   {(hasNotes ? "ledger.Notes" : "CAST(NULL AS nvarchar(1000))")}
             FROM dbo.SupplierLedger AS ledger
             LEFT JOIN dbo.Branches AS branch ON branch.BranchID = ledger.BranchID
             WHERE ledger.BusinessID = @business AND ledger.SupplierKey = @key
@@ -1016,6 +1106,7 @@ public sealed class PurchaseService(
                     createdAt = Utc(reader.GetDateTime(9)),
                     branchName = NullableString(reader, 10),
                     payment = reader.IsDBNull(12) ? null : payments.GetValueOrDefault(reader.GetGuid(12)),
+                    notes = NullableString(reader, 13),
                 });
             }
         }
@@ -1030,6 +1121,18 @@ public sealed class PurchaseService(
             entries,
             pending,
         };
+    }
+
+    /// <summary>أعمدة استيراد النظام القديم في دفتر التاجر ودفعاته (ترحيل المركز 070).</summary>
+    private static async Task<bool> LedgerNotesExistAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT CASE WHEN COL_LENGTH(N'dbo.SupplierLedger', N'Notes') IS NOT NULL
+                         AND COL_LENGTH(N'dbo.SupplierPayments', N'Notes') IS NOT NULL THEN 1 ELSE 0 END;
+            """,
+            central);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
     }
 
     /// <summary>جداول الدفعات (ترحيل المركز 051): بدونها يُعرض الكشف بلا تفاصيل الدفعات.</summary>
@@ -1086,9 +1189,11 @@ public sealed class PurchaseService(
         }
 
         var payments = new Dictionary<Guid, object>();
+        var hasNotes = await LedgerNotesExistAsync(central, cancellationToken);
         await using (var command = new SqlCommand(
-            """
-            SELECT pay.PaymentID, pay.Method, bank.BankName, pay.ChequeNumber, pay.DueDate, pay.ReceiverName, pay.Status, pay.ReverseReason
+            $"""
+            SELECT pay.PaymentID, pay.Method, bank.BankName, pay.ChequeNumber, pay.DueDate, pay.ReceiverName, pay.Status, pay.ReverseReason,
+                   {(hasNotes ? "pay.Notes" : "CAST(NULL AS nvarchar(1000))")}
             FROM dbo.SupplierPayments AS pay
             LEFT JOIN dbo.Banks AS bank ON bank.BankID = pay.BankID
             WHERE pay.BusinessID = @business AND pay.SupplierKey = @key;
@@ -1111,6 +1216,7 @@ public sealed class PurchaseService(
                     receiverName = NullableString(reader, 5),
                     status = reader.GetString(6),
                     reverseReason = NullableString(reader, 7),
+                    notes = NullableString(reader, 8),
                     invoices = lines.GetValueOrDefault(paymentId) ?? [],
                 };
             }
@@ -1484,6 +1590,7 @@ public sealed class PurchaseService(
             unapprovedAt,
             centralPending,
             centralError,
+            legacy = header.Legacy,
             lines = lines.Select(line => new
             {
                 lineId = line.LineId,
@@ -1692,9 +1799,18 @@ public sealed class PurchaseService(
             transaction);
         Id(command, "@id", invoiceId);
         Id(command, "@business", actor.BusinessId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return null;
-        return new InvoiceHeader(
+        InvoiceHeader header;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            header = ReadHeaderRow(reader);
+        }
+
+        return header with { Legacy = await IsLegacyAsync(connection, transaction, invoiceId, cancellationToken) };
+    }
+
+    private static InvoiceHeader ReadHeaderRow(SqlDataReader reader) =>
+        new InvoiceHeader(
             reader.GetGuid(0),
             reader.GetInt32(1),
             reader.GetGuid(2),
@@ -1710,6 +1826,25 @@ public sealed class PurchaseService(
             reader.GetInt32(12),
             reader.IsDBNull(13) ? null : reader.GetDateTime(13),
             reader.IsDBNull(14) ? null : reader.GetInt32(14));
+
+    /// <summary>
+    /// فاتورة مستوردة من النظام القديم (swstore): تُعرض وتدخل في الرصيد والبحث، ولم تُرحِّل مخزوناً ولا تكلفة،
+    /// فلا يُلغى تثبيتها ولا تُحذف. العمود موجود في المركز فقط (ترحيل 070)، وقاعدة الفرع بدونه لا تحوي فواتير مستوردة.
+    /// </summary>
+    private static async Task<bool> IsLegacyAsync(SqlConnection connection, SqlTransaction? transaction, Guid invoiceId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF COL_LENGTH(N'dbo.PurchaseInvoices', N'LegacySource') IS NULL
+                SELECT CAST(0 AS bit);
+            ELSE
+                EXEC sp_executesql N'SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM dbo.PurchaseInvoices WHERE InvoiceID = @id AND LegacySource IS NOT NULL) THEN 1 ELSE 0 END AS bit);',
+                    N'@id uniqueidentifier', @id = @id;
+            """,
+            connection,
+            transaction);
+        Id(command, "@id", invoiceId);
+        return await command.ExecuteScalarAsync(cancellationToken) is true;
     }
 
     private static async Task<List<InvoiceLine>> ReadLinesAsync(

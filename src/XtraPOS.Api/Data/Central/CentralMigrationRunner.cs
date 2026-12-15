@@ -182,6 +182,10 @@ public sealed class CentralMigrationRunner
     // «عكس النفقة»: negative reversal rows in CashExpenses. Same SQL file as branch 076. Back up first.
     public const string CashExpenseReversalsMigrationId = "069_CentralCashExpenseReversals";
     public const string CashExpenseReversalsMigrationName = "Cash expense reversals";
+    // Supplier history from legacy swstore in the normal purchase tables: marker columns, cash/prepaid payments,
+    // Adjustment ledger entries, legacy return lines. Nullable columns and rebuilt CHECKs only. Back up first.
+    public const string LegacySupplierImportMigrationId = "070_CentralLegacySupplierImport";
+    public const string LegacySupplierImportMigrationName = "Legacy supplier history markers (swstore invoices, payments, ledger)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -255,6 +259,7 @@ public sealed class CentralMigrationRunner
         (FollowerPurchaseDocumentNumberMigrationId, FollowerPurchaseDocumentNumberMigrationName, "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
         (MembershipRoutingMigrationId, MembershipRoutingMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
         (CashExpenseReversalsMigrationId, CashExpenseReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashExpenseReversals.sql"),
+        (LegacySupplierImportMigrationId, LegacySupplierImportMigrationName, "XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql"),
     ];
 
     private static readonly string ApplicationVersion =

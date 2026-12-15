@@ -48,6 +48,8 @@ export interface SupplierPayment {
   reversedByName?: string;
   reversedAt?: string;
   reverseReason?: string;
+  /** Cheque، أو Cash / Prepaid لدفعات النظام القديم. */
+  method?: string;
   allocations: PaymentAllocationLine[];
 }
 
