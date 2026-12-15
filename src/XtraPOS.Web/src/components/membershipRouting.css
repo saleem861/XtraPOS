@@ -1,4 +1,5 @@
 /* «توجيه التحقق»: قواعد طلب التحقق من العضوية أو إضافتها. */
+.settings-screen.routing-settings { width: min(1180px, 100%); }
 .routing-form { display: grid; gap: 14px; }
 .routing-hint { margin: 0; color: var(--muted); font-size: 16px; }
 .routing-empty { margin: 0; padding: 18px; border: 2px dashed var(--line); border-radius: 12px; text-align: center; color: var(--muted); }
@@ -15,17 +16,93 @@
 .routing-choices button:first-child { border-inline-start: 0; }
 .routing-choices button.is-on { background: var(--xp-primary); color: #fff; }
 .routing-window input { width: 90px; min-height: 40px; text-align: center; margin: 0 6px; }
-.routing-conditions { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
-.routing-conditions th { padding: 8px 10px; background: #e9f1fa; text-align: start; font-size: 15px; color: var(--navy); }
-.routing-conditions td { padding: 6px 10px; border-top: 1px solid #e6edf4; vertical-align: middle; }
-.routing-conditions tr:not(.is-on) td { color: var(--muted); }
-.routing-conditions td label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
-.routing-conditions input[type="number"] { width: 120px; min-height: 40px; text-align: center; }
-.routing-conditions small { margin-inline-start: 8px; color: var(--muted); }
-.routing-conditions select { min-height: 40px; }
-.routing-summary { margin: 0; padding: 8px 12px; border-radius: 10px; background: #eef6ff; color: var(--navy); font-size: 15px; }
+.routing-conditions { display: grid; background: #fff; border: 1px solid #e6edf4; border-radius: 10px; overflow: hidden; }
+.routing-condition { display: grid; grid-template-columns: minmax(220px, 1.1fr) minmax(220px, 1.6fr) minmax(200px, 0.9fr); align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid #e6edf4; }
+.routing-condition:first-child { border-top: 0; }
+.routing-condition-head { padding: 8px 10px; background: #e9f1fa; font-size: 15px; font-weight: 700; color: var(--navy); }
+.routing-condition:not(.is-on):not(.routing-condition-head) { color: var(--muted); }
+.routing-condition-name { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.routing-condition-name input { width: 22px; height: 22px; }
+.routing-value { display: flex; align-items: center; gap: 8px; }
+.routing-value input { width: 120px; min-width: 0; min-height: 40px; text-align: center; }
+.routing-value small, .routing-types small { color: var(--muted); white-space: nowrap; }
+.routing-condition select { min-height: 40px; width: 100%; }
+.routing-types { display: flex; flex-wrap: wrap; gap: 6px; }
+.routing-chip { min-height: 38px; padding: 0 12px; border: 1px solid var(--xp-border); border-radius: 999px; background: #fff; font-weight: 700; cursor: pointer; }
+.routing-chip.is-on { background: var(--xp-primary); border-color: var(--xp-primary); color: #fff; }
+.routing-chip:disabled { opacity: 0.55; cursor: default; }
+.routing-period { display: flex; flex: 1 1 520px; align-items: center; flex-wrap: wrap; gap: 8px; }
+.routing-period label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.routing-period input[type="date"] { min-height: 40px; }
+.routing-period-state { padding: 4px 10px; border-radius: 999px; font-size: 14px; font-weight: 700; background: #eef2f6; color: var(--muted); }
+.routing-period-state.is-active { background: #e3f6e8; color: #1d7a3a; }
+.routing-period-state.is-upcoming { background: #fff4dc; color: #8a5a00; }
+.routing-period-state.is-ended { background: #fde8e8; color: var(--danger); }
+.routing-rules { display: grid; gap: 14px; }
+.routing-summary { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: 10px; background: #eef6ff; color: var(--navy); font-size: 15px; }
+.routing-summary small { font-size: 13.5px; line-height: 1.6; color: #3d556e; }
+.routing-summary .routing-example { color: #1d6b3a; }
+.routing-preview { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--xp-border); border-radius: 14px; background: #fff; }
+.routing-preview-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.routing-preview-head button { min-height: 48px; min-width: 190px; font-weight: 800; }
+.routing-preview-filter { min-height: 44px; max-width: 420px; }
+.routing-preview-list { display: grid; max-height: 70vh; overflow: auto; border: 1px solid #e6edf4; border-radius: 10px; }
+.routing-preview-row { display: grid; grid-template-columns: 110px minmax(160px, 1fr) minmax(200px, 1.6fr) 130px; align-items: center; gap: 10px; padding: 6px 10px; border-top: 1px solid #eef2f6; }
+.routing-preview-row:first-child { border-top: 0; }
+.routing-preview-row:nth-child(even) { background: #fafcfe; }
+.routing-preview-row.is-excluded { background: #fff6f6; color: var(--muted); text-decoration: line-through; }
+.routing-preview-row.is-excluded button { text-decoration: none; }
+.routing-preview-number { font-variant-numeric: tabular-nums; font-weight: 700; }
+.routing-preview-name { font-weight: 700; }
+.routing-preview-info { font-size: 13.5px; color: var(--muted); }
+.routing-exclude { min-height: 38px; border: 1px solid #e3b4b4; border-radius: 999px; background: #fff; color: var(--danger); font-weight: 800; cursor: pointer; }
 .routing-actions { display: flex; justify-content: space-between; gap: 12px; }
 .routing-actions button { min-width: 170px; min-height: 52px; }
+
+/* الشاشات العريضة (ويندوز): قاعدتان متجاورتان والشاشة تملأ العرض. */
+@media (min-width: 1500px) {
+  .settings-screen.routing-settings { width: min(1800px, 100%); }
+  .routing-rules { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .routing-condition { grid-template-columns: minmax(180px, 1fr) minmax(200px, 1.5fr) minmax(170px, 0.9fr); }
+}
+
+/* الموبايل: كل شيء في عمود واحد، وأزرار بعرض الشاشة. */
+@media (max-width: 760px) {
+  .settings-screen.routing-settings { width: 100%; }
+  .routing-hint { font-size: 14px; }
+  .routing-rule { padding: 12px; gap: 12px; }
+  .routing-rule-head { flex-wrap: wrap; gap: 8px; }
+  .routing-rule-name { flex: 1 1 100%; }
+  .routing-rule-head .routing-switch { flex: 1; }
+  .routing-row { display: grid; gap: 6px; }
+  .routing-label { min-width: 0; }
+  .routing-choices { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
+  .routing-choices button { padding: 0 6px; font-size: 14px; line-height: 1.2; }
+  .routing-period { display: grid; grid-template-columns: 1fr 1fr; }
+  .routing-period label { display: grid; gap: 4px; }
+  .routing-period input[type="date"] { width: 100%; }
+  .routing-period .routing-chip { grid-column: 1 / -1; min-height: 44px; }
+  .routing-period-state { grid-column: 1 / -1; justify-self: start; }
+  .routing-condition-head { display: none; }
+  .routing-condition { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; }
+  .settings-screen.routing-settings > .xp-screen-bar { margin: -18px -14px 14px; }
+  .routing-condition:not(.is-on) > :not(.routing-condition-name) { display: none; }
+  .routing-value input { flex: 1; width: auto; min-height: 44px; }
+  .routing-condition select { min-height: 44px; }
+  .routing-actions { position: sticky; bottom: 0; flex-direction: column-reverse; padding: 10px 0 4px; background: var(--surface, #fff); z-index: 2; }
+  .routing-actions button { width: 100%; min-width: 0; }
+  .routing-preview { padding: 10px; }
+  .routing-preview-head button { width: 100%; }
+  .routing-preview-filter { max-width: none; }
+  .routing-preview-list { max-height: none; }
+  .routing-preview-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "number name action" "info info info"; gap: 4px 8px; padding: 8px; }
+  .routing-preview-number { grid-area: number; }
+  .routing-preview-name { grid-area: name; }
+  .routing-preview-info { grid-area: info; }
+  .routing-preview-row > button { grid-area: action; padding: 0 12px; }
+  .routing-dialog { width: 100%; }
+  .routing-dialog .routing-dialog-actions button { flex: 1 1 100%; }
+}
 
 /* شاشة البيع: طلب التحقق أو إضافة العضوية. */
 .routing-dialog { width: min(520px, 94vw); text-align: center; }

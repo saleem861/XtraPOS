@@ -13,6 +13,7 @@ public static class MembershipRoutingEndpoints
     {
         app.MapGet("/api/customers/membership-routing", RulesAsync);
         app.MapPut("/api/customers/membership-routing", SaveAsync);
+        app.MapPost("/api/customers/membership-routing/preview", PreviewAsync);
         app.MapGet("/api/pos/membership-routing/{customerId:guid}", DecideAsync);
     }
 
@@ -21,7 +22,7 @@ public static class MembershipRoutingEndpoints
         var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         var set = await routing.RulesAsync(caller.Context!.BusinessId, cancellationToken);
-        return Results.Ok(new { rules = set.Rules, set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
+        return Results.Ok(new { rules = set.Rules, excluded = set.Excluded ?? [], set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
     }
 
     private static async Task<IResult> SaveAsync(RulesBody? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingService routing, CancellationToken cancellationToken)
@@ -31,7 +32,22 @@ public static class MembershipRoutingEndpoints
         if (body is null) return Results.Json(new { message = "الطلب فارغ." }, statusCode: StatusCodes.Status400BadRequest);
         try
         {
-            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], cancellationToken));
+            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], body.Excluded, cancellationToken));
+        }
+        catch (MembershipRoutingException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: StatusCodes.Status400BadRequest);
+        }
+    }
+
+    private static async Task<IResult> PreviewAsync(RulesBody? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingService routing, CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(http, auth, permissions, manage: true, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            var (rows, total) = await routing.PreviewAsync(caller.Context!.BusinessId, body?.Rules ?? [], body?.Excluded, cancellationToken);
+            return Results.Ok(new { customers = rows, total, limit = MembershipRoutingService.PreviewLimit });
         }
         catch (MembershipRoutingException exception)
         {
@@ -68,5 +84,6 @@ public static class MembershipRoutingEndpoints
     private sealed class RulesBody
     {
         public List<MembershipRoutingRule>? Rules { get; set; }
+        public List<Guid>? Excluded { get; set; }
     }
 }

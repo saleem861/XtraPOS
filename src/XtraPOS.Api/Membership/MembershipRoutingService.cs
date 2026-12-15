@@ -13,7 +13,22 @@ public sealed record MembershipRoutingRuleSet(
     IReadOnlyList<MembershipRoutingRule> Rules,
     bool IsDefault,
     DateTime? UpdatedAt,
-    string? UpdatedByName);
+    string? UpdatedByName,
+    IReadOnlyList<Guid>? Excluded = null);
+
+/// <summary>زبون في «استعراض الزبائن»: من تشمله القواعد، ولماذا، وهل استُثني.</summary>
+public sealed record MembershipRoutingPreviewRow(
+    Guid CustomerId,
+    string? CustomerNumber,
+    string Name,
+    string? PriceName,
+    bool HasMembership,
+    string Action,
+    bool Required,
+    string? RuleName,
+    int Invoices,
+    decimal Total,
+    bool Excluded);
 
 /// <summary>
 /// «توجيه التحقق»: حفظ القواعد (صف جديد لكل حفظ، يُرحَّل إلى المركز ويُنسخ أحدث صف من المركز إلى الفرع)،
@@ -32,7 +47,9 @@ public sealed class MembershipRoutingService(
     public async Task<MembershipRoutingDecision> DecideAsync(Guid businessId, Guid customerId, CancellationToken cancellationToken)
     {
         var set = await CachedRulesAsync(businessId, cancellationToken);
-        var active = set.Rules.Where(rule => rule.Enabled).ToArray();
+        if (set.Excluded?.Contains(customerId) == true) return MembershipRoutingDecision.None;
+        var today = MembershipCalendar.Today();
+        var active = set.Rules.Where(rule => MembershipRoutingRules.IsActiveOn(rule, today)).ToArray();
         if (active.Length == 0) return MembershipRoutingDecision.None;
         var hasMembership = await membership.HasActiveIdentityAsync(customerId, cancellationToken);
         IReadOnlyDictionary<int, CustomerRoutingFacts> facts;
@@ -46,7 +63,205 @@ public sealed class MembershipRoutingService(
             facts = new Dictionary<int, CustomerRoutingFacts>();
         }
 
-        return MembershipRoutingRules.Decide(active, hasMembership, window => facts.TryGetValue(window, out var found) ? found : CustomerRoutingFacts.Empty);
+        string? priceCode = null;
+        if (active.Any(rule => (rule.Conditions ?? []).Any(condition => condition.Kind == MembershipRoutingRules.CustomerType)))
+        {
+            try
+            {
+                priceCode = await CustomerPriceCodeAsync(customerId, cancellationToken);
+            }
+            catch (SqlException exception)
+            {
+                logger.LogInformation(exception, "Customer type was not readable for {Customer}.", customerId);
+            }
+        }
+
+        return MembershipRoutingRules.Decide(
+            active,
+            hasMembership,
+            window => facts.TryGetValue(window, out var found) ? found : CustomerRoutingFacts.Empty,
+            priceCode);
+    }
+
+    /// <summary>رمز تسعيرة الزبون (نوعه) من قاعدة هذا الجهاز، أو من المركز للجهاز التابع.</summary>
+    private async Task<string?> CustomerPriceCodeAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await using var connection = await purchases.OpenLocalAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT price.PriceCode
+            FROM dbo.Customers AS customer
+            INNER JOIN dbo.PriceTypes AS price ON price.PriceTypeID = customer.PriceTypeID
+            WHERE customer.CustomerID = @id;
+            """,
+            connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = customerId;
+        return await command.ExecuteScalarAsync(cancellationToken) as string;
+    }
+
+    public const int PreviewLimit = 3000;
+
+    /// <summary>
+    /// «استعراض الزبائن»: كل الزبائن الذين تشملهم القواعد المفعّلة (كما هي في الشاشة قبل الحفظ)،
+    /// محسوبة دفعة واحدة على المركز (فواتير VellPOS + أرشيف النظام القديم). فترة التفعيل لا تُطبَّق هنا
+    /// حتى يرى المدير من ستشملهم القاعدة قبل بدايتها. المستثنون يظهرون معلَّمين.
+    /// </summary>
+    public async Task<(IReadOnlyList<MembershipRoutingPreviewRow> Rows, int Total)> PreviewAsync(
+        Guid businessId,
+        IReadOnlyList<MembershipRoutingRule> wanted,
+        IReadOnlyList<Guid>? wantedExcluded,
+        CancellationToken cancellationToken)
+    {
+        var rules = MembershipRoutingRules.Validate(wanted)
+            .Where(rule => rule.Enabled)
+            .Select(rule => rule with { ActiveFrom = null, ActiveTo = null })
+            .ToArray();
+        var excluded = MembershipRoutingRules.ValidateExcluded(wantedExcluded).ToHashSet();
+        if (rules.Length == 0) return ([], 0);
+
+        var (connection, _, _) = await purchases.OpenReadAsync(cancellationToken);
+        await using var lease = connection;
+        var customers = new Dictionary<Guid, (string? Number, string Name, string? PriceCode, string? PriceName)>();
+        var anyCustomer = rules.Any(MembershipRoutingRules.CanMatchWithoutInvoices);
+        var windows = rules.Select(rule => rule.WindowDays).Distinct().ToArray();
+        var facts = new Dictionary<int, Dictionary<Guid, CustomerRoutingFacts>>();
+        var profit = await CustomerPurchasesService.ProfitExpressionAsync(connection, cancellationToken);
+        var legacy = await CustomerPurchasesService.TableExistsAsync(connection, "dbo.LegacySalesInvoices", cancellationToken);
+        var now = DateTime.UtcNow;
+        foreach (var window in windows)
+        {
+            var byCustomer = new Dictionary<Guid, CustomerRoutingFacts>();
+            await using (var command = new SqlCommand(
+                $"""
+                 SELECT sale.CustomerID, COUNT(*), COALESCE(SUM(sale.Total), 0), MIN(sale.CompletedAt), MAX(sale.CompletedAt),
+                        {(profit is null ? "CAST(NULL AS decimal(19, 4))" : "SUM(lineProfit.Profit)")}
+                 FROM dbo.Sales AS sale
+                 {(profit is null ? "" : $"OUTER APPLY (SELECT SUM({profit}) AS Profit FROM dbo.SaleItems AS line WHERE line.SaleID = sale.SaleID) AS lineProfit")}
+                 WHERE sale.Status = N'Completed' AND sale.BusinessID = @business AND sale.CompletedAt >= @since AND sale.CustomerID IS NOT NULL
+                 GROUP BY sale.CustomerID;
+                 """,
+                connection))
+            {
+                command.CommandTimeout = 120;
+                command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+                command.Parameters.Add("@since", SqlDbType.DateTime2).Value = now.AddDays(-window);
+                await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    byCustomer[reader.GetGuid(0)] = new CustomerRoutingFacts(
+                        reader.GetInt32(1),
+                        reader.GetDecimal(2),
+                        reader.IsDBNull(5) ? null : reader.GetDecimal(5),
+                        reader.IsDBNull(3) ? null : reader.GetDateTime(3),
+                        reader.IsDBNull(4) ? null : reader.GetDateTime(4));
+                }
+            }
+
+            if (legacy)
+            {
+                await using var archive = new SqlCommand(
+                    """
+                    SELECT invoice.CustomerID, COUNT(*), COALESCE(SUM(invoice.ItemsTotal), 0), COALESCE(SUM(invoice.ProfitTotal), 0),
+                           MIN(COALESCE(invoice.SoldAtLocal, CAST(invoice.SaleDate AS datetime2(0)))),
+                           MAX(COALESCE(invoice.SoldAtLocal, CAST(invoice.SaleDate AS datetime2(0))))
+                    FROM dbo.LegacySalesInvoices AS invoice
+                    WHERE invoice.BusinessID = @business AND invoice.SaleDate >= @sinceDate AND invoice.CustomerID IS NOT NULL
+                    GROUP BY invoice.CustomerID;
+                    """,
+                    connection);
+                archive.CommandTimeout = 120;
+                archive.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+                archive.Parameters.Add("@sinceDate", SqlDbType.Date).Value = now.AddDays(-window).Date;
+                await using var reader = await archive.ExecuteReaderAsync(cancellationToken);
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var id = reader.GetGuid(0);
+                    var old = new CustomerRoutingFacts(
+                        reader.GetInt32(1),
+                        reader.GetDecimal(2),
+                        reader.GetDecimal(3),
+                        reader.IsDBNull(4) ? null : reader.GetDateTime(4),
+                        reader.IsDBNull(5) ? null : reader.GetDateTime(5));
+                    byCustomer[id] = byCustomer.TryGetValue(id, out var found) ? found.Plus(old) : old;
+                }
+            }
+
+            facts[window] = byCustomer;
+        }
+
+        var hasIdentityTable = await CustomerPurchasesService.TableExistsAsync(connection, "dbo.CustomerMembershipIdentities", cancellationToken);
+        await using (var command = new SqlCommand(
+            $"""
+             SELECT customer.CustomerID, customer.CustomerNumber, customer.Name, price.PriceCode, price.PriceName,
+                    {(hasIdentityTable ? "CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities AS identityRow WHERE identityRow.CustomerID = customer.CustomerID AND identityRow.Status = N'Active') THEN 1 ELSE 0 END" : "0")}
+             FROM dbo.Customers AS customer
+             LEFT JOIN dbo.PriceTypes AS price ON price.PriceTypeID = customer.PriceTypeID
+             WHERE customer.BusinessID = @business AND customer.IsActive = 1;
+             """,
+            connection))
+        {
+            command.CommandTimeout = 120;
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            var members = new HashSet<Guid>();
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var id = reader.GetGuid(0);
+                customers[id] = (
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetString(2),
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    reader.IsDBNull(4) ? null : reader.GetString(4));
+                if (reader.GetInt32(5) == 1) members.Add(id);
+            }
+
+            // زبون واحد بأكثر من بطاقة بنفس الرقم: تُجمع فواتيرها كما في البيع.
+            var sameNumber = customers
+                .Where(pair => !string.IsNullOrWhiteSpace(pair.Value.Number))
+                .GroupBy(pair => pair.Value.Number!.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1)
+                .ToDictionary(group => group.Key, group => group.Select(pair => pair.Key).ToArray(), StringComparer.OrdinalIgnoreCase);
+
+            CustomerRoutingFacts FactsFor(Guid id, int window)
+            {
+                var table = facts[window];
+                var number = customers[id].Number?.Trim();
+                if (number is not null && sameNumber.TryGetValue(number, out var ids))
+                {
+                    return ids.Aggregate(CustomerRoutingFacts.Empty, (sum, other) => table.TryGetValue(other, out var found) ? sum.Plus(found) : sum);
+                }
+
+                return table.TryGetValue(id, out var own) ? own : CustomerRoutingFacts.Empty;
+            }
+
+            var withInvoices = facts.Values.SelectMany(table => table.Keys).ToHashSet();
+            var widest = windows.Max();
+            var rows = new List<MembershipRoutingPreviewRow>();
+            foreach (var (id, customer) in customers)
+            {
+                if (!anyCustomer && !withInvoices.Contains(id)
+                    && !(customer.Number is string number && sameNumber.TryGetValue(number.Trim(), out var ids) && ids.Any(withInvoices.Contains)))
+                {
+                    continue;
+                }
+
+                var decision = MembershipRoutingRules.Decide(rules, members.Contains(id), window => FactsFor(id, window), customer.PriceCode);
+                if (decision.Action == MembershipRoutingRules.ActionNone) continue;
+                var shown = FactsFor(id, widest);
+                rows.Add(new MembershipRoutingPreviewRow(
+                    id, customer.Number, customer.Name, customer.PriceName, members.Contains(id),
+                    decision.Action, decision.Required, decision.RuleName, shown.Count, decimal.Round(shown.Total, 2), excluded.Contains(id)));
+            }
+
+            var ordered = rows
+                .OrderBy(row => row.Excluded)
+                .ThenByDescending(row => row.Total)
+                .ThenBy(row => row.Name, StringComparer.CurrentCulture)
+                .ToList();
+            // المستثنون يظهرون دائماً حتى يمكن إلغاء استثنائهم.
+            var shownRows = ordered.Where(row => !row.Excluded).Take(PreviewLimit).Concat(ordered.Where(row => row.Excluded)).ToArray();
+            return (shownRows, ordered.Count);
+        }
     }
 
     private async Task<MembershipRoutingRuleSet> CachedRulesAsync(Guid businessId, CancellationToken cancellationToken)
@@ -84,10 +299,11 @@ public sealed class MembershipRoutingService(
             ?? new MembershipRoutingRuleSet([], true, null, null);
     }
 
-    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, CancellationToken cancellationToken)
+    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, IReadOnlyList<Guid>? wantedExcluded, CancellationToken cancellationToken)
     {
         var rules = MembershipRoutingRules.Validate(wanted);
-        var json = MembershipRoutingRules.Serialize(rules);
+        var excluded = MembershipRoutingRules.ValidateExcluded(wantedExcluded);
+        var json = MembershipRoutingRules.SerializeDocument(rules, excluded);
         await using var branch = await purchases.OpenLocalAsync(cancellationToken);
         if (!await CustomerPurchasesService.TableExistsAsync(branch, "dbo.MembershipRoutingRules", cancellationToken))
         {
@@ -259,11 +475,13 @@ public sealed class MembershipRoutingService(
         command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
+        var document = MembershipRoutingRules.DeserializeDocument(reader.GetString(0));
         return new MembershipRoutingRuleSet(
-            MembershipRoutingRules.Deserialize(reader.GetString(0)),
+            document.Rules ?? [],
             false,
             DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
-            reader.IsDBNull(2) ? null : reader.GetString(2));
+            reader.IsDBNull(2) ? null : reader.GetString(2),
+            document.Excluded ?? []);
     }
 
     private static async Task InsertAsync(
