@@ -401,7 +401,13 @@ describe("PurchasesScreen", () => {
     expect(detail.textContent).toContain("المستلم: أحمد");
     expect(screen.getByText(/دفعة شيك 1045/)).toBeTruthy();
 
+    const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.closest("form")?.classList.contains("is-open")).toBe(true);
+
     fireEvent.change(screen.getByPlaceholderText("رقمنا أو رقم التاجر"), { target: { value: "7" } });
+    expect(toggle.classList.contains("is-active")).toBe(true);
     const rows = screen.getAllByRole("row").slice(1);
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain("دفعة شيك 1045");
