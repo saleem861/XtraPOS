@@ -136,6 +136,7 @@ public sealed class MembershipRoutingRulesTests
     [Theory]
     [InlineData("/api/customers/membership-routing", "GET")]
     [InlineData("/api/customers/membership-routing", "PUT")]
+    [InlineData("/api/customers/membership-routing/preview", "POST")]
     [InlineData("/api/pos/membership-routing/6f1c1d2e-0000-0000-0000-000000000001", "GET")]
     public void PhoneAndFollowerReachCentral(string path, string method)
     {
@@ -150,5 +151,84 @@ public sealed class MembershipRoutingRulesTests
         Assert.Equal("068_CentralMembershipRoutingRules", CentralMigrationRunner.MembershipRoutingMigrationId);
         using var stream = typeof(MigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql");
         Assert.NotNull(stream);
+    }
+
+    [Fact]
+    public void CustomerTypeMatchesTheChosenPriceCodes()
+    {
+        var gold = new MembershipRoutingCondition(MembershipRoutingRules.CustomerType, 0, true, ["Price1", "DealerPrice"]);
+        Assert.True(MembershipRoutingRules.Holds(gold, CustomerRoutingFacts.Empty, "Price1"));
+        Assert.True(MembershipRoutingRules.Holds(gold, Busy, "Dealer"));
+        Assert.False(MembershipRoutingRules.Holds(gold, Busy, "Price2"));
+        Assert.False(MembershipRoutingRules.Holds(gold, Busy, null));
+
+        // نوع الزبون ضروري + متوسط الفاتورة غير ضروري.
+        var rule = Rule(conditions: [gold, new(MembershipRoutingRules.AverageSale, 100, false)]);
+        Assert.True(MembershipRoutingRules.Matches(rule, Busy, "Price1"));
+        Assert.False(MembershipRoutingRules.Matches(rule, Busy, "Price3"));
+        Assert.False(MembershipRoutingRules.Matches(rule, CustomerRoutingFacts.Empty, "Price1"));
+
+        // نوع الزبون غير ضروري: يكفي هو أو خاصية أخرى.
+        var either = Rule(conditions: [gold with { Must = false }, new(MembershipRoutingRules.TotalSales, 99999, false)]);
+        Assert.True(MembershipRoutingRules.Matches(either, CustomerRoutingFacts.Empty, "Dealer"));
+        Assert.False(MembershipRoutingRules.Matches(either, Busy, "Price0"));
+        Assert.Equal(MembershipRoutingRules.ActionVerify, MembershipRoutingRules.Decide([either], true, _ => Busy, "Price1").Action);
+    }
+
+    [Fact]
+    public void CustomerTypeNeedsAtLeastOneType()
+    {
+        Assert.Throws<MembershipRoutingException>(() => MembershipRoutingRules.Validate([Rule(conditions: [new(MembershipRoutingRules.CustomerType, 0, true, [])])]));
+        var clean = MembershipRoutingRules.Validate([Rule(conditions: [new(MembershipRoutingRules.CustomerType, 5, true, [" Price1 ", "price1", "Dealer"]), new(MembershipRoutingRules.AverageSale, 10, true, ["x"])])]);
+        Assert.Equal(["Price1", "Dealer"], clean[0].Conditions[0].Types);
+        Assert.Equal(0m, clean[0].Conditions[0].Value);
+        Assert.Null(clean[0].Conditions[1].Types);
+        var json = MembershipRoutingRules.Serialize(clean);
+        Assert.Equal(clean[0].Conditions[0].Types, MembershipRoutingRules.Deserialize(json)[0].Conditions[0].Types);
+    }
+
+    [Fact]
+    public void RuleWorksOnlyInsideItsPeriod()
+    {
+        var rule = Rule() with { ActiveFrom = new DateOnly(2026, 12, 15), ActiveTo = new DateOnly(2027, 1, 31) };
+        Assert.False(MembershipRoutingRules.IsActiveOn(rule, new DateOnly(2026, 12, 14)));
+        Assert.True(MembershipRoutingRules.IsActiveOn(rule, new DateOnly(2026, 12, 15)));
+        Assert.True(MembershipRoutingRules.IsActiveOn(rule, new DateOnly(2027, 1, 31)));
+        Assert.False(MembershipRoutingRules.IsActiveOn(rule, new DateOnly(2027, 2, 1)));
+        Assert.True(MembershipRoutingRules.IsActiveOn(Rule() with { ActiveTo = new DateOnly(2027, 1, 31) }, new DateOnly(2020, 1, 1)));
+        Assert.False(MembershipRoutingRules.IsActiveOn(rule with { Enabled = false }, new DateOnly(2026, 12, 20)));
+        Assert.Equal(MembershipRoutingRules.ActionNone, MembershipRoutingRules.Decide([rule], true, _ => Busy, null, new DateOnly(2027, 2, 1)).Action);
+        Assert.Equal(MembershipRoutingRules.ActionVerify, MembershipRoutingRules.Decide([rule], true, _ => Busy, null, new DateOnly(2027, 1, 1)).Action);
+        Assert.Throws<MembershipRoutingException>(() => MembershipRoutingRules.Validate([rule with { ActiveTo = new DateOnly(2026, 12, 1) }]));
+        var round = MembershipRoutingRules.Deserialize(MembershipRoutingRules.Serialize([rule]))[0];
+        Assert.Equal(rule.ActiveFrom, round.ActiveFrom);
+        Assert.Equal(rule.ActiveTo, round.ActiveTo);
+        Assert.Contains("\"activeTo\":\"2027-01-31\"", MembershipRoutingRules.Serialize([rule]));
+    }
+
+    [Fact]
+    public void DocumentKeepsExclusionsAndReadsTheFirstFormat()
+    {
+        var id = Guid.NewGuid();
+        var json = MembershipRoutingRules.SerializeDocument([Rule()], MembershipRoutingRules.ValidateExcluded([id, id, Guid.Empty]));
+        var document = MembershipRoutingRules.DeserializeDocument(json);
+        Assert.Single(document.Rules!);
+        Assert.Equal([id], document.Excluded);
+        var old = MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.Serialize([Rule(), Rule()]));
+        Assert.Equal(2, old.Rules!.Length);
+        Assert.Empty(old.Excluded!);
+        Assert.Empty(MembershipRoutingRules.DeserializeDocument("not json").Rules!);
+        Assert.Throws<MembershipRoutingException>(() => MembershipRoutingRules.ValidateExcluded(Enumerable.Range(0, MembershipRoutingRules.MaxExcluded + 1).Select(_ => Guid.NewGuid())));
+    }
+
+    [Fact]
+    public void OnlyRulesWithoutPurchaseMustsReachCustomersWithoutInvoices()
+    {
+        var type = new MembershipRoutingCondition(MembershipRoutingRules.CustomerType, 0, true, ["Price1"]);
+        Assert.True(MembershipRoutingRules.CanMatchWithoutInvoices(Rule()));
+        Assert.True(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [type])));
+        Assert.False(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [type, new(MembershipRoutingRules.AverageSale, 1, true)])));
+        Assert.False(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [new(MembershipRoutingRules.AverageSale, 1, false)])));
+        Assert.True(MembershipRoutingRules.CanMatchWithoutInvoices(Rule(conditions: [type with { Must = false }, new(MembershipRoutingRules.AverageSale, 1, false)])));
     }
 }

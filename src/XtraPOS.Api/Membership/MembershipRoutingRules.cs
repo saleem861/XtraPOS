@@ -31,12 +31,17 @@ public static class MembershipRoutingRules
     public const string AverageProfit = "AverageProfit";
     /// <summary>مجموع المشتريات خلال المدة (₪) — على الأقل.</summary>
     public const string TotalSales = "TotalSales";
+    /// <summary>نوع الزبون (تسعيرته: ذهبي، محل تجاري…) — واحد من الأنواع المختارة. لا يعتمد على الفواتير.</summary>
+    public const string CustomerType = "CustomerType";
+    public const int MaxTypes = 12;
+    /// <summary>أقصى عدد للزبائن المستثنين من التحقق.</summary>
+    public const int MaxExcluded = 5000;
 
     public const string ActionNone = "None";
     public const string ActionVerify = "Verify";
     public const string ActionEnroll = "Enroll";
 
-    public static readonly IReadOnlyList<string> Kinds = [AverageSale, InvoiceCount, AverageDaysBetween, AverageProfit, TotalSales];
+    public static readonly IReadOnlyList<string> Kinds = [AverageSale, InvoiceCount, AverageDaysBetween, AverageProfit, TotalSales, CustomerType];
 
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -64,19 +69,35 @@ public static class MembershipRoutingRules
                 throw new MembershipRoutingException($"{label}: اختر حالة العضوية.");
             if (rule.Mode is not (ModeRequired or ModeOptional))
                 throw new MembershipRoutingException($"{label}: اختر إجباري أو اختياري.");
+            if (rule.ActiveFrom is DateOnly from && rule.ActiveTo is DateOnly to && to < from)
+                throw new MembershipRoutingException($"{label}: تاريخ النهاية قبل تاريخ البداية.");
             var conditions = new List<MembershipRoutingCondition>();
             foreach (var condition in rule.Conditions ?? [])
             {
                 if (!Kinds.Contains(condition.Kind)) throw new MembershipRoutingException($"{label}: خاصية غير معروفة.");
                 if (conditions.Any(existing => existing.Kind == condition.Kind))
                     throw new MembershipRoutingException($"{label}: الخاصية مكررة.");
+                if (condition.Kind == CustomerType)
+                {
+                    var types = (condition.Types ?? [])
+                        .Select(type => (type ?? "").Trim())
+                        .Where(type => type.Length > 0)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    if (types.Length == 0) throw new MembershipRoutingException($"{label}: اختر نوع زبون واحداً على الأقل.");
+                    if (types.Length > MaxTypes || types.Any(type => type.Length > 40))
+                        throw new MembershipRoutingException($"{label}: أنواع الزبائن غير صالحة.");
+                    conditions.Add(condition with { Value = 0m, Types = types });
+                    continue;
+                }
+
                 if (condition.Value < 0m || condition.Value > 100_000_000m)
                     throw new MembershipRoutingException($"{label}: قيمة الخاصية غير صالحة.");
                 if (condition.Kind is InvoiceCount or AverageDaysBetween && condition.Value != decimal.Truncate(condition.Value))
                     throw new MembershipRoutingException($"{label}: {KindLabel(condition.Kind)} عدد صحيح.");
                 if (condition.Kind is AverageDaysBetween && condition.Value < 1m)
                     throw new MembershipRoutingException($"{label}: متوسط الأيام بين الفواتير يوم واحد على الأقل.");
-                conditions.Add(condition with { Value = decimal.Round(condition.Value, 2) });
+                conditions.Add(condition with { Value = decimal.Round(condition.Value, 2), Types = null });
             }
 
             clean.Add(rule with { Name = name, Conditions = [.. conditions] });
@@ -92,12 +113,23 @@ public static class MembershipRoutingRules
         AverageDaysBetween => "متوسط الأيام بين الفواتير",
         AverageProfit => "متوسط ربح الفاتورة",
         TotalSales => "مجموع المشتريات",
+        CustomerType => "نوع الزبون",
         _ => kind,
     };
 
-    /// <summary>هل تنطبق الخاصية؟ زبون بلا فواتير لا تنطبق عليه أي خاصية.</summary>
-    public static bool Holds(MembershipRoutingCondition condition, CustomerRoutingFacts facts)
+    /// <summary>
+    /// هل تنطبق الخاصية؟ زبون بلا فواتير لا تنطبق عليه أي خاصية مشتريات.
+    /// نوع الزبون يُقارن برمز تسعيرته (DealerPrice = Dealer).
+    /// </summary>
+    public static bool Holds(MembershipRoutingCondition condition, CustomerRoutingFacts facts, string? priceCode = null)
     {
+        if (condition.Kind == CustomerType)
+        {
+            if (string.IsNullOrWhiteSpace(priceCode)) return false;
+            var code = XtraPOS.Api.Catalog.PricingStepDown.Normalize(priceCode);
+            return (condition.Types ?? []).Any(type => string.Equals(XtraPOS.Api.Catalog.PricingStepDown.Normalize(type), code, StringComparison.OrdinalIgnoreCase));
+        }
+
         if (facts.Count <= 0) return false;
         return condition.Kind switch
         {
@@ -111,12 +143,21 @@ public static class MembershipRoutingRules
     }
 
     /// <summary>الضرورية كلها، ثم واحدة على الأقل من غير الضرورية (إن وُجدت). قاعدة بلا خصائص تنطبق على الجميع.</summary>
-    public static bool Matches(MembershipRoutingRule rule, CustomerRoutingFacts facts)
+    public static bool Matches(MembershipRoutingRule rule, CustomerRoutingFacts facts, string? priceCode = null)
     {
         var conditions = rule.Conditions ?? [];
-        if (conditions.Where(condition => condition.Must).Any(condition => !Holds(condition, facts))) return false;
+        if (conditions.Where(condition => condition.Must).Any(condition => !Holds(condition, facts, priceCode))) return false;
         var optional = conditions.Where(condition => !condition.Must).ToArray();
-        return optional.Length == 0 || optional.Any(condition => Holds(condition, facts));
+        return optional.Length == 0 || optional.Any(condition => Holds(condition, facts, priceCode));
+    }
+
+    /// <summary>هل يمكن أن تنطبق القاعدة على زبون بلا فواتير؟ (بلا خصائص، أو نوع الزبون وحده يكفي.)</summary>
+    public static bool CanMatchWithoutInvoices(MembershipRoutingRule rule)
+    {
+        var conditions = rule.Conditions ?? [];
+        if (conditions.Any(condition => condition.Must && condition.Kind != CustomerType)) return false;
+        var optional = conditions.Where(condition => !condition.Must).ToArray();
+        return optional.Length == 0 || optional.Any(condition => condition.Kind == CustomerType);
     }
 
     /// <summary>
@@ -126,15 +167,18 @@ public static class MembershipRoutingRules
     public static MembershipRoutingDecision Decide(
         IReadOnlyList<MembershipRoutingRule> rules,
         bool? hasMembership,
-        Func<int, CustomerRoutingFacts> factsForWindow)
+        Func<int, CustomerRoutingFacts> factsForWindow,
+        string? priceCode = null,
+        DateOnly? today = null)
     {
+        var day = today ?? MembershipCalendar.Today();
         MembershipRoutingRule? chosen = null;
         foreach (var rule in rules)
         {
-            if (!rule.Enabled) continue;
+            if (!IsActiveOn(rule, day)) continue;
             if (rule.Membership == MembershipMember && hasMembership != true) continue;
             if (rule.Membership == MembershipNonMember && hasMembership != false) continue;
-            if (!Matches(rule, factsForWindow(rule.WindowDays))) continue;
+            if (!Matches(rule, factsForWindow(rule.WindowDays), priceCode)) continue;
             if (chosen is null || (chosen.Mode == ModeOptional && rule.Mode == ModeRequired)) chosen = rule;
             if (chosen.Mode == ModeRequired) break;
         }
@@ -147,7 +191,40 @@ public static class MembershipRoutingRules
             hasMembership);
     }
 
+    /// <summary>مفعّلة، وتاريخ اليوم (بتوقيت الخليل) داخل فترة التفعيل إن حُدّدت؛ اليومان الأول والأخير ضمنها.</summary>
+    public static bool IsActiveOn(MembershipRoutingRule rule, DateOnly day) =>
+        rule.Enabled
+        && (rule.ActiveFrom is not DateOnly from || day >= from)
+        && (rule.ActiveTo is not DateOnly to || day <= to);
+
     public static string Serialize(IReadOnlyList<MembershipRoutingRule> rules) => JsonSerializer.Serialize(rules, Json);
+
+    public static Guid[] ValidateExcluded(IEnumerable<Guid>? excluded)
+    {
+        var clean = (excluded ?? []).Where(id => id != Guid.Empty).Distinct().ToArray();
+        if (clean.Length > MaxExcluded) throw new MembershipRoutingException($"الحد الأعلى للمستثنين {MaxExcluded} زبون.");
+        return clean;
+    }
+
+    /// <summary>الصيغة المحفوظة: {"rules":[…],"excluded":[…]}. الصيغة الأولى (مصفوفة قواعد فقط) تُقرأ كذلك.</summary>
+    public static string SerializeDocument(IReadOnlyList<MembershipRoutingRule> rules, IReadOnlyList<Guid> excluded) =>
+        JsonSerializer.Serialize(new MembershipRoutingDocument([.. rules], [.. excluded]), Json);
+
+    public static MembershipRoutingDocument DeserializeDocument(string? json)
+    {
+        var text = (json ?? "").TrimStart();
+        if (text.StartsWith('[')) return new MembershipRoutingDocument(Deserialize(text), []);
+        if (text.Length == 0) return new MembershipRoutingDocument([], []);
+        try
+        {
+            var document = JsonSerializer.Deserialize<MembershipRoutingDocument>(text, Json);
+            return new MembershipRoutingDocument(document?.Rules ?? [], document?.Excluded ?? []);
+        }
+        catch (JsonException)
+        {
+            return new MembershipRoutingDocument([], []);
+        }
+    }
 
     public static MembershipRoutingRule[] Deserialize(string? json)
     {
@@ -163,7 +240,10 @@ public static class MembershipRoutingRules
     }
 }
 
-public sealed record MembershipRoutingCondition(string Kind, decimal Value, bool Must);
+/// <summary>Types: رموز التسعيرة لخاصية «نوع الزبون» فقط.</summary>
+public sealed record MembershipRoutingCondition(string Kind, decimal Value, bool Must, string[]? Types = null);
+
+public sealed record MembershipRoutingDocument(MembershipRoutingRule[]? Rules, Guid[]? Excluded);
 
 public sealed record MembershipRoutingRule(
     string Name,
@@ -171,7 +251,9 @@ public sealed record MembershipRoutingRule(
     string Membership,
     string Mode,
     int WindowDays,
-    MembershipRoutingCondition[] Conditions);
+    MembershipRoutingCondition[] Conditions,
+    DateOnly? ActiveFrom = null,
+    DateOnly? ActiveTo = null);
 
 /// <summary>مشتريات الزبون خلال مدة: عدد الفواتير ومجموعها وربحها وأول وآخر فاتورة.</summary>
 public sealed record CustomerRoutingFacts(int Count, decimal Total, decimal? Profit, DateTime? First, DateTime? Last)

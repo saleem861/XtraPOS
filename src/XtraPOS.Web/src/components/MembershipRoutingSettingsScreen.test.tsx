@@ -10,6 +10,12 @@ const session = {
   branchName: "فرع", branchType: "Retail", stationName: "كاونتر 1", stationNumber: 1,
 } satisfies DeviceSession;
 
+const priceTypes = [
+  { priceTypeId: "1", priceCode: "Dealer", priceName: "محل تجاري" },
+  { priceTypeId: "2", priceCode: "Price1", priceName: "ذهبي" },
+  { priceTypeId: "3", priceCode: "Price2", priceName: "فضي" },
+];
+
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("membership routing settings", () => {
@@ -20,6 +26,7 @@ describe("membership routing settings", () => {
         saved.push(JSON.parse(String(init.body)));
         return new Response(JSON.stringify({ ruleSetId: "x", relayed: true, message: "تم حفظ قواعد توجيه التحقق ووصلت إلى الإدارة المركزية." }), { headers: { "Content-Type": "application/json" } });
       }
+      if (url === "/api/customers/price-types") return new Response(JSON.stringify(priceTypes), { headers: { "Content-Type": "application/json" } });
       return new Response(JSON.stringify({ rules: [], isDefault: true, updatedAt: null, updatedByName: null, canManage: true, maxRules: 5 }), { headers: { "Content-Type": "application/json" } });
     }));
     const manager = userEvent.setup();
@@ -37,8 +44,77 @@ describe("membership routing settings", () => {
       rules: [{
         name: "القاعدة 1", enabled: true, membership: "NonMember", mode: "Required", windowDays: 90,
         conditions: [{ kind: "AverageSale", value: 150, must: true }, { kind: "InvoiceCount", value: 3, must: false }],
+        activeFrom: null, activeTo: null,
       }],
+      excluded: [],
     });
     expect(await screen.findByText(/ووصلت إلى الإدارة المركزية/)).toBeTruthy();
+  });
+
+  it("limits a rule to chosen customer types and a date period", async () => {
+    const saved: { rules: unknown[] }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        saved.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ ruleSetId: "x", relayed: true, message: "تم الحفظ." }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/customers/price-types") return new Response(JSON.stringify(priceTypes), { headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({ rules: [], isDefault: true, updatedAt: null, updatedByName: null, canManage: true, maxRules: 5 }), { headers: { "Content-Type": "application/json" } });
+    }));
+    const manager = userEvent.setup();
+    render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    await manager.click(await screen.findByRole("button", { name: "إضافة قاعدة" }));
+    await manager.click(screen.getByRole("checkbox", { name: /نوع الزبون/ }));
+    expect(screen.getByRole("button", { name: "حفظ القواعد" })).toHaveProperty("disabled", true);
+    await manager.click(await screen.findByRole("button", { name: "ذهبي" }));
+    await manager.click(screen.getByRole("button", { name: "محل تجاري" }));
+    await manager.selectOptions(screen.getByRole("combobox", { name: /أهمية نوع الزبون/ }), "any");
+    await manager.click(screen.getByRole("button", { name: "من اليوم حتى نهاية الشهر القادم" }));
+    expect(screen.getByText("فعّالة الآن")).toBeTruthy();
+    expect(screen.getByText(/نوع الزبون: ذهبي أو محل تجاري/)).toBeTruthy();
+    await manager.click(screen.getByRole("button", { name: "حفظ القواعد" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const rule = saved[0].rules[0] as { conditions: unknown[]; activeFrom: string; activeTo: string };
+    expect(rule.conditions).toEqual([{ kind: "CustomerType", value: 0, must: false, types: ["Price1", "Dealer"] }]);
+    expect(rule.activeFrom).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(rule.activeTo >= rule.activeFrom).toBe(true);
+  });
+
+  it("lists the customers the rules catch and excludes one on save", async () => {
+    const saved: { excluded: string[] }[] = [];
+    const previews: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      if (init?.method === "PUT") {
+        saved.push(JSON.parse(String(init.body)));
+        return json({ ruleSetId: "x", relayed: true, message: "تم الحفظ." });
+      }
+      if (url.endsWith("/preview")) {
+        previews.push(JSON.parse(String(init?.body)));
+        return json({
+          total: 2, limit: 3000, customers: [
+            { customerId: "a", customerNumber: "1001", name: "محمد أحمد", priceName: "ذهبي", hasMembership: true, action: "Verify", required: true, ruleName: "القاعدة 1", invoices: 6, total: 1800, excluded: false },
+            { customerId: "b", customerNumber: "1002", name: "سامي خليل", priceName: "فضي", hasMembership: false, action: "Enroll", required: true, ruleName: "القاعدة 1", invoices: 4, total: 1200, excluded: false },
+          ],
+        });
+      }
+      if (url === "/api/customers/price-types") return json(priceTypes);
+      return json({
+        rules: [{ name: "القاعدة 1", enabled: true, membership: "Any", mode: "Required", windowDays: 90, conditions: [{ kind: "TotalSales", value: 1000, must: true }] }],
+        excluded: [], isDefault: false, updatedAt: null, updatedByName: null, canManage: true, maxRules: 5,
+      });
+    }));
+    const manager = userEvent.setup();
+    render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    expect(await screen.findByText(/مجموع مشترياته 1,000 ₪ أو أكثر خلال آخر 90 يوماً/)).toBeTruthy();
+    await manager.click(screen.getByRole("button", { name: "استعراض الزبائن" }));
+    expect(await screen.findByText("سامي خليل")).toBeTruthy();
+    expect(previews).toHaveLength(1);
+    const buttons = screen.getAllByRole("button", { name: "استثناء" });
+    await manager.click(buttons[1]);
+    expect(screen.getByRole("button", { name: "إلغاء الاستثناء" })).toBeTruthy();
+    await manager.click(screen.getByRole("button", { name: "حفظ القواعد" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].excluded).toEqual(["b"]);
   });
 });
