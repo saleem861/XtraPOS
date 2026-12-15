@@ -528,6 +528,10 @@ public sealed class MembershipService(
     public bool CounterRelayRecognized(string token) =>
         relay.ReadCounter(token, DateTime.UtcNow)?.Status == "Verified";
 
+    /// <summary>الحساب الذي وصل لتوّه عبر الوسيط لرمز النقطة، ليُحفظ على موبايل الزبون.</summary>
+    public MembershipRememberedIdentity? CounterRelayIdentity(string token) =>
+        MembershipRememberCookie.From(relay.ReadCounter(token, DateTime.UtcNow));
+
     public async Task<string?> ReadCounterTokenAsync(Guid counterId, CancellationToken cancellationToken)
     {
         await using var connection = await OpenCentralAsync(cancellationToken);
@@ -640,13 +644,21 @@ public sealed class MembershipService(
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    public async Task<string> CompleteCounterAsync(string token, string? sessionToken, CancellationToken cancellationToken)
+    public Task<string> CompleteCounterAsync(string token, string? sessionToken, CancellationToken cancellationToken) =>
+        CompleteCounterAsync(token, sessionToken, null, cancellationToken);
+
+    public async Task<string> CompleteCounterAsync(string token, string? sessionToken, MembershipRememberedIdentity? remembered, CancellationToken cancellationToken)
     {
         var relayed = relay.ReadCounter(token, DateTime.UtcNow);
         if (relayed is not null)
         {
             if (relayed.Status == "Verified") return "Sent";
             if (relayed.Status == "Expired") throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+            // 15 ديسمبر 2026: موبايل يتذكر حسابه → الحساب يصل لشاشة البيع فوراً بلا Google.
+            if (remembered is not null && relay.CompleteCounterRemembered(token, remembered.Provider, remembered.Subject, remembered.Email, remembered.Display, DateTime.UtcNow))
+            {
+                return "Sent";
+            }
             throw new MembershipException("MEMBERSHIP_SESSION_REQUIRED");
         }
 

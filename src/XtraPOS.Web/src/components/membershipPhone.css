@@ -120,6 +120,7 @@
   font-weight: 800;
   text-decoration: none;
 }
+.mp-button.is-quiet { min-height: 40px; border-color: transparent; background: transparent; color: #0b3f6b; font-size: 14px; font-weight: 600; }
 
 .mp-foot { margin-top: auto; font-size: 12px; color: #8396ab; }
 

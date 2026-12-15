@@ -216,6 +216,33 @@ public sealed class MembershipRelay
         }
     }
 
+    /// <summary>
+    /// زبون موبايله يتذكر حساب Google (كوكي مشفّر من مسح سابق): نسلّم الحساب للنقطة فوراً بلا شاشة Google.
+    /// يعمل فقط إن كانت النقطة تنتظر الآن (شاشة البيع مفتوحة).
+    /// </summary>
+    public bool CompleteCounterRemembered(string token, string provider, string subject, string? email, string? display, DateTime utcNow)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token) || string.IsNullOrWhiteSpace(subject)) return false;
+        lock (_gate)
+        {
+            var entry = FindCounter(token);
+            if (entry is null || !Fresh(entry, utcNow)) return false;
+            entry.Provider = provider;
+            entry.Subject = subject;
+            entry.Email = string.IsNullOrWhiteSpace(email) ? null : email;
+            entry.Display = string.IsNullOrWhiteSpace(display) ? subject : display;
+            entry.ResultStatus = "Verified";
+            entry.AttemptId = null;
+            entry.AttemptStatus = "Authenticated";
+            entry.AttemptExpiresAtUtc = utcNow.AddMinutes(15);
+            entry.StateHash = null;
+            entry.Nonce = null;
+            entry.Verifier = null;
+            Save();
+            return true;
+        }
+    }
+
     public MembershipRelayAttempt? FindPending(string provider, string state, DateTime utcNow)
     {
         lock (_gate)

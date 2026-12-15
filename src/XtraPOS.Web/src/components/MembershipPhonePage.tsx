@@ -9,6 +9,9 @@ const messages: Record<string, string> = {
   MEMBERSHIP_SERVER_UNAVAILABLE: "خدمة العضوية غير متاحة الآن. حاول بعد قليل.",
 };
 
+/** التنقل من صفحة الموبايل (قابل للاستبدال في الاختبارات). */
+export const phoneNavigation = { go: (url: string) => window.location.replace(url) };
+
 type View =
   | { kind: "checking" }
   | { kind: "login" }
@@ -27,6 +30,7 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
   const [view, setView] = useState<View>(unlinked ? { kind: "unlinked" } : verifiedNow ? { kind: "verified" } : { kind: "checking" });
   const [apple, setApple] = useState(false);
   const [shop, setShop] = useState<MembershipShop | null>(null);
+  const googleStart = `/api/membership/auth/google/start?return=${encodeURIComponent(pathname)}`;
 
   useEffect(() => {
     let stop = false;
@@ -76,6 +80,8 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       if (stop) return;
       if (body.code === "MEMBERSHIP_SESSION_REQUIRED") {
         setView({ kind: "login" });
+        // 15 ديسمبر 2026: رمز النقطة يفتح Google مباشرة بلا ضغطة «المتابعة»؛ بعدها يتذكر الموبايل الحساب سنة.
+        if (counter) phoneNavigation.go(googleStart);
         return;
       }
       if (body.status === "Verified" || body.status === "Sent") {
@@ -85,9 +91,13 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       setView({ kind: "error", text: body.message ?? messages[body.code ?? ""] ?? "تعذّر التحقق من العضوية.", retry: false });
     })().catch(() => { if (!stop) setView({ kind: "error", text: messages.MEMBERSHIP_SERVER_UNAVAILABLE, retry: true }); });
     return () => { stop = true; };
-  }, [resource, unlinked, verifiedNow]);
+  }, [resource, unlinked, verifiedNow, counter, googleStart]);
 
-  const googleStart = `/api/membership/auth/google/start?return=${encodeURIComponent(pathname)}`;
+  const notMe = () => {
+    void fetch("/api/membership/forget", { method: "POST", credentials: "same-origin" })
+      .catch(() => undefined)
+      .finally(() => phoneNavigation.go(googleStart));
+  };
   const appleStart = apple ? `/api/membership/auth/apple/start?return=${encodeURIComponent(pathname)}` : null;
   const shell = (tone: MembershipTone, title: string, content: ReactNode, shopLabel?: string) => (
     <MembershipPhoneShell tone={tone} title={title} shop={shopLabel ? shop : null} shopLabel={shopLabel}>{content}</MembershipPhoneShell>
@@ -107,6 +117,7 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       <>
         <span className="mp-pill">عضو موثّق ✓</span>
         <p className="mp-text">{counter ? "البائع يكمل فاتورتك الآن. يمكنك إغلاق هذه الصفحة." : "يمكنك إغلاق هذه الصفحة."}</p>
+        {counter ? <div className="mp-actions"><button type="button" className="mp-button is-quiet" onClick={notMe}>لست أنا؟ اختر حساباً آخر</button></div> : null}
       </>
     ), "عضويتك لدى");
   }
