@@ -57,10 +57,14 @@ for r in P+I: raw[key(r['ProviderName'])][clean(r['ProviderName'])]+=1
 for r in V:
     if clean(r['p']): raw[key(r['p'])][clean(r['p'])]+=1
 rawnames=set(r['ProviderName'] for r in P+I)|set(r['p'] for r in V if clean(r['p']))
+# Owner decision 2026-12-15 («ادمج الاسماء المتشابهة»): these legacy suppliers are the same as these new-system ones.
+ALIASES={key('محمد نمر الغول'): 'محمد الغول دخان', key('فحم ابو اسلام'): 'فحم العلي ابو اسلام'}
 mapping={'غير محدد':('غير محدد',key('غير محدد'))}
 for rn in rawnames:
     k=key(rn)
     if not k: continue
+    if k in ALIASES:
+        mapping[rn]=(ALIASES[k], key(ALIASES[k])); continue
     mapping[rn]=(newname.get(k) or raw[k].most_common(1)[0][0], k)
 matched=sorted({v[0] for v in mapping.values() if v[1] in newname})
 # ---- invoices
