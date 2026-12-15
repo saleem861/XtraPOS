@@ -52,6 +52,7 @@ function stub(calls: { url: string; method: string; body: unknown }[], suppliers
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    if (url.startsWith("/api/purchases/suppliers/balance")) return reply({ supplierName: "مؤسسة الأمل", balance: 610, pendingTotal: 40, pending: [], entries: [] });
     if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers });
     if (url.startsWith("/api/purchases/items")) return itemsDelay ? new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ items: [sugar] }), headers: new Headers() }), itemsDelay)) : reply({ items: [sugar] });
     if (url === "/api/purchases/invoices/new") return reply(fresh());
@@ -158,6 +159,22 @@ describe("PurchasesScreen", () => {
     await screen.findByLabelText("كمية 100");
     await user.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect((screen.getByLabelText("رقم الفاتورة") as HTMLInputElement).value).toBe("125"));
+  });
+
+  it("shows the supplier's previous balance outside the field navigation once a supplier is chosen", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await openNew(user);
+    expect(screen.queryByRole("status", { name: "رصيد التاجر السابق" })).toBeNull();
+    const supplier = screen.getByLabelText("التاجر") as HTMLInputElement;
+    fireEvent.change(supplier, { target: { value: "مؤسسة الأمل" } });
+    const box = await screen.findByRole("status", { name: "رصيد التاجر السابق" });
+    await waitFor(() => expect(box.textContent).toContain("650.00"));
+    expect(box.textContent).toContain("بعد هذه الفاتورة 650.00");
+    expect(box.querySelector("input, select, button, [tabindex], [data-step]")).toBeNull();
+    expect(calls.some((call) => call.url.startsWith("/api/purchases/suppliers/balance?name="))).toBe(true);
   });
 
   it("refuses items until a supplier is entered", async () => {

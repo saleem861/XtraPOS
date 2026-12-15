@@ -369,3 +369,24 @@
 
 /* تحويل بضاعة: زر «الواردة إليّ» المفعّل في الاستعراض. */
 .purchase-filter-tools button.is-active { border-color: #0f766e; background: #e6f6f3; color: #0f766e; }
+
+/* رصيد التاجر السابق في رأس الفاتورة: عرض فقط، لا يدخل مسار التنقل. */
+.purchase-prev-balance {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 150px;
+  min-height: 52px;
+  padding: 4px 12px;
+  margin-inline-start: auto;
+  border: 1px solid #b5d4f4;
+  border-radius: 10px;
+  background: #e6f1fb;
+  color: #0c447c;
+  user-select: none;
+}
+.purchase-prev-balance span { font-size: 12px; opacity: 0.85; }
+.purchase-prev-balance strong { font-size: 20px; line-height: 1.15; direction: ltr; }
+.purchase-prev-balance small { font-size: 12px; font-weight: 700; }
+.purchase-prev-balance + .purchase-total-box { margin-inline-start: 0; }

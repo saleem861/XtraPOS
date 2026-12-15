@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  balanceBefore,
   costFromTotal,
   EMPTY_LEDGER_FILTERS,
   exactSupplier,
@@ -127,5 +128,27 @@ describe("supplier balance filters", () => {
     expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "٤٥٨١" }))).toBe("apr");
     expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "16" }))).toBe("pr");
     expect(ids(filterLedger(withPayments, { ...EMPTY_LEDGER_FILTERS, invoice: "16", kind: "invoices" }))).toBe("");
+  });
+});
+
+describe("balanceBefore", () => {
+  const entry = (invoiceId: string | null, entryType: "Invoice" | "InvoiceReversal" | "Payment", amount: number) =>
+    ({ entryId: `${invoiceId}-${entryType}-${amount}`, entryType, amount, balance: 0, invoiceId, invoiceNumber: null, supplierInvoiceNumber: null,
+      paymentMethod: null, entryDate: "2026-12-01", createdByName: null, createdAt: "2026-12-01T00:00:00Z", branchName: null });
+
+  it("adds what has not reached central yet and leaves out this invoice's own entries", () => {
+    const data = {
+      balance: 900,
+      pendingTotal: 70,
+      entries: [entry("a", "Invoice", 500), entry("me", "Invoice", 300), entry("me", "InvoiceReversal", -300), entry("me", "Invoice", 400), entry(null, "Payment", -200)],
+      pending: [{ invoiceId: "b", invoiceNumber: 9, amount: 70, entryDate: "2026-12-02", createdAt: "2026-12-02T00:00:00Z", error: null }],
+    };
+    expect(balanceBefore(data, null)).toBe(970);
+    expect(balanceBefore(data, "me")).toBe(570);
+    expect(balanceBefore(data, "b")).toBe(900);
+  });
+
+  it("treats a missing ledger as zero", () => {
+    expect(balanceBefore({ balance: undefined as unknown as number, pendingTotal: 0, entries: undefined as never, pending: undefined as never }, "x")).toBe(0);
   });
 });
