@@ -2311,7 +2311,7 @@ const EMPTY_DRAFT: DefineDraft = { id: null, name: "", isActive: true, branchIds
 
 /**
  * «تحديد جرد» بتسلسل النظام القديم: «اختيار الفروع» (تحديد الكل / إلغاء تحديد الكل، التالي) ←
- * «اختيار الأصناف» (اكتب اسم أو رقم الصنف، بحث، مسح، تحديد الكل / إلغاء تحديد الكل، «تم تحديد N صنفاً»، صفحات، تثبيت) ←
+ * «اختيار الأصناف» (اكتب اسم أو رقم الصنف أو اسم التاجر، بحث، مسح، تحديد الكل / إلغاء تحديد الكل، «تم تحديد N صنفاً»، صفحات، تثبيت) ←
  * «تثبيت الجرد» باسم الجرد. المحدد يبقى عبر عمليات البحث.
  * ملاحظة المالك: «الجرود المحددة» فيها «تفعيل/توقيف» و«حذف» (المستعمل يُوقف ويختفي، وغير المستعمل يُحذف).
  */
@@ -2373,8 +2373,9 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
   async function search(event?: FormEvent) {
     event?.preventDefault();
     const text = normalizeDigits(query.trim());
-    if (!text) { onMessage("اكتب اسم أو رقم الصنف."); return; }
-    const value = await run("جاري البحث...", () => client.searchItems(text));
+    if (!text) { onMessage("اكتب اسم أو رقم الصنف أو اسم التاجر."); return; }
+    // المالك 15 ديسمبر 2026: نفس الخانة تبحث باسم التاجر أيضاً (كل صنف ورّده، مرة واحدة).
+    const value = await run("جاري البحث...", () => client.searchItems(text, true));
     if (!value) return;
     setSearched(text);
     setResults(distinctBy(value.items, (item) => item.itemNumber));
@@ -2500,7 +2501,7 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
             {/* المالك 4 ديسمبر: لا زر «مسح»؛ × داخل الخانة كما في الجرد، و«بحث» تحتها بعرض كامل على الموبايل. */}
             <form className="inventory-search define-search" onSubmit={(event) => void search(event)}>
               <span className="inv-phone-search-field">
-                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب اسم أو رقم الصنف" aria-label="اكتب اسم أو رقم الصنف" />
+                <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب اسم أو رقم الصنف أو اسم التاجر" aria-label="اكتب اسم أو رقم الصنف أو اسم التاجر" />
                 {query ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); setResults(null); setSearched(""); }}>×</button> : null}
               </span>
               <button type="submit" className="primary-button">بحث</button>
@@ -2526,7 +2527,7 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
               })}
               <Pager {...resultsPaging} />
             </div>
-          ) : <p className="inventory-hint">ابحث باسم الصنف أو رقمه، ثم حدّد الأصناف.</p>}
+          ) : <p className="inventory-hint">ابحث باسم الصنف أو رقمه أو باسم التاجر، ثم حدّد الأصناف.</p>}
           <div className="inventory-define-footer">
             <span className="inventory-hint" role="status">تم تحديد {editing.items.length} صنفاً</span>
             {editing.items.length > 0 ? (

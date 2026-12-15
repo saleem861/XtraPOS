@@ -104,14 +104,20 @@ public sealed class ShortageAdminService(ShortageService shortages)
         return new { customInventories = rows, branches = options };
     }
 
-    /// <summary>«تحديد جرد»: بحث في أصناف المركز باسم أو رقم الصنف (مالكو المخزون فقط).</summary>
-    public async Task<object> SearchItemsAsync(PosDeviceContext actor, string? query, CancellationToken cancellationToken)
+    /// <summary>
+    /// «تحديد جرد»: بحث في أصناف المركز باسم أو رقم الصنف (مالكو المخزون فقط).
+    /// مع <paramref name="bySupplier"/> (المالك 15 ديسمبر 2026) يطابق النص أيضاً اسم التاجر، فتظهر كل الأصناف التي ورّدها
+    /// في فواتير الشراء المثبتة: فواتير المركز (النقاط التابعة والمستورد من النظام القديم) وفواتير أجهزة الفروع
+    /// كما وصلت المركز (قيد التاجر + حركة الشراء بنفس رقم الفاتورة). الصنف يظهر مرة واحدة ولو ورّده أكثر من تاجر.
+    /// </summary>
+    public async Task<object> SearchItemsAsync(PosDeviceContext actor, string? query, CancellationToken cancellationToken, bool bySupplier = false)
     {
         var text = (query ?? "").Trim();
         if (text.Length == 0) return new { items = Array.Empty<object>(), truncated = false };
         if (text.Length > 100) text = text[..100];
         const int limit = 500;
         await using var central = await shortages.CentralAsync(cancellationToken);
+        var supplierSql = bySupplier ? await SupplierItemsSqlAsync(central, cancellationToken) : "";
         // ملاحظة المالك: تظهر الأصناف التي «تحتوي» النص في الاسم أو الرقم (تشابه لا تطابق)،
         // والعبوة تظهر بصنف وحدتها الداخلية (مالك المخزون). المحرف «!» للهروب من % و_ و[.
         await using var command = new SqlCommand(
@@ -123,6 +129,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
                 WHERE item.IsActive = 1
                   AND (item.ItemNumber LIKE @contains ESCAPE N'!' OR item.ItemName LIKE @contains ESCAPE N'!'
                        OR item.ItemNumber LIKE @digits ESCAPE N'!')
+                {supplierSql}
             ),
             owners AS
             (
@@ -160,6 +167,13 @@ public sealed class ShortageAdminService(ShortageService shortages)
         Text(command, "@prefix", escaped + "%", 210);
         Text(command, "@contains", "%" + escaped + "%", 220);
         Text(command, "@digits", "%" + digits + "%", 220);
+        if (supplierSql.Length > 0)
+        {
+            Id(command, "@business", actor.BusinessId);
+            var key = XtraPOS.Api.Purchases.PurchaseRules.SupplierKey(text);
+            Text(command, "@supplierKey", "%" + ShortageRules.EscapeLike(key) + "%", 220);
+        }
+
         var rows = new List<object>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -169,6 +183,64 @@ public sealed class ShortageAdminService(ShortageService shortages)
         }
 
         return new { items = rows, truncated = false };
+    }
+
+    /// <summary>
+    /// أصناف التاجر من الجداول التشغيلية على المركز (UNION يزيل التكرار، والعبوة تُردّ لمالك مخزونها بعدها):
+    /// 1) dbo.PurchaseInvoices/Lines المثبتة (فواتير النقاط التابعة والفواتير المستوردة من النظام القديم)؛
+    /// 2) فواتير أجهزة الفروع: قيد التاجر في SupplierLedger وحركات الشراء في BranchStockMovements بنفس رقم الفاتورة،
+    ///    والصنف الذي أُلغي تثبيته فقط (مجموع شراء + إرجاع شراء = صفر) لا يُحسب.
+    /// كل جزء يُضاف فقط إن كانت جداوله موجودة (مركز لم تمر عليه ترحيلات الشراء يبقى بحثاً بالصنف).
+    /// </summary>
+    private static async Task<string> SupplierItemsSqlAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        bool invoices, ledger;
+        await using (var check = new SqlCommand(
+            """
+            SELECT CASE WHEN OBJECT_ID(N'dbo.PurchaseInvoices', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.PurchaseInvoiceLines', N'U') IS NOT NULL THEN 1 ELSE 0 END,
+                   CASE WHEN OBJECT_ID(N'dbo.SupplierLedger', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.BranchStockMovements', N'U') IS NOT NULL THEN 1 ELSE 0 END;
+            """,
+            central))
+        {
+            await using var reader = await check.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            invoices = reader.GetInt32(0) == 1;
+            ledger = reader.GetInt32(1) == 1;
+        }
+
+        var sql = "";
+        if (invoices)
+        {
+            sql += """
+
+                UNION
+                SELECT COALESCE(line.OwnerItemID, line.ItemID)
+                FROM dbo.PurchaseInvoices AS invoice
+                INNER JOIN dbo.PurchaseInvoiceLines AS line ON line.InvoiceID = invoice.InvoiceID
+                WHERE invoice.BusinessID = @business AND invoice.Status = N'Approved'
+                  AND (invoice.SupplierName LIKE @contains ESCAPE N'!' OR invoice.SupplierKey LIKE @supplierKey ESCAPE N'!')
+                """;
+        }
+
+        if (ledger)
+        {
+            sql += """
+
+                UNION
+                SELECT move.ItemID
+                FROM dbo.BranchStockMovements AS move
+                INNER JOIN (SELECT DISTINCT entry.InvoiceID
+                            FROM dbo.SupplierLedger AS entry
+                            WHERE entry.BusinessID = @business AND entry.EntryType = N'Invoice' AND entry.InvoiceID IS NOT NULL
+                              AND (entry.SupplierName LIKE @contains ESCAPE N'!' OR entry.SupplierKey LIKE @supplierKey ESCAPE N'!')) AS supplied
+                    ON supplied.InvoiceID = move.SourceDocumentID
+                WHERE move.SourceType IN (N'Purchase', N'PurchaseReturn')
+                GROUP BY move.SourceDocumentID, move.ItemID
+                HAVING SUM(move.QuantityDelta) > 0
+                """;
+        }
+
+        return sql;
     }
 
     /// <summary>تفعيل أو توقيف جرد مخصص. الفروع تسحب الحالة خلال دقيقة.</summary>

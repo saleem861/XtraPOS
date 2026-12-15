@@ -424,7 +424,7 @@ describe("remote correction by difference", () => {
 });
 
 describe("define inventory", () => {
-  it("searches by name or number, selects all or none, highlights picks, and saves the chosen items", async () => {
+  it("searches by name, number or supplier, selects all or none, highlights picks, and saves the chosen items", async () => {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     const used = { customInventoryId: "c1", name: "أراجيل العرض", isActive: true, createdByName: "المدير", createdAt: "2026-11-24T06:00:00Z", branchIds: ["br"], branchNames: ["فرع نابلس"], used: true, items: [] };
     const view = { customInventories: [used], branches: [{ branchId: "br", branchName: "فرع نابلس", current: true }] };
@@ -448,9 +448,11 @@ describe("define inventory", () => {
     expect(within(branchStep).getByRole("button", { name: /^فرع نابلس/ }).getAttribute("aria-pressed")).toBe("true");
     await userEvent.click(within(branchStep).getByRole("button", { name: "التالي" }));
 
-    await userEvent.type(await screen.findByRole("textbox", { name: "اكتب اسم أو رقم الصنف" }), "فحم");
+    await userEvent.type(await screen.findByRole("textbox", { name: "اكتب اسم أو رقم الصنف أو اسم التاجر" }), "فحم");
     await userEvent.click(screen.getByRole("button", { name: "بحث" }));
     expect(await screen.findByText(/صفحة 1 من 2/)).toBeTruthy();
+    // نفس الخانة تبحث باسم التاجر أيضاً.
+    expect(calls.find((call) => call.url.startsWith("/api/shortages/custom-inventories/items"))?.url).toContain("suppliers=true");
     expect(screen.getByText("تم تحديد 0 صنفاً")).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "تحديد الكل" }));

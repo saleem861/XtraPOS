@@ -85,8 +85,8 @@ public static class ShortageEndpoints
             Run(http, auth, permissions, [Define], token, caller => service.CustomInventoriesAsync(caller.Context, token)));
         group.MapPost("/custom-inventories", (ShortageAdminService.CustomInventoryRequest? body, HttpContext http, AuthService auth, PermissionService permissions, ShortageAdminService service, CancellationToken token) =>
             Run(http, auth, permissions, [Define], token, caller => service.SaveCustomInventoryAsync(caller.Context, body ?? new(), token)));
-        group.MapGet("/custom-inventories/items", (string? q, HttpContext http, AuthService auth, PermissionService permissions, ShortageAdminService service, CancellationToken token) =>
-            Run(http, auth, permissions, [Define, "Inventory.CorrectQuantity", "Inventory.Classify"], token, caller => service.SearchItemsAsync(caller.Context, q, token)));
+        group.MapGet("/custom-inventories/items", (string? q, bool? suppliers, HttpContext http, AuthService auth, PermissionService permissions, ShortageAdminService service, CancellationToken token) =>
+            Run(http, auth, permissions, [Define, "Inventory.CorrectQuantity", "Inventory.Classify"], token, caller => service.SearchItemsAsync(caller.Context, q, token, suppliers == true)));
         group.MapPost("/custom-inventories/{customInventoryId:guid}/active", (Guid customInventoryId, ActiveBody? body, HttpContext http, AuthService auth, PermissionService permissions, ShortageAdminService service, CancellationToken token) =>
             Run(http, auth, permissions, [Define], token, caller => service.SetCustomInventoryActiveAsync(caller.Context, customInventoryId, body?.IsActive ?? false, token)));
         group.MapPost("/custom-inventories/{customInventoryId:guid}/delete", (Guid customInventoryId, HttpContext http, AuthService auth, PermissionService permissions, ShortageAdminService service, CancellationToken token) =>
