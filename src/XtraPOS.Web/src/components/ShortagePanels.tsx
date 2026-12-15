@@ -2336,6 +2336,9 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
   const [results, setResults] = useState<PickedItem[] | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [notice, setNotice] = useState("");
+  // المالك 15 ديسمبر 2026: «مورد خلال آخر [90] يوم» تحت خانة البحث؛ عند تفعيله تظهر فقط الأصناف الموردة خلال الفترة.
+  const [recentOnly, setRecentOnly] = useState(false);
+  const [recentDays, setRecentDays] = useState("90");
   const resultsPaging = usePaging(results ?? EMPTY, searched);
   const pickedPaging = usePaging(editing.items, editing.id ?? "");
   const listPaging = usePaging(list);
@@ -2370,12 +2373,14 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
     setStep("branches");
   }
 
-  async function search(event?: FormEvent) {
+  async function search(event?: FormEvent, recent: { only: boolean; days: string } = { only: recentOnly, days: recentDays }) {
     event?.preventDefault();
     const text = normalizeDigits(query.trim());
     if (!text) { onMessage("اكتب اسم أو رقم الصنف أو اسم التاجر."); return; }
+    const days = Number(normalizeDigits(recent.days.trim()));
+    if (recent.only && !(Number.isInteger(days) && days > 0)) { onMessage("اكتب عدد الأيام (رقم أكبر من صفر)."); return; }
     // المالك 15 ديسمبر 2026: نفس الخانة تبحث باسم التاجر أيضاً (كل صنف ورّده، مرة واحدة).
-    const value = await run("جاري البحث...", () => client.searchItems(text, true));
+    const value = await run("جاري البحث...", () => client.searchItems(text, true, recent.only ? days : undefined));
     if (!value) return;
     setSearched(text);
     setResults(distinctBy(value.items, (item) => item.itemNumber));
@@ -2506,6 +2511,28 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
               </span>
               <button type="submit" className="primary-button">بحث</button>
             </form>
+            <div className="inventory-define-recent">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={recentOnly}
+                  onChange={(event) => {
+                    const only = event.target.checked;
+                    setRecentOnly(only);
+                    if (searched) void search(undefined, { only, days: recentDays });
+                  }}
+                />
+                مورد خلال آخر
+              </label>
+              <input
+                className="inventory-define-days"
+                inputMode="numeric"
+                value={recentDays}
+                onChange={(event) => setRecentDays(event.target.value)}
+                aria-label="عدد أيام التوريد"
+              />
+              <span>يوم</span>
+            </div>
             <div className="inventory-row-actions">
               <button type="button" className="ghost-button" disabled={!results?.length || allFound} onClick={() => selectAll(true)}>تحديد الكل</button>
               <button type="button" className="ghost-button" disabled={!results?.length} onClick={() => selectAll(false)}>إلغاء تحديد الكل</button>

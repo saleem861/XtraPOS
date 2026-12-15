@@ -985,6 +985,27 @@
   flex: 1 1 360px;
 }
 
+/* «مورد خلال آخر [90] يوم»: سطر تحت خانة البحث وأزرارها. */
+.inventory-define-recent {
+  order: 3;
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inventory-define-recent label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.inventory-define-recent .inventory-define-days {
+  width: 72px;
+  text-align: center;
+}
+
 .inventory-define-items > .inventory-list {
   width: 100%;
   flex: 0 0 auto;
