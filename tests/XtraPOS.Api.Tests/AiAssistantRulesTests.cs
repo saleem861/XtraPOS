@@ -91,6 +91,27 @@ public sealed class AiAssistantRulesTests
     }
 
     [Fact]
+    public void Prompt_KnowsTheLegacySalesArchive()
+    {
+        Assert.Contains("LegacySalesInvoices", AiAssistantService.TableHint);
+        Assert.Contains("LegacySalesLines", AiAssistantService.TableHint);
+    }
+
+    [Fact]
+    public void SalesTotalsText_ListsBranchesWithSalesAndTheTotal()
+    {
+        var text = AiAssistantService.SalesTotalsText(new DateOnly(2025, 1, 1), new DateOnly(2025, 1, 31),
+        [
+            new XtraPOS.Api.Sales.BranchSales(Guid.NewGuid(), "الفرع الأول", 10, 1500.5m, 1500.5m, 300m),
+            new XtraPOS.Api.Sales.BranchSales(Guid.NewGuid(), "المخزن", 0, 0m, 0m, 0m),
+            new XtraPOS.Api.Sales.BranchSales(Guid.NewGuid(), "الفرع الثاني", 5, 499.5m, 499.5m, 100m),
+        ]);
+        Assert.Contains("الفرع الأول|10|1500.5|300", text);
+        Assert.DoesNotContain("المخزن", text);
+        Assert.Contains("المجموع|15|2000|400", text);
+    }
+
+    [Fact]
     public void CentralMigration_063_IsAdditive()
     {
         var assembly = typeof(CentralMigrationRunner).Assembly;
