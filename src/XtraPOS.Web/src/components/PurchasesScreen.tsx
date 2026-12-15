@@ -1,6 +1,7 @@
 import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
+  balanceBefore,
   costFromTotal,
   createPurchaseClient,
   exactSupplier,
@@ -10,6 +11,7 @@ import {
   parseAmount,
   PAYMENT_TEXT,
   priceWarning,
+  round4,
   STATUS_TEXT,
   toDraftLines,
   type DraftLine,
@@ -281,6 +283,22 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   }, [lines, searchOpen, choices, applyPendingFocus]);
 
   const total = invoiceTotal(lines);
+
+  // رصيد التاجر قبل هذه الفاتورة: للعرض فقط، خارج مسار التنقل بين الخانات.
+  const balanceSupplier = exactSupplier(suppliers, supplier) ?? "";
+  const invoiceKey = invoice?.invoiceId ?? null;
+  const [previous, setPrevious] = useState<{ supplier: string; amount: number | null; failed?: boolean } | null>(null);
+  useEffect(() => {
+    if (!balanceSupplier) { setPrevious(null); return; }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      setPrevious({ supplier: balanceSupplier, amount: null });
+      client.balance(balanceSupplier)
+        .then((data) => { if (alive) setPrevious({ supplier: balanceSupplier, amount: balanceBefore(data, invoiceKey) }); })
+        .catch(() => { if (alive) setPrevious({ supplier: balanceSupplier, amount: null, failed: true }); });
+    }, 350);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [client, balanceSupplier, invoiceKey]);
   const firstError = lines.map((line) => lineError(line)).find(Boolean) ?? "";
   // الفاتورة كما حُفظت على الخادم فارغة: الخروج بدون حفظ يحذفها.
   const emptyDraft = !!invoice && invoice.status === "Draft" && invoice.lines.length === 0 && !invoice.supplierName;
@@ -550,6 +568,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
               <label className="purchase-field purchase-notes">ملاحظات
                 <input data-step={5} value={notes} maxLength={1000} onKeyDown={onEnterKey} onChange={(event) => { setNotes(event.target.value); touch(); }} />
               </label>
+              {previous ? (
+                <div className="purchase-prev-balance" role="status" aria-label="رصيد التاجر السابق">
+                  <span>رصيد التاجر السابق</span>
+                  <strong>{previous.failed ? "تعذر التحميل" : previous.amount === null ? "…" : money(previous.amount)}</strong>
+                  {previous.amount !== null ? <small>بعد هذه الفاتورة {money(round4(previous.amount + total))}</small> : null}
+                </div>
+              ) : null}
               <div className="purchase-total-box" aria-label="مجموع الفاتورة">
                 <span>المجموع · {lines.length} صنف</span>
                 <strong>{money(total)}</strong>

@@ -252,6 +252,23 @@ export function exactSupplier(suppliers: string[], text: string): string | null 
   return key ? suppliers.find((name) => supplierKey(name) === key) ?? null : null;
 }
 
+/**
+ * رصيد التاجر قبل هذه الفاتورة: رصيد الدفتر مع ما لم يصل المركز بعد من هذا الجهاز،
+ * بعد طرح أثر الفاتورة نفسها (تثبيتها وإلغاء تثبيتها) إن كانت مثبّتة سابقاً.
+ */
+export function balanceBefore(data: Pick<SupplierBalance, "balance" | "pendingTotal" | "entries" | "pending">, invoiceId: string | null): number {
+  const entries = Array.isArray(data.entries) ? data.entries : [];
+  const pending = Array.isArray(data.pending) ? data.pending : [];
+  let total = (Number(data.balance) || 0) + (Number(data.pendingTotal) || 0);
+  if (invoiceId) {
+    for (const entry of entries) {
+      if (entry.invoiceId === invoiceId && (entry.entryType === "Invoice" || entry.entryType === "InvoiceReversal")) total -= entry.amount;
+    }
+    for (const row of pending) if (row.invoiceId === invoiceId) total -= row.amount;
+  }
+  return round4(total);
+}
+
 export function toDraftLines(invoice: PurchaseInvoice): DraftLine[] {
   return invoice.lines.map((line) => ({
     key: line.lineId,
