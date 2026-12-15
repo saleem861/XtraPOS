@@ -29,8 +29,10 @@ function Invoke-Streamed([string]$title, [scriptblock]$body) {
     Out-Live ''
     Out-Live "=== $title  ($(Get-Date -Format 'HH:mm:ss'))"
     $global:LASTEXITCODE = 0
+    # Native tools (git, dotnet, npm) write progress to stderr; in PowerShell 5.1 that must not stop the job.
+    $ErrorActionPreference = 'Continue'
     try {
-        & $body 2>&1 | ForEach-Object { Out-Live ([string]$_) }
+        & $body 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { Out-Live $_.Exception.Message } else { Out-Live ([string]$_) } }
     } catch {
         Out-Live ('EXCEPTION: ' + $_.Exception.Message)
         return 1
