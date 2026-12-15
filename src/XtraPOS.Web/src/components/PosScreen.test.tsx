@@ -688,6 +688,16 @@ describe("POS cashier screen", () => {
     expect(rule).toContain("font-size: 18px;");
   });
 
+  it("shows a large, high-contrast F9 badge on the complete-sale and confirm-payment buttons", () => {
+    const css = readFileSync(resolve("src/styles/app.css"), "utf8");
+    const rule = css.match(/\n\.pos-key-hint\.pos-key-hint-f9 \{([^}]*)\}/)?.[1] ?? "";
+    expect(rule).toContain("background: #fff;");
+    expect(rule).toContain("font-size: 19px;");
+    expect(rule).toContain("opacity: 1;");
+    const source = readFileSync(resolve("src/components/PosScreen.tsx"), "utf8");
+    expect(source.match(/pos-key-hint pos-key-hint-f9" aria-hidden="true">F9</g)?.length).toBe(2);
+  });
+
   it("shows the entered number when an item does not exist and leaves the cart unchanged", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();

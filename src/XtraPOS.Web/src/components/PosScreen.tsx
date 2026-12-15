@@ -1882,7 +1882,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         {phone ? (
           <button className="nav-button pos-phone-actions" type="button" aria-expanded={phoneActions} onClick={() => setPhoneActions((open) => !open)}><LayoutGrid className="pos-pro-icon" aria-hidden="true" />إجراءات</button>
         ) : null}
-        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={startPay}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
+        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={startPay}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint pos-key-hint-f9" aria-hidden="true">F9</kbd></button>
       </div>
       </div>
       {phone && phoneActions ? <div className="pos-phone-sheet-backdrop" role="presentation" onClick={() => setPhoneActions(false)} /> : null}
@@ -2341,7 +2341,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
             </>)}
             <div className="pos-modal-actions pos-checkout-actions">
               <button className="nav-button" type="button" onClick={() => { setPaying(false); setMessage(""); }}>إلغاء</button>
-              <button className="primary-button" type="submit" autoFocus={payMethod === "Card" || compareDecimals(totals.total, "0") <= 0} disabled={checkoutPending} aria-keyshortcuts="F9">{compareDecimals(totals.total, "0") < 0 ? "تأكيد الإرجاع" : "تأكيد الدفع"}<kbd className="pos-key-hint" aria-hidden="true">F9</kbd></button>
+              <button className="primary-button" type="submit" autoFocus={payMethod === "Card" || compareDecimals(totals.total, "0") <= 0} disabled={checkoutPending} aria-keyshortcuts="F9">{compareDecimals(totals.total, "0") < 0 ? "تأكيد الإرجاع" : "تأكيد الدفع"}<kbd className="pos-key-hint pos-key-hint-f9" aria-hidden="true">F9</kbd></button>
             </div>
           </form>
         </div>
