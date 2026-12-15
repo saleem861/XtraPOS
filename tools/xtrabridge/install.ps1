@@ -20,6 +20,12 @@ $bin = Join-Path $script:XbRoot 'bin'
 foreach ($d in @($script:XbRoot, $bin, $script:XbQueue, $script:XbIn, $script:XbWork, $script:XbOut, $script:XbDone, $script:XbLogs)) {
     if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
 }
+# Only this Windows user (plus SYSTEM and Administrators) can read the queue, results and logs.
+# Set on the root only; everything inside inherits it (setup 1.0 used /T, which left files with no access at all).
+$me = "$env:USERDOMAIN\$env:USERNAME"
+& icacls.exe $script:XbRoot /inheritance:r /grant:r "${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /Q | Out-Null
+& icacls.exe (Join-Path $script:XbRoot '*') /reset /T /C /Q | Out-Null
+Ok "folder $($script:XbRoot) restricted to $me"
 # Stop a running copy before replacing its scripts.
 Get-ScheduledTask -TaskName 'XtraBridge' -ErrorAction SilentlyContinue | Stop-ScheduledTask -ErrorAction SilentlyContinue
 Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
@@ -30,10 +36,6 @@ foreach ($f in @('xb-common.ps1', 'xb-job.ps1', 'xtrabridge.ps1', 'uninstall.ps1
 }
 Ok "scripts copied to $bin"
 
-# Only this Windows user (plus SYSTEM and Administrators) can read the queue, results and logs.
-$me = "$env:USERDOMAIN\$env:USERNAME"
-& icacls.exe $script:XbRoot /inheritance:r /grant:r "${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" /T /Q | Out-Null
-Ok "folder $($script:XbRoot) restricted to $me"
 
 # 2) Settings
 $cfg = Get-XbConfig

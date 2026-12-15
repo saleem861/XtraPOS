@@ -8,7 +8,8 @@ $ErrorActionPreference = 'Continue'
 
 # One dispatcher per Windows user.
 $created = $false
-$mutex = New-Object System.Threading.Mutex($true, 'Local\XtraBridgeDispatcher', [ref]$created)
+try { $mutex = [System.Threading.Mutex]::new($true, 'Local\XtraBridgeDispatcher', [ref]$created) }
+catch { Add-XbAudit ('DISPATCHER START FAILED ' + $_.Exception.Message); exit 1 }
 if (-not $created) { exit 0 }
 
 foreach ($d in @($script:XbIn, $script:XbWork, $script:XbOut, $script:XbDone, $script:XbLogs)) {
@@ -17,7 +18,7 @@ foreach ($d in @($script:XbIn, $script:XbWork, $script:XbOut, $script:XbDone, $s
 
 $jobScript = Join-Path $PSScriptRoot 'xb-job.ps1'
 $running = @{}   # id -> @{ Proc; Job }
-$version = '1.0'
+$version = '1.1'
 
 # Requests left in work\ by a crash or restart are reported as interrupted.
 Get-ChildItem -LiteralPath $script:XbWork -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object {
