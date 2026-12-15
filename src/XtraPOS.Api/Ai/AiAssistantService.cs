@@ -45,7 +45,8 @@ public static class AiAssistantService
         "BranchStockSnapshots, BranchStockMovements, ItemInventorySettings, Customers, CustomerClassifications, CustomerReceivables, " +
         "CustomerCreditLedger, Sales, SaleItems, SalePayments, Suppliers, SupplierLedger, SupplierPayments, PurchaseInvoices, " +
         "PurchaseInvoiceLines, StockTransfers, StockTransferLines, CashDrawerCounts, CashExpenses, CashExpenseDestinations, " +
-        "CashTransfers, FinanceFixedCosts, FinanceCostHistory, QuickItemSets, QuickItemSetLines, CustomerStarThresholds";
+        "CashTransfers, FinanceFixedCosts, FinanceCostHistory, QuickItemSets, QuickItemSetLines, CustomerStarThresholds, " +
+        "LegacySalesInvoices, LegacySalesLines";
 
     private static string SystemPrompt(AiCaller caller) =>
         $"""
@@ -53,6 +54,8 @@ public static class AiAssistantService
         المنشأة الحالية BusinessID = '{caller.BusinessId}'. صفِّ بها حين يوجد العمود. التواريخ مخزنة بتوقيت UTC.
         الجداول المهمة: {TableHint}.
         - كمية صنف في الفروع (المخزون): استعمل أداة item_stock مباشرة (برقم الصنف أو اسمه، واسم الفرع إن ذُكر). رصيد الفروع على المركز في BranchStockSnapshots (OnHandQuantity)، و BranchStockBalances فارغ على المركز. الصنف بلا رصيد في فرع = صفر.
+        - المبيعات نوعان: مبيعات VellPOS (Sales + SaleItems، من 2026-12-11) ومبيعات النظام القديم المرحلة (2018-11 حتى 2026-12-10) في LegacySalesInvoices (فاتورة: BranchID, SaleDate محلي, SaleTime, CashierName, CustomerName, CustomerPhone, PaymentMethod, ItemsTotal, CostTotal, ProfitTotal, LineCount) و LegacySalesLines (سطر: LegacyInvoiceID, BranchID, SaleDate, ItemNumber, ItemName, Quantity, UnitPrice, LineTotal, LineCost, LineProfit). كلاهما مبيعات حقيقية: أي سؤال عن فترة قبل 2026-12-11 أو عن «كل الوقت» يشمل الأرشيف القديم.
+        - مجموع المبيعات والربح لفترة (لكل فرع، القديم والجديد معاً): استعمل أداة sales_totals مباشرة. لغير ذلك (صنف، زبون، كاشير، شهر) استعمل run_select على الجداول أعلاه مع GROUP BY وفلتر SaleDate (الأرشيف كبير: صفِّ دائماً بالتاريخ أو BranchID).
         - الصنف: Items.ItemNumber (رقم الصنف) و Items.ItemName. الفرع: Branches.BranchName.
         - اعرف الأعمدة بأداة describe_table قبل كتابة الاستعلام. لا تخمن أسماء الأعمدة.
         - اقرأ بأداة run_select (جملة SELECT واحدة). كل نتيجة تُقص عند 50 صفاً: اجمع بـ SUM/COUNT/GROUP BY و TOP بدل جلب صفوف كثيرة.
@@ -154,6 +157,21 @@ public static class AiAssistantService
         },
     };
 
+    private static readonly Tool SalesTotals = new()
+    {
+        Name = "sales_totals",
+        Description = "مجموع المبيعات وعدد الفواتير والربح لكل فرع في فترة (أيام محلية)، يشمل مبيعات VellPOS ومبيعات النظام القديم المرحلة.",
+        InputSchema = new()
+        {
+            Properties = new Dictionary<string, JsonElement>
+            {
+                ["from"] = JsonSerializer.SerializeToElement(new { type = "string", description = "yyyy-MM-dd" }),
+                ["to"] = JsonSerializer.SerializeToElement(new { type = "string", description = "yyyy-MM-dd" }),
+            },
+            Required = ["from", "to"],
+        },
+    };
+
     private static readonly Tool RunSelect = new()
     {
         Name = "run_select",
@@ -205,7 +223,7 @@ public static class AiAssistantService
                 Model = model,
                 MaxTokens = 1500,
                 System = SystemPrompt(caller),
-                Tools = finalStep ? null : [ItemStock, DescribeTable, RunSelect, ProposeChange],
+                Tools = finalStep ? null : [ItemStock, SalesTotals, DescribeTable, RunSelect, ProposeChange],
                 Messages = messages,
                 OutputConfig = new OutputConfig { Effort = Effort.Low },
             }, cancellationToken: cancellationToken);
@@ -280,6 +298,28 @@ public static class AiAssistantService
                 if (item.Length == 0) throw new AiAssistantException("اكتب رقم الصنف أو اسمه.");
                 await using var central = await openCentral(cancellationToken);
                 return await ItemStockAsync(central, caller.BusinessId, item, Arg(input, "branch").Trim(), cancellationToken);
+            }
+            case "sales_totals":
+            {
+                if (!DateOnly.TryParseExact(Arg(input, "from"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var from)
+                    || !DateOnly.TryParseExact(Arg(input, "to"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var to))
+                {
+                    throw new AiAssistantException("اكتب التاريخين بصيغة yyyy-MM-dd.");
+                }
+
+                if (from > to) (from, to) = (to, from);
+                await using var central = await openCentral(cancellationToken);
+                List<XtraPOS.Api.Sales.BranchSales> branches;
+                try
+                {
+                    branches = await XtraPOS.Api.Endpoints.SalesInquiryEndpoints.BranchSalesAsync(central, caller.BusinessId, from, to, cancellationToken);
+                }
+                catch (SqlException error)
+                {
+                    throw new AiAssistantException("خطأ SQL: " + error.Message);
+                }
+
+                return SalesTotalsText(from, to, branches);
             }
             case "describe_table":
             {
@@ -378,6 +418,15 @@ public static class AiAssistantService
         return string.Join('\n', lines);
     }
 
+    public static string SalesTotalsText(DateOnly from, DateOnly to, IReadOnlyList<XtraPOS.Api.Sales.BranchSales> branches)
+    {
+        var lines = new List<string> { $"الفترة {from:yyyy-MM-dd} إلى {to:yyyy-MM-dd} (تشمل مبيعات النظام القديم)", "Branch|Invoices|Sales|Profit" };
+        lines.AddRange(branches.Where(branch => branch.SaleCount > 0 || branch.Sales != 0)
+            .Select(branch => $"{branch.BranchName}|{branch.SaleCount}|{Cell(branch.Sales)}|{Cell(branch.Earn)}"));
+        lines.Add($"المجموع|{branches.Sum(branch => branch.SaleCount)}|{Cell(branches.Sum(branch => branch.Sales))}|{Cell(branches.Sum(branch => branch.Earn))}");
+        return string.Join('\n', lines);
+    }
+
     private static async Task<string> DescribeAsync(SqlConnection central, string table, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
@@ -407,7 +456,7 @@ public static class AiAssistantService
         await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.ReadUncommitted, cancellationToken);
         try
         {
-            await using var command = new SqlCommand(sql, central, transaction) { CommandTimeout = 20 };
+            await using var command = new SqlCommand(sql, central, transaction) { CommandTimeout = 60 };
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             var builder = new StringBuilder();
             builder.AppendJoin('|', Enumerable.Range(0, reader.FieldCount).Select(reader.GetName)).Append('\n');
