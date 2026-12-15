@@ -63,7 +63,7 @@ import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments" };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -129,6 +129,13 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         suppliers={suppliers}
         onSaved={() => void loadSuppliers()}
         onSupplierBalance={(supplier) => setView({ kind: "balance", supplier })}
+        onSupplierPayment={(supplier, savedId) => setView({
+          kind: "payments",
+          supplier,
+          // الرجوع من شاشة الدفع يعيد إلى الفاتورة نفسها (بعد حفظها).
+          back: savedId ? { kind: "edit", invoiceId: savedId, back: view.back } : view.back,
+        })}
+        onNew={() => setView({ kind: "edit", invoiceId: null, back: view.back, nonce: Date.now() })}
         onBack={() => setView(view.back)}
       />
     );
@@ -151,8 +158,9 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         session={session}
         suppliers={suppliers}
         canReverse={canReversePayment}
+        initialSupplier={view.supplier}
         onOpenBalance={(supplier) => setView({ kind: "balance", supplier })}
-        onBack={() => setView({ kind: "menu" })}
+        onBack={() => setView(view.back ?? { kind: "menu" })}
       />
     );
   }
@@ -232,7 +240,7 @@ function focusLine(key: string, field: "quantity" | "cost" | "total"): boolean {
   return document.activeElement === input;
 }
 
-function InvoiceEditor({ client, session, userName, invoiceId, restore, suppliers, onSaved, onSupplierBalance, onBack }: {
+function InvoiceEditor({ client, session, userName, invoiceId, restore, suppliers, onSaved, onSupplierBalance, onSupplierPayment, onNew, onBack }: {
   client: PurchaseClient;
   session: DeviceSession;
   userName: string;
@@ -241,6 +249,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   suppliers: string[];
   onSaved: () => void;
   onSupplierBalance: (supplier: string) => void;
+  onSupplierPayment: (supplier: string, invoiceId: string | null) => void;
+  onNew: () => void;
   onBack: () => void;
 }) {
   const [invoice, setInvoice] = useState<PurchaseInvoice | null>(null);
@@ -435,6 +445,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
       }
     });
   }
+
+  // نص خانة الإجمالي كما يكتبه المستخدم أثناء التحرير: لو اشتُقّ من التكلفة المقرّبة لضاعت النقطة والأصفار والمسح.
+  const [totalDraft, setTotalDraft] = useState<{ key: string; text: string } | null>(null);
 
   function updateLine(key: string, patch: Partial<DraftLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
@@ -665,8 +678,32 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     onSupplierBalance(name);
   }
 
+  /** «جديد»: يحفظ الفاتورة الحالية إن تغيّرت (أو يحذفها إن كانت مسودة فارغة) ثم يفتح فاتورة شراء جديدة فارغة. */
+  async function newInvoice() {
+    if (dirty) {
+      if (!(await save(true))) return;
+    } else if (emptyDraft && invoice) {
+      try { await client.remove(invoice.invoiceId); } catch { /* تُحذف من الاستعراض بعد يوم */ }
+    }
+    onNew();
+  }
+
+  /** «إجراء دفع»: يحفظ الفاتورة إن تغيّرت ثم يفتح شاشة دفع التجار على تاجر هذه الفاتورة. */
+  async function supplierPayment() {
+    const name = exactSupplier(suppliers, supplier) ?? supplier.trim();
+    if (!name) { setError("اختر التاجر أولاً."); focusStep(1); return; }
+    let savedId = invoice?.invoiceId ?? null;
+    if (dirty) {
+      const saved = await save(true);
+      if (!saved) return;
+      savedId = saved.invoiceId;
+    }
+    onSupplierPayment(name, savedId);
+  }
+
   const title = invoice ? `فاتورة شراء رقم ${invoice.invoiceNumber}` : "فاتورة شراء جديدة";
   const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
+    { key: "new", label: "جديد", icon: Plus, run: () => void newInvoice() },
     { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice, run: () => setConfirm("delete") },
     { key: "save", label: "حفظ", icon: Save, disabled: approved && !dirty, run: () => void save() },
     approved
@@ -676,6 +713,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     { key: "print", label: "طباعة", icon: Printer, disabled: lines.length === 0, run: print },
     { key: "items", label: "الأصناف", icon: Package, run: () => setItemsOpen(true) },
     { key: "balance", label: "رصيد التاجر", icon: Scale, run: () => void supplierBalance() },
+    { key: "payment", label: "إجراء دفع", icon: Wallet, run: () => void supplierPayment() },
     { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved, run: () => setConfirm("transfer") },
   ];
 
@@ -843,10 +881,15 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 data-line={line.key}
                                 data-field="total"
                                 aria-label={`إجمالي ${line.item.itemNumber}`}
-                                value={line.unitCost === "" ? "" : String(lineTotal(line))}
+                                value={totalDraft?.key === line.key ? totalDraft.text : line.unitCost === "" ? "" : String(lineTotal(line))}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onBlur={() => setTotalDraft((current) => (current?.key === line.key ? null : current))}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
+                                onChange={(event) => {
+                                  const text = event.target.value;
+                                  setTotalDraft({ key: line.key, text });
+                                  updateLine(line.key, { unitCost: costFromTotal(line.quantity, text) });
+                                }}
                               />
                             )}
                           </td>
