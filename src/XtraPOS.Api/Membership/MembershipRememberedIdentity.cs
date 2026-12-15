@@ -8,13 +8,13 @@ namespace XtraPOS.Api.Membership;
 public sealed record MembershipRememberedIdentity(string Provider, string Subject, string? Email, string? Display);
 
 /// <summary>
-/// كوكي مشفّر على موبايل الزبون يحفظ حسابه سنة (قرار المالك 15 ديسمبر 2026)، حتى يصل حسابه لشاشة البيع
+/// كوكي مشفّر على موبايل الزبون يحفظ حسابه 400 يوم، أقصى ما تقبله المتصفحات، ويتجدد مع كل مسح (قرار المالك 15 ديسمبر 2026)، حتى يصل حسابه لشاشة البيع
 /// بمجرد مسح رمز النقطة، دون أن يعيد اختيار حساب Google في كل مرة.
 /// </summary>
 public static class MembershipRememberCookie
 {
     public const string Name = "xtrapos-member-remember";
-    public static readonly TimeSpan Lifetime = TimeSpan.FromDays(365);
+    public static readonly TimeSpan Lifetime = TimeSpan.FromDays(400);
     private const string Purpose = "XtraPOS.Membership.RememberedIdentity.v1";
 
     public static string Protect(IDataProtectionProvider provider, MembershipRememberedIdentity identity) =>

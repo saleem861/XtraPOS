@@ -421,7 +421,7 @@ public static class MembershipEndpoints
         return origin + path;
     }
 
-    /// <summary>يحفظ حساب الزبون على موبايله سنة، فيكفي المسح في المرات القادمة.</summary>
+    /// <summary>يحفظ حساب الزبون على موبايله ويجدد المدة كاملة مع كل مسح، فيكفي المسح في المرات القادمة.</summary>
     private static void RememberOnPhone(HttpContext http, MembershipRememberedIdentity? identity)
     {
         if (identity is null) return;
