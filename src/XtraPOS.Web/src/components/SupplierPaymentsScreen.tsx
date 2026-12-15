@@ -58,15 +58,17 @@ type Dialog = null | "pay" | "bank" | { reverse: SupplierPayment };
  * «دفع التجار»: دفعة بشيك لتاجر وتوزيعها على فواتيره (الأقدم أولاً، وقابلة للتعديل)، وإلغاء الدفعة بقيد عكسي.
  * الدفعات تُسجَّل على المركز وحده؛ إن لم يكن متاحاً لا يُحفظ شيء.
  */
-export function SupplierPaymentsScreen({ session, suppliers, canReverse, onBack, onOpenBalance }: {
+export function SupplierPaymentsScreen({ session, suppliers, canReverse, initialSupplier = "", onBack, onOpenBalance }: {
   session: DeviceSession;
   suppliers: string[];
   canReverse: boolean;
+  /** تاجر يُفتح كشفه مباشرة (من زر «إجراء دفع» في فاتورة الشراء). */
+  initialSupplier?: string;
   onBack: () => void;
   onOpenBalance: (supplier: string) => void;
 }) {
   const client = useMemo(() => createSupplierPaymentClient(session), [session]);
-  const [supplier, setSupplier] = useState("");
+  const [supplier, setSupplier] = useState(initialSupplier);
   const [statement, setStatement] = useState<SupplierStatement | null>(null);
   const [banks, setBanks] = useState<Bank[]>([]);
   const [bankId, setBankId] = useState("");
@@ -141,6 +143,12 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, onBack,
       if (token === loadToken.current) setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (initialSupplier) void load(initialSupplier);
+    // يُحمَّل مرة واحدة عند الفتح فقط.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     // البنوك تظهر قبل اختيار التاجر أيضاً، لتُضاف عند الحاجة.
