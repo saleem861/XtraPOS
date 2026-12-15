@@ -393,8 +393,10 @@ export function createShortageClient(session: DeviceSession) {
       get<{ customInventories: CustomInventory[]; branches: { branchId: string; branchName: string; current: boolean }[] }>("/api/shortages/custom-inventories", "تعذر تحميل الجرد المخصص."),
     saveCustomInventory: (body: { customInventoryId: string | null; name: string; isActive: boolean; branchIds: string[]; itemCodes: string[] }) =>
       send<{ customInventories: CustomInventory[]; branches: { branchId: string; branchName: string; current: boolean }[] }>("/api/shortages/custom-inventories", body, "تعذر حفظ الجرد المخصص."),
-    searchItems: (query: string) =>
-      get<{ items: SearchItem[]; truncated: boolean }>(`/api/shortages/custom-inventories/items?q=${encodeURIComponent(query)}`, "تعذر البحث عن الأصناف."),
+    /** bySupplier: يطابق النص اسم التاجر أيضاً (كل ما ورّده في فواتير الشراء المثبتة)؛ يستعمله «تحديد جرد» فقط. */
+    searchItems: (query: string, bySupplier = false) =>
+      get<{ items: SearchItem[]; truncated: boolean }>(
+        `/api/shortages/custom-inventories/items?q=${encodeURIComponent(query)}${bySupplier ? "&suppliers=true" : ""}`, "تعذر البحث عن الأصناف."),
     setCustomInventoryActive: (customInventoryId: string, isActive: boolean) =>
       send<{ customInventories: CustomInventory[]; branches: { branchId: string; branchName: string; current: boolean }[] }>(
         `/api/shortages/custom-inventories/${encodeURIComponent(customInventoryId)}/active`, { isActive }, "تعذر تغيير حالة الجرد المخصص."),
