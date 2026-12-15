@@ -87,7 +87,7 @@ export interface SessionDetail {
     sessionId: string;
     inventoryType: InventoryType;
     inventoryTypeLabel: string;
-    status: "Open" | "Completed" | "Discarded";
+    status: "Open" | "Finalizing" | "Completed" | "Discarded";
     userName: string | null;
     businessDate: string;
     startedAt: string;
@@ -100,6 +100,14 @@ export interface SessionDetail {
   audits: AuditSummary[];
   /** جرد فرع آخر من نسخته على المركز: للقراءة فقط. */
   remote: boolean;
+}
+
+export interface CancelSessionResult {
+  sessionId: string;
+  status: "Discarded";
+  /** عدد الأصناف التي عُكس فارقها. */
+  reversed: number;
+  wasPosted: boolean;
 }
 
 export interface AuditLine {
@@ -205,6 +213,12 @@ export function createInventoryReviewClient(session: DeviceSession) {
       const query = branchId ? `?${new URLSearchParams({ branchId })}` : "";
       const response = await fetch(`/api/inventory/report/sessions/${encodeURIComponent(sessionId)}${query}`, { headers });
       return readJson<SessionDetail>(response, "تعذر تحميل تفاصيل الجرد.");
+    },
+    /** «إجراء ← إلغاء الجرد»: المثبّت تُعكس فروقاته على فرعه، وغير المثبّت يُلغى فقط. */
+    async cancelSession(sessionId: string, branchId = "") {
+      const query = branchId ? `?${new URLSearchParams({ branchId })}` : "";
+      const response = await fetch(`/api/inventory/report/sessions/${encodeURIComponent(sessionId)}/cancel${query}`, { method: "POST", headers: json });
+      return readJson<CancelSessionResult>(response, "تعذر إلغاء الجرد. لم يتغير أي رصيد.");
     },
     async startAudit(sessionId: string, mode: AuditMode, sessionItemIds: string[]) {
       const response = await fetch(`/api/inventory/report/sessions/${encodeURIComponent(sessionId)}/audits`, {

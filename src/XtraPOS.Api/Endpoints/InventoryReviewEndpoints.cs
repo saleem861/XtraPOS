@@ -20,6 +20,7 @@ public static class InventoryReviewEndpoints
         group.MapGet("/report/sessions", ReportAsync);
         group.MapGet("/report/sessions/{sessionId:guid}", SessionAsync);
         group.MapPost("/report/sessions/{sessionId:guid}/audits", StartAuditAsync);
+        group.MapPost("/report/sessions/{sessionId:guid}/cancel", CancelSessionAsync);
         group.MapGet("/audits/{auditId:guid}", AuditAsync);
         group.MapPut("/audits/{auditId:guid}/count", AuditCountAsync);
         group.MapPost("/audits/{auditId:guid}/complete", CompleteAuditAsync);
@@ -52,6 +53,15 @@ public static class InventoryReviewEndpoints
         var caller = await CallerAsync(http, auth, permissions, [ReviewPermission], cancellationToken);
         if (caller.Result is not null) return caller.Result;
         return await RunAsync(() => review.SessionDetailAsync(caller.Context!, sessionId, branchId, cancellationToken));
+    }
+
+    /// <summary>«إجراء ← إلغاء الجرد»: يعكس فروقات الجرد المثبّت على فرعه. يغيّر الكميات، فيحتاج صلاحية «كمية صنف».</summary>
+    private static async Task<IResult> CancelSessionAsync(
+        Guid sessionId, Guid? branchId, HttpContext http, AuthService auth, PermissionService permissions, InventoryReviewService review, CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(http, auth, permissions, [CorrectQuantityPermission], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        return await RunAsync(() => review.CancelSessionAsync(caller.Context!, sessionId, branchId, cancellationToken));
     }
 
     private static async Task<IResult> StartAuditAsync(

@@ -742,6 +742,242 @@ public sealed class InventoryReviewService(
     }
 
     // ------------------------------------------------------------------
+    // إلغاء الجرد (المالك 15 ديسمبر 2026)
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// «إجراء ← إلغاء الجرد» من تقرير الجرد. جرد مثبّت: تُعكس فروقاته على رصيد فرع الجلسة نفسه
+    /// (لكل سطر رُحّل: الفارق المعاكس لحركته)، ثم تصبح الجلسة «ملغى». جرد غير مثبّت: يُلغى فقط بلا حركة.
+    /// في النظام المركزي العكس يُثبَّت على المركز أولاً ويُكتب طلب تصحيح بالفارق يأخذه الفرع في أول مزامنة،
+    /// بنفس طريق التثبيت. كل شيء في معاملة واحدة، والحالة «ملغى» تمنع العكس مرتين.
+    /// </summary>
+    public async Task<object> CancelSessionAsync(PosDeviceContext actor, Guid sessionId, Guid? branchId, CancellationToken cancellationToken)
+    {
+        if (!await counting.CentralConfiguredAsync(cancellationToken))
+        {
+            if (branchId is Guid other && other != Guid.Empty && other != actor.BranchId)
+            {
+                throw new InventoryException("إلغاء جرد فرع آخر يحتاج نظاماً مركزياً.", StatusCodes.Status409Conflict);
+            }
+
+            return await CancelLocalAsync(actor, sessionId, cancellationToken);
+        }
+
+        await using var central = await OpenAuthorityAsync(cancellationToken)
+            ?? throw new InventoryException(AuthorityUnavailable, StatusCodes.Status503ServiceUnavailable);
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken);
+        try
+        {
+            var (status, branch, branchName) = await LockSessionForCancelAsync(central, transaction, actor, sessionId, branchId, cancellationToken);
+            var reversed = 0;
+            if (status == InventorySessionStatuses.Completed)
+            {
+                await using var command = new SqlCommand(
+                    """
+                    IF OBJECT_ID(N'tempdb..#cancelLines') IS NOT NULL DROP TABLE #cancelLines;
+                    CREATE TABLE #cancelLines (
+                        ReversalID uniqueidentifier NOT NULL PRIMARY KEY,
+                        SessionItemID uniqueidentifier NOT NULL,
+                        ItemID uniqueidentifier NOT NULL UNIQUE,
+                        ItemNumber nvarchar(100) NOT NULL,
+                        ItemName nvarchar(500) NULL,
+                        Delta decimal(18, 4) NOT NULL,
+                        CurrentQty decimal(18, 4) NOT NULL);
+
+                    -- الفارق المعاكس = سالب ما غيّره التثبيت فعلاً على رصيد المركز (حركة السطر).
+                    INSERT INTO #cancelLines (ReversalID, SessionItemID, ItemID, ItemNumber, ItemName, Delta, CurrentQty)
+                    SELECT NEWID(), line.SessionItemID, line.ItemID, line.ItemNumber, LEFT(line.ItemName, 500),
+                           -COALESCE(movement.QuantityDelta, line.QuantityAfterPosting - ISNULL(line.QuantityBeforePosting, 0)),
+                           ISNULL(CASE WHEN snap.IsQuantityInitialized = 1 THEN snap.OnHandQuantity END, 0)
+                    FROM dbo.InventorySessionItems AS line
+                    LEFT JOIN dbo.BranchStockMovements AS movement
+                        ON movement.StockMovementID = line.StockMovementID AND movement.BranchID = @branch
+                    LEFT JOIN dbo.BranchStockSnapshots AS snap WITH (UPDLOCK, HOLDLOCK)
+                        ON snap.BranchID = @branch AND snap.ItemID = line.ItemID
+                    WHERE line.SessionID = @id AND line.PostedAt IS NOT NULL
+                      AND COALESCE(movement.QuantityDelta, line.QuantityAfterPosting - ISNULL(line.QuantityBeforePosting, 0)) <> 0;
+
+                    DECLARE @now datetime2(0) = SYSUTCDATETIME();
+
+                    UPDATE snap
+                    SET OnHandQuantity = line.CurrentQty + line.Delta, IsQuantityInitialized = 1,
+                        LastMovementAt = @now, BalanceUpdatedAt = @now, ReceivedAt = @now
+                    FROM dbo.BranchStockSnapshots AS snap
+                    INNER JOIN #cancelLines AS line ON line.ItemID = snap.ItemID
+                    WHERE snap.BranchID = @branch;
+
+                    INSERT INTO dbo.BranchStockSnapshots
+                        (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, DailySalesRate, BalanceUpdatedAt, LastMovementAt)
+                    SELECT @branch, line.ItemID, line.ItemNumber, line.CurrentQty + line.Delta, 1, NULL, @now, @now
+                    FROM #cancelLines AS line
+                    WHERE NOT EXISTS (
+                          SELECT 1 FROM dbo.BranchStockSnapshots AS snap
+                          WHERE snap.BranchID = @branch AND snap.ItemID = line.ItemID);
+
+                    INSERT INTO dbo.BranchStockMovements
+                        (StockMovementID, BranchID, ItemID, ItemNumber, SourceType, SourceDocumentID, SourceLineID, PostingMode,
+                         PreviousQuantity, QuantityDelta, ResultingQuantity, OccurredAt, CreatedAt, Origin, AppliedToBalance)
+                    SELECT line.ReversalID, @branch, line.ItemID, line.ItemNumber, @source, @id, line.SessionItemID, N'Delta',
+                           line.CurrentQty, line.Delta, line.CurrentQty + line.Delta, @now, @now, N'Central', 1
+                    FROM #cancelLines AS line;
+
+                    -- طلب تصحيح بالفارق للفرع نفسه: يضيفه إلى رصيده الحالي، فلا يضيع بيع حصل بعد الجرد.
+                    INSERT INTO dbo.InventoryCorrectionRequests
+                        (RequestID, BranchID, ItemID, ItemNumber, ItemName, NewQuantity, ExpectedQuantity, DeltaQuantity,
+                         Reason, RequestedByUserID, RequestedByName, CentralAppliedAt, CentralPreviousQuantity,
+                         CentralResultingQuantity, SourceType)
+                    SELECT line.ReversalID, @branch, line.ItemID, line.ItemNumber, line.ItemName,
+                           CASE WHEN line.CurrentQty + line.Delta < 0 THEN 0 ELSE line.CurrentQty + line.Delta END,
+                           line.CurrentQty, line.Delta, @reason, @user, @userName, @now, line.CurrentQty,
+                           line.CurrentQty + line.Delta, @source
+                    FROM #cancelLines AS line;
+
+                    SELECT COUNT(*) FROM #cancelLines;
+                    """,
+                    central,
+                    transaction)
+                {
+                    CommandTimeout = 180,
+                };
+                command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
+                command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+                command.Parameters.Add("@source", SqlDbType.NVarChar, 40).Value = StockSourceTypes.InventoryReconciliation;
+                command.Parameters.Add("@reason", SqlDbType.NVarChar, 500).Value = Limit(InventoryReviewRules.CancelReason(branchName), 500);
+                command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = actor.UserId;
+                command.Parameters.Add("@userName", SqlDbType.NVarChar, 200).Value = (object?)Limit(actor.DisplayName, 200) ?? DBNull.Value;
+                reversed = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+            }
+
+            await MarkCancelledAsync(central, transaction, sessionId, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return new { sessionId, status = InventorySessionStatuses.Discarded, reversed, wasPosted = status == InventorySessionStatuses.Completed };
+        }
+        catch
+        {
+            if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>جهاز منفرد (بلا مركز): العكس حركة InventoryReconciliation لكل سطر رُحّل على قاعدة الفرع.</summary>
+    private async Task<object> CancelLocalAsync(PosDeviceContext actor, Guid sessionId, CancellationToken cancellationToken)
+    {
+        await using (var check = await counting.OpenLocalAsync(cancellationToken))
+        {
+            await RequireSchemaAsync(check, cancellationToken);
+        }
+
+        return await stock.InTransactionAsync<object>(async (posting, token) =>
+        {
+            var (status, branch, _) = await LockSessionForCancelAsync(posting.Connection, posting.Transaction, actor, sessionId, actor.BranchId, token);
+            var reversed = 0;
+            if (status == InventorySessionStatuses.Completed)
+            {
+                var lines = new List<(Guid LineId, Guid ItemId, decimal Delta)>();
+                await using (var read = new SqlCommand(
+                    """
+                    SELECT line.SessionItemID, line.ItemID,
+                           COALESCE(movement.QuantityDelta, line.QuantityAfterPosting - ISNULL(line.QuantityBeforePosting, 0))
+                    FROM dbo.InventorySessionItems AS line
+                    LEFT JOIN dbo.StockMovements AS movement ON movement.StockMovementID = line.StockMovementID
+                    WHERE line.SessionID = @id AND line.PostedAt IS NOT NULL;
+                    """,
+                    posting.Connection,
+                    posting.Transaction))
+                {
+                    read.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+                    await using var reader = await read.ExecuteReaderAsync(token);
+                    while (await reader.ReadAsync(token))
+                    {
+                        if (reader.IsDBNull(2)) continue;
+                        var delta = reader.GetDecimal(2);
+                        if (delta != 0) lines.Add((reader.GetGuid(0), reader.GetGuid(1), -delta));
+                    }
+                }
+
+                var now = DateTime.UtcNow;
+                foreach (var line in lines)
+                {
+                    await stock.PostDeltaAsync(
+                        new StockDeltaRequest(branch, line.ItemId, StockSourceTypes.InventoryReconciliation, sessionId, InventoryReviewRules.CancelLineId(line.LineId), line.Delta, null, now, actor.UserId),
+                        posting,
+                        token);
+                    reversed++;
+                }
+            }
+
+            await MarkCancelledAsync(posting.Connection, posting.Transaction, sessionId, token);
+            return new { sessionId, status = InventorySessionStatuses.Discarded, reversed, wasPosted = status == InventorySessionStatuses.Completed };
+        }, cancellationToken);
+    }
+
+    /// <summary>يقفل الجلسة ويتحقق أنها لهذا العمل وقابلة للإلغاء. يرجع حالتها وفرعها واسمه.</summary>
+    private static async Task<(string Status, Guid Branch, string BranchName)> LockSessionForCancelAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        PosDeviceContext actor,
+        Guid sessionId,
+        Guid? branchId,
+        CancellationToken cancellationToken)
+    {
+        string status;
+        Guid branch;
+        string branchName;
+        await using (var command = new SqlCommand(
+            """
+            SELECT session.Status, session.BranchID, ISNULL(branch.BranchName, N'الفرع')
+            FROM dbo.InventorySessions AS session WITH (UPDLOCK, HOLDLOCK)
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = session.BranchID
+            WHERE session.SessionID = @id
+              AND (session.BusinessID = @business
+                   OR session.BusinessID IN (SELECT device.BusinessID FROM dbo.Branches AS device WHERE device.BranchID = @device));
+            """,
+            connection,
+            transaction))
+        {
+            command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+            command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = actor.BranchId;
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken))
+            {
+                throw new InventoryException("جلسة الجرد غير موجودة.", StatusCodes.Status404NotFound);
+            }
+
+            status = reader.GetString(0);
+            branch = reader.GetGuid(1);
+            branchName = reader.GetString(2);
+        }
+
+        if (branchId is Guid expected && expected != Guid.Empty && expected != branch)
+        {
+            // التقرير يرسل فرع السطر؛ فرع مختلف يعني طلباً على جلسة أخرى.
+            throw new InventoryException("جلسة الجرد غير موجودة في هذا الفرع.", StatusCodes.Status404NotFound);
+        }
+
+        var problem = InventoryReviewRules.CancelProblem(status);
+        if (problem is not null) throw new InventoryException(problem, StatusCodes.Status409Conflict);
+        return (status, branch, branchName);
+    }
+
+    private static async Task MarkCancelledAsync(SqlConnection connection, SqlTransaction transaction, Guid sessionId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            UPDATE dbo.InventorySessions
+            SET Status = N'Discarded', DiscardedAt = SYSUTCDATETIME(), LastSavedAt = SYSUTCDATETIME()
+            WHERE SessionID = @id AND Status IN (N'Open', N'Completed');
+            """,
+            connection,
+            transaction);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = sessionId;
+        if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
+        {
+            throw new InventoryException("تغيرت حالة الجرد. حدّث الصفحة وحاول مرة أخرى.", StatusCodes.Status409Conflict);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // مساعدات
     // ------------------------------------------------------------------
 
