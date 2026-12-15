@@ -45,13 +45,14 @@ interface TransferSummary {
 }
 
 interface SubmitResult {
-  outcome: "Saved" | "Retry" | "NeedJustification";
+  outcome: "Saved" | "Retry" | "Review";
   attempt: number;
   status: "Matched" | "Shortage" | "Surplus";
   difference: number;
   counted?: number;
   deferred?: number;
   card?: number;
+  expected?: number;
   countId: string | null;
   charged: boolean;
   message: string;
@@ -67,9 +68,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [parentCountId, setParentCountId] = useState<string | null>(null);
   const [firstCounted, setFirstCounted] = useState<number | null>(null);
   const [justification, setJustification] = useState("");
-  const [askJustification, setAskJustification] = useState(false);
+  const [review, setReview] = useState<SubmitResult | null>(null);
   const [message, setMessage] = useState("");
-  const [done, setDone] = useState<SubmitResult | null>(null);
   const [shiftOpen, setShiftOpen] = useState(true);
   const [pending, setPending] = useState(false);
   const [focus, setFocus] = useState(0);
@@ -164,7 +164,13 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     if (next) setFocus(fields.indexOf(next));
   }
 
-  async function confirm() {
+  /** أي تعديل على الكميات بعد عرض نتيجة العد الثاني يلغي العرض، فيعاد التأكيد. */
+  function clearReview() {
+    setReview(null);
+    setJustification("");
+  }
+
+  async function confirm(finish: boolean) {
     setMessage("");
     setPending(true);
     try {
@@ -173,7 +179,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
         body: JSON.stringify({
           parentCountId: attempt === 2 ? parentCountId : null,
-          justification: askJustification ? justification : null,
+          justification: finish && justification.trim() ? justification.trim() : null,
+          finish,
           lines: denominations.map((item) => ({ denominationId: item.denominationId, quantity: Number(quantities[item.denominationId] || "0") })),
           deferredAmount: deferredValue,
           cardAmount: cardValue,
@@ -191,10 +198,8 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setMessage(payload?.message || `تعذر حفظ الجرد (رمز ${response.status}).`);
         return;
       }
-      if (payload.outcome === "NeedJustification") {
-        setAskJustification(true);
-        setMessage(payload.message);
-        window.setTimeout(() => document.querySelector<HTMLElement>("[data-drawer-field='justification']")?.focus(), 0);
+      if (payload.outcome === "Review") {
+        setReview(payload);
         return;
       }
       if (payload.outcome === "Retry") {
@@ -204,12 +209,12 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setQuantities({});
         setDeferred("");
         setCard("");
-        setJustification("");
-        setAskJustification(false);
+        clearReview();
         setMessage("");
         return;
       }
-      setDone(payload);
+      // تم الحفظ: لا شاشة تقرير، يعود للشاشة السابقة (مثل شاشة البيع).
+      onBack();
     } catch {
       setMessage("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.");
     } finally {
@@ -237,18 +242,6 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   return (
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
-      {done ? (
-        <div className="drawer-done">
-          <strong>تم الجرد</strong>
-          <span>المجموع المعدود ₪ {money(done.counted ?? 0)}</span>
-          {done.deferred ? <span>منه {DEFERRED_LABEL} ₪ {money(done.deferred)}</span> : null}
-          {done.card ? <span>منه {CARD_LABEL} ₪ {money(done.card)}</span> : null}
-          <span>النتيجة: {done.status === "Matched" ? "مطابق" : done.status === "Shortage" ? "نقص" : "زيادة"}</span>
-          <span>الفارق ₪ {money(Math.abs(done.difference))}</span>
-          {done.charged ? <p className="drawer-charge">النقص يُخصم على الموظف.</p> : null}
-          <button className="primary-button" type="button" onClick={onBack}>رجوع</button>
-        </div>
-      ) : (
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
             {transfers || expensesEnabled || budgetsEnabled ? (
@@ -292,15 +285,26 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
             ) : (
               <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
             )}
-            {askJustification ? (
-              <label className="drawer-note">تبرير الموظف
-                <textarea data-drawer-field="justification" value={justification} onChange={(event) => setJustification(event.target.value)} rows={2} />
-              </label>
+            {review ? (
+              <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
+                <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(review.expected ?? 0)}</strong></article>
+                <article className="drawer-result-box"><span>الفارق</span><strong>₪ {money(Math.abs(review.difference))}</strong></article>
+                <article className={`drawer-result-box is-${review.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(review.status)}</strong></article>
+                {review.status !== "Matched" ? (
+                  <label className="drawer-note">التبرير (اختياري)
+                    <textarea data-drawer-field="justification" value={justification} onChange={(event) => setJustification(event.target.value)} rows={2} />
+                  </label>
+                ) : null}
+              </div>
             ) : null}
             {message ? <p className="form-error">{message}</p> : null}
             {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
-            <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || (askJustification && justification.trim().length === 0)} onClick={() => void confirm()}>تأكيد العد</button>
-            <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); }}>مسح الكميات</button>
+            {review ? (
+              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(true)}>حفظ الجرد</button>
+            ) : (
+              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(attempt === 1)}>تأكيد العد</button>
+            )}
+            <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
           </aside>
           <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {denominations.map((item, index) => (
@@ -312,7 +316,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   aria-label={`كمية ${item.displayName}`}
                   value={quantities[item.denominationId] ?? ""}
                   onFocus={() => setFocus(index)}
-                  onChange={(event) => setQuantities((current) => ({ ...current, [item.denominationId]: event.target.value.replace(/\D/g, "") }))}
+                  onChange={(event) => { clearReview(); setQuantities((current) => ({ ...current, [item.denominationId]: event.target.value.replace(/\D/g, "") })); }}
                 />
                 <span>القيمة ₪ {money(Number(quantities[item.denominationId] || "0") * item.unitValue)}</span>
               </article>
@@ -326,7 +330,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                 placeholder="المبلغ"
                 value={deferred}
                 onFocus={() => setFocus(denominations.length)}
-                onChange={(event) => setDeferred(cleanAmount(event.target.value))}
+                onChange={(event) => { clearReview(); setDeferred(cleanAmount(event.target.value)); }}
               />
               <span>بقيمة المبلغ ₪ {money(deferredValue)}</span>
             </article>
@@ -340,18 +344,17 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   placeholder="مجموع البطاقات"
                   value={card}
                   onFocus={() => setFocus(denominations.length + 1)}
-                  onChange={(event) => setCard(cleanAmount(event.target.value))}
+                  onChange={(event) => { clearReview(); setCard(cleanAmount(event.target.value)); }}
                 />
                 <span>بقيمة المبلغ ₪ {money(cardValue)}</span>
               </article>
             ) : null}
           </div>
         </div>
-      )}
-      {desktop && !done ? (
+      {desktop ? (
         <KeyboardToggle />
       ) : null}
-      {desktop && keyboardOpen && !done ? <FullKeyboard onEnter={moveFromPad} /> : null}
+      {desktop && keyboardOpen ? <FullKeyboard onEnter={moveFromPad} /> : null}
       {transferDialog === "send" ? (
         <CashTransferSendDialog session={session} onClose={() => setTransferDialog(null)} onSent={() => undefined} />
       ) : null}
@@ -370,6 +373,10 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
 function deferredAmount(text: string) {
   const value = Number(text);
   return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function statusLabel(status: SubmitResult["status"]) {
+  return status === "Matched" ? "مطابق" : status === "Shortage" ? "نقص" : "زيادة";
 }
 
 function money(value: number) {

@@ -8319,3 +8319,16 @@ html.pos-fit .app:has(.pos-workspace) {
 .pos-growth-gauge small.pos-growth-pace { font-size: 13px; font-weight: 600; color: #4b6375; }
 .pos-growth-basis { display: block; margin-top: 6px; color: #34495a; font-size: 13.5px; line-height: 1.4; text-align: center; }
 html.is-phone .pos-growth-card { display: none; }
+
+/* نتيجة العد الثاني: المبلغ المفترض والفارق والحالة ثم تبرير اختياري */
+.drawer-result { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.drawer-result .drawer-note { grid-column: 1 / -1; }
+.drawer-side article.drawer-result-box { justify-items: center; text-align: center; padding: 8px 4px; }
+.drawer-side article.drawer-result-box span { font-size: 14px; font-weight: 800; color: #14365c; }
+.drawer-side article.drawer-result-box strong { font-size: 22px; line-height: 1.15; }
+.drawer-side article.drawer-result-box.is-shortage { background: #fff1f1; border-color: #e7a3a3; }
+.drawer-side article.drawer-result-box.is-shortage strong { color: #b42318; }
+.drawer-side article.drawer-result-box.is-surplus { background: #fff8e6; border-color: #e8c66f; }
+.drawer-side article.drawer-result-box.is-surplus strong { color: #946200; }
+.drawer-side article.drawer-result-box.is-matched { background: #eefaf2; border-color: #8fd0a6; }
+.drawer-side article.drawer-result-box.is-matched strong { color: #157a3c; }

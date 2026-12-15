@@ -79,4 +79,12 @@ public class CashDrawerRulesTests
         Assert.Equal(350m, CashDrawerRules.Expected(200m, 150m, cardsEnabled: true));
         Assert.Equal(200m, CashDrawerRules.Expected(200m, 150m, cardsEnabled: false));
     }
+
+    [Fact]
+    public void OptionalJustificationStoresTextThatSatisfiesTheFinalCountCheck()
+    {
+        // القاعدة CK_CashDrawerCounts_Justification تشترط نصاً للفارق في العد النهائي، والتبرير صار اختيارياً.
+        Assert.False(string.IsNullOrWhiteSpace(CashDrawerRules.NoJustification));
+        Assert.True(CashDrawerRules.NoJustification.Length <= 500);
+    }
 }
