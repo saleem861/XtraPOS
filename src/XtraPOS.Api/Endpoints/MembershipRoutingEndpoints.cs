@@ -11,8 +11,8 @@ public static class MembershipRoutingEndpoints
 {
     public static void MapMembershipRoutingEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/membership/routing-rules", RulesAsync);
-        app.MapPut("/api/membership/routing-rules", SaveAsync);
+        app.MapGet("/api/customers/membership-routing", RulesAsync);
+        app.MapPut("/api/customers/membership-routing", SaveAsync);
         app.MapGet("/api/pos/membership-routing/{customerId:guid}", DecideAsync);
     }
 
