@@ -91,17 +91,18 @@ describe("cash drawer recount", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    const back = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={back} />);
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("مبلغ مؤجل (ورقي)"), { target: { value: "37.555" } });
     expect((screen.getByLabelText("مبلغ مؤجل (ورقي)") as HTMLInputElement).value).toBe("37.55");
     expect(screen.getByText("₪ 57.55")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    await screen.findByText("تم الجرد");
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
     expect(body.deferredAmount).toBe(37.55);
     expect(body.lines).toEqual([{ denominationId: "coin", quantity: 2 }]);
-    expect(screen.getByText("منه مبلغ مؤجل (ورقي) ₪ 37.50")).toBeTruthy();
+    expect(screen.queryByText("تم الجرد")).toBeNull();
   });
 
   it("shows the card tile only when cards are enabled and sends the card amount", async () => {
@@ -117,15 +118,15 @@ describe("cash drawer recount", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    const back = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={back} />);
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("بطاقات"), { target: { value: "120" } });
     expect(screen.getByText("₪ 140.00")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    await screen.findByText("تم الجرد");
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
     const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
     expect(body.cardAmount).toBe(120);
-    expect(screen.getByText("منه بطاقات ₪ 120.00")).toBeTruthy();
   });
 
   it("has no card tile when cards are not enabled", async () => {
@@ -162,5 +163,74 @@ describe("cash drawer recount", () => {
     fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     expect(await screen.findByText("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.")).toBeTruthy();
+  });
+
+  it("after the second confirm shows expected, difference and status, then saves with an optional reason and goes back", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const bodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
+      }
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      bodies.push(body);
+      const reply = bodies.length === 1
+        ? { outcome: "Retry", attempt: 1, status: "Shortage", difference: -6, counted: 4, countId: "first", charged: false, message: sentence }
+        : body.finish
+          ? { outcome: "Saved", attempt: 2, status: "Shortage", difference: -5, counted: 5, expected: 10, countId: "second", charged: true, message: "تم الجرد." }
+          : { outcome: "Review", attempt: 2, status: "Shortage", difference: -5, counted: 5, expected: 10, countId: "first", charged: false, message: "" };
+      return Promise.resolve({ ok: true, json: async () => reply });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const back = vi.fn();
+
+    render(<CashDrawerScreen session={session} onBack={back} />);
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    await screen.findByText(sentence);
+    expect(bodies[0].finish).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    const result = await screen.findByRole("group", { name: "نتيجة الجرد" });
+    expect(bodies[1]).toMatchObject({ parentCountId: "first", finish: false, justification: null });
+    expect(result.textContent).toContain("مبلغ الجرار المفترض");
+    expect(result.textContent).toContain("₪ 10.00");
+    expect(result.textContent).toContain("₪ 5.00");
+    expect(result.textContent).toContain("نقص");
+    expect(back).not.toHaveBeenCalled();
+
+    // التبرير اختياري: الحفظ يعمل دون كتابة شيء.
+    const save = screen.getByRole("button", { name: "حفظ الجرد" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    expect(bodies[2]).toMatchObject({ parentCountId: "first", finish: true, justification: null });
+  });
+
+  it("changing a quantity after the result hides it so the count is confirmed again", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
+      }
+      calls += 1;
+      const reply = calls === 1
+        ? { outcome: "Retry", attempt: 1, status: "Surplus", difference: 2, counted: 12, countId: "first", charged: false, message: sentence }
+        : { outcome: "Review", attempt: 2, status: "Surplus", difference: 2, counted: 12, expected: 10, countId: "first", charged: false, message: "" };
+      return Promise.resolve({ ok: true, json: async () => reply });
+    }));
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    await screen.findByText(sentence);
+    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    expect((await screen.findByRole("group", { name: "نتيجة الجرد" })).textContent).toContain("زيادة");
+    fireEvent.change(screen.getByLabelText("التبرير (اختياري)"), { target: { value: "خطأ في الباقي" } });
+    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "11" } });
+    expect(screen.queryByRole("group", { name: "نتيجة الجرد" })).toBeNull();
+    expect(screen.getByRole("button", { name: "تأكيد العد" })).toBeTruthy();
   });
 });

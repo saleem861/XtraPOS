@@ -73,7 +73,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         string? justification,
         CancellationToken cancellationToken,
         decimal deferredAmount = 0m,
-        decimal cardAmount = 0m)
+        decimal cardAmount = 0m,
+        bool finish = true)
     {
         var deferred = CashDrawerRules.Deferred(deferredAmount);
         await PullDenominationsAsync(cancellationToken);
@@ -149,11 +150,12 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         }
 
         var finalAttempt = parentCountId is not null || status == CashDrawerRules.Matched;
-        if (finalAttempt && CashDrawerRules.NeedsJustification(status) && note is null)
+        // العد الثاني: يرى الكاشير أولاً المبلغ المفترض والفارق والحالة، ثم يحفظ مع تبرير اختياري.
+        if (parentCountId is not null && !finish)
         {
             return new
             {
-                outcome = "NeedJustification",
+                outcome = "Review",
                 attempt = 2,
                 status,
                 difference,
@@ -162,8 +164,15 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 counted,
                 deferred,
                 card,
-                message = "اكتب تبرير الفارق قبل التأكيد.",
+                expected = expected.Value,
+                message = "",
             };
+        }
+
+        if (finalAttempt && CashDrawerRules.NeedsJustification(status) && note is null)
+        {
+            // التبرير ليس إجبارياً (طلب المالك 15 ديسمبر)، والقاعدة تشترط نصاً للفارق.
+            note = CashDrawerRules.NoJustification;
         }
 
         var countId = Guid.NewGuid();
@@ -295,6 +304,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             card,
             countId,
             charged,
+            expected = expected.Value,
             message = !finalAttempt
                 ? "المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد."
                 : "تم الجرد.",

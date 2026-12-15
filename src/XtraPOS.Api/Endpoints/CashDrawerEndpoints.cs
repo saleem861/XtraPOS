@@ -204,7 +204,7 @@ public static class CashDrawerEndpoints
         try
         {
             var lines = (body?.Lines ?? []).Select(line => (line.DenominationId, line.Quantity)).ToArray();
-            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m, body?.CardAmount ?? 0m));
+            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m, body?.CardAmount ?? 0m, body?.Finish ?? true));
         }
         catch (CashDrawerException exception)
         {
@@ -351,6 +351,9 @@ public static class CashDrawerEndpoints
         public decimal DeferredAmount { get; set; }
 
         public decimal CardAmount { get; set; }
+
+        /// <summary>false في العد الثاني = اعرض النتيجة دون حفظ؛ true = احفظ.</summary>
+        public bool Finish { get; set; } = true;
     }
 
     private sealed class CountLineBody

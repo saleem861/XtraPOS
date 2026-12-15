@@ -76,6 +76,9 @@ public static class CashDrawerRules
 
     public static bool NeedsJustification(string status) => status != Matched;
 
+    /// <summary>نص يُحفظ للفارق إذا لم يكتب الموظف تبريراً (التبرير اختياري).</summary>
+    public const string NoJustification = "بدون تبرير";
+
     public static bool ChargesEmployee(string status) => status == Shortage;
 
     public static bool DecisionMatches(string status, string decisionCode) =>
