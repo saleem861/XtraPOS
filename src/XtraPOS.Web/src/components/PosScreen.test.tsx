@@ -747,11 +747,16 @@ describe("POS cashier screen", () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
     const pricingCalls: string[] = [];
+    const events: { outcome: string; ruleName: string }[] = [];
     const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url);
       if (path.endsWith("/health")) return json({ status: "Healthy" });
       if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/membership-routing/events")) {
+        events.push(JSON.parse(String(init?.body)));
+        return json({ recorded: true });
+      }
       if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "Verify", required: true, ruleName: "كبار الزبائن", hasMembership: true });
       if (path.includes("/api/pricing/items/")) {
         pricingCalls.push(path);
@@ -786,6 +791,8 @@ describe("POS cashier screen", () => {
     await waitFor(() => expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull());
     expect(await screen.findByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
+    await waitFor(() => expect(events.map((event) => event.outcome)).toEqual(["Shown", "Refused"]));
+    expect(events[0].ruleName).toBe("كبار الزبائن");
   });
 
   it("prices a member one tier lower, without linking, when the scanned account is not theirs", async () => {

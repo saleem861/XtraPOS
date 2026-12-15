@@ -307,6 +307,7 @@ builder.Services.AddScoped<CashBudgetService>();
 builder.Services.AddScoped<EmployeeCashErrorService>();
 builder.Services.AddScoped<XtraPOS.Api.Customers.CustomerPurchasesService>();
 builder.Services.AddScoped<XtraPOS.Api.Membership.MembershipRoutingService>();
+builder.Services.AddScoped<XtraPOS.Api.Membership.MembershipRoutingEventLog>();
 builder.Services.AddScoped<XtraPOS.Api.Catalog.QuickItemsService>();
 builder.Services.AddSingleton<XtraPOS.Api.Inventory.InventoryFinalizeSignal>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryCountService>();

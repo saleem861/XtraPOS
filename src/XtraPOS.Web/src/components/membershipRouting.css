@@ -118,3 +118,49 @@
 .routing-dialog .routing-dialog-actions button { min-width: 140px; min-height: 52px; font-weight: 800; }
 .routing-refuse { background: #a33a00 !important; color: #fff !important; border: 0 !important; }
 .pos-member-mark.is-down { background: #a33a00; color: #fff; }
+
+/* «التدقيق والمراجعة ← التحقق». */
+.settings-screen.routing-audit { width: min(1500px, 100%); display: grid; gap: 12px; align-content: start; }
+.routing-audit-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.routing-audit-filters > label { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.routing-audit-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.routing-audit-summary { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
+.routing-audit-stat { display: grid; gap: 2px; justify-items: center; padding: 10px 6px; border: 1px solid var(--xp-border); border-radius: 12px; background: #fff; cursor: pointer; }
+.routing-audit-stat b { font-size: 24px; }
+.routing-audit-stat span { font-size: 13.5px; color: var(--muted); font-weight: 700; }
+.routing-audit-stat.is-ok b { color: #1d7a3a; }
+.routing-audit-stat.is-bad b { color: var(--danger); }
+.routing-audit-stat.is-warn b { color: #8a5a00; }
+.routing-audit-stat.is-on { border-color: var(--xp-primary); box-shadow: 0 0 0 2px var(--xp-primary) inset; }
+.routing-audit-list { display: grid; border: 1px solid #e6edf4; border-radius: 12px; overflow: hidden; background: #fff; }
+.routing-audit-row { display: grid; grid-template-columns: 110px 120px minmax(180px, 1.4fr) minmax(120px, 1fr) minmax(180px, 1.3fr) 130px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid #eef2f6; }
+.routing-audit-row:first-child { border-top: 0; }
+.routing-audit-row.is-head { background: #e9f1fa; color: var(--navy); font-weight: 700; font-size: 14.5px; }
+.routing-audit-row:nth-child(odd):not(.is-head) { background: #fafcfe; }
+.routing-audit-time { font-variant-numeric: tabular-nums; direction: ltr; text-align: end; }
+.routing-audit-customer small { color: var(--muted); }
+.routing-audit-rule { font-size: 13.5px; color: var(--muted); }
+.routing-audit-meta { display: none; }
+.routing-audit-outcome { justify-self: start; padding: 4px 10px; border-radius: 999px; font-weight: 800; font-size: 14px; background: #eef2f6; color: var(--muted); }
+.routing-audit-outcome.is-ok { background: #e3f6e8; color: #1d7a3a; }
+.routing-audit-outcome.is-bad { background: #fde8e8; color: var(--danger); }
+.routing-audit-outcome.is-warn { background: #fff4dc; color: #8a5a00; }
+
+@media (max-width: 760px) {
+  .settings-screen.routing-audit { width: 100%; }
+  .settings-screen.routing-audit > .xp-screen-bar { margin: -18px -14px 14px; }
+  .routing-audit-quick .routing-chip { white-space: nowrap; padding: 0 8px; }
+  .routing-audit-filters > label { flex: 1 1 140px; display: grid; gap: 4px; }
+  .routing-audit-quick { width: 100%; }
+  .routing-audit-quick .routing-chip { flex: 1; min-height: 44px; }
+  .routing-audit-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .routing-audit-stat b { font-size: 20px; }
+  .routing-audit-stat span { font-size: 12px; text-align: center; }
+  .routing-audit-row.is-head { display: none; }
+  .routing-audit-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "customer outcome" "rule rule" "meta meta"; gap: 4px 8px; padding: 10px; }
+  .routing-audit-customer { grid-area: customer; }
+  .routing-audit-outcome { grid-area: outcome; }
+  .routing-audit-rule { grid-area: rule; }
+  .routing-audit-time, .routing-audit-branch, .routing-audit-cashier { display: none; }
+  .routing-audit-meta { display: block; grid-area: meta; font-size: 13px; color: var(--muted); }
+}

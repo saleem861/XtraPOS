@@ -137,6 +137,8 @@ public sealed class MembershipRoutingRulesTests
     [InlineData("/api/customers/membership-routing", "GET")]
     [InlineData("/api/customers/membership-routing", "PUT")]
     [InlineData("/api/customers/membership-routing/preview", "POST")]
+    [InlineData("/api/customers/membership-routing/events", "POST")]
+    [InlineData("/api/customers/membership-routing/events", "GET")]
     [InlineData("/api/pos/membership-routing/6f1c1d2e-0000-0000-0000-000000000001", "GET")]
     public void PhoneAndFollowerReachCentral(string path, string method)
     {
@@ -250,5 +252,17 @@ public sealed class MembershipRoutingRulesTests
         Assert.Null(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.Serialize([Rule()])).AllMembers);
         Assert.False(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([], [], false)).AllMembers);
         Assert.True(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([], [])).AllMembers);
+    }
+
+    [Fact]
+    public void RoutingLogMigrationIsRegisteredOnBranchAndCentral()
+    {
+        Assert.Equal("077_MembershipRoutingEvents", MigrationRunner.MembershipRoutingEventsMigrationId);
+        Assert.Equal("071_CentralMembershipRoutingEvents", CentralMigrationRunner.MembershipRoutingEventsMigrationId);
+        using var stream = typeof(MigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("IF OBJECT_ID(N'dbo.MembershipRoutingEvents', N'U') IS NULL", sql);
+        foreach (var outcome in MembershipRoutingEventLog.Outcomes) Assert.Contains($"N'{outcome}'", sql);
     }
 }

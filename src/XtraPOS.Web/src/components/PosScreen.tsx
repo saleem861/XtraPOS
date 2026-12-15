@@ -116,7 +116,7 @@ import { nextScale, scaleLabel, setDisplayScale, useDesktopFit, useDisplayScale 
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { ItemListItem } from "../catalog/types";
 import type { CurrentUser, DeviceSession } from "../types/setup";
-import { createMembershipRoutingClient, type RoutingDecision } from "../api/membershipRouting";
+import { createMembershipRoutingClient, type RoutingDecision, type RoutingOutcome } from "../api/membershipRouting";
 import "./membershipRouting.css";
 
 interface PosScreenProps {
@@ -1550,6 +1550,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       .then((decision) => {
         if (stop) return;
         setRouting({ cartId: routingCartId, customerId: routingCustomerId, decision, open: decision.action !== "None", skipped: false });
+        if (decision.action !== "None") logRouting("Shown", { cartId: routingCartId, customerId: routingCustomerId, decision });
       })
       .catch(() => undefined);
     return () => { stop = true; };
@@ -1558,6 +1559,29 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     // تم التحقق (أو رفض الزبون): تختفي الشاشة تلقائياً.
     if (routingSettled && routing?.open) setRouting((value) => value && { ...value, open: false });
   }, [routingSettled, routing?.open]);
+  // سجل «توجيه التحقق» لتقرير «التدقيق والمراجعة ← التحقق»: كل نتيجة مرة واحدة لكل فاتورة وزبون.
+  const routingLogged = useRef(new Set<string>());
+  function logRouting(outcome: RoutingOutcome, asked: { cartId: string; customerId: string; decision: RoutingDecision } | null) {
+    if (!asked || asked.decision.action === "None") return;
+    const key = `${asked.cartId}:${asked.customerId}:${outcome}`;
+    if (routingLogged.current.has(key)) return;
+    routingLogged.current.add(key);
+    routingClient.record({
+      customerId: asked.customerId,
+      saleContextId: asked.cartId || null,
+      ruleName: asked.decision.ruleName,
+      action: asked.decision.action,
+      required: asked.decision.required,
+      outcome,
+    });
+  }
+  useEffect(() => {
+    // مسح مطابق أثناء طلب التحقق: «تم التحقق» (أو «أُضيفت عضوية» لمن لم تكن له).
+    if (!routing || routing.refused || routing.decision.action === "None") return;
+    if (membershipVerifiedFor !== routing.customerId || routing.cartId !== routingCartId) return;
+    logRouting(routing.decision.action === "Enroll" ? "Enrolled" : "Verified", routing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [membershipVerifiedFor, routing, routingCartId]);
   const memberNeedsScan = routing !== null && !routingSettled && !routing.refused && routing.decision.action === "Verify"
     && routing.decision.required && routing.decision.hasMembership === true
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
@@ -1586,11 +1610,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       return;
     }
     setRouting((value) => value && { ...value, open: false, refused: true });
+    logRouting(mismatch ? "Mismatch" : "Refused", asked);
     if (!cart.pricingStepDown) await changeCustomer(asked.customerId, true);
     if (mismatch) setMessage("الحساب الممسوح لا يطابق عضوية هذا الزبون: بقي التسعير أقل درجة دون إبلاغ الزبون.");
   }
 
   function skipRouting() {
+    logRouting("Skipped", routingRef.current);
     setRouting((value) => value && { ...value, open: false, skipped: true });
   }
 

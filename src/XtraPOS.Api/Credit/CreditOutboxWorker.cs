@@ -73,6 +73,16 @@ public sealed class CreditOutboxWorker(
         var processor = scope.ServiceProvider.GetRequiredService<CreditOutboxProcessor>();
         var collection = scope.ServiceProvider.GetRequiredService<CreditCollectionService>();
         var reversal = scope.ServiceProvider.GetRequiredService<CreditReversalService>();
+        try
+        {
+            // سجل «توجيه التحقق» يُرحَّل وحده، بلا طابور العمليات.
+            await XtraPOS.Api.Membership.MembershipRoutingEventLog.RelayPendingAsync(central, branch, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            logger.LogInformation(exception, "Membership routing events were not relayed yet.");
+        }
+
         var head = await BranchOperationLog.HeadTypeAsync(branch, cancellationToken);
         object? outcome = head switch
         {

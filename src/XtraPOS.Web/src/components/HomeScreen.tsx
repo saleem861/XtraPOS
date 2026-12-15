@@ -27,6 +27,7 @@ import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
+import { MembershipRoutingAuditScreen } from "./MembershipRoutingAuditScreen";
 import { MembershipRoutingSettingsScreen } from "./MembershipRoutingSettingsScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
@@ -60,6 +61,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showSales, setShowSales] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
+  const [showRoutingAudit, setShowRoutingAudit] = useState(false);
   const [showProfitLoss, setShowProfitLoss] = useState(false);
   const [showFixedCosts, setShowFixedCosts] = useState(false);
   const [showStars, setShowStars] = useState(false);
@@ -288,6 +290,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <SalesInquiryScreen session={session} onBack={() => setShowSales(false)} />;
   }
 
+  if (showRoutingAudit && canReviewDrawer) {
+    return <MembershipRoutingAuditScreen session={session} onBack={() => setShowRoutingAudit(false)} />;
+  }
+
   if (showExpenses && canReviewDrawer) {
     return <CashExpensesReviewScreen session={session} user={user} onBack={() => setShowExpenses(false)} />;
   }
@@ -340,6 +346,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>النفقات</strong>
               <small>تدقيق النفقات وعكسها</small>
+            </span>
+          </button>
+          <button className="home-nav-card" type="button" onClick={() => setShowRoutingAudit(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><UserCheck /></span>
+            <span>
+              <strong>التحقق</strong>
+              <small>من ظهرت له شاشة التحقق ونتيجتها</small>
             </span>
           </button>
           {canSeeProfit ? (
