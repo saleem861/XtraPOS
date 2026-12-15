@@ -308,6 +308,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setInfo("");
   }
 
+  // نص خانة الإجمالي كما يكتبه المستخدم أثناء التحرير: لو اشتُقّ من التكلفة المقرّبة لضاعت النقطة والأصفار والمسح.
+  const [totalDraft, setTotalDraft] = useState<{ key: string; text: string } | null>(null);
+
   function updateLine(key: string, patch: Partial<DraftLine>) {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
     touch();
@@ -701,10 +704,15 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
                                 data-line={line.key}
                                 data-field="total"
                                 aria-label={`إجمالي ${line.item.itemNumber}`}
-                                value={line.unitCost === "" ? "" : String(lineTotal(line))}
+                                value={totalDraft?.key === line.key ? totalDraft.text : line.unitCost === "" ? "" : String(lineTotal(line))}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
+                                onBlur={() => setTotalDraft((current) => (current?.key === line.key ? null : current))}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { unitCost: costFromTotal(line.quantity, event.target.value) })}
+                                onChange={(event) => {
+                                  const text = event.target.value;
+                                  setTotalDraft({ key: line.key, text });
+                                  updateLine(line.key, { unitCost: costFromTotal(line.quantity, text) });
+                                }}
                               />
                             )}
                           </td>
