@@ -52,6 +52,8 @@ function stub(calls: { url: string; method: string; body: unknown }[], suppliers
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    if (url.startsWith("/api/purchases/payments/banks")) return reply({ banks: [] });
+    if (url.startsWith("/api/purchases/payments/statement")) return reply({ supplierName: "مؤسسة الأمل", balance: 110, onAccount: 0, invoices: [], payments: [], banks: [] });
     if (url.startsWith("/api/purchases/suppliers/balance")) return reply({ supplierName: "مؤسسة الأمل", balance: 610, pendingTotal: 40, pending: [], entries: [] });
     if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers });
     if (url.startsWith("/api/purchases/items")) return itemsDelay ? new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ items: [sugar] }), headers: new Headers() }), itemsDelay)) : reply({ items: [sugar] });
@@ -136,6 +138,42 @@ describe("PurchasesScreen", () => {
     await user.type(total, "{Backspace}");
     expect(total.value).toBe("10");
     expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("3.3333");
+  });
+
+  it("«إجراء دفع» saves the invoice and opens the payment screen on its supplier", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await screen.findByText("سكر 1 كغ");
+
+    await user.click(screen.getByRole("button", { name: "إجراء دفع" }));
+    expect(await screen.findByRole("region", { name: "دفع التجار" })).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/purchases/invoices" && call.method === "POST")).toBe(true);
+    await waitFor(() => expect(calls.some((call) => call.url.startsWith("/api/purchases/payments/statement?supplier=" + encodeURIComponent("مؤسسة الأمل")))).toBe(true));
+  });
+
+  it("«جديد» opens a new empty purchase invoice", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await screen.findByText("سكر 1 كغ");
+
+    await user.click(screen.getByRole("button", { name: "جديد" }));
+    await waitFor(() => expect(screen.queryByText("سكر 1 كغ")).toBeNull());
+    expect((screen.getByLabelText("التاجر") as HTMLInputElement).value).toBe("");
+    expect(calls.some((call) => call.url === "/api/purchases/invoices" && call.method === "POST")).toBe(true);
   });
 
   it("starts on the supplier and moves with Enter: item number, quantity, unit cost, then the item number again", async () => {
