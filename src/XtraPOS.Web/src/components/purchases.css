@@ -408,3 +408,7 @@
 }
 .draft-restore span { flex: 1 1 260px; font-weight: 600; }
 .draft-restore button { min-height: 40px; padding: 0 16px; border-radius: 10px; }
+
+/* رصيد التاجر: زر «فلاتر» يظهر على الموبايل فقط (انظر phone.css)، وعلى الحاسوب الحقول كما هي. */
+.ledger-filters-head { display: contents; }
+.ledger-filters-toggle { display: none; }

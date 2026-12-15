@@ -838,6 +838,39 @@ html.is-phone .purchase-field .date-input { width: 100%; min-width: 0; height: 4
 html.is-phone .date-input { min-width: 0; min-height: 46px; }
 html.is-phone .purchase-filters button { min-height: 46px; }
 
+/* رصيد التاجر: التاجر وزر «فلاتر» في سطر واحد، وباقي الفلاتر مطوية حتى يُضغط الزر،
+   والدفتر لا ينضغط بل تُمرَّر الصفحة كلها ليأخذ الجدول ارتفاعه. */
+html.is-phone .ledger-filters { padding: 8px 10px; }
+html.is-phone .ledger-filters > .purchase-field.ledger-extra:not(.purchase-filter-tools) { grid-column: auto; }
+html.is-phone .ledger-filters > .ledger-filters-head,
+html.is-phone .ledger-filters > .purchase-filter-tools { grid-column: 1 / -1; }
+html.is-phone .ledger-filters-head { display: flex; align-items: flex-end; gap: 8px; }
+html.is-phone .ledger-filters-head .purchase-supplier { flex: 1 1 auto; min-width: 0; }
+html.is-phone .ledger-filters-toggle {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 46px;
+  padding: 0 12px;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #f4f8fc;
+  color: #14365c;
+  font: inherit;
+  font-weight: 700;
+}
+html.is-phone .ledger-filters-toggle svg { width: 18px; height: 18px; }
+html.is-phone .ledger-filters.is-open .ledger-filters-toggle { border-color: var(--xp-primary); background: #eef5ff; }
+html.is-phone .ledger-filters-toggle.is-active { border-color: #0f766e; color: #0f766e; }
+html.is-phone .ledger-filters-dot { position: absolute; top: 6px; inset-inline-end: 6px; width: 8px; height: 8px; border-radius: 50%; background: #0f766e; }
+html.is-phone .ledger-filters:not(.is-open) > .ledger-extra { display: none; }
+html.is-phone .ledger-filters .purchase-filter-tools { display: flex; gap: 8px; margin: 0; }
+html.is-phone .ledger-filters .purchase-filter-tools button { flex: 1 1 0; }
+html.is-phone .ledger-filters ~ .purchase-balance { padding-block: 8px; }
+html.is-phone .ledger-filters ~ .purchase-list { flex-shrink: 0; }
+
 /* الشاشات التي لا تأخذ هوامش (تسديد دين، تأجيل الدفع...). */
 html.is-phone .credit-sale-sheet { margin: 10px; }
 
