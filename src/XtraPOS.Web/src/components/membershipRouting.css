@@ -1,0 +1,38 @@
+/* «توجيه التحقق»: قواعد طلب التحقق من العضوية أو إضافتها. */
+.routing-form { display: grid; gap: 14px; }
+.routing-hint { margin: 0; color: var(--muted); font-size: 16px; }
+.routing-empty { margin: 0; padding: 18px; border: 2px dashed var(--line); border-radius: 12px; text-align: center; color: var(--muted); }
+.routing-rule { display: grid; gap: 10px; margin: 0; padding: 14px 16px; border: 1px solid var(--xp-border); border-radius: 14px; background: #f8fbfe; }
+.routing-rule.is-off { opacity: 0.65; }
+.routing-rule-head { display: flex; align-items: center; gap: 12px; }
+.routing-rule-name { flex: 1; min-height: 44px; font-size: 18px; font-weight: 700; }
+.routing-switch { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap; }
+.routing-remove { min-height: 44px; padding: 0 16px; border: 1px solid #e3b4b4; border-radius: 10px; background: #fff; color: var(--danger); font-weight: 700; cursor: pointer; }
+.routing-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.routing-label { min-width: 110px; font-weight: 700; color: var(--navy); }
+.routing-choices { display: inline-flex; border: 1px solid var(--xp-border); border-radius: 10px; overflow: hidden; }
+.routing-choices button { min-height: 44px; padding: 0 16px; border: 0; border-inline-start: 1px solid var(--xp-border); background: #fff; font-weight: 700; cursor: pointer; }
+.routing-choices button:first-child { border-inline-start: 0; }
+.routing-choices button.is-on { background: var(--xp-primary); color: #fff; }
+.routing-window input { width: 90px; min-height: 40px; text-align: center; margin: 0 6px; }
+.routing-conditions { width: 100%; border-collapse: collapse; background: #fff; border-radius: 10px; overflow: hidden; }
+.routing-conditions th { padding: 8px 10px; background: #e9f1fa; text-align: start; font-size: 15px; color: var(--navy); }
+.routing-conditions td { padding: 6px 10px; border-top: 1px solid #e6edf4; vertical-align: middle; }
+.routing-conditions tr:not(.is-on) td { color: var(--muted); }
+.routing-conditions td label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.routing-conditions input[type="number"] { width: 120px; min-height: 40px; text-align: center; }
+.routing-conditions small { margin-inline-start: 8px; color: var(--muted); }
+.routing-conditions select { min-height: 40px; }
+.routing-summary { margin: 0; padding: 8px 12px; border-radius: 10px; background: #eef6ff; color: var(--navy); font-size: 15px; }
+.routing-actions { display: flex; justify-content: space-between; gap: 12px; }
+.routing-actions button { min-width: 170px; min-height: 52px; }
+
+/* شاشة البيع: طلب التحقق أو إضافة العضوية. */
+.routing-dialog { width: min(520px, 94vw); text-align: center; }
+.routing-dialog h2 { margin: 0 0 6px; }
+.routing-dialog.is-required h2 { color: #a33a00; }
+.routing-dialog .routing-dialog-rule { margin: 0 0 8px; color: var(--muted); font-size: 15px; }
+.routing-dialog .routing-dialog-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+.routing-dialog .routing-dialog-actions button { min-width: 140px; min-height: 52px; font-weight: 800; }
+.routing-refuse { background: #a33a00 !important; color: #fff !important; border: 0 !important; }
+.pos-member-mark.is-down { background: #a33a00; color: #fff; }

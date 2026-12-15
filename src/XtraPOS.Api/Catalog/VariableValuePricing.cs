@@ -60,7 +60,8 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
     public async Task<VariableValueResolution> ResolveAsync(
         decimal enteredScaleValue,
         Guid? customerId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool stepDown = false)
     {
         if (enteredScaleValue <= 0m)
         {
@@ -110,6 +111,11 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
             }
 
             discountPercent = loaded.Value.DiscountPercent;
+            if (stepDown)
+            {
+                // «توجيه التحقق»: الزبون رفض التحقق الإجباري، فتنزل نسبة خصم الوزن إلى نسبة المستوى الأدنى.
+                discountPercent = await PricingStepDown.LowerDiscountAsync(connection, loaded.Value.PriceCode, discountPercent, cancellationToken);
+            }
         }
 
         var price = await ReadPrice0Async(connection, reference.Value.ItemId, branchId, cancellationToken);
@@ -249,16 +255,17 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
         return (reader.IsDBNull(0) ? null : reader.GetGuid(0), reader.GetDecimal(1));
     }
 
-    private static async Task<(Guid BusinessId, bool IsActive, decimal DiscountPercent)?> ReadCustomerAsync(
+    private static async Task<(Guid BusinessId, bool IsActive, decimal DiscountPercent, string? PriceCode)?> ReadCustomerAsync(
         SqlConnection connection,
         Guid customerId,
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
             """
-            SELECT BusinessID, IsActive, VariableValueDiscountPercent
-            FROM dbo.Customers
-            WHERE CustomerID = @id;
+            SELECT customer.BusinessID, customer.IsActive, customer.VariableValueDiscountPercent, price.PriceCode
+            FROM dbo.Customers AS customer
+            LEFT JOIN dbo.PriceTypes AS price ON price.PriceTypeID = customer.PriceTypeID
+            WHERE customer.CustomerID = @id;
             """,
             connection);
         command.Parameters.AddWithValue("@id", customerId);
@@ -268,7 +275,7 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
             return null;
         }
 
-        return (reader.GetGuid(0), reader.GetBoolean(1), reader.GetDecimal(2));
+        return (reader.GetGuid(0), reader.GetBoolean(1), reader.GetDecimal(2), reader.IsDBNull(3) ? null : reader.GetString(3));
     }
 
     private static async Task<Guid> ReadGuidSettingAsync(

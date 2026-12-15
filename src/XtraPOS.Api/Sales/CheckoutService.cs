@@ -89,7 +89,8 @@ public sealed class CheckoutService(
         IReadOnlyList<CheckoutLine> lines,
         IReadOnlyList<CheckoutPaymentInput> payments,
         CheckoutFault fault,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool pricingStepDown = false)
     {
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
@@ -130,7 +131,7 @@ public sealed class CheckoutService(
         var changes = new List<CheckoutPriceChange>();
         foreach (var line in lines)
         {
-            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken));
+            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken, pricingStepDown));
         }
 
         if (changes.Count > 0)
@@ -264,7 +265,8 @@ public sealed class CheckoutService(
         Guid? customerId,
         CheckoutLine line,
         List<CheckoutPriceChange> changes,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool pricingStepDown = false)
     {
         if (line.CartLineId == Guid.Empty)
         {
@@ -280,7 +282,7 @@ public sealed class CheckoutService(
             }
 
             await RejectAssortmentParentAsync(connection, itemId, cancellationToken);
-            var price = await fixedPricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, line.Quantity);
+            var price = await fixedPricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, line.Quantity, stepDown: pricingStepDown);
             var item = await ReadItemAsync(connection, itemId, cancellationToken);
             var owner = StockOwnership.Resolve(itemId, await ReadLinksAsync(connection, cancellationToken));
             var ownerQuantity = line.Quantity * owner.BaseQuantityFactor;
@@ -347,7 +349,7 @@ public sealed class CheckoutService(
             throw new CheckoutException(SaleCodes.InvalidQuantity, "عدد الحصص يجب أن يكون عدداً صحيحاً غير الصفر.", StatusCodes.Status400BadRequest);
         }
 
-        var resolved = await variablePricing.ResolveAsync(entered, customerId, cancellationToken);
+        var resolved = await variablePricing.ResolveAsync(entered, customerId, cancellationToken, pricingStepDown);
         await RejectAssortmentParentAsync(connection, resolved.ReferenceItemId, cancellationToken);
         if (!PriceOverrideModes.IsManual(line.PriceOverrideMode))
         {

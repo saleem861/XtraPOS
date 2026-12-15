@@ -44,7 +44,9 @@ public static class CheckoutEndpoints
                 request.CustomerId,
                 request.Lines ?? [],
                 request.Payments ?? [],
-                cancellationToken);
+                CheckoutFault.None,
+                cancellationToken,
+                request.PricingStepDown);
             return result switch
             {
                 CheckoutSucceeded succeeded => Results.Ok(succeeded.Sale),
@@ -83,5 +85,6 @@ public static class CheckoutEndpoints
         public Guid? CustomerId { get; set; }
         public List<CheckoutLine>? Lines { get; set; }
         public List<CheckoutPaymentInput>? Payments { get; set; }
+        public bool PricingStepDown { get; set; }
     }
 }

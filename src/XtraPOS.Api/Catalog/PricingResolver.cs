@@ -53,7 +53,8 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
         Guid? customerId,
         CancellationToken cancellationToken,
         decimal quantity = 1m,
-        bool applySpecial = true)
+        bool applySpecial = true,
+        bool stepDown = false)
     {
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
@@ -98,6 +99,15 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
         if (priceType is null)
         {
             throw new PricingException(PricingCodes.PriceTypeNotFound, "نوع السعر غير موجود.");
+        }
+
+        if (stepDown && customerId is not null)
+        {
+            // «توجيه التحقق»: الزبون رفض التحقق الإجباري، فيُسعَّر بالمستوى الأدنى بلا أسعار استثنائية.
+            priceType = await PricingStepDown.LowerTypeAsync(connection, priceType.Value.PriceCode, cancellationToken)
+                ?? await ReadPriceTypeByCodeAsync(connection, DefaultPriceCode, cancellationToken)
+                ?? priceType;
+            applySpecial = false;
         }
 
         var price = await ReadPriceAsync(connection, itemId, priceType.Value.PriceTypeId, branchId, cancellationToken);
