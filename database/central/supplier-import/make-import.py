@@ -59,6 +59,8 @@ for r in V:
 rawnames=set(r['ProviderName'] for r in P+I)|set(r['p'] for r in V if clean(r['p']))
 # Owner decision 2026-12-15 («ادمج الاسماء المتشابهة»): these legacy suppliers are the same as these new-system ones.
 ALIASES={key('محمد نمر الغول'): 'محمد الغول دخان', key('فحم ابو اسلام'): 'فحم العلي ابو اسلام'}
+# Owner decision 2026-12-15 («ابق على نسخة الجديد واحذف القديم»): legacy invoices entered again in the new system; not imported.
+SKIP_INVOICES={'29201'}
 mapping={'غير محدد':('غير محدد',key('غير محدد'))}
 for rn in rawnames:
     k=key(rn)
@@ -70,7 +72,9 @@ matched=sorted({v[0] for v in mapping.values() if v[1] in newname})
 # ---- invoices
 Iby=collections.defaultdict(list)
 for r in I: Iby[r['inv']].append(r)
-imp={r['InvoiceNumber']:r for r in V if r['a']=='1' or r['InvoiceNumber'] in Iby}
+I=[r for r in I if r['inv'] not in SKIP_INVOICES]
+Iby={k:v for k,v in Iby.items() if k not in SKIP_INVOICES}
+imp={r['InvoiceNumber']:r for r in V if (r['a']=='1' or r['InvoiceNumber'] in Iby) and r['InvoiceNumber'] not in SKIP_INVOICES}
 def inv_key(n):
     r=imp[n]; nm=r['p'] if clean(r['p']) else (Iby[n][0]['ProviderName'] if Iby.get(n) else '')
     return key(nm)
@@ -142,6 +146,8 @@ W('CREATE TABLE #bank (Raw nvarchar(400) COLLATE Arabic_CI_AS NOT NULL, Name nva
 bseen={}
 for rn,v in banks.items(): bseen.setdefault(rn.rstrip().lower(),(rn,v))
 W('INSERT INTO #bank VALUES '+',\n'.join(f'({q(rn)},{q(nm)},{q(k)})' for rn,(nm,k) in bseen.values())+';')
+W('CREATE TABLE #skip (InvoiceNumber int NOT NULL PRIMARY KEY);')
+W('INSERT INTO #skip VALUES '+','.join(f'({n})' for n in sorted(SKIP_INVOICES))+';')
 W(open(os.path.join(HERE,'import-body.sql'),encoding='utf-8').read())
 W('CREATE TABLE #alloc (PaySerial int NOT NULL, InvoiceNumber int NOT NULL, Amount decimal(19,4) NOT NULL, Idx int NOT NULL);')
 idx=collections.Counter(); rows=[]

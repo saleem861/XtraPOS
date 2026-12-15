@@ -17,6 +17,7 @@ Rules
 - `ALIASES` in make-import.py: legacy names the owner merged into a new-system supplier («محمد نمر الغول» → «محمد الغول دخان», «فحم ابو اسلام» → «فحم العلي ابو اسلام», 15 Dec 2026).
 - Every row has a fixed id derived from its legacy number/serial, so running the script again adds only what is new in swstore. Allocations are added only for payments that have none yet.
 - Balance per supplier of the imported rows equals the old ledger exactly (checked at the end of the script).
+- `SKIP_INVOICES` in make-import.py: legacy invoices the owner had entered again in the new system (29201 وائل حمدي 4700, kept as new invoice 2; its legacy payment settles invoice 2).
 - Skipped: draft invoices never approved and not in the ledger, zero-amount payments, four empty ledger rows with no supplier/amount.
 - Times: legacy local time (Hebron) converted to UTC.
 

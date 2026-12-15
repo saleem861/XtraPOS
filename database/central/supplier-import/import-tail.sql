@@ -22,7 +22,8 @@ IF EXISTS (SELECT a.InvoiceID FROM dbo.SupplierPaymentAllocations a JOIN dbo.Sup
            GROUP BY a.InvoiceID HAVING SUM(a.Amount) > (SELECT SUM(l.Amount) FROM dbo.SupplierLedger l WHERE l.InvoiceID = a.InvoiceID) + 0.01)
     THROW 50006, N'over-allocated invoice', 1;
 SELECT N'legacy vs imported' AS chk,
-       (SELECT SUM(TransactionAmount) FROM swstore.dbo.ProvidersMoneyTransactions WHERE TransactionType IN ('I','P') AND ProviderName IS NOT NULL) AS LegacyBalance,
+       (SELECT SUM(TransactionAmount) FROM swstore.dbo.ProvidersMoneyTransactions WHERE TransactionType IN ('I','P') AND ProviderName IS NOT NULL
+          AND NOT (TransactionType = 'I' AND InvoiceNumber IN (SELECT InvoiceNumber FROM #skip))) AS LegacyBalance,
        (SELECT SUM(Amount) FROM dbo.SupplierLedger WHERE LegacySource = N'swstore') AS ImportedBalance,
        (SELECT COUNT(*) FROM dbo.SupplierLedger WHERE LegacySource = N'swstore') AS LedgerRows,
        (SELECT COUNT(*) FROM dbo.PurchaseInvoices WHERE LegacySource = N'swstore') AS Invoices,
@@ -33,7 +34,7 @@ SELECT N'legacy vs imported' AS chk,
 SELECT Method, COUNT(*) n, SUM(Amount) amt FROM dbo.SupplierPayments WHERE LegacySource = N'swstore' GROUP BY Method;
 SELECT x.K, x.Legacy, y.Imported FROM
  (SELECT m.K, SUM(p.TransactionAmount) Legacy FROM swstore.dbo.ProvidersMoneyTransactions p JOIN #map m ON m.Raw = p.ProviderName COLLATE Arabic_CI_AS
-  WHERE p.TransactionType IN ('I','P') GROUP BY m.K) x
+  WHERE p.TransactionType IN ('I','P') AND NOT (p.TransactionType = 'I' AND p.InvoiceNumber IN (SELECT InvoiceNumber FROM #skip)) GROUP BY m.K) x
  FULL JOIN (SELECT SupplierKey K, SUM(Amount) Imported FROM dbo.SupplierLedger WHERE LegacySource = N'swstore' GROUP BY SupplierKey) y ON y.K = x.K COLLATE Arabic_CI_AS
 WHERE ABS(ISNULL(x.Legacy,0) - ISNULL(y.Imported,0)) > 0.001;
 SELECT TOP 40 l.SupplierName, SUM(l.Amount) AS BalanceAll, SUM(CASE WHEN l.LegacySource IS NULL THEN l.Amount ELSE 0 END) AS NewSystemPart
