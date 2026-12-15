@@ -394,9 +394,11 @@ export function createShortageClient(session: DeviceSession) {
     saveCustomInventory: (body: { customInventoryId: string | null; name: string; isActive: boolean; branchIds: string[]; itemCodes: string[] }) =>
       send<{ customInventories: CustomInventory[]; branches: { branchId: string; branchName: string; current: boolean }[] }>("/api/shortages/custom-inventories", body, "تعذر حفظ الجرد المخصص."),
     /** bySupplier: يطابق النص اسم التاجر أيضاً (كل ما ورّده في فواتير الشراء المثبتة)؛ يستعمله «تحديد جرد» فقط. */
-    searchItems: (query: string, bySupplier = false) =>
+    /** suppliedDays: «مورد خلال آخر N يوم» — يبقي فقط الأصناف التي وُرّدت خلال الفترة. */
+    searchItems: (query: string, bySupplier = false, suppliedDays?: number) =>
       get<{ items: SearchItem[]; truncated: boolean }>(
-        `/api/shortages/custom-inventories/items?q=${encodeURIComponent(query)}${bySupplier ? "&suppliers=true" : ""}`, "تعذر البحث عن الأصناف."),
+        `/api/shortages/custom-inventories/items?q=${encodeURIComponent(query)}${bySupplier ? "&suppliers=true" : ""}${suppliedDays && suppliedDays > 0 ? `&suppliedDays=${suppliedDays}` : ""}`,
+        "تعذر البحث عن الأصناف."),
     setCustomInventoryActive: (customInventoryId: string, isActive: boolean) =>
       send<{ customInventories: CustomInventory[]; branches: { branchId: string; branchName: string; current: boolean }[] }>(
         `/api/shortages/custom-inventories/${encodeURIComponent(customInventoryId)}/active`, { isActive }, "تعذر تغيير حالة الجرد المخصص."),

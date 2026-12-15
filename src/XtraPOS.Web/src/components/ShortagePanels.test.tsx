@@ -453,6 +453,12 @@ describe("define inventory", () => {
     expect(await screen.findByText(/صفحة 1 من 2/)).toBeTruthy();
     // نفس الخانة تبحث باسم التاجر أيضاً.
     expect(calls.find((call) => call.url.startsWith("/api/shortages/custom-inventories/items"))?.url).toContain("suppliers=true");
+    expect(calls.find((call) => call.url.startsWith("/api/shortages/custom-inventories/items"))?.url).not.toContain("suppliedDays");
+    // «مورد خلال آخر 90 يوم» (افتراضي 90): التفعيل يعيد البحث بالفترة.
+    expect((screen.getByRole("textbox", { name: "عدد أيام التوريد" }) as HTMLInputElement).value).toBe("90");
+    await userEvent.click(screen.getByRole("checkbox", { name: "مورد خلال آخر" }));
+    await vi.waitFor(() => expect(calls.some((call) => call.url.includes("suppliedDays=90"))).toBe(true));
+    await userEvent.click(screen.getByRole("checkbox", { name: "مورد خلال آخر" }));
     expect(screen.getByText("تم تحديد 0 صنفاً")).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "تحديد الكل" }));

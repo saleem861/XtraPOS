@@ -110,7 +110,12 @@ public sealed class ShortageAdminService(ShortageService shortages)
     /// في فواتير الشراء المثبتة: فواتير المركز (النقاط التابعة والمستورد من النظام القديم) وفواتير أجهزة الفروع
     /// كما وصلت المركز (قيد التاجر + حركة الشراء بنفس رقم الفاتورة). الصنف يظهر مرة واحدة ولو ورّده أكثر من تاجر.
     /// </summary>
-    public async Task<object> SearchItemsAsync(PosDeviceContext actor, string? query, CancellationToken cancellationToken, bool bySupplier = false)
+    /// <remarks>
+    /// <paramref name="suppliedDays"/> (المالك 15 ديسمبر 2026، «مورد خلال آخر N يوم»): إن كان أكبر من صفر تبقى فقط الأصناف
+    /// التي وُرّدت خلال آخر N يوماً: سطر في فاتورة شراء مثبتة على المركز بتاريخ فاتورة ضمن الفترة، أو حركة شراء من فرع
+    /// ضمن الفترة لم يُلغَ تثبيتها (مجموع شراء + إرجاع شراء للفاتورة والصنف أكبر من صفر).
+    /// </remarks>
+    public async Task<object> SearchItemsAsync(PosDeviceContext actor, string? query, CancellationToken cancellationToken, bool bySupplier = false, int? suppliedDays = null)
     {
         var text = (query ?? "").Trim();
         if (text.Length == 0) return new { items = Array.Empty<object>(), truncated = false };
@@ -118,6 +123,9 @@ public sealed class ShortageAdminService(ShortageService shortages)
         const int limit = 500;
         await using var central = await shortages.CentralAsync(cancellationToken);
         var supplierSql = bySupplier ? await SupplierItemsSqlAsync(central, cancellationToken) : "";
+        var days = suppliedDays is > 0 ? Math.Min(suppliedDays.Value, 3650) : 0;
+        var recentSql = days > 0 ? await RecentlySuppliedSqlAsync(central, cancellationToken) : "";
+        var recentFilter = days > 0 ? "AND item.ItemID IN (SELECT ItemID FROM recentOwners)" : "";
         // ملاحظة المالك: تظهر الأصناف التي «تحتوي» النص في الاسم أو الرقم (تشابه لا تطابق)،
         // والعبوة تظهر بصنف وحدتها الداخلية (مالك المخزون). المحرف «!» للهروب من % و_ و[.
         await using var command = new SqlCommand(
@@ -139,7 +147,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
                              FROM dbo.ItemUnits AS link
                              WHERE link.ItemID = matched.ItemID AND link.IsActive = 1
                                AND link.InternalUnitItemID IS NOT NULL AND link.InternalUnitItemID <> matched.ItemID) AS unit
-            )
+            ){recentSql}
             SELECT TOP ({limit + 1}) item.ItemID, item.ItemNumber, item.ItemName
             FROM owners
             INNER JOIN dbo.Items AS item ON item.ItemID = owners.ItemID
@@ -152,6 +160,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
                             GROUP BY parentRow.ParentItemID) AS parent ON parent.ParentItemID = item.ItemID
             WHERE item.IsActive = 1
               AND parent.ParentItemID IS NULL
+              {recentFilter}
               AND NOT EXISTS (SELECT 1 FROM dbo.ItemUnits AS ownerUnit
                               WHERE ownerUnit.ItemID = item.ItemID AND ownerUnit.IsActive = 1
                                 AND ownerUnit.InternalUnitItemID IS NOT NULL AND ownerUnit.InternalUnitItemID <> item.ItemID)
@@ -167,9 +176,16 @@ public sealed class ShortageAdminService(ShortageService shortages)
         Text(command, "@prefix", escaped + "%", 210);
         Text(command, "@contains", "%" + escaped + "%", 220);
         Text(command, "@digits", "%" + digits + "%", 220);
+        if (days > 0)
+        {
+            // «آخر N يوم» بتوقيت الخليل: من بداية يوم (اليوم − N). InvoiceDate تاريخ محلي، وOccurredAt بتوقيت UTC.
+            var since = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2)).AddDays(-days);
+            command.Parameters.Add("@since", SqlDbType.Date).Value = since.ToDateTime(TimeOnly.MinValue);
+            command.Parameters.Add("@sinceUtc", SqlDbType.DateTime2).Value = since.ToDateTime(TimeOnly.MinValue).AddHours(-2);
+        }
+        if (supplierSql.Length > 0 || recentSql.Length > 0) Id(command, "@business", actor.BusinessId);
         if (supplierSql.Length > 0)
         {
-            Id(command, "@business", actor.BusinessId);
             var key = XtraPOS.Api.Purchases.PurchaseRules.SupplierKey(text);
             Text(command, "@supplierKey", "%" + ShortageRules.EscapeLike(key) + "%", 220);
         }
@@ -241,6 +257,69 @@ public sealed class ShortageAdminService(ShortageService shortages)
         }
 
         return sql;
+    }
+
+    /// <summary>
+    /// CTE «recentOwners»: مالكو المخزون للأصناف الموردة منذ @since (تاريخ محلي) / @sinceUtc (حركات الفروع)،
+    /// من فواتير المركز المثبتة (ومنها المستورد من النظام القديم) ومن حركات الشراء التي أرسلتها الفروع.
+    /// بلا جداول شراء على المركز تبقى القائمة فارغة (لا شيء مورد معروف).
+    /// </summary>
+    private static async Task<string> RecentlySuppliedSqlAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        bool invoices, moves;
+        await using (var check = new SqlCommand(
+            """
+            SELECT CASE WHEN OBJECT_ID(N'dbo.PurchaseInvoices', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.PurchaseInvoiceLines', N'U') IS NOT NULL THEN 1 ELSE 0 END,
+                   CASE WHEN OBJECT_ID(N'dbo.BranchStockMovements', N'U') IS NOT NULL THEN 1 ELSE 0 END;
+            """,
+            central))
+        {
+            await using var reader = await check.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            invoices = reader.GetInt32(0) == 1;
+            moves = reader.GetInt32(1) == 1;
+        }
+
+        var parts = new List<string>();
+        if (invoices)
+        {
+            parts.Add("""
+                SELECT COALESCE(line.OwnerItemID, line.ItemID) AS ItemID
+                FROM dbo.PurchaseInvoices AS invoice
+                INNER JOIN dbo.PurchaseInvoiceLines AS line ON line.InvoiceID = invoice.InvoiceID
+                WHERE invoice.BusinessID = @business AND invoice.Status = N'Approved' AND invoice.InvoiceDate >= @since
+                """);
+        }
+
+        if (moves)
+        {
+            parts.Add("""
+                SELECT move.ItemID
+                FROM dbo.BranchStockMovements AS move
+                INNER JOIN dbo.Branches AS branch ON branch.BranchID = move.BranchID AND branch.BusinessID = @business
+                WHERE move.SourceType IN (N'Purchase', N'PurchaseReturn') AND move.OccurredAt >= @sinceUtc
+                GROUP BY move.SourceDocumentID, move.ItemID
+                HAVING SUM(move.QuantityDelta) > 0
+                """);
+        }
+
+        if (parts.Count == 0) parts.Add("SELECT CAST(NULL AS uniqueidentifier) AS ItemID WHERE 1 = 0");
+        return $"""
+            ,
+            recent AS
+            (
+            {string.Join("\nUNION\n", parts)}
+            ),
+            recentOwners AS
+            (
+                SELECT DISTINCT COALESCE(unit.InternalUnitItemID, recent.ItemID) AS ItemID
+                FROM recent
+                OUTER APPLY (SELECT TOP (1) link.InternalUnitItemID
+                             FROM dbo.ItemUnits AS link
+                             WHERE link.ItemID = recent.ItemID AND link.IsActive = 1
+                               AND link.InternalUnitItemID IS NOT NULL AND link.InternalUnitItemID <> recent.ItemID) AS unit
+            )
+            """;
     }
 
     /// <summary>تفعيل أو توقيف جرد مخصص. الفروع تسحب الحالة خلال دقيقة.</summary>
