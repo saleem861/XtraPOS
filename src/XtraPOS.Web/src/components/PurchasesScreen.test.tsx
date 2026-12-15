@@ -109,6 +109,35 @@ describe("PurchasesScreen", () => {
     expect(screen.getByText("9.20")).toBeTruthy();
   });
 
+  it("lets the line total be typed freely: decimals, a third of a number, and clearing", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await screen.findByText("سكر 1 كغ");
+
+    const quantity = screen.getByLabelText("كمية 100");
+    await user.clear(quantity);
+    await user.type(quantity, "3");
+    const total = screen.getByLabelText("إجمالي 100") as HTMLInputElement;
+    await user.click(total);
+    await user.type(total, "100.5");
+    expect(total.value).toBe("100.5");
+    expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("33.5");
+    await user.clear(total);
+    expect(total.value).toBe("");
+    await user.type(total, "100");
+    expect(total.value).toBe("100");
+    await user.type(total, "{Backspace}");
+    expect(total.value).toBe("10");
+    expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("3.3333");
+  });
+
   it("starts on the supplier and moves with Enter: item number, quantity, unit cost, then the item number again", async () => {
     stub([]);
     const user = userEvent.setup();
