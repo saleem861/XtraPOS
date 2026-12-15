@@ -26,7 +26,7 @@ import {
   type SupplierBalance,
   EMPTY_LEDGER_FILTERS,
   filterLedger,
-  LEDGER_TEXT,
+  ledgerEntryText,
   ledgerFiltersActive,
   type LedgerFilters,
   type LedgerKind,
@@ -280,6 +280,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const itemClient = useMemo(() => createItemClient(session), [session]);
   const itemFormClient = useMemo(() => createItemCreateClient(session), [session]);
   const approved = invoice?.status === "Approved";
+  const legacy = invoice?.legacy === true;
   // الحفظ التلقائي: كل تعديل يزيد revision؛ الحفظ ينجح «كاملاً» إن لم يتغير شيء أثناءه.
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
@@ -704,17 +705,17 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const title = invoice ? `فاتورة شراء رقم ${invoice.invoiceNumber}` : "فاتورة شراء جديدة";
   const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
     { key: "new", label: "جديد", icon: Plus, run: () => void newInvoice() },
-    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice, run: () => setConfirm("delete") },
-    { key: "save", label: "حفظ", icon: Save, disabled: approved && !dirty, run: () => void save() },
+    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice || legacy, run: () => setConfirm("delete") },
+    { key: "save", label: "حفظ", icon: Save, disabled: (approved && !dirty) || legacy, run: () => void save() },
     approved
-      ? { key: "unapprove", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", run: () => setConfirm("unapprove") }
+      ? { key: "unapprove", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", disabled: legacy, run: () => setConfirm("unapprove") }
       : { key: "approve", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: () => setConfirm("approve") },
     { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument(false)) },
     { key: "print", label: "طباعة", icon: Printer, disabled: lines.length === 0, run: print },
     { key: "items", label: "الأصناف", icon: Package, run: () => setItemsOpen(true) },
     { key: "balance", label: "رصيد التاجر", icon: Scale, run: () => void supplierBalance() },
     { key: "payment", label: "إجراء دفع", icon: Wallet, run: () => void supplierPayment() },
-    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved, run: () => setConfirm("transfer") },
+    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved || legacy, run: () => setConfirm("transfer") },
   ];
 
   return (
@@ -765,6 +766,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                 {approved && invoice.approvedAt ? <span>ثبّتها {invoice.approvedByName ?? "—"} في {formatDateTime(invoice.approvedAt)}</span> : null}
                 {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
                 {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
+                {legacy ? <span>مستوردة من النظام القديم (للعرض: لم تُضف كمياتها للمخزون ولم تغيّر التكاليف)</span> : null}
                 {invoice.centralPending > 0 ? (
                   <span className="purchase-central-inline">
                     قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}
@@ -1135,6 +1137,7 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
                       <td>{money(row.totalCost)}</td>
                       <td>
                         <span className={row.status === "Approved" ? "purchase-badge is-approved" : "purchase-badge"}>{STATUS_TEXT[row.status]}</span>
+                        {row.legacy ? <span className="purchase-badge">قديمة</span> : null}
                         {row.centralPending > 0 ? <span className="purchase-badge is-pending" title={row.centralError ?? undefined}>بانتظار المركز</span> : null}
                       </td>
                     </tr>
@@ -1159,7 +1162,7 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
 /** سطر تفاصيل الدفعة تحت بيانها: البنك، الاستحقاق، الفواتير المغطاة بمبالغها، المستلم، والإلغاء. */
 function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): string {
   const parts: string[] = [];
-  if (payment.bankName) parts.push(payment.bankName);
+  if (payment.method === "Cheque" && payment.bankName) parts.push(payment.bankName);
   if (payment.dueDate) parts.push(`يستحق ${formatDate(payment.dueDate)}`);
   parts.push(payment.invoices.length === 0
     ? "على الحساب"
@@ -1167,6 +1170,7 @@ function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): stri
   if (payment.receiverName) parts.push(`المستلم: ${payment.receiverName}`);
   if (entryType === "Payment" && payment.status === "Reversed") parts.push("أُلغيت لاحقاً");
   if (entryType === "PaymentReversal" && payment.reverseReason) parts.push(`السبب: ${payment.reverseReason}`);
+  if (payment.notes) parts.push(payment.notes);
   return parts.join(" · ");
 }
 
@@ -1266,8 +1270,9 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                       <tr key={entry.entryId} className={entry.invoiceId ? "is-clickable" : undefined} onClick={() => { if (entry.invoiceId) onOpen(entry.invoiceId, data.supplierName); }}>
                         <td>{formatDate(entry.entryDate)} {timeOf(entry.createdAt)}</td>
                         <td>
-                          {LEDGER_TEXT[entry.entryType]} {entry.payment?.chequeNumber ?? entry.invoiceNumber ?? ""}
+                          {ledgerEntryText(entry.entryType, entry.payment?.method)} {entry.payment?.chequeNumber ?? entry.invoiceNumber ?? ""}
                           {entry.payment ? <small className="ledger-payment-detail">{paymentDetail(entry.payment, entry.entryType)}</small> : null}
+                          {!entry.payment && entry.notes ? <small className="ledger-payment-detail">{entry.notes}</small> : null}
                         </td>
                         <td>{entry.supplierInvoiceNumber ?? "—"}</td>
                         <td>{entry.branchName ?? "—"}</td>

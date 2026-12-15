@@ -1,7 +1,7 @@
 import { CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet } from "lucide-react";
 import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { exactSupplier, parseAmount, round4 } from "../api/purchases";
+import { SUPPLIER_PAYMENT_METHOD_TEXT, exactSupplier, parseAmount, round4 } from "../api/purchases";
 import {
   allocateOldestFirst,
   allocationError,
@@ -482,7 +482,7 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                         {statement.payments.map((payment) => (
                           <tr key={payment.paymentId} className={payment.status === "Reversed" ? "is-reversed" : undefined}>
                             <td>{formatDateTime(payment.createdAt)}</td>
-                            <td>{payment.bankName ?? "—"}</td>
+                            <td>{payment.method && payment.method !== "Cheque" ? SUPPLIER_PAYMENT_METHOD_TEXT[payment.method] ?? payment.method : payment.bankName ?? "—"}</td>
                             <td>{payment.chequeNumber ?? "—"}</td>
                             <td>{payment.dueDate ? formatDate(payment.dueDate) : "—"}</td>
                             <td className={payment.status === "Reversed" ? undefined : "is-negative"}>{money(payment.amount)}</td>

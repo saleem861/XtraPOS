@@ -164,7 +164,7 @@ public sealed class SupplierPaymentService(InventoryCountService counting, Purch
         await using (var command = new SqlCommand(
             """
             SELECT TOP (200) pay.PaymentID, pay.Amount, pay.PaymentDate, pay.DueDate, pay.ChequeNumber, bank.BankName, pay.ReceiverName,
-                   pay.Status, pay.CreatedByName, pay.CreatedAt, pay.ReversedByName, pay.ReversedAt, pay.ReverseReason
+                   pay.Status, pay.CreatedByName, pay.CreatedAt, pay.ReversedByName, pay.ReversedAt, pay.ReverseReason, pay.Method
             FROM dbo.SupplierPayments AS pay
             LEFT JOIN dbo.Banks AS bank ON bank.BankID = pay.BankID
             WHERE pay.BusinessID = @business AND pay.SupplierKey = @key
@@ -198,6 +198,7 @@ public sealed class SupplierPaymentService(InventoryCountService counting, Purch
                     reversedByName = NullableString(reader, 10),
                     reversedAt = reader.IsDBNull(11) ? (DateTime?)null : Utc(reader.GetDateTime(11)),
                     reverseReason = NullableString(reader, 12),
+                    method = reader.GetString(13),
                     allocations = lines,
                 }));
             }
