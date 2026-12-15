@@ -182,6 +182,9 @@ public sealed class CentralMigrationRunner
     // «عكس النفقة»: negative reversal rows in CashExpenses. Same SQL file as branch 076. Back up first.
     public const string CashExpenseReversalsMigrationId = "069_CentralCashExpenseReversals";
     public const string CashExpenseReversalsMigrationName = "Cash expense reversals";
+    // Legacy item speed fades out over the first 30 days of VellPOS sales (owner, 15 December 2026). One column.
+    public const string LegacySalesRateBlendMigrationId = "070_CentralLegacySalesRateBlend";
+    public const string LegacySalesRateBlendMigrationName = "Legacy item speed blended with VellPOS sales";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -255,6 +258,7 @@ public sealed class CentralMigrationRunner
         (FollowerPurchaseDocumentNumberMigrationId, FollowerPurchaseDocumentNumberMigrationName, "XtraPOS.Api.Data.Migrations.061_PurchaseDocumentNumber.sql"),
         (MembershipRoutingMigrationId, MembershipRoutingMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
         (CashExpenseReversalsMigrationId, CashExpenseReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashExpenseReversals.sql"),
+        (LegacySalesRateBlendMigrationId, LegacySalesRateBlendMigrationName, "XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySalesRateBlend.sql"),
     ];
 
     private static readonly string ApplicationVersion =

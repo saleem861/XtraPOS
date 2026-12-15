@@ -189,6 +189,13 @@ public static class LegacyItemSpeed
                 WHERE NOT EXISTS (
                     SELECT 1 FROM dbo.BranchStockSnapshots AS target
                     WHERE target.BranchID = @branch AND target.ItemID = source.ItemID);
+
+                -- 15 ديسمبر 2026: السرعة القديمة تُحفظ أيضاً لتتلاشى تدريجياً مع مبيعات VellPOS.
+                IF COL_LENGTH(N'dbo.BranchStockSnapshots', N'LegacySalesRate') IS NOT NULL
+                    EXEC sp_executesql N'UPDATE target SET LegacySalesRate = source.DailySalesRate
+                        FROM dbo.BranchStockSnapshots AS target
+                        INNER JOIN #legacyRates AS source ON source.ItemID = target.ItemID
+                        WHERE target.BranchID = @branch;', N'@branch uniqueidentifier', @branch = @branch;
                 """,
                 central)
             {

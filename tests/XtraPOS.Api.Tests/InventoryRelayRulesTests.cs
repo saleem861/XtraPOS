@@ -26,6 +26,22 @@ public sealed class InventoryRelayRulesTests
     }
 
     [Fact]
+    public void Legacy_speed_fades_out_over_thirty_days_of_sales()
+    {
+        Assert.Equal(2.333333m, InventoryRelayRules.BlendedRate(2m, 30m, 10m));
+        Assert.Equal(1.933333m, InventoryRelayRules.BlendedRate(2m, 0m, 1m));
+        Assert.Equal(1m, InventoryRelayRules.BlendedRate(2m, 30m, 30m));
+        Assert.Equal(3m, InventoryRelayRules.BlendedRate(null, 30m, 10m));
+        Assert.Equal(1.833333m, InventoryRelayRules.BlendedRate(2m, -5m, 2.5m));
+    }
+
+    [Fact]
+    public void Legacy_speed_blend_is_a_central_migration()
+    {
+        Assert.Equal("070_CentralLegacySalesRateBlend", XtraPOS.Api.Data.Central.CentralMigrationRunner.LegacySalesRateBlendMigrationId);
+    }
+
+    [Fact]
     public void A_full_copy_goes_once_and_again_each_new_local_day()
     {
         var today = InventoryCalendar.Today(Now);

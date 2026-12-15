@@ -197,6 +197,7 @@ public static class CentralStock
     /// <summary>
     /// سرعة البيع على المركز (قرار المالك: طريقة جديدة غير مرتبطة بالبرنامج القديم): صافي المباع ÷ عدد الأيام،
     /// على آخر 30 يوماً، أو منذ أول بيع وصل المركز إن كان أحدث. items = null: كل أصناف الفرع (التحديث اليومي).
+    /// صنف له سرعة من البرنامج القديم (LegacySalesRate): تُدمج معها وتتلاشى خلال 30 يوماً (قرار 15 ديسمبر 2026).
     /// </summary>
     public static async Task<int> RecomputeRatesAsync(
         SqlConnection central,
@@ -218,17 +219,29 @@ public static class CentralStock
         var filter = items is null
             ? ""
             : $"AND snapshot.ItemID IN ({string.Join(", ", items.Select((_, index) => $"@i{index}"))})";
+        // السرعة القديمة المقفلة تتلاشى خلال أول 30 يوماً (InventoryRelayRules.BlendedRate)، والقفل يبقى
+        // حتى لا تكتب نسخة الفرع فوقها. مركز بلا عمود LegacySalesRate: الحساب السابق كما هو.
+        var blend = await HasColumnAsync(central, transaction, "dbo.BranchStockSnapshots", "LegacySalesRate", cancellationToken);
+        var soldSql = "CASE WHEN ISNULL(sold.Quantity, 0) > 0 THEN sold.Quantity ELSE 0 END";
+        var rateSql = blend
+            ? $"CASE WHEN snapshot.LegacySalesRate IS NOT NULL AND @days < {InventoryRelayRules.SalesRateWindowDays} " +
+              $"THEN ROUND((CASE WHEN snapshot.LegacySalesRate > 0 THEN snapshot.LegacySalesRate ELSE 0 END * ({InventoryRelayRules.SalesRateWindowDays} - @days) + {soldSql}) / {InventoryRelayRules.SalesRateWindowDays}, 6) " +
+              $"ELSE ROUND({soldSql} / @days, 6) END"
+            : $"ROUND({soldSql} / @days, 6)";
+        var scope = blend
+            ? "(ISNULL(snapshot.SalesRateLocked, 0) = 0 OR snapshot.LegacySalesRate IS NOT NULL)"
+            : "ISNULL(snapshot.SalesRateLocked, 0) = 0";
         await using var update = new SqlCommand(
             $"""
              UPDATE snapshot
-             SET DailySalesRate = ROUND(CASE WHEN ISNULL(sold.Quantity, 0) > 0 THEN sold.Quantity ELSE 0 END / @days, 6)
+             SET DailySalesRate = {rateSql}
              FROM dbo.BranchStockSnapshots AS snapshot
              LEFT JOIN (
                  SELECT ItemID, -SUM(QuantityDelta) AS Quantity
                  FROM dbo.BranchStockMovements
                  WHERE BranchID = @branch AND SourceType IN (N'Sale', N'SaleReturn') AND OccurredAt >= @from
                  GROUP BY ItemID) AS sold ON sold.ItemID = snapshot.ItemID
-             WHERE snapshot.BranchID = @branch AND ISNULL(snapshot.SalesRateLocked, 0) = 0 {filter};
+             WHERE snapshot.BranchID = @branch AND {scope} {filter};
              """,
             central,
             transaction) { CommandTimeout = 120 };
@@ -245,6 +258,15 @@ public static class CentralStock
         }
 
         return await update.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    private static async Task<bool> HasColumnAsync(
+        SqlConnection connection, SqlTransaction? transaction, string table, string column, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(@table, @column) IS NULL THEN 0 ELSE 1 END;", connection, transaction);
+        command.Parameters.Add("@table", SqlDbType.NVarChar, 128).Value = table;
+        command.Parameters.Add("@column", SqlDbType.NVarChar, 128).Value = column;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
     }
 
     private static void Quantity(SqlCommand command, string name, decimal? value) =>

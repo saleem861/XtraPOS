@@ -30,6 +30,24 @@ public static class InventoryRelayRules
     }
 
     /// <summary>
+    /// قرار المالك (15 ديسمبر 2026): سرعة البرنامج القديم تتلاشى تدريجياً. السرعة =
+    /// (القديمة × (30 − الأيام) + المباع في VellPOS) ÷ 30، والأيام منذ أول بيع للفرع (1 إلى 30).
+    /// بعد 30 يوماً تبقى مبيعات VellPOS وحدها. بلا سرعة قديمة: المباع ÷ الأيام كما كان.
+    /// مثال: قديمة 2، بعد 10 أيام بيع 30 → (2 × 20 + 30) ÷ 30 = 2.333333.
+    /// </summary>
+    public static decimal BlendedRate(decimal? legacyRate, decimal sold, decimal days)
+    {
+        var net = Math.Max(sold, 0m);
+        if (legacyRate is not decimal legacy || days >= SalesRateWindowDays)
+        {
+            return days <= 0 ? 0m : Math.Round(net / days, 6, MidpointRounding.AwayFromZero);
+        }
+
+        var rate = (Math.Max(legacy, 0m) * (SalesRateWindowDays - days) + net) / SalesRateWindowDays;
+        return Math.Round(rate, 6, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
     /// تصحيح طلبه المركز لفرع آخر (قرار المالك): الفارق = المعدودة − المفترضة، ويُضاف إلى رصيد الفرع الحالي.
     /// مثال: مفترض 7، معدود 5، بيع 1 قبل المزامنة (الرصيد 6) → 6 + (−2) = 4.
     /// بلا فارق معروف (طلب قديم أو رصيد غير مهيأ في المركز) أو رصيد الفرع غير مهيأ: تُكتب المعدودة كما هي.

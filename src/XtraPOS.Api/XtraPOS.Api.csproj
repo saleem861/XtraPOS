@@ -422,6 +422,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\065_CentralLegacySalesArchive.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\070_CentralLegacySalesRateBlend.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySalesRateBlend.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>
