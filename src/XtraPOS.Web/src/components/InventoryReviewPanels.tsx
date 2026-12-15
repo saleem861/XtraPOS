@@ -228,7 +228,6 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onC
   onOpenAudit: (auditId: string) => void;
 }) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
-  const [actionsOpen, setActionsOpen] = useState(false);
   const [tab, setTab] = useState<ReportLineTab>("differences");
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -266,17 +265,18 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onC
     }
   }
 
-  // المالك 15 ديسمبر: «إجراء ← إلغاء الجرد». المثبّت تُعكس فروقاته على رصيد فرعه نفسه.
+  // المالك 15 ديسمبر: زر «إلغاء» بجانب تبويبات المعدود (للمدير والمشرف). المثبّت تُعكس فروقاته على رصيد فرعه نفسه.
   function askCancel() {
     if (!detail) return;
-    setActionsOpen(false);
     const posted = detail.session.status === "Completed";
+    const changed = detail.items.filter((line) => line.posted && line.difference !== null && line.difference !== 0).length;
     onConfirm({
       title: "إلغاء الجرد",
       message: posted
-        ? "سيُلغى هذا الجرد وتُعكس فروقاته على كميات الفرع نفسه (كل صنف يرجع بعكس الفارق الذي ثبّته الجرد). لا يمكن التراجع عن الإلغاء. هل تريد المتابعة؟"
-        : "سيُلغى هذا الجرد غير المثبّت. لم يغيّر أي كمية، فلا يوجد ما يُعكس. هل تريد المتابعة؟",
-      accept: "إلغاء الجرد",
+        ? `تحذير: سيُلغى هذا الجرد نهائياً وتُعكس فروقاته على كميات الفرع نفسه (${changed} صنف بفارق يرجع كل منها بعكس الفارق الذي ثبّته الجرد). `
+          + "لا يمكن التراجع عن الإلغاء، وإن كان الجرد صحيحاً سترجع الكميات الخاطئة. تأكد أنه الجرد المقصود (الفرع، الصفحة، الموظف، التاريخ). هل تريد المتابعة؟"
+        : "تحذير: سيُلغى هذا الجرد غير المثبّت نهائياً ويضيع العدّ المحفوظ فيه. لم يغيّر أي كمية، فلا يوجد ما يُعكس. هل تريد المتابعة؟",
+      accept: "نعم، ألغِ الجرد",
       onAccept: () => void cancelSession(),
     });
   }
@@ -314,15 +314,6 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onC
         <span className="inventory-progress">
           تم جرد {counted}{session.inventoryType === "Manual" ? "" : ` من ${session.totalItems}`} · الفروقات {differences}
         </span>
-        <div className="inventory-session-actions">
-          <button type="button" className="ghost-button" aria-haspopup="menu" aria-expanded={actionsOpen} onClick={() => setActionsOpen((open) => !open)}>إجراء</button>
-          {actionsOpen ? (
-            <div className="inventory-session-menu" role="menu">
-              <button type="button" role="menuitem" className="danger-button" disabled={!cancellable} onClick={askCancel}>إلغاء الجرد</button>
-              {!cancellable ? <small>{session.status === "Discarded" ? "هذا الجرد ملغى." : "يُرحَّل الآن، حاول بعد دقيقة."}</small> : null}
-            </div>
-          ) : null}
-        </div>
       </header>
 
       {detail.remote ? <p className="inventory-hint">جرد فرع آخر: للعرض فقط، والتدقيق يتم من جهاز ذلك الفرع.</p> : null}
@@ -361,10 +352,13 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onC
       ) : null}
 
       {!picking ? (
-        <div className="inventory-tabs" role="tablist">
-          {([["differences", "الفروقات"], ["counted", "المعدود"], ["uncounted", "غير المعدود"]] as [ReportLineTab, string][]).map(([value, label]) => (
-            <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "is-active" : undefined} onClick={() => setTab(value)}>{label}</button>
-          ))}
+        <div className="inventory-tabs">
+          <div className="inventory-tabs-group" role="tablist">
+            {([["differences", "الفروقات"], ["counted", "المعدود"], ["uncounted", "غير المعدود"]] as [ReportLineTab, string][]).map(([value, label]) => (
+              <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "is-active" : undefined} onClick={() => setTab(value)}>{label}</button>
+            ))}
+          </div>
+          {cancellable ? <button type="button" className="inventory-tab-cancel" onClick={askCancel}>إلغاء</button> : null}
         </div>
       ) : null}
 

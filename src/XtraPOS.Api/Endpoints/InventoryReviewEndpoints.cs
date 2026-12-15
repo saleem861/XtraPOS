@@ -55,11 +55,14 @@ public static class InventoryReviewEndpoints
         return await RunAsync(() => review.SessionDetailAsync(caller.Context!, sessionId, branchId, cancellationToken));
     }
 
-    /// <summary>«إجراء ← إلغاء الجرد»: يعكس فروقات الجرد المثبّت على فرعه. يغيّر الكميات، فيحتاج صلاحية «كمية صنف».</summary>
+    /// <summary>
+    /// زر «إلغاء» في تفاصيل الجرد: يعكس فروقات الجرد المثبّت على فرعه. المالك (15 ديسمبر): متاح للمدير والمشرف،
+    /// أي «تقرير الجرد» أو «كمية صنف» (الدوران للمدير والمشرف فقط، لا للمستخدم العادي).
+    /// </summary>
     private static async Task<IResult> CancelSessionAsync(
         Guid sessionId, Guid? branchId, HttpContext http, AuthService auth, PermissionService permissions, InventoryReviewService review, CancellationToken cancellationToken)
     {
-        var caller = await CallerAsync(http, auth, permissions, [CorrectQuantityPermission], cancellationToken);
+        var caller = await CallerAsync(http, auth, permissions, [ReviewPermission, CorrectQuantityPermission], cancellationToken);
         if (caller.Result is not null) return caller.Result;
         return await RunAsync(() => review.CancelSessionAsync(caller.Context!, sessionId, branchId, cancellationToken));
     }

@@ -214,7 +214,7 @@ export function createInventoryReviewClient(session: DeviceSession) {
       const response = await fetch(`/api/inventory/report/sessions/${encodeURIComponent(sessionId)}${query}`, { headers });
       return readJson<SessionDetail>(response, "تعذر تحميل تفاصيل الجرد.");
     },
-    /** «إجراء ← إلغاء الجرد»: المثبّت تُعكس فروقاته على فرعه، وغير المثبّت يُلغى فقط. */
+    /** زر «إلغاء» في تفاصيل الجرد: المثبّت تُعكس فروقاته على فرعه، وغير المثبّت يُلغى فقط. */
     async cancelSession(sessionId: string, branchId = "") {
       const query = branchId ? `?${new URLSearchParams({ branchId })}` : "";
       const response = await fetch(`/api/inventory/report/sessions/${encodeURIComponent(sessionId)}/cancel${query}`, { method: "POST", headers: json });

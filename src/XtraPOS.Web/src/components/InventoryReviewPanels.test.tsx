@@ -104,7 +104,7 @@ describe("inventory report and supervisor audit", () => {
     expect(within(done).getByText("غير متطابق")).toBeTruthy();
   });
 
-  it("«إجراء ← إلغاء الجرد» asks first, then cancels the count and shows how many items were reversed", async () => {
+  it("«إلغاء» beside the tabs warns first, then cancels the count and shows how many items were reversed", async () => {
     const calls: string[] = [];
     let cancelled = false;
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
@@ -120,15 +120,15 @@ describe("inventory report and supervisor audit", () => {
     render(<InventoryScreen session={device} permissions={["Inventory.Count", "Inventory.Review", "Inventory.CorrectQuantity"]} onBack={() => undefined} />);
     await userEvent.click(screen.getByRole("button", { name: /^تقرير الجرد/ }));
     await userEvent.click(await screen.findByRole("button", { name: /جرد الأصناف المهمة/ }));
-    await userEvent.click(await screen.findByRole("button", { name: "إجراء" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "إلغاء الجرد" }));
+    await userEvent.click(await screen.findByRole("button", { name: "إلغاء" }));
     const dialog = await screen.findByRole("dialog", { name: "إلغاء الجرد" });
-    expect(within(dialog).getByText(/تُعكس فروقاته على كميات الفرع نفسه/)).toBeTruthy();
+    expect(within(dialog).getByText(/تحذير: .*تُعكس فروقاته على كميات الفرع نفسه \(1 صنف/)).toBeTruthy();
     expect(calls).not.toContain("POST /api/inventory/report/sessions/s1/cancel");
-    await userEvent.click(within(dialog).getByRole("button", { name: "إلغاء الجرد" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "نعم، ألغِ الجرد" }));
     expect(await screen.findByText(/تم إلغاء الجرد وعكس فروقات 1 صنف/)).toBeTruthy();
     expect(calls).toContain("POST /api/inventory/report/sessions/s1/cancel");
     expect(await screen.findByText(/ملغى/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "إلغاء" })).toBeNull();
   });
 
   it("hides the report card from a cashier", () => {
