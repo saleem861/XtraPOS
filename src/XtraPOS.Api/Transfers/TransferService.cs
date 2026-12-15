@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Catalog;
 using XtraPOS.Api.Data;
@@ -23,6 +24,7 @@ public sealed class TransferService(
     private const string CentralRequired = "التحويل بين الفروع يحتاج المركز، والمركز غير متاح الآن.";
     private const string CentralNotUpdated = "المركز لم يُحدَّث بعد للتحويل بين الفروع (الترحيل 056). يُحدَّث تلقائياً عند تشغيل النسخة المحدثة على المركز.";
     private const string NotFound = "التحويل غير موجود.";
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> ReadyCentrals = new(StringComparer.OrdinalIgnoreCase);
 
     // ------------------------------------------------------------------
     // العقود
@@ -268,122 +270,131 @@ public sealed class TransferService(
         var lines = TransferRules.CleanLines((request.Lines ?? []).Select(line => new TransferLineInput(line.ItemId ?? Guid.Empty, line.Quantity ?? 0m)));
         var notes = TransferRules.CleanNotes(request.Notes);
 
+        // المركز بعيد عن الفرع: كل ذهاب وإياب له ثمن. القراءة دفعة واحدة، والكتابة كلها (الرأس والأسطر والمجاميع)
+        // في دفعة واحدة بمعاملة واحدة على المركز، بدل أمر لكل سطر.
         await using var central = await OpenCentralAsync(cancellationToken);
-        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
-        Guid transferId;
-        try
+        var (branches, links, items) = await SaveLookupsAsync(central, actor.BusinessId, lines.Select(line => line.ItemId).ToList(), cancellationToken);
+        if (!branches.ContainsKey(fromBranch)) throw new TransferException("الفرع المرسِل غير موجود أو غير نشط.");
+        if (!branches.ContainsKey(toBranch)) throw new TransferException("الفرع المستلِم غير موجود أو غير نشط.");
+
+        var rows = new List<object>(lines.Count);
+        var number = 0;
+        foreach (var line in lines)
         {
-            var branches = await BranchesAsync(central, transaction, actor.BusinessId, cancellationToken);
-            if (!branches.ContainsKey(fromBranch)) throw new TransferException("الفرع المرسِل غير موجود أو غير نشط.");
-            if (!branches.ContainsKey(toBranch)) throw new TransferException("الفرع المستلِم غير موجود أو غير نشط.");
-
-            var links = await LinksAsync(central, transaction, cancellationToken);
-            var items = await ItemsAsync(central, transaction, lines.Select(line => line.ItemId).ToList(), cancellationToken);
-            var resolved = new List<(TransferLineInput Line, (string Number, string? Name) Item, StockOwnerResolution Owner)>();
-            foreach (var line in lines)
+            if (!items.TryGetValue(line.ItemId, out var item)) throw new TransferException("صنف في التحويل غير موجود أو موقوف.");
+            StockOwnerResolution owner;
+            try
             {
-                if (!items.TryGetValue(line.ItemId, out var item)) throw new TransferException("صنف في التحويل غير موجود أو موقوف.");
-                StockOwnerResolution owner;
-                try
-                {
-                    owner = StockOwnership.Resolve(line.ItemId, links);
-                }
-                catch (StockOwnershipException)
-                {
-                    throw new TransferException($"وحدات الصنف {item.Number} غير صالحة. صحّحها أولاً.");
-                }
-
-                resolved.Add((line, item, owner));
+                owner = StockOwnership.Resolve(line.ItemId, links);
+            }
+            catch (StockOwnershipException)
+            {
+                throw new TransferException($"وحدات الصنف {item.Number} غير صالحة. صحّحها أولاً.");
             }
 
-            if (request.TransferId is Guid existingId && existingId != Guid.Empty)
+            rows.Add(new
             {
-                var header = await LockAsync(central, transaction, actor, existingId, cancellationToken);
-                if (header.Status != TransferStatuses.Draft) throw new TransferException("التحويل مثبّت. ألغِ تثبيته أولاً لتعديله.", StatusCodes.Status409Conflict);
-                transferId = header.TransferId;
-                await using var update = new SqlCommand(
-                    """
-                    UPDATE dbo.StockTransfers
-                    SET FromBranchID = @from, ToBranchID = @to, Notes = @notes, UpdatedAt = SYSUTCDATETIME()
-                    WHERE TransferID = @id;
-                    DELETE FROM dbo.StockTransferLines WHERE TransferID = @id;
-                    """,
-                    central,
-                    transaction);
-                Id(update, "@id", transferId);
-                Id(update, "@from", fromBranch);
-                Id(update, "@to", toBranch);
-                Text(update, "@notes", notes, TransferRules.MaxNotes);
-                await update.ExecuteNonQueryAsync(cancellationToken);
-            }
-            else
-            {
-                transferId = Guid.NewGuid();
-                await using var insert = new SqlCommand(
-                    """
-                    DECLARE @number int = ISNULL((SELECT MAX(TransferNumber) FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
-                                                  WHERE BusinessID = @business), 0) + 1;
-                    INSERT INTO dbo.StockTransfers
-                        (TransferID, BusinessID, TransferNumber, FromBranchID, ToBranchID, Status, Notes, CreatedByUserID, CreatedByName)
-                    VALUES (@id, @business, @number, @from, @to, N'Draft', @notes, @user, @userName);
-                    """,
-                    central,
-                    transaction);
-                Id(insert, "@id", transferId);
-                Id(insert, "@business", actor.BusinessId);
-                Id(insert, "@from", fromBranch);
-                Id(insert, "@to", toBranch);
-                Text(insert, "@notes", notes, TransferRules.MaxNotes);
-                Id(insert, "@user", actor.UserId);
-                Text(insert, "@userName", Limit(actor.DisplayName, 200), 200);
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            var number = 0;
-            foreach (var (line, item, owner) in resolved)
-            {
-                await using var insertLine = new SqlCommand(
-                    """
-                    INSERT INTO dbo.StockTransferLines
-                        (LineID, TransferID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, OwnerItemID, OwnerFactor)
-                    VALUES (NEWID(), @transfer, @number, @item, @itemNumber, @itemName, @quantity, @owner, @factor);
-                    """,
-                    central,
-                    transaction);
-                Id(insertLine, "@transfer", transferId);
-                insertLine.Parameters.Add("@number", SqlDbType.Int).Value = ++number;
-                Id(insertLine, "@item", line.ItemId);
-                Text(insertLine, "@itemNumber", item.Number, 100);
-                Text(insertLine, "@itemName", Limit(item.Name, 500), 500);
-                Quantity(insertLine, "@quantity", line.Quantity);
-                Id(insertLine, "@owner", owner.StockOwnerItemId);
-                Factor(insertLine, "@factor", owner.BaseQuantityFactor);
-                await insertLine.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            await using (var totals = new SqlCommand(
-                """
-                UPDATE dbo.StockTransfers
-                SET TotalQuantity = ISNULL((SELECT SUM(Quantity) FROM dbo.StockTransferLines WHERE TransferID = @id), 0),
-                    LineCount = (SELECT COUNT(*) FROM dbo.StockTransferLines WHERE TransferID = @id)
-                WHERE TransferID = @id;
-                """,
-                central,
-                transaction))
-            {
-                Id(totals, "@id", transferId);
-                await totals.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            await transaction.CommitAsync(cancellationToken);
+                no = ++number,
+                item = line.ItemId,
+                number = Limit(item.Number, 100),
+                name = Limit(item.Name, 500),
+                quantity = line.Quantity,
+                owner = owner.StockOwnerItemId,
+                factor = owner.BaseQuantityFactor,
+            });
         }
-        catch
+
+        var existingId = request.TransferId is Guid requested && requested != Guid.Empty ? requested : (Guid?)null;
+        var transferId = existingId ?? Guid.NewGuid();
+        await using (var save = new SqlCommand(
+            """
+            SET XACT_ABORT ON;
+            SET NOCOUNT ON;
+            BEGIN TRANSACTION;
+            IF @existing = 1
+            BEGIN
+                DECLARE @status nvarchar(20) = (SELECT Status FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
+                                                WHERE TransferID = @id AND BusinessID = @business);
+                IF @status IS NULL BEGIN ROLLBACK TRANSACTION; SELECT -1; RETURN; END;
+                IF @status <> N'Draft' BEGIN ROLLBACK TRANSACTION; SELECT -2; RETURN; END;
+                UPDATE dbo.StockTransfers
+                SET FromBranchID = @from, ToBranchID = @to, Notes = @notes, UpdatedAt = SYSUTCDATETIME()
+                WHERE TransferID = @id;
+                DELETE FROM dbo.StockTransferLines WHERE TransferID = @id;
+            END
+            ELSE
+            BEGIN
+                DECLARE @number int = ISNULL((SELECT MAX(TransferNumber) FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
+                                              WHERE BusinessID = @business), 0) + 1;
+                INSERT INTO dbo.StockTransfers
+                    (TransferID, BusinessID, TransferNumber, FromBranchID, ToBranchID, Status, Notes, CreatedByUserID, CreatedByName)
+                VALUES (@id, @business, @number, @from, @to, N'Draft', @notes, @user, @userName);
+            END;
+
+            INSERT INTO dbo.StockTransferLines
+                (LineID, TransferID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, OwnerItemID, OwnerFactor)
+            SELECT NEWID(), @id, line.[no], line.item, line.number, line.name, line.quantity, line.owner, line.factor
+            FROM OPENJSON(@lines) WITH (
+                [no] int '$.no',
+                item uniqueidentifier '$.item',
+                number nvarchar(100) '$.number',
+                name nvarchar(500) '$.name',
+                quantity decimal(18, 4) '$.quantity',
+                owner uniqueidentifier '$.owner',
+                factor decimal(18, 6) '$.factor') AS line;
+
+            UPDATE dbo.StockTransfers
+            SET TotalQuantity = ISNULL((SELECT SUM(Quantity) FROM dbo.StockTransferLines WHERE TransferID = @id), 0),
+                LineCount = (SELECT COUNT(*) FROM dbo.StockTransferLines WHERE TransferID = @id)
+            WHERE TransferID = @id;
+            COMMIT TRANSACTION;
+            SELECT 1;
+            """,
+            central))
         {
-            await transaction.RollbackAsync(cancellationToken);
-            throw;
+            Id(save, "@id", transferId);
+            save.Parameters.Add("@existing", SqlDbType.Bit).Value = existingId is not null;
+            Id(save, "@business", actor.BusinessId);
+            Id(save, "@from", fromBranch);
+            Id(save, "@to", toBranch);
+            Text(save, "@notes", notes, TransferRules.MaxNotes);
+            Id(save, "@user", actor.UserId);
+            Text(save, "@userName", Limit(actor.DisplayName, 200), 200);
+            save.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(rows);
+            switch (Convert.ToInt32(await save.ExecuteScalarAsync(cancellationToken)))
+            {
+                case -1: throw new TransferException(NotFound, StatusCodes.Status404NotFound);
+                case -2: throw new TransferException("التحويل مثبّت. ألغِ تثبيته أولاً لتعديله.", StatusCodes.Status409Conflict);
+            }
         }
 
         return await DetailAsync(central, null, actor, transferId, isAdmin, cancellationToken);
+    }
+
+    /// <summary>الفروع النشطة ووحدات الأصناف والأصناف المطلوبة في ذهاب واحد إلى المركز.</summary>
+    private static async Task<(Dictionary<Guid, string> Branches, List<StockUnitLink> Links, Dictionary<Guid, (string Number, string? Name)> Items)> SaveLookupsAsync(
+        SqlConnection central, Guid businessId, IReadOnlyCollection<Guid> itemIds, CancellationToken cancellationToken)
+    {
+        var branches = new Dictionary<Guid, string>();
+        var links = new List<StockUnitLink>();
+        var items = new Dictionary<Guid, (string Number, string? Name)>();
+        await using var command = new SqlCommand(
+            $"""
+             {BranchesSql}
+             {LinksSql}
+             SELECT ItemID, ItemNumber, ItemName FROM dbo.Items
+             WHERE IsActive = 1 AND ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
+             """,
+            central);
+        Id(command, "@business", businessId);
+        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", itemIds);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) branches[reader.GetGuid(0)] = reader.GetString(1);
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) links.Add(new StockUnitLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetDecimal(2)));
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) items[reader.GetGuid(0)] = (reader.GetString(1), NullableString(reader, 2));
+        return (branches, links, items);
     }
 
     public async Task<object> DeleteAsync(PosDeviceContext actor, Guid transferId, CancellationToken cancellationToken)
@@ -428,46 +439,49 @@ public sealed class TransferService(
             try
             {
                 await CentralStock.RequireReadyAsync(central, transaction, cancellationToken);
-                var header = await LockAsync(central, transaction, actor, transferId, cancellationToken);
+                var (header, branches, lines, requires, numbers) = await LoadForPostingAsync(central, transaction, actor, transferId, cancellationToken);
                 if (header.Status != TransferStatuses.Draft) throw new TransferException("التحويل مثبّت مسبقاً.", StatusCodes.Status409Conflict);
-                var branches = await BranchesAsync(central, transaction, actor.BusinessId, cancellationToken);
                 if (!branches.ContainsKey(header.FromBranchId) || !branches.ContainsKey(header.ToBranchId))
                 {
                     throw new TransferException("أحد الفرعين لم يعد نشطاً.");
                 }
 
-                var lines = await LinesAsync(central, transaction, transferId, cancellationToken);
                 if (lines.Count == 0) throw new TransferException("أضف صنفاً واحداً على الأقل.");
-                var requires = await RequireReceiptAsync(central, transaction, actor.BusinessId, cancellationToken);
                 var round = header.SendRound + 1;
-                var numbers = await OwnerNumbersAsync(central, transaction, lines, cancellationToken);
                 var states = lines.Select(line => State(line, numbers)).ToList();
                 var plans = TransferRules.PlanSend(header.FromBranchId, header.ToBranchId, states, requires);
                 var results = await ApplyAsync(central, transaction, header.TransferId, round, plans, actor.UserId, cancellationToken);
-                foreach (var line in lines)
+                var lineValues = lines.Select(line =>
                 {
                     var outResult = results.Single(result => result.Plan.LineId == line.LineId && result.Plan.SourceType == StockSourceTypes.TransferOut);
                     var inResult = results.SingleOrDefault(result => result.Plan.LineId == line.LineId && result.Plan.SourceType == StockSourceTypes.TransferIn);
-                    await using var update = new SqlCommand(
-                        """
-                        UPDATE dbo.StockTransferLines
-                        SET FromBefore = @fromBefore, FromAfter = @fromAfter,
-                            ToBefore = @toBefore, ToAfter = @toAfter, ReceivedQuantity = @received
-                        WHERE LineID = @line;
-                        """,
-                        central,
-                        transaction);
-                    Id(update, "@line", line.LineId);
-                    NullableQuantity(update, "@fromBefore", TransferRules.SellableQuantity(outResult.Previous, line.OwnerFactor));
-                    NullableQuantity(update, "@fromAfter", TransferRules.SellableQuantity(outResult.Resulting, line.OwnerFactor));
-                    NullableQuantity(update, "@toBefore", inResult is null ? null : TransferRules.SellableQuantity(inResult.Previous, line.OwnerFactor));
-                    NullableQuantity(update, "@toAfter", inResult is null ? null : TransferRules.SellableQuantity(inResult.Resulting, line.OwnerFactor));
-                    NullableQuantity(update, "@received", requires ? null : line.Quantity);
-                    await update.ExecuteNonQueryAsync(cancellationToken);
-                }
+                    return new
+                    {
+                        line = line.LineId,
+                        fromBefore = (decimal?)TransferRules.SellableQuantity(outResult.Previous, line.OwnerFactor),
+                        fromAfter = (decimal?)TransferRules.SellableQuantity(outResult.Resulting, line.OwnerFactor),
+                        toBefore = inResult is null ? null : (decimal?)TransferRules.SellableQuantity(inResult.Previous, line.OwnerFactor),
+                        toAfter = inResult is null ? null : (decimal?)TransferRules.SellableQuantity(inResult.Resulting, line.OwnerFactor),
+                        received = requires ? null : (decimal?)line.Quantity,
+                    };
+                }).ToList();
 
+                // الأسطر ورأس التحويل في ذهاب واحد.
                 await using (var header2 = new SqlCommand(
                     """
+                    UPDATE target
+                    SET FromBefore = source.fromBefore, FromAfter = source.fromAfter,
+                        ToBefore = source.toBefore, ToAfter = source.toAfter, ReceivedQuantity = source.received
+                    FROM dbo.StockTransferLines AS target
+                    INNER JOIN OPENJSON(@lines) WITH (
+                        line uniqueidentifier '$.line',
+                        fromBefore decimal(18, 4) '$.fromBefore',
+                        fromAfter decimal(18, 4) '$.fromAfter',
+                        toBefore decimal(18, 4) '$.toBefore',
+                        toAfter decimal(18, 4) '$.toAfter',
+                        received decimal(18, 4) '$.received') AS source ON source.line = target.LineID
+                    WHERE target.TransferID = @id;
+
                     UPDATE dbo.StockTransfers
                     SET Status = @status, RequiresReceipt = @requires, SendRound = @round, HasDifference = 0,
                         SentAt = SYSUTCDATETIME(), SentByUserID = @user, SentByName = @userName,
@@ -485,6 +499,7 @@ public sealed class TransferService(
                     header2.Parameters.Add("@requires", SqlDbType.Bit).Value = requires;
                     header2.Parameters.Add("@round", SqlDbType.Int).Value = round;
                     Id(header2, "@user", actor.UserId);
+                    header2.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(lineValues);
                     Text(header2, "@userName", Limit(actor.DisplayName, 200), 200);
                     await header2.ExecuteNonQueryAsync(cancellationToken);
                 }
@@ -510,47 +525,49 @@ public sealed class TransferService(
             try
             {
                 await CentralStock.RequireReadyAsync(central, transaction, cancellationToken);
-                var header = await LockAsync(central, transaction, actor, transferId, cancellationToken);
+                var (header, _, lines, _, numbers) = await LoadForPostingAsync(central, transaction, actor, transferId, cancellationToken);
                 if (header.Status != TransferStatuses.InTransit) throw new TransferException("التحويل ليس بانتظار الاستلام.", StatusCodes.Status409Conflict);
                 if (header.ToBranchId != actor.BranchId && !isAdmin)
                 {
                     throw new TransferException("الاستلام من جهاز في الفرع المستلِم، أو بواسطة المدير.", StatusCodes.Status403Forbidden);
                 }
 
-                var lines = await LinesAsync(central, transaction, transferId, cancellationToken);
-                var numbers = await OwnerNumbersAsync(central, transaction, lines, cancellationToken);
                 var received = TransferRules.CleanReceived(
                     lines.Select(line => State(line, numbers)),
                     (request.Lines ?? []).Where(line => line.ReceivedQuantity is not null).Select(line => (line.LineId, line.ReceivedQuantity!.Value)));
                 var states = lines.Select(line => State(line, numbers) with { ReceivedQuantity = received[line.LineId] }).ToList();
                 var plans = TransferRules.PlanReceive(header.ToBranchId, states);
                 var results = await ApplyAsync(central, transaction, header.TransferId, header.SendRound, plans, actor.UserId, cancellationToken);
-                foreach (var line in lines)
+                var lineValues = lines.Select(line =>
                 {
                     var result = results.SingleOrDefault(candidate => candidate.Plan.LineId == line.LineId);
-                    await using var update = new SqlCommand(
-                        """
-                        DECLARE @current decimal(18, 4) = ISNULL((SELECT CASE WHEN IsQuantityInitialized = 1 THEN OnHandQuantity END
-                                                                  FROM dbo.BranchStockSnapshots WHERE BranchID = @branch AND ItemID = @owner), 0);
-                        UPDATE dbo.StockTransferLines
-                        SET ReceivedQuantity = @received,
-                            ToBefore = COALESCE(@toBefore, ROUND(@current / OwnerFactor, 4)),
-                            ToAfter = COALESCE(@toAfter, ROUND(@current / OwnerFactor, 4))
-                        WHERE LineID = @line;
-                        """,
-                        central,
-                        transaction);
-                    Id(update, "@line", line.LineId);
-                    Id(update, "@branch", header.ToBranchId);
-                    Id(update, "@owner", line.OwnerItemId);
-                    Quantity(update, "@received", received[line.LineId]);
-                    NullableQuantity(update, "@toBefore", result is null ? null : TransferRules.SellableQuantity(result.Previous, line.OwnerFactor));
-                    NullableQuantity(update, "@toAfter", result is null ? null : TransferRules.SellableQuantity(result.Resulting, line.OwnerFactor));
-                    await update.ExecuteNonQueryAsync(cancellationToken);
-                }
+                    return new
+                    {
+                        line = line.LineId,
+                        received = received[line.LineId],
+                        toBefore = result is null ? null : (decimal?)TransferRules.SellableQuantity(result.Previous, line.OwnerFactor),
+                        toAfter = result is null ? null : (decimal?)TransferRules.SellableQuantity(result.Resulting, line.OwnerFactor),
+                    };
+                }).ToList();
 
+                // الأسطر (سطر لم يُستلم منه شيء يأخذ رصيد المستلِم الحالي قبل وبعد) ورأس التحويل في ذهاب واحد.
                 await using (var close = new SqlCommand(
                     """
+                    UPDATE target
+                    SET ReceivedQuantity = source.received,
+                        ToBefore = COALESCE(source.toBefore, ROUND(ISNULL(current_.Quantity, 0) / target.OwnerFactor, 4)),
+                        ToAfter = COALESCE(source.toAfter, ROUND(ISNULL(current_.Quantity, 0) / target.OwnerFactor, 4))
+                    FROM dbo.StockTransferLines AS target
+                    INNER JOIN OPENJSON(@lines) WITH (
+                        line uniqueidentifier '$.line',
+                        received decimal(18, 4) '$.received',
+                        toBefore decimal(18, 4) '$.toBefore',
+                        toAfter decimal(18, 4) '$.toAfter') AS source ON source.line = target.LineID
+                    OUTER APPLY (SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END AS Quantity
+                                 FROM dbo.BranchStockSnapshots AS snapshot
+                                 WHERE snapshot.BranchID = @branch AND snapshot.ItemID = target.OwnerItemID) AS current_
+                    WHERE target.TransferID = @id;
+
                     UPDATE dbo.StockTransfers
                     SET Status = N'Received', HasDifference = @difference,
                         ReceivedAt = SYSUTCDATETIME(), ReceivedByUserID = @user, ReceivedByName = @userName, UpdatedAt = SYSUTCDATETIME()
@@ -561,6 +578,8 @@ public sealed class TransferService(
                 {
                     Id(close, "@id", transferId);
                     close.Parameters.Add("@difference", SqlDbType.Bit).Value = TransferRules.HasDifference(states);
+                    Id(close, "@branch", header.ToBranchId);
+                    close.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(lineValues);
                     Id(close, "@user", actor.UserId);
                     Text(close, "@userName", Limit(actor.DisplayName, 200), 200);
                     await close.ExecuteNonQueryAsync(cancellationToken);
@@ -787,11 +806,8 @@ public sealed class TransferService(
 
     private async Task<object> DetailAsync(SqlConnection central, SqlTransaction? transaction, PosDeviceContext actor, Guid transferId, bool isAdmin, CancellationToken cancellationToken)
     {
-        object? header = null;
-        Guid fromBranch = Guid.Empty;
-        Guid toBranch = Guid.Empty;
-        string status = TransferStatuses.Draft;
-        await using (var command = new SqlCommand(
+        // الرأس والأسطر مع رصيد الفرعين واسم صنف المالك في ذهاب واحد إلى المركز.
+        await using var command = new SqlCommand(
             """
             SELECT transfer.TransferID, transfer.TransferNumber, transfer.FromBranchID, fromBranch.BranchName,
                    transfer.ToBranchID, toBranch.BranchName, transfer.Status, transfer.RequiresReceipt, transfer.Notes,
@@ -806,80 +822,85 @@ public sealed class TransferService(
             LEFT JOIN dbo.Branches AS fromBranch ON fromBranch.BranchID = transfer.FromBranchID
             LEFT JOIN dbo.Branches AS toBranch ON toBranch.BranchID = transfer.ToBranchID
             WHERE transfer.TransferID = @id AND transfer.BusinessID = @business;
+
+            SELECT line.LineID, line.LineNumber, line.ItemID, line.ItemNumber, line.ItemName, line.Quantity, line.OwnerItemID, line.OwnerFactor,
+                   line.ReceivedQuantity, line.FromBefore, line.FromAfter, line.ToBefore, line.ToAfter,
+                   ISNULL((SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END
+                           FROM dbo.BranchStockSnapshots AS snapshot
+                           WHERE snapshot.BranchID = transfer.FromBranchID AND snapshot.ItemID = line.OwnerItemID), 0),
+                   ISNULL((SELECT CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END
+                           FROM dbo.BranchStockSnapshots AS snapshot
+                           WHERE snapshot.BranchID = transfer.ToBranchID AND snapshot.ItemID = line.OwnerItemID), 0),
+                   owner.ItemNumber, owner.ItemName
+            FROM dbo.StockTransferLines AS line
+            INNER JOIN dbo.StockTransfers AS transfer ON transfer.TransferID = line.TransferID AND transfer.BusinessID = @business
+            LEFT JOIN dbo.Items AS owner ON owner.ItemID = line.OwnerItemID
+            WHERE line.TransferID = @id
+            ORDER BY line.LineNumber;
             """,
             central,
-            transaction))
+            transaction);
+        Id(command, "@id", transferId);
+        Id(command, "@business", actor.BusinessId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
+        var toBranch = reader.GetGuid(4);
+        var status = reader.GetString(6);
+        var requires = reader.GetBoolean(7);
+        var header = new
         {
-            Id(command, "@id", transferId);
-            Id(command, "@business", actor.BusinessId);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
-            fromBranch = reader.GetGuid(2);
-            toBranch = reader.GetGuid(4);
-            status = reader.GetString(6);
-            var requires = reader.GetBoolean(7);
-            header = new
+            transferId = reader.GetGuid(0),
+            transferNumber = reader.GetInt32(1),
+            fromBranchId = reader.GetGuid(2),
+            fromBranchName = NullableString(reader, 3) ?? "—",
+            toBranchId = toBranch,
+            toBranchName = NullableString(reader, 5) ?? "—",
+            status,
+            statusText = TransferRules.StatusText(status, requires),
+            requiresReceipt = requires,
+            notes = NullableString(reader, 8),
+            totalQuantity = reader.GetDecimal(9),
+            lineCount = reader.GetInt32(10),
+            hasDifference = reader.GetBoolean(11),
+            everSent = reader.GetInt32(12) > 0,
+            createdAt = Utc(reader.GetDateTime(13)),
+            createdByName = NullableString(reader, 14),
+            sentAt = reader.IsDBNull(15) ? (DateTime?)null : Utc(reader.GetDateTime(15)),
+            sentByName = NullableString(reader, 16),
+            receivedAt = reader.IsDBNull(17) ? (DateTime?)null : Utc(reader.GetDateTime(17)),
+            receivedByName = NullableString(reader, 18),
+            pendingPostings = reader.GetInt32(19),
+            failedMessage = NullableString(reader, 20),
+            canReceive = status == TransferStatuses.InTransit && (toBranch == actor.BranchId || isAdmin),
+        };
+
+        await reader.NextResultAsync(cancellationToken);
+        var lines = new List<object>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var factor = reader.GetDecimal(7);
+            lines.Add(new
             {
-                transferId = reader.GetGuid(0),
-                transferNumber = reader.GetInt32(1),
-                fromBranchId = fromBranch,
-                fromBranchName = NullableString(reader, 3) ?? "—",
-                toBranchId = toBranch,
-                toBranchName = NullableString(reader, 5) ?? "—",
-                status,
-                statusText = TransferRules.StatusText(status, requires),
-                requiresReceipt = requires,
-                notes = NullableString(reader, 8),
-                totalQuantity = reader.GetDecimal(9),
-                lineCount = reader.GetInt32(10),
-                hasDifference = reader.GetBoolean(11),
-                everSent = reader.GetInt32(12) > 0,
-                createdAt = Utc(reader.GetDateTime(13)),
-                createdByName = NullableString(reader, 14),
-                sentAt = reader.IsDBNull(15) ? (DateTime?)null : Utc(reader.GetDateTime(15)),
-                sentByName = NullableString(reader, 16),
-                receivedAt = reader.IsDBNull(17) ? (DateTime?)null : Utc(reader.GetDateTime(17)),
-                receivedByName = NullableString(reader, 18),
-                pendingPostings = reader.GetInt32(19),
-                failedMessage = NullableString(reader, 20),
-                canReceive = status == TransferStatuses.InTransit && (toBranch == actor.BranchId || isAdmin),
-            };
+                lineId = reader.GetGuid(0),
+                lineNumber = reader.GetInt32(1),
+                itemId = reader.GetGuid(2),
+                itemNumber = reader.GetString(3),
+                itemName = NullableString(reader, 4) ?? "",
+                quantity = reader.GetDecimal(5),
+                receivedQuantity = NullableDecimal(reader, 8),
+                unitsPerItem = factor,
+                ownerItemNumber = NullableString(reader, 15) ?? "",
+                ownerItemName = NullableString(reader, 16) ?? "",
+                fromQuantity = TransferRules.SellableQuantity(reader.GetDecimal(13), factor),
+                toQuantity = TransferRules.SellableQuantity(reader.GetDecimal(14), factor),
+                fromBefore = NullableDecimal(reader, 9),
+                fromAfter = NullableDecimal(reader, 10),
+                toBefore = NullableDecimal(reader, 11),
+                toAfter = NullableDecimal(reader, 12),
+            });
         }
 
-        var lines = await LinesAsync(central, transaction, transferId, cancellationToken);
-        var owners = lines.Select(line => line.OwnerItemId).Distinct().ToList();
-        var fromQuantities = await SnapshotQuantitiesAsync(central, transaction, fromBranch, owners, cancellationToken);
-        var toQuantities = await SnapshotQuantitiesAsync(central, transaction, toBranch, owners, cancellationToken);
-        var ownerNames = await ItemsAsync(central, transaction, owners, cancellationToken, activeOnly: false);
-        var stored = await StoredAsync(central, transaction, transferId, cancellationToken);
-        return new
-        {
-            transfer = header,
-            lines = lines.Select(line =>
-            {
-                stored.TryGetValue(line.LineId, out var before);
-                ownerNames.TryGetValue(line.OwnerItemId, out var owner);
-                return new
-                {
-                    lineId = line.LineId,
-                    lineNumber = line.LineNumber,
-                    itemId = line.ItemId,
-                    itemNumber = line.ItemNumber,
-                    itemName = line.ItemName ?? "",
-                    quantity = line.Quantity,
-                    receivedQuantity = line.ReceivedQuantity,
-                    unitsPerItem = line.OwnerFactor,
-                    ownerItemNumber = owner.Number ?? "",
-                    ownerItemName = owner.Name ?? "",
-                    fromQuantity = TransferRules.SellableQuantity(fromQuantities.GetValueOrDefault(line.OwnerItemId), line.OwnerFactor),
-                    toQuantity = TransferRules.SellableQuantity(toQuantities.GetValueOrDefault(line.OwnerItemId), line.OwnerFactor),
-                    fromBefore = before.FromBefore,
-                    fromAfter = before.FromAfter,
-                    toBefore = before.ToBefore,
-                    toAfter = before.ToAfter,
-                };
-            }),
-        };
+        return new { transfer = header, lines };
     }
 
     // ------------------------------------------------------------------
@@ -902,16 +923,32 @@ public sealed class TransferService(
         CancellationToken cancellationToken)
     {
         var results = new List<AppliedPosting>(plans.Count);
-        foreach (var plan in plans)
-        {
-            await using var command = new SqlCommand(
-                """
-                DECLARE @now datetime2(0) = SYSUTCDATETIME();
-                DECLARE @previous decimal(18, 4) = ISNULL((
+        if (plans.Count == 0) return results;
+        // كل الحركات في ذهاب واحد إلى المركز، بنفس الترتيب: حركتان على نفس المالك (قطعة وكرتونتها) تتراكمان كما كانتا.
+        await using var command = new SqlCommand(
+            """
+            SET NOCOUNT ON;
+            DECLARE @plans TABLE (Seq int NOT NULL PRIMARY KEY, BranchID uniqueidentifier NOT NULL, ItemID uniqueidentifier NOT NULL,
+                                  ItemNumber nvarchar(100) NULL, SourceType nvarchar(40) NOT NULL, Delta decimal(18, 4) NOT NULL);
+            INSERT INTO @plans (Seq, BranchID, ItemID, ItemNumber, SourceType, Delta)
+            SELECT seq, branch, item, number, source, delta
+            FROM OPENJSON(@json) WITH (seq int '$.seq', branch uniqueidentifier '$.branch', item uniqueidentifier '$.item',
+                                       number nvarchar(100) '$.number', source nvarchar(40) '$.source', delta decimal(18, 4) '$.delta');
+            DECLARE @results TABLE (Seq int NOT NULL PRIMARY KEY, Previous decimal(18, 4) NOT NULL, Resulting decimal(18, 4) NOT NULL);
+            DECLARE @now datetime2(0) = SYSUTCDATETIME();
+            DECLARE @seq int = 0, @branch uniqueidentifier, @item uniqueidentifier, @number nvarchar(100), @source nvarchar(40),
+                    @delta decimal(18, 4), @previous decimal(18, 4), @resulting decimal(18, 4), @id uniqueidentifier;
+            WHILE 1 = 1
+            BEGIN
+                SELECT TOP (1) @seq = Seq, @branch = BranchID, @item = ItemID, @number = ItemNumber, @source = SourceType, @delta = Delta
+                FROM @plans WHERE Seq > @seq ORDER BY Seq;
+                IF @@ROWCOUNT = 0 BREAK;
+                SET @id = NEWID();
+                SET @previous = ISNULL((
                     SELECT CASE WHEN IsQuantityInitialized = 1 THEN OnHandQuantity END
                     FROM dbo.BranchStockSnapshots WITH (UPDLOCK, HOLDLOCK)
                     WHERE BranchID = @branch AND ItemID = @item), 0);
-                DECLARE @resulting decimal(18, 4) = @previous + @delta;
+                SET @resulting = @previous + @delta;
 
                 UPDATE dbo.BranchStockSnapshots
                 SET OnHandQuantity = @resulting, IsQuantityInitialized = 1, LastMovementAt = @now,
@@ -932,24 +969,31 @@ public sealed class TransferService(
                     (PostingID, TransferID, SendRound, BranchID, ItemID, ItemNumber, SourceType, QuantityDelta, Status, CreatedAt, CreatedByUserID)
                 VALUES (@id, @transfer, @round, @branch, @item, @number, @source, @delta, N'Pending', @now, @user);
 
-                SELECT @previous, @resulting;
-                """,
-                central,
-                transaction);
-            Id(command, "@id", Guid.NewGuid());
-            Id(command, "@transfer", transferId);
-            command.Parameters.Add("@round", SqlDbType.Int).Value = round;
-            Id(command, "@branch", plan.BranchId);
-            Id(command, "@item", plan.ItemId);
-            Text(command, "@number", plan.ItemNumber, 100);
-            Text(command, "@source", plan.SourceType, 40);
-            Quantity(command, "@delta", plan.QuantityDelta);
-            Id(command, "@user", userId);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            await reader.ReadAsync(cancellationToken);
-            results.Add(new AppliedPosting(plan, reader.GetDecimal(0), reader.GetDecimal(1)));
+                INSERT INTO @results (Seq, Previous, Resulting) VALUES (@seq, @previous, @resulting);
+            END;
+            SELECT Seq, Previous, Resulting FROM @results ORDER BY Seq;
+            """,
+            central,
+            transaction);
+        Id(command, "@transfer", transferId);
+        command.Parameters.Add("@round", SqlDbType.Int).Value = round;
+        Id(command, "@user", userId);
+        command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(plans.Select((plan, index) => new
+        {
+            seq = index + 1,
+            branch = plan.BranchId,
+            item = plan.ItemId,
+            number = Limit(plan.ItemNumber, 100),
+            source = plan.SourceType,
+            delta = plan.QuantityDelta,
+        }));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            results.Add(new AppliedPosting(plans[reader.GetInt32(0) - 1], reader.GetDecimal(1), reader.GetDecimal(2)));
         }
 
+        if (results.Count != plans.Count) throw new InvalidOperationException("Transfer postings were not all applied.");
         return results;
     }
 
@@ -1005,12 +1049,16 @@ public sealed class TransferService(
             ?? throw new TransferException(CentralRequired, StatusCodes.Status503ServiceUnavailable);
         try
         {
+            // الفحص مرة واحدة لكل قاعدة مركز: الجداول لا تختفي بعد الترحيل، وكل ذهاب إلى المركز له ثمن.
+            var key = central.DataSource + "|" + central.Database;
+            if (ReadyCentrals.ContainsKey(key)) return central;
             await using var check = new SqlCommand("SELECT OBJECT_ID(N'dbo.StockTransferPostings', N'U');", central);
             if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull)
             {
                 throw new TransferException(CentralNotUpdated, StatusCodes.Status503ServiceUnavailable);
             }
 
+            ReadyCentrals[key] = true;
             return central;
         }
         catch
@@ -1018,6 +1066,52 @@ public sealed class TransferService(
             await central.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// للتثبيت والاستلام، في ذهاب واحد إلى المركز داخل المعاملة: رأس التحويل مقفولاً، الفروع النشطة، الأسطر،
+    /// إعداد تأكيد الاستلام، وأرقام أصناف المالك.
+    /// </summary>
+    private static async Task<(Header Header, Dictionary<Guid, string> Branches, List<LineRow> Lines, bool RequiresReceipt, Dictionary<Guid, (string Number, string? Name)> Owners)>
+        LoadForPostingAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid transferId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            $"""
+             SELECT TransferID, TransferNumber, BusinessID, FromBranchID, ToBranchID, Status, RequiresReceipt, SendRound
+             FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
+             WHERE TransferID = @id AND BusinessID = @business;
+             {BranchesSql}
+             SELECT LineID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, OwnerItemID, OwnerFactor, ReceivedQuantity
+             FROM dbo.StockTransferLines WHERE TransferID = @id ORDER BY LineNumber;
+             SELECT RequireReceipt FROM dbo.StockTransferSettings WHERE BusinessID = @business;
+             SELECT ItemID, ItemNumber, ItemName FROM dbo.Items
+             WHERE ItemID IN (SELECT OwnerItemID FROM dbo.StockTransferLines WHERE TransferID = @id);
+             """,
+            central,
+            transaction);
+        Id(command, "@id", transferId);
+        Id(command, "@business", actor.BusinessId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
+        var header = new Header(reader.GetGuid(0), reader.GetInt32(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(4),
+            reader.GetString(5), reader.GetBoolean(6), reader.GetInt32(7));
+        await reader.NextResultAsync(cancellationToken);
+        var branches = new Dictionary<Guid, string>();
+        while (await reader.ReadAsync(cancellationToken)) branches[reader.GetGuid(0)] = reader.GetString(1);
+        await reader.NextResultAsync(cancellationToken);
+        var lines = new List<LineRow>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            lines.Add(new LineRow(reader.GetGuid(0), reader.GetInt32(1), reader.GetGuid(2), reader.GetString(3), NullableString(reader, 4),
+                reader.GetDecimal(5), reader.GetGuid(6), reader.GetDecimal(7), reader.IsDBNull(8) ? null : reader.GetDecimal(8)));
+        }
+
+        await reader.NextResultAsync(cancellationToken);
+        var requires = await reader.ReadAsync(cancellationToken) && !reader.IsDBNull(0) && reader.GetBoolean(0);
+        await reader.NextResultAsync(cancellationToken);
+        var owners = new Dictionary<Guid, (string Number, string? Name)>();
+        while (await reader.ReadAsync(cancellationToken)) owners[reader.GetGuid(0)] = (reader.GetString(1), NullableString(reader, 2));
+        return (header, branches, lines, requires, owners);
     }
 
     private static async Task<Header> LockAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid transferId, CancellationToken cancellationToken)
@@ -1081,30 +1175,19 @@ public sealed class TransferService(
         new(line.LineId, line.OwnerItemId, owners.TryGetValue(line.OwnerItemId, out var owner) ? owner.Number : line.ItemNumber,
             line.OwnerFactor, line.Quantity, line.ReceivedQuantity);
 
-    private static Task<Dictionary<Guid, (string Number, string? Name)>> OwnerNumbersAsync(
-        SqlConnection central, SqlTransaction transaction, IReadOnlyList<LineRow> lines, CancellationToken cancellationToken) =>
-        ItemsAsync(central, transaction, lines.Select(line => line.OwnerItemId).Distinct().ToList(), cancellationToken, activeOnly: false);
+    private const string BranchesSql =
+        """
+        SELECT BranchID, BranchName FROM dbo.Branches
+        WHERE BusinessID = @business AND IsActive = 1
+        ORDER BY BranchName;
+        """;
 
-    private static async Task<Dictionary<Guid, string>> BranchesAsync(SqlConnection central, SqlTransaction? transaction, Guid businessId, CancellationToken cancellationToken)
-    {
-        var branches = new Dictionary<Guid, string>();
-        await using var command = new SqlCommand(
-            """
-            SELECT BranchID, BranchName FROM dbo.Branches
-            WHERE BusinessID = @business AND IsActive = 1
-            ORDER BY BranchName;
-            """,
-            central,
-            transaction);
-        Id(command, "@business", businessId);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken))
-        {
-            branches[reader.GetGuid(0)] = reader.GetString(1);
-        }
-
-        return branches;
-    }
+    private const string LinksSql =
+        """
+        SELECT ItemID, InternalUnitItemID, UnitsPerPackage
+        FROM dbo.ItemUnits
+        WHERE IsActive = 1 AND InternalUnitItemID IS NOT NULL AND InternalUnitItemID <> ItemID AND UnitsPerPackage > 0;
+        """;
 
     private static async Task<bool> RequireReceiptAsync(SqlConnection central, SqlTransaction? transaction, Guid businessId, CancellationToken cancellationToken)
     {
@@ -1116,14 +1199,7 @@ public sealed class TransferService(
     private static async Task<List<StockUnitLink>> LinksAsync(SqlConnection central, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
         var links = new List<StockUnitLink>();
-        await using var command = new SqlCommand(
-            """
-            SELECT ItemID, InternalUnitItemID, UnitsPerPackage
-            FROM dbo.ItemUnits
-            WHERE IsActive = 1 AND InternalUnitItemID IS NOT NULL AND InternalUnitItemID <> ItemID AND UnitsPerPackage > 0;
-            """,
-            central,
-            transaction);
+        await using var command = new SqlCommand(LinksSql, central, transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {

@@ -13,6 +13,7 @@ import {
   type TransferBranch,
   type TransferClient,
   type TransferDetail,
+  type TransferDraftBackup,
   type TransferDraftLine,
   type TransferFilters,
   type TransferItemInfo,
@@ -22,6 +23,18 @@ import { formatDate, formatDateTime, formatTime } from "../dateFormat";
 import { distinctBranches } from "../distinct";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { buildTransferHtml } from "../inventory/transferPrint";
+import {
+  AUTOSAVE_RETRY_MS,
+  autosaveText,
+  clearDraftBackup,
+  readDraftBackup,
+  TRANSFER_BACKUP_KEY,
+  useAutosaveTimer,
+  useSerialQueue,
+  writeDraftBackup,
+  type AutosaveState,
+  type DraftBackup,
+} from "../inventory/draftAutosave";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
@@ -32,7 +45,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; transferId: string | null; back: View; nonce?: number } | { kind: "browse" };
+type View = { kind: "menu" } | { kind: "edit"; transferId: string | null; back: View; nonce?: number; restore?: TransferDraftBackup } | { kind: "browse" };
 
 const qty = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { maximumFractionDigits: 4 });
@@ -68,6 +81,11 @@ function desktopKeyboardAvailable(): boolean {
 export function TransfersScreen({ session, userName = "", onBack }: { session: DeviceSession; userName?: string; onBack: () => void }) {
   const client = useMemo(() => createTransferClient(session), [session]);
   const [view, setView] = useState<View>({ kind: "menu" });
+  // نسخة على هذا الجهاز من تحويل لم يكتمل حفظه (انقطاع كهرباء أو مركز غير متاح): تُعرض للاستعادة.
+  const [backup, setBackup] = useState<DraftBackup<TransferDraftBackup> | null>(() => readDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY));
+  useEffect(() => {
+    if (view.kind === "menu") setBackup(readDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY));
+  }, [view]);
 
   if (view.kind === "edit") {
     return (
@@ -77,6 +95,7 @@ export function TransfersScreen({ session, userName = "", onBack }: { session: D
         companyName={session.businessName}
         userName={userName}
         transferId={view.transferId}
+        restore={view.restore ?? null}
         onBack={() => setView(view.back)}
       />
     );
@@ -95,6 +114,15 @@ export function TransfersScreen({ session, userName = "", onBack }: { session: D
   return (
     <section className="card home-menu purchases" dir="rtl" aria-label="تحويل بضاعة">
       <ScreenHeader title="تحويل بضاعة" onBack={onBack} />
+      {backup ? (
+        <div className="draft-restore" role="alert">
+          <span>
+            تحويل لم يكتمل حفظه على الخادم{backup.data.transferNumber ? ` (رقم ${backup.data.transferNumber})` : ""}: {backup.data.lines.length} صنف، آخر تعديل {formatTime(backup.savedAt)}.
+          </span>
+          <button type="button" className="primary-button" onClick={() => setView({ kind: "edit", transferId: backup.data.transferId, back: { kind: "menu" }, nonce: Date.now(), restore: backup.data })}>استعادة</button>
+          <button type="button" onClick={() => { clearDraftBackup(TRANSFER_BACKUP_KEY); setBackup(null); }}>تجاهل</button>
+        </div>
+      ) : null}
       <div className="home-nav">
         <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() })}>
           <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
@@ -138,11 +166,12 @@ interface LiveQuantity {
   to: number | null;
 }
 
-function TransferEditor({ client, companyName, userName, transferId, onBack }: {
+function TransferEditor({ client, companyName, userName, transferId, restore, onBack }: {
   client: TransferClient;
   companyName: string;
   userName: string;
   transferId: string | null;
+  restore: TransferDraftBackup | null;
   onBack: () => void;
 }) {
   const [branches, setBranches] = useState<TransferBranch[]>([]);
@@ -175,7 +204,32 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
   const receiving = header?.canReceive === true;
   const showReceived = header?.requiresReceipt === true && status !== "Draft";
 
+  // الحفظ التلقائي: كل تعديل يزيد revision؛ الحفظ ينجح «كاملاً» إن لم يتغير شيء أثناءه.
+  const [revision, setRevision] = useState(0);
+  const revisionRef = useRef(0);
+  const [retryTick, setRetryTick] = useState(0);
+  const [autosave, setAutosave] = useState<AutosaveState>({ kind: "idle" });
+  const queue = useSerialQueue();
+  // معرّف التحويل على الخادم يُقرأ لحظة تنفيذ الحفظ، فحفظان متتاليان لتحويل جديد لا ينشئان تحويلين.
+  const transferIdRef = useRef<string | null>(transferId);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const applyRestore = useCallback((data: TransferDraftBackup) => {
+    setFromBranch(data.fromBranchId);
+    setToBranch(data.toBranchId);
+    setNotes(data.notes);
+    setLines(data.lines);
+    setDirty(true);
+    revisionRef.current += 1;
+    setRevision(revisionRef.current);
+  }, []);
+
   const fill = useCallback((loaded: TransferDetail) => {
+    transferIdRef.current = loaded.transfer.transferId;
     setDetail(loaded);
     setFromBranch(loaded.transfer.fromBranchId);
     setToBranch(loaded.transfer.toBranchId);
@@ -195,6 +249,8 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
         setRequireReceipt(setup.requireReceipt);
         if (loaded) fill(loaded);
         else setFromBranch(setup.currentBranchId);
+        if (restore && (!loaded || loaded.transfer.status === "Draft")) applyRestore(restore);
+        else if (restore) clearDraftBackup(TRANSFER_BACKUP_KEY);
       })
       .catch((cause) => { if (alive) setError(message(cause, "تعذر تجهيز التحويل.")); })
       .finally(() => {
@@ -203,7 +259,7 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
         window.setTimeout(() => focusStep(transferId ? ENTRY_STEP : 2), 0);
       });
     return () => { alive = false; };
-  }, [client, fill, transferId]);
+  }, [client, fill, applyRestore, transferId, restore]);
 
   const applyPendingFocus = useCallback(() => {
     const wanted = pendingFocus.current;
@@ -227,6 +283,62 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
   function touch() {
     setDirty(true);
     setInfo("");
+    revisionRef.current += 1;
+    setRevision(revisionRef.current);
+  }
+
+  function request() {
+    return {
+      fromBranchId: fromBranch,
+      toBranchId: toBranch,
+      notes,
+      lines: lines.map((line) => ({ itemId: line.itemId, quantity: parseAmount(line.quantity) ?? 0 })),
+    };
+  }
+
+  // نسخة فورية على هذا الجهاز مع كل تعديل (لا تنتظر الشبكة)، وتُمسح حين يكتمل الحفظ على الخادم.
+  useEffect(() => {
+    if (!dirty || !editable || loading) return;
+    writeDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY, {
+      transferId: transferIdRef.current,
+      transferNumber: header?.transferNumber ?? null,
+      fromBranchId: fromBranch,
+      toBranchId: toBranch,
+      notes,
+      lines,
+    });
+  }, [dirty, editable, loading, header, fromBranch, toBranch, notes, lines]);
+
+  // الحفظ التلقائي على الخادم بعد توقف الكتابة لحظات: في الخلفية، بلا شاشة انتظار. لا يحجز رقماً لتحويل بلا أصناف.
+  const canAutosave = dirty && editable && !loading && !!fromBranch && !!toBranch && fromBranch !== toBranch && lines.length > 0 && !firstError;
+  useAutosaveTimer(revision * 1000 + retryTick, canAutosave, () => void autoSave());
+
+  function autoSave(): Promise<TransferDetail | null> {
+    const body = request();
+    const startedAt = revisionRef.current;
+    return queue(async () => {
+      if (!mounted.current) return null;
+      setAutosave({ kind: "saving" });
+      try {
+        const saved = await client.save({ ...body, transferId: transferIdRef.current });
+        transferIdRef.current = saved.transfer.transferId;
+        if (!mounted.current) return saved;
+        // الرأس فقط: الأسطر في النموذج تبقى كما يكتبها المستخدم.
+        setDetail(saved);
+        if (revisionRef.current === startedAt) {
+          setDirty(false);
+          clearDraftBackup(TRANSFER_BACKUP_KEY);
+        }
+        setAutosave({ kind: "saved", at: new Date() });
+        return saved;
+      } catch (cause) {
+        if (mounted.current) {
+          setAutosave({ kind: "failed", message: message(cause, "تعذر الحفظ") });
+          window.setTimeout(() => { if (mounted.current) setRetryTick((value) => value + 1); }, AUTOSAVE_RETRY_MS);
+        }
+        return null;
+      }
+    });
   }
 
   function updateLine(key: string, patch: Partial<TransferDraftLine>) {
@@ -336,16 +448,13 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
     setInfo("");
     if (!needBranches()) return null;
     if (firstError) { setError(firstError); return null; }
+    const body = request();
     setBusy("save");
     try {
-      const saved = await client.save({
-        transferId: header?.transferId ?? null,
-        fromBranchId: fromBranch,
-        toBranchId: toBranch,
-        notes,
-        lines: lines.map((line) => ({ itemId: line.itemId, quantity: parseAmount(line.quantity) ?? 0 })),
-      });
+      const saved = await queue(() => client.save({ ...body, transferId: transferIdRef.current }));
       fill(saved);
+      clearDraftBackup(TRANSFER_BACKUP_KEY);
+      setAutosave({ kind: "idle" });
       if (!quiet) setInfo("تم الحفظ.");
       return saved;
     } catch (cause) {
@@ -363,8 +472,10 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
     setBusy("send");
     setError("");
     try {
-      const result = await client.sendTransfer(saved.transfer.transferId);
+      const result = await queue(() => client.sendTransfer(saved.transfer.transferId));
       fill(result);
+      clearDraftBackup(TRANSFER_BACKUP_KEY);
+      setAutosave({ kind: "idle" });
       setInfo(result.transfer.status === "InTransit"
         ? `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName}، وتُضاف إلى ${result.transfer.toBranchName} عند تأكيد الاستلام.`
         : `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName} وأُضيفت إلى ${result.transfer.toBranchName}.`);
@@ -401,7 +512,7 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
     setBusy("unsend");
     setError("");
     try {
-      fill(await client.unsend(header.transferId));
+      fill(await queue(() => client.unsend(header.transferId)));
       setInfo("أُلغي التثبيت: عادت الكميات كما كانت في الفرعين، والتحويل مسودة يمكن تعديله.");
     } catch (cause) {
       setError(message(cause, "تعذر إلغاء التثبيت."));
@@ -415,7 +526,8 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
     if (!header) { onBack(); return; }
     setBusy("delete");
     try {
-      await client.remove(header.transferId);
+      await queue(() => client.remove(header.transferId));
+      clearDraftBackup(TRANSFER_BACKUP_KEY);
       onBack();
     } catch (cause) {
       setError(message(cause, "تعذر حذف التحويل."));
@@ -467,7 +579,20 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
 
   function leave() {
     setConfirm(null);
+    clearDraftBackup(TRANSFER_BACKUP_KEY);
     onBack();
+  }
+
+  /** رجوع: التعديلات تُحفظ أولاً (الحفظ التلقائي)، ولا يُسأل المستخدم إلا إن تعذر حفظها. */
+  async function back() {
+    if (!dirty) { leave(); return; }
+    if (canAutosave) {
+      setBusy("save");
+      const saved = await autoSave();
+      setBusy("");
+      if (saved) { onBack(); return; }
+    }
+    setConfirm("leave");
   }
 
   const title = header ? `تحويل بضاعة رقم ${header.transferNumber}` : "تحويل بضاعة جديد";
@@ -486,7 +611,7 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
 
   return (
     <section className="new-customer purchase-screen transfer-screen" dir="rtl" aria-label={title} data-own-enter="">
-      <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : leave())} />
+      <ScreenHeader title={title} onBack={() => void back()} />
       <div className="pos-desktop-shell purchase-layout">
         <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
           {loading ? <Waiting label="جاري تجهيز التحويل…" /> : null}
@@ -571,6 +696,9 @@ function TransferEditor({ client, companyName, userName, transferId, onBack }: {
 
             {error ? <p className="form-error" role="alert">{error}</p> : null}
             {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
+            {editable && autosave.kind !== "idle" ? (
+              <p className={autosave.kind === "failed" ? "draft-autosave is-failed" : "draft-autosave"} role="status" aria-label="الحفظ التلقائي">{autosaveText(autosave)}</p>
+            ) : null}
 
             <div className="purchase-lines">
               {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (

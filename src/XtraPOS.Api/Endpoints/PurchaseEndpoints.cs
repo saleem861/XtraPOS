@@ -23,8 +23,9 @@ public static class PurchaseEndpoints
             Run(http, auth, permissions, token, actor => service.GetAsync(actor, invoiceId, token)));
         group.MapPost("/invoices/new", (HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.CreateAsync(actor, token)));
-        group.MapPost("/invoices", (PurchaseService.SaveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
-            Run(http, auth, permissions, token, actor => service.SaveAsync(actor, body ?? new(), token)));
+        // quick=true: الحفظ التلقائي من الشاشة، الرد بلا معلومات الأصناف من المركز (أسرع).
+        group.MapPost("/invoices", (PurchaseService.SaveRequest? body, bool? quick, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, actor => service.SaveAsync(actor, body ?? new(), token, quick == true)));
         group.MapDelete("/invoices/{invoiceId:guid}", (Guid invoiceId, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.DeleteAsync(actor, invoiceId, token)));
         group.MapPost("/invoices/{invoiceId:guid}/approve", (Guid invoiceId, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>

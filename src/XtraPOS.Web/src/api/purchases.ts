@@ -94,6 +94,18 @@ export interface PurchaseInvoice {
   lines: PurchaseLine[];
 }
 
+/** ما يُحفظ على هذا الجهاز من فاتورة لم تصل الخادم بعد (الحفظ التلقائي). */
+export interface PurchaseDraftBackup {
+  invoiceId: string | null;
+  invoiceNumber: number | null;
+  supplier: string;
+  supplierInvoice: string;
+  payment: PaymentMethod;
+  date: string;
+  notes: string;
+  lines: DraftLine[];
+}
+
 export interface SaveInvoiceRequest {
   invoiceId?: string | null;
   supplierName: string;
@@ -269,10 +281,15 @@ export function balanceBefore(data: Pick<SupplierBalance, "balance" | "pendingTo
   return round4(total);
 }
 
-export function toDraftLines(invoice: PurchaseInvoice): DraftLine[] {
+/**
+ * أسطر النموذج من الفاتورة. known: أسطر النموذج قبل الرد، فمعلومات الصنف تبقى كما كانت حين لا يحملها الرد
+ * (رد التثبيت من قاعدة هذا الجهاز قد لا يعرف صنفاً لم يصله بعد).
+ */
+export function toDraftLines(invoice: PurchaseInvoice, known: DraftLine[] = []): DraftLine[] {
+  const byItem = new Map(known.map((line) => [line.item.itemId, line.item]));
   return invoice.lines.map((line) => ({
     key: line.lineId,
-    item: line.item ?? {
+    item: line.item ?? byItem.get(line.itemId) ?? {
       itemId: line.itemId,
       itemNumber: line.itemNumber,
       itemName: line.itemName,
@@ -327,7 +344,9 @@ export function createPurchaseClient(session: DeviceSession) {
     },
     create: () => send<PurchaseInvoice>("/api/purchases/invoices/new", {}, "تعذر فتح فاتورة جديدة."),
     get: (invoiceId: string) => get<PurchaseInvoice>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}`, "تعذر تحميل الفاتورة."),
-    save: (request: SaveInvoiceRequest) => send<PurchaseInvoice>("/api/purchases/invoices", request, "تعذر حفظ الفاتورة."),
+    /** quick: الحفظ التلقائي. الرد بلا معلومات الأصناف (item = null)، فلا يُستعمل لملء الأسطر. */
+    save: (request: SaveInvoiceRequest, options: { quick?: boolean } = {}) =>
+      send<PurchaseInvoice>(options.quick ? "/api/purchases/invoices?quick=true" : "/api/purchases/invoices", request, "تعذر حفظ الفاتورة."),
     remove: (invoiceId: string) =>
       send<{ deleted: boolean }>(`/api/purchases/invoices/${encodeURIComponent(invoiceId)}`, {}, "تعذر حذف الفاتورة.", "DELETE"),
     approve: (invoiceId: string) =>

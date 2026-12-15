@@ -9,6 +9,7 @@ import { TransfersScreen } from "./TransfersScreen";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 const session = {
@@ -136,4 +137,48 @@ describe("TransfersScreen", () => {
     await screen.findByText(/سُجّل الفرق/);
     expect(calls.find((call) => call.url.endsWith("/receive"))?.body).toEqual({ lines: [{ lineId: "l1", receivedQuantity: 4 }] });
   });
+});
+
+describe("TransfersScreen autosave", () => {
+  it("keeps a copy on the device, saves to the server in the background, and offers to restore a copy that never arrived", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    const view = render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await waitFor(() => expect((screen.getByLabelText("الفرع المرسِل") as HTMLSelectElement).value).toBe("store"));
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    fireEvent.change(await screen.findByLabelText("كمية 100"), { target: { value: "7" } });
+
+    expect(JSON.parse(window.localStorage.getItem("xtrapos.draft.transfer") ?? "null").data).toMatchObject({ toBranchId: "nablus", lines: [{ quantity: "7" }] });
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/transfers" && call.method === "POST")).toBe(true), { timeout: 4000 });
+    expect(calls.find((call) => call.url === "/api/transfers" && call.method === "POST")?.body).toMatchObject({ transferId: null, lines: [{ itemId: "i1", quantity: 7 }] });
+    expect(await screen.findByText(/حُفظ تلقائياً/)).toBeTruthy();
+    // الأسطر كما كتبها المستخدم، والرقم من الخادم.
+    expect((screen.getByLabelText("كمية 100") as HTMLInputElement).value).toBe("7");
+    expect(screen.getByDisplayValue("12")).toBeTruthy();
+    await waitFor(() => expect(window.localStorage.getItem("xtrapos.draft.transfer")).toBeNull());
+
+    fireEvent.change(screen.getByLabelText("كمية 100"), { target: { value: "8" } });
+    await user.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(await screen.findByRole("button", { name: /^استعراض/ })).toBeTruthy();
+    const posts = calls.filter((call) => call.url === "/api/transfers" && call.method === "POST");
+    expect(posts.at(-1)?.body).toMatchObject({ transferId: "t1", lines: [{ quantity: 8 }] });
+    view.unmount();
+
+    window.localStorage.setItem("xtrapos.draft.transfer", JSON.stringify({
+      savedAt: "2026-12-15T07:10:00Z",
+      data: {
+        transferId: null, transferNumber: null, fromBranchId: "store", toBranchId: "nablus", notes: "",
+        lines: [{ key: "k1", itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", unitsPerItem: 1, ownerItemNumber: "100", quantity: "3", received: "3" }],
+      },
+    }));
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("1 صنف");
+    await user.click(screen.getByRole("button", { name: "استعادة" }));
+    await waitFor(() => expect((screen.getByLabelText("كمية 100") as HTMLInputElement).value).toBe("3"));
+    expect((screen.getByLabelText("الفرع المستلِم") as HTMLSelectElement).value).toBe("nablus");
+  }, 15000);
 });
