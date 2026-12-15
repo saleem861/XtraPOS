@@ -47,6 +47,7 @@ describe("membership routing settings", () => {
         activeFrom: null, activeTo: null,
       }],
       excluded: [],
+      allMembers: true,
     });
     expect(await screen.findByText(/ووصلت إلى الإدارة المركزية/)).toBeTruthy();
   });

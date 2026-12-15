@@ -64,6 +64,7 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
   const [message, setMessage] = useState("");
   const [priceTypes, setPriceTypes] = useState<PriceType[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
+  const [allMembers, setAllMembers] = useState(true);
   const [preview, setPreview] = useState<RoutingPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -89,6 +90,7 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
         setMaxRules(result.maxRules || 5);
         setDrafts(result.rules.map(toDraft));
         setExcluded(result.excluded ?? []);
+        setAllMembers(result.allMembers ?? true);
         setUpdated({ at: result.updatedAt, by: result.updatedByName, isDefault: result.isDefault });
         setLoaded(true);
       })
@@ -139,7 +141,7 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
     setPreviewing(true);
     setPreviewError("");
     try {
-      setPreview(await client.preview(rules, excluded));
+      setPreview(await client.preview(rules, excluded, allMembers));
     } catch (caught) {
       setPreviewError(caught instanceof Error ? caught.message : "تعذر استعراض الزبائن.");
     } finally {
@@ -169,12 +171,13 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
     setError("");
     setMessage("");
     try {
-      const result = await client.save(rules, excluded);
+      const result = await client.save(rules, excluded, allMembers);
       setMessage(result.message);
       setExcludedChanged(false);
       const fresh = await client.rules();
       setDrafts(fresh.rules.map(toDraft));
       setExcluded(fresh.excluded ?? []);
+      setAllMembers(fresh.allMembers ?? true);
       setUpdated({ at: fresh.updatedAt, by: fresh.updatedByName, isDefault: fresh.isDefault });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "تعذر حفظ القواعد.");
@@ -197,7 +200,14 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
             في التحقق <b>الإجباري</b> لا يتم البيع قبل التحقق، فإن رفض الزبون يضغط البائع «الزبون رفض» فينزل التسعير درجة دون إبلاغ الزبون
             (مستهلك كبير ← ذهبي ← فضي ← برونزي ← عادي، وتنزل نسبة خصم الوزن كذلك). في <b>الاختياري</b> يستطيع البائع التخطي.
           </p>
-          {updated.isDefault ? <p className="routing-hint">لا قواعد محفوظة بعد؛ لا يظهر أي طلب تحقق.</p> : (
+          <label className={`routing-all-members${allMembers ? " is-on" : ""}`}>
+            <input type="checkbox" checked={allMembers} disabled={locked} onChange={(event) => { setMessage(""); setAllMembers(event.target.checked); }} />
+            <span>
+              <b>كل من لهم عضوية مسجلة (حساب جيميل): تحقق إجباري</b>
+              <small>إذا أدخل البائع رقم الزبون يدوياً لا يأخذ خصمه حتى يمسح الرمز ويثبت أنه صاحب العضوية؛ قبل ذلك يُسعَّر أقل بدرجة دون إبلاغه. إن مسح حساباً غير حساب عضويته يبقى السعر أقل بدرجة.</small>
+            </span>
+          </label>
+          {updated.isDefault ? <p className="routing-hint">لا قواعد محفوظة بعد.</p> : (
             <p className="routing-hint">آخر تعديل: {updated.by ?? "—"} {updated.at ? formatDateTime(updated.at) : ""}</p>
           )}
           {drafts.length === 0 ? <p className="routing-empty">لا توجد قواعد. أضف قاعدة لتبدأ.</p> : null}
@@ -290,7 +300,7 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
             </fieldset>
           ))}
           </div>
-          {canManage && drafts.length > 0 ? (
+          {canManage && (drafts.length > 0 || allMembers) ? (
             <section className="routing-preview" aria-label="الزبائن الذين تشملهم القواعد">
               <div className="routing-preview-head">
                 <button type="button" className="ghost-button" disabled={previewing} onClick={() => void showCustomers()}>

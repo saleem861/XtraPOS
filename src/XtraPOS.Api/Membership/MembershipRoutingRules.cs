@@ -197,6 +197,19 @@ public static class MembershipRoutingRules
         && (rule.ActiveFrom is not DateOnly from || day >= from)
         && (rule.ActiveTo is not DateOnly to || day <= to);
 
+    public const string AllMembersRuleName = "عضوية مسجلة";
+
+    /// <summary>
+    /// قرار المالك 15 ديسمبر 2026: كل من له عضوية مسجلة (حساب جيميل) وأُدخل رقمه يدوياً يجب أن يمسح الرمز،
+    /// ولا يأخذ خصمه قبل ذلك. خيار عام في «توجيه التحقق» مفعّل افتراضياً.
+    /// </summary>
+    public static MembershipRoutingDecision WithAllMembers(MembershipRoutingDecision decision, bool? hasMembership, bool allMembers)
+    {
+        if (!allMembers || hasMembership != true) return decision;
+        if (decision.Action == ActionVerify && decision.Required) return decision;
+        return new MembershipRoutingDecision(ActionVerify, true, decision.RuleName ?? AllMembersRuleName, true);
+    }
+
     public static string Serialize(IReadOnlyList<MembershipRoutingRule> rules) => JsonSerializer.Serialize(rules, Json);
 
     public static Guid[] ValidateExcluded(IEnumerable<Guid>? excluded)
@@ -207,22 +220,22 @@ public static class MembershipRoutingRules
     }
 
     /// <summary>الصيغة المحفوظة: {"rules":[…],"excluded":[…]}. الصيغة الأولى (مصفوفة قواعد فقط) تُقرأ كذلك.</summary>
-    public static string SerializeDocument(IReadOnlyList<MembershipRoutingRule> rules, IReadOnlyList<Guid> excluded) =>
-        JsonSerializer.Serialize(new MembershipRoutingDocument([.. rules], [.. excluded]), Json);
+    public static string SerializeDocument(IReadOnlyList<MembershipRoutingRule> rules, IReadOnlyList<Guid> excluded, bool allMembers = true) =>
+        JsonSerializer.Serialize(new MembershipRoutingDocument([.. rules], [.. excluded], allMembers), Json);
 
     public static MembershipRoutingDocument DeserializeDocument(string? json)
     {
         var text = (json ?? "").TrimStart();
-        if (text.StartsWith('[')) return new MembershipRoutingDocument(Deserialize(text), []);
-        if (text.Length == 0) return new MembershipRoutingDocument([], []);
+        if (text.StartsWith('[')) return new MembershipRoutingDocument(Deserialize(text), [], null);
+        if (text.Length == 0) return new MembershipRoutingDocument([], [], null);
         try
         {
             var document = JsonSerializer.Deserialize<MembershipRoutingDocument>(text, Json);
-            return new MembershipRoutingDocument(document?.Rules ?? [], document?.Excluded ?? []);
+            return new MembershipRoutingDocument(document?.Rules ?? [], document?.Excluded ?? [], document?.AllMembers);
         }
         catch (JsonException)
         {
-            return new MembershipRoutingDocument([], []);
+            return new MembershipRoutingDocument([], [], null);
         }
     }
 
@@ -243,7 +256,8 @@ public static class MembershipRoutingRules
 /// <summary>Types: رموز التسعيرة لخاصية «نوع الزبون» فقط.</summary>
 public sealed record MembershipRoutingCondition(string Kind, decimal Value, bool Must, string[]? Types = null);
 
-public sealed record MembershipRoutingDocument(MembershipRoutingRule[]? Rules, Guid[]? Excluded);
+/// <summary>AllMembers: null (قواعد محفوظة قبل الخيار) = مفعّل.</summary>
+public sealed record MembershipRoutingDocument(MembershipRoutingRule[]? Rules, Guid[]? Excluded, bool? AllMembers = null);
 
 public sealed record MembershipRoutingRule(
     string Name,

@@ -22,7 +22,7 @@ public static class MembershipRoutingEndpoints
         var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         var set = await routing.RulesAsync(caller.Context!.BusinessId, cancellationToken);
-        return Results.Ok(new { rules = set.Rules, excluded = set.Excluded ?? [], set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
+        return Results.Ok(new { rules = set.Rules, excluded = set.Excluded ?? [], allMembers = set.AllMembers, set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
     }
 
     private static async Task<IResult> SaveAsync(RulesBody? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingService routing, CancellationToken cancellationToken)
@@ -32,7 +32,7 @@ public static class MembershipRoutingEndpoints
         if (body is null) return Results.Json(new { message = "الطلب فارغ." }, statusCode: StatusCodes.Status400BadRequest);
         try
         {
-            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], body.Excluded, cancellationToken));
+            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], body.Excluded, body.AllMembers ?? true, cancellationToken));
         }
         catch (MembershipRoutingException exception)
         {
@@ -46,7 +46,7 @@ public static class MembershipRoutingEndpoints
         if (caller.Result is not null) return caller.Result;
         try
         {
-            var (rows, total) = await routing.PreviewAsync(caller.Context!.BusinessId, body?.Rules ?? [], body?.Excluded, cancellationToken);
+            var (rows, total) = await routing.PreviewAsync(caller.Context!.BusinessId, body?.Rules ?? [], body?.Excluded, body?.AllMembers ?? true, cancellationToken);
             return Results.Ok(new { customers = rows, total, limit = MembershipRoutingService.PreviewLimit });
         }
         catch (MembershipRoutingException exception)
@@ -85,5 +85,6 @@ public static class MembershipRoutingEndpoints
     {
         public List<MembershipRoutingRule>? Rules { get; set; }
         public List<Guid>? Excluded { get; set; }
+        public bool? AllMembers { get; set; }
     }
 }

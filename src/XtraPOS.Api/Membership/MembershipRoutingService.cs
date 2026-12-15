@@ -14,7 +14,8 @@ public sealed record MembershipRoutingRuleSet(
     bool IsDefault,
     DateTime? UpdatedAt,
     string? UpdatedByName,
-    IReadOnlyList<Guid>? Excluded = null);
+    IReadOnlyList<Guid>? Excluded = null,
+    bool AllMembers = true);
 
 /// <summary>زبون في «استعراض الزبائن»: من تشمله القواعد، ولماذا، وهل استُثني.</summary>
 public sealed record MembershipRoutingPreviewRow(
@@ -50,8 +51,9 @@ public sealed class MembershipRoutingService(
         if (set.Excluded?.Contains(customerId) == true) return MembershipRoutingDecision.None;
         var today = MembershipCalendar.Today();
         var active = set.Rules.Where(rule => MembershipRoutingRules.IsActiveOn(rule, today)).ToArray();
-        if (active.Length == 0) return MembershipRoutingDecision.None;
+        if (active.Length == 0 && !set.AllMembers) return MembershipRoutingDecision.None;
         var hasMembership = await membership.HasActiveIdentityAsync(customerId, cancellationToken);
+        if (active.Length == 0) return MembershipRoutingRules.WithAllMembers(MembershipRoutingDecision.None, hasMembership, set.AllMembers);
         IReadOnlyDictionary<int, CustomerRoutingFacts> facts;
         try
         {
@@ -76,11 +78,14 @@ public sealed class MembershipRoutingService(
             }
         }
 
-        return MembershipRoutingRules.Decide(
-            active,
+        return MembershipRoutingRules.WithAllMembers(
+            MembershipRoutingRules.Decide(
+                active,
+                hasMembership,
+                window => facts.TryGetValue(window, out var found) ? found : CustomerRoutingFacts.Empty,
+                priceCode),
             hasMembership,
-            window => facts.TryGetValue(window, out var found) ? found : CustomerRoutingFacts.Empty,
-            priceCode);
+            set.AllMembers);
     }
 
     /// <summary>رمز تسعيرة الزبون (نوعه) من قاعدة هذا الجهاز، أو من المركز للجهاز التابع.</summary>
@@ -110,6 +115,7 @@ public sealed class MembershipRoutingService(
         Guid businessId,
         IReadOnlyList<MembershipRoutingRule> wanted,
         IReadOnlyList<Guid>? wantedExcluded,
+        bool allMembers,
         CancellationToken cancellationToken)
     {
         var rules = MembershipRoutingRules.Validate(wanted)
@@ -117,13 +123,13 @@ public sealed class MembershipRoutingService(
             .Select(rule => rule with { ActiveFrom = null, ActiveTo = null })
             .ToArray();
         var excluded = MembershipRoutingRules.ValidateExcluded(wantedExcluded).ToHashSet();
-        if (rules.Length == 0) return ([], 0);
+        if (rules.Length == 0 && !allMembers) return ([], 0);
 
         var (connection, _, _) = await purchases.OpenReadAsync(cancellationToken);
         await using var lease = connection;
         var customers = new Dictionary<Guid, (string? Number, string Name, string? PriceCode, string? PriceName)>();
         var anyCustomer = rules.Any(MembershipRoutingRules.CanMatchWithoutInvoices);
-        var windows = rules.Select(rule => rule.WindowDays).Distinct().ToArray();
+        var windows = rules.Select(rule => rule.WindowDays).Append(MembershipRoutingRules.DefaultWindowDays).Distinct().ToArray();
         var facts = new Dictionary<int, Dictionary<Guid, CustomerRoutingFacts>>();
         var profit = await CustomerPurchasesService.ProfitExpressionAsync(connection, cancellationToken);
         var legacy = await CustomerPurchasesService.TableExistsAsync(connection, "dbo.LegacySalesInvoices", cancellationToken);
@@ -239,13 +245,16 @@ public sealed class MembershipRoutingService(
             var rows = new List<MembershipRoutingPreviewRow>();
             foreach (var (id, customer) in customers)
             {
-                if (!anyCustomer && !withInvoices.Contains(id)
+                if (!anyCustomer && !(allMembers && members.Contains(id)) && !withInvoices.Contains(id)
                     && !(customer.Number is string number && sameNumber.TryGetValue(number.Trim(), out var ids) && ids.Any(withInvoices.Contains)))
                 {
                     continue;
                 }
 
-                var decision = MembershipRoutingRules.Decide(rules, members.Contains(id), window => FactsFor(id, window), customer.PriceCode);
+                var decision = MembershipRoutingRules.WithAllMembers(
+                    MembershipRoutingRules.Decide(rules, members.Contains(id), window => FactsFor(id, window), customer.PriceCode),
+                    members.Contains(id),
+                    allMembers);
                 if (decision.Action == MembershipRoutingRules.ActionNone) continue;
                 var shown = FactsFor(id, widest);
                 rows.Add(new MembershipRoutingPreviewRow(
@@ -296,14 +305,14 @@ public sealed class MembershipRoutingService(
         }
 
         return await ReadNewestAsync(local, businessId, cancellationToken)
-            ?? new MembershipRoutingRuleSet([], true, null, null);
+            ?? new MembershipRoutingRuleSet([], true, null, null, [], true);
     }
 
-    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, IReadOnlyList<Guid>? wantedExcluded, CancellationToken cancellationToken)
+    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, IReadOnlyList<Guid>? wantedExcluded, bool allMembers, CancellationToken cancellationToken)
     {
         var rules = MembershipRoutingRules.Validate(wanted);
         var excluded = MembershipRoutingRules.ValidateExcluded(wantedExcluded);
-        var json = MembershipRoutingRules.SerializeDocument(rules, excluded);
+        var json = MembershipRoutingRules.SerializeDocument(rules, excluded, allMembers);
         await using var branch = await purchases.OpenLocalAsync(cancellationToken);
         if (!await CustomerPurchasesService.TableExistsAsync(branch, "dbo.MembershipRoutingRules", cancellationToken))
         {
@@ -481,7 +490,8 @@ public sealed class MembershipRoutingService(
             false,
             DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
             reader.IsDBNull(2) ? null : reader.GetString(2),
-            document.Excluded ?? []);
+            document.Excluded ?? [],
+            document.AllMembers ?? true);
     }
 
     private static async Task InsertAsync(
