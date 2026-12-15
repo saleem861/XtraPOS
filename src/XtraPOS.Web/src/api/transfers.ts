@@ -124,6 +124,16 @@ export interface SaveTransferRequest {
   lines: { itemId: string; quantity: number }[];
 }
 
+/** ما يُحفظ على هذا الجهاز من تحويل لم يصل الخادم بعد (الحفظ التلقائي). */
+export interface TransferDraftBackup {
+  transferId: string | null;
+  transferNumber: number | null;
+  fromBranchId: string;
+  toBranchId: string;
+  notes: string;
+  lines: TransferDraftLine[];
+}
+
 /** سطر في الشاشة: الصنف، والكمية كما كُتبت، والكمية المستلمة عند الاستلام. */
 export interface TransferDraftLine {
   key: string;

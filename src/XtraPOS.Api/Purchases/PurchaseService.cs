@@ -27,6 +27,20 @@ public sealed class PurchaseService(
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    // فحوص وجود الجداول تُجرى مرة لكل قاعدة: الجداول لا تختفي بعد الترحيل، وكل ذهاب إلى المركز له ثمن.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> ReadySchemas = new(StringComparer.OrdinalIgnoreCase);
+
+    private static async Task<bool> TableReadyAsync(SqlConnection connection, string table, CancellationToken cancellationToken)
+    {
+        var key = connection.DataSource + "|" + connection.Database + "|" + table;
+        if (ReadySchemas.ContainsKey(key)) return true;
+        await using var check = new SqlCommand("SELECT OBJECT_ID(@table, N'U');", connection);
+        check.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = table;
+        if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull) return false;
+        ReadySchemas[key] = true;
+        return true;
+    }
+
     // ------------------------------------------------------------------
     // العقود
     // ------------------------------------------------------------------
@@ -232,8 +246,7 @@ public sealed class PurchaseService(
 
     private static async Task<int> ReserveNumberAsync(SqlConnection central, Guid businessId, CancellationToken cancellationToken)
     {
-        await using var check = new SqlCommand("SELECT OBJECT_ID(N'dbo.PurchaseInvoiceCounters', N'U');", central);
-        if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull)
+        if (!await TableReadyAsync(central, "dbo.PurchaseInvoiceCounters", cancellationToken))
         {
             throw new PurchaseException("المركز لم يُحدَّث بعد لأرقام فواتير الشراء (الترحيل 050). شغّل النسخة المحدثة على المركز.", StatusCodes.Status503ServiceUnavailable);
         }
@@ -263,7 +276,7 @@ public sealed class PurchaseService(
     /// مسودة: يُحفظ الرأس وكل الأسطر (تُستبدل الأسطر كلها). فاتورة مثبّتة: الملاحظات ورقم فاتورة التاجر وطريقة الدفع فقط،
     /// كما في النظام القديم. لا تُنشأ فاتورة فارغة عند فتح الشاشة (ثغرة في النظام القديم): الحفظ الأول ينشئها.
     /// </summary>
-    public async Task<object> SaveAsync(PosDeviceContext actor, SaveRequest request, CancellationToken cancellationToken)
+    public async Task<object> SaveAsync(PosDeviceContext actor, SaveRequest request, CancellationToken cancellationToken, bool quick = false)
     {
         var supplierName = PurchaseRules.CleanName(request.SupplierName);
         var payment = PurchasePaymentMethods.Normalize(request.PaymentMethod);
@@ -279,8 +292,7 @@ public sealed class PurchaseService(
         {
             if (central is not null)
             {
-                centralItems = await ReadItemsAsync(central, null, itemIds, cancellationToken);
-                centralLinks = await ReadLinksAsync(central, null, cancellationToken);
+                (centralItems, centralLinks) = await ReadItemsAndLinksAsync(central, itemIds, cancellationToken);
             }
         }
 
@@ -311,7 +323,7 @@ public sealed class PurchaseService(
                 Text(update, "@by", actor.DisplayName, 200);
                 await update.ExecuteNonQueryAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
-                return await DetailAsync(connection, actor, existing.InvoiceId, cancellationToken);
+                return await DetailAsync(connection, actor, existing.InvoiceId, cancellationToken, quick ? ItemDetail.None : ItemDetail.Central);
             }
 
             if (supplierName.Length == 0)
@@ -407,29 +419,39 @@ public sealed class PurchaseService(
                 await header.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            var lineNo = 0;
-            foreach (var line in prepared)
+            // كل الأسطر في أمر واحد (كانت أمراً لكل سطر).
+            await using (var insert = new SqlCommand(
+                """
+                INSERT INTO dbo.PurchaseInvoiceLines (LineID, InvoiceID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal)
+                SELECT NEWID(), @invoice, line.[no], line.item, line.number, line.name, line.quantity, line.cost, line.total
+                FROM OPENJSON(@lines) WITH (
+                    [no] int '$.no',
+                    item uniqueidentifier '$.item',
+                    number nvarchar(100) '$.number',
+                    name nvarchar(500) '$.name',
+                    quantity decimal(18, 4) '$.quantity',
+                    cost decimal(19, 4) '$.cost',
+                    total decimal(19, 4) '$.total') AS line;
+                """,
+                connection,
+                transaction))
             {
-                await using var insert = new SqlCommand(
-                    """
-                    INSERT INTO dbo.PurchaseInvoiceLines (LineID, InvoiceID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal)
-                    VALUES (NEWID(), @invoice, @no, @item, @number, @name, @quantity, @cost, @total);
-                    """,
-                    connection,
-                    transaction);
                 Id(insert, "@invoice", invoiceId);
-                insert.Parameters.Add("@no", SqlDbType.Int).Value = ++lineNo;
-                Id(insert, "@item", line.ItemId);
-                Text(insert, "@number", line.Number, 100);
-                Text(insert, "@name", line.Name, 500);
-                Quantity(insert, "@quantity", line.Quantity);
-                Money(insert, "@cost", line.Cost);
-                Money(insert, "@total", line.Total);
+                insert.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(prepared.Select((line, index) => new
+                {
+                    no = index + 1,
+                    item = line.ItemId,
+                    number = Limit(line.Number, 100),
+                    name = Limit(line.Name, 500),
+                    quantity = line.Quantity,
+                    cost = line.Cost,
+                    total = line.Total,
+                }), Json);
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
-            return await DetailAsync(connection, actor, invoiceId, cancellationToken);
+            return await DetailAsync(connection, actor, invoiceId, cancellationToken, quick ? ItemDetail.None : ItemDetail.Central);
         }
         catch
         {
@@ -483,34 +505,26 @@ public sealed class PurchaseService(
     {
         InvoiceHeader header;
         List<InvoiceLine> lines;
-        await using (var connection = await OpenLocalAsync(cancellationToken))
-        {
-            header = await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken)
-                ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
-            lines = await ReadLinesAsync(connection, null, invoiceId, cancellationToken);
-        }
-
-        if (header.Status != PurchaseStatuses.Draft)
-        {
-            throw new PurchaseException("الفاتورة مثبّتة مسبقاً.", StatusCodes.Status409Conflict);
-        }
-
-        PurchaseRules.RequireApprovable(lines.Select(line => (line.ItemNumber, line.Quantity, line.UnitCost)).ToList());
-
-        // كمية الشركة قبل الفاتورة تُقرأ من المركز. التثبيت لا يُكمل بتكلفة محسوبة من فرع واحد.
-        Dictionary<Guid, decimal> companyQuantities;
-        Dictionary<Guid, decimal> centralCosts;
         IReadOnlyList<StockUnitLink> links;
         Dictionary<Guid, StockOwnerResolution> resolutions;
+        List<Guid> owners;
         await using (var local = await OpenLocalAsync(cancellationToken))
         {
+            header = await ReadHeaderAsync(local, null, actor, invoiceId, lockRow: false, cancellationToken)
+                ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
+            lines = await ReadLinesAsync(local, null, invoiceId, cancellationToken);
+
+            if (header.Status != PurchaseStatuses.Draft)
+            {
+                throw new PurchaseException("الفاتورة مثبّتة مسبقاً.", StatusCodes.Status409Conflict);
+            }
+
+            PurchaseRules.RequireApprovable(lines.Select(line => (line.ItemNumber, line.Quantity, line.UnitCost)).ToList());
+
             links = await ReadLinksAsync(local, null, cancellationToken);
             resolutions = lines.ToDictionary(line => line.LineId, line => Resolve(line.ItemId, links, line.ItemNumber));
-        }
+            owners = resolutions.Values.Select(resolution => resolution.StockOwnerItemId).Distinct().ToList();
 
-        var owners = resolutions.Values.Select(resolution => resolution.StockOwnerItemId).Distinct().ToList();
-        await using (var local = await OpenLocalAsync(cancellationToken))
-        {
             // الكمية تُرحَّل على قاعدة هذا الجهاز: الصنف يجب أن يكون قد وصلها من المركز.
             var present = await ReadItemsAsync(local, null, owners, cancellationToken);
             var missing = lines.FirstOrDefault(line => !present.ContainsKey(resolutions[line.LineId].StockOwnerItemId));
@@ -520,10 +534,12 @@ public sealed class PurchaseService(
             }
         }
 
+        // كمية الشركة قبل الفاتورة تُقرأ من المركز. التثبيت لا يُكمل بتكلفة محسوبة من فرع واحد.
+        Dictionary<Guid, decimal> companyQuantities;
+        Dictionary<Guid, decimal> centralCosts;
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
-            companyQuantities = await CompanyQuantitiesAsync(central, actor.BusinessId, owners, cancellationToken);
-            centralCosts = await CentralCostsAsync(central, actor.BusinessId, owners, cancellationToken);
+            (companyQuantities, centralCosts) = await CompanyQuantitiesAndCostsAsync(central, actor.BusinessId, owners, cancellationToken);
         }
 
         var ownerLines = lines.Select(line =>
@@ -562,6 +578,7 @@ public sealed class PurchaseService(
                     total.AverageCost);
             }
 
+            var posted = new List<object>(lines.Count);
             foreach (var line in lines)
             {
                 var resolution = resolutions[line.LineId];
@@ -587,24 +604,43 @@ public sealed class PurchaseService(
                     session,
                     token);
 
-                await using var update = new SqlCommand(
-                    """
-                    UPDATE dbo.PurchaseInvoiceLines
-                    SET OwnerItemID = @owner, OwnerQuantity = @ownerQuantity, OwnerUnitCost = @ownerCost,
-                        CostBefore = @before, CostAfter = @after, CompanyQuantityBefore = @company,
-                        PostedLineID = @posted, ReversalLineID = NULL
-                    WHERE LineID = @line;
-                    """,
-                    session.Connection,
-                    session.Transaction);
-                Id(update, "@line", line.LineId);
-                Id(update, "@owner", resolution.StockOwnerItemId);
-                Quantity(update, "@ownerQuantity", ownerQuantity);
-                Money(update, "@ownerCost", ownerCost);
-                NullableMoney(update, "@before", before[resolution.StockOwnerItemId]);
-                Money(update, "@after", after[resolution.StockOwnerItemId]);
-                Quantity(update, "@company", companyQuantities.GetValueOrDefault(resolution.StockOwnerItemId));
-                Id(update, "@posted", postedLineId);
+                posted.Add(new
+                {
+                    line = line.LineId,
+                    owner = resolution.StockOwnerItemId,
+                    ownerQuantity,
+                    ownerCost,
+                    before = before[resolution.StockOwnerItemId],
+                    after = after[resolution.StockOwnerItemId],
+                    company = companyQuantities.GetValueOrDefault(resolution.StockOwnerItemId),
+                    posted = postedLineId,
+                });
+            }
+
+            // بيانات التثبيت لكل الأسطر في أمر واحد (كانت أمراً لكل سطر).
+            await using (var update = new SqlCommand(
+                """
+                UPDATE target
+                SET OwnerItemID = source.owner, OwnerQuantity = source.ownerQuantity, OwnerUnitCost = source.ownerCost,
+                    CostBefore = source.before, CostAfter = source.after, CompanyQuantityBefore = source.company,
+                    PostedLineID = source.posted, ReversalLineID = NULL
+                FROM dbo.PurchaseInvoiceLines AS target
+                INNER JOIN OPENJSON(@lines) WITH (
+                    line uniqueidentifier '$.line',
+                    owner uniqueidentifier '$.owner',
+                    ownerQuantity decimal(18, 4) '$.ownerQuantity',
+                    ownerCost decimal(19, 4) '$.ownerCost',
+                    before decimal(19, 4) '$.before',
+                    after decimal(19, 4) '$.after',
+                    company decimal(18, 4) '$.company',
+                    posted uniqueidentifier '$.posted') AS source ON source.line = target.LineID
+                WHERE target.InvoiceID = @invoice;
+                """,
+                session.Connection,
+                session.Transaction))
+            {
+                Id(update, "@invoice", invoiceId);
+                update.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(posted, Json);
                 await update.ExecuteNonQueryAsync(token);
             }
 
@@ -636,7 +672,8 @@ public sealed class PurchaseService(
 
         await TryPublishAsync(cancellationToken);
         await using var read = await OpenLocalAsync(cancellationToken);
-        return await DetailAsync(read, actor, invoiceId, cancellationToken);
+        // معلومات الأصناف من قاعدة هذا الجهاز: تكفي لعرض الفاتورة المثبّتة وتوفّر ذهابات إلى المركز.
+        return await DetailAsync(read, actor, invoiceId, cancellationToken, ItemDetail.Local);
     }
 
     public async Task<object> UnapproveAsync(PosDeviceContext actor, Guid invoiceId, CancellationToken cancellationToken)
@@ -669,12 +706,12 @@ public sealed class PurchaseService(
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
             // دفعات التجار (المرحلة 2): الفاتورة الموزَّعة عليها دفعة نشطة لا يُلغى تثبيتها قبل إلغاء الدفعة.
-            if (await HasActivePaymentAllocationsAsync(central, invoiceId, cancellationToken))
+            bool paid;
+            (paid, companyQuantities) = await PaymentsAndCompanyQuantitiesAsync(central, invoiceId, actor.BusinessId, owners, cancellationToken);
+            if (paid)
             {
                 throw new PurchaseException("على هذه الفاتورة دفعات نشطة للتاجر. ألغِ الدفعة أولاً ثم ألغِ تثبيت الفاتورة.", StatusCodes.Status409Conflict);
             }
-
-            companyQuantities = await CompanyQuantitiesAsync(central, actor.BusinessId, owners, cancellationToken);
         }
 
         var now = DateTime.UtcNow;
@@ -708,6 +745,7 @@ public sealed class PurchaseService(
                 }
             }
 
+            var reversals = new List<object>(lines.Count);
             foreach (var line in lines)
             {
                 var reversalLineId = Guid.NewGuid();
@@ -729,9 +767,22 @@ public sealed class PurchaseService(
                         actor.UserId),
                     session,
                     token);
-                await using var update = new SqlCommand("UPDATE dbo.PurchaseInvoiceLines SET ReversalLineID = @reversal WHERE LineID = @line;", session.Connection, session.Transaction);
-                Id(update, "@line", line.LineId);
-                Id(update, "@reversal", reversalLineId);
+                reversals.Add(new { line = line.LineId, reversal = reversalLineId });
+            }
+
+            await using (var update = new SqlCommand(
+                """
+                UPDATE target SET ReversalLineID = source.reversal
+                FROM dbo.PurchaseInvoiceLines AS target
+                INNER JOIN OPENJSON(@lines) WITH (line uniqueidentifier '$.line', reversal uniqueidentifier '$.reversal') AS source
+                    ON source.line = target.LineID
+                WHERE target.InvoiceID = @invoice;
+                """,
+                session.Connection,
+                session.Transaction))
+            {
+                Id(update, "@invoice", invoiceId);
+                update.Parameters.Add("@lines", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(reversals, Json);
                 await update.ExecuteNonQueryAsync(token);
             }
 
@@ -761,7 +812,8 @@ public sealed class PurchaseService(
 
         await TryPublishAsync(cancellationToken);
         await using var read = await OpenLocalAsync(cancellationToken);
-        return await DetailAsync(read, actor, invoiceId, cancellationToken);
+        // معلومات الأصناف من قاعدة هذا الجهاز: تكفي لعرض الفاتورة المثبّتة وتوفّر ذهابات إلى المركز.
+        return await DetailAsync(read, actor, invoiceId, cancellationToken, ItemDetail.Local);
     }
 
     // ------------------------------------------------------------------
@@ -1157,81 +1209,77 @@ public sealed class PurchaseService(
     /// </summary>
     private static async Task SendAsync(SqlConnection central, Guid entryId, string kind, OutboxPayload payload, CancellationToken cancellationToken)
     {
-        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            await using (var exists = new SqlCommand("SELECT COUNT(*) FROM dbo.SupplierLedger WITH (UPDLOCK, HOLDLOCK) WHERE EntryID = @id;", central, transaction))
+        // القيد كله في ذهاب واحد إلى المركز (كان ذهاباً لكل تكلفة صنف ووحدة): معاملة داخل الدفعة، وأي خطأ يعيدها كلها.
+        await using var command = new SqlCommand(
+            """
+            SET XACT_ABORT ON;
+            SET NOCOUNT ON;
+            BEGIN TRANSACTION;
+            IF EXISTS (SELECT 1 FROM dbo.SupplierLedger WITH (UPDLOCK, HOLDLOCK) WHERE EntryID = @id)
+            BEGIN
+                COMMIT TRANSACTION;
+                RETURN;
+            END;
+
+            INSERT INTO dbo.SupplierLedger
+                (EntryID, BusinessID, BranchID, SupplierName, SupplierKey, EntryType, Amount, InvoiceID, InvoiceNumber,
+                 SupplierInvoiceNumber, PaymentMethod, EntryDate, CreatedByName)
+            VALUES (@id, @business, @branch, @supplier, @key, @type, @amount, @invoice, @number,
+                    @supplierInvoice, @payment, @date, @by);
+
+            DECLARE @costs TABLE (Seq int NOT NULL PRIMARY KEY, ItemID uniqueidentifier NOT NULL, UnitCost decimal(19, 4) NOT NULL, Payload nvarchar(max) NOT NULL);
+            INSERT INTO @costs (Seq, ItemID, UnitCost, Payload)
+            SELECT seq, item, cost, payload
+            FROM OPENJSON(@costsJson) WITH (seq int '$.seq', item uniqueidentifier '$.item', cost decimal(19, 4) '$.cost', payload nvarchar(max) '$.payload');
+
+            UPDATE inventory SET UnitCost = cost.UnitCost, UpdatedAt = SYSUTCDATETIME()
+            FROM dbo.ItemBranchInventory AS inventory
+            INNER JOIN dbo.Branches AS branch ON branch.BranchID = inventory.BranchID
+            INNER JOIN @costs AS cost ON cost.ItemID = inventory.ItemID
+            WHERE branch.BusinessID = @business;
+
+            IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
+                UPDATE balance SET UnitCost = cost.UnitCost, UpdatedAt = SYSUTCDATETIME()
+                FROM dbo.BranchStockBalances AS balance
+                INNER JOIN dbo.Branches AS branch ON branch.BranchID = balance.BranchID
+                INNER JOIN @costs AS cost ON cost.ItemID = balance.ItemID
+                WHERE branch.BusinessID = @business;
+
+            IF OBJECT_ID(N'dbo.SyncChangeLog', N'U') IS NOT NULL
+                INSERT INTO dbo.SyncChangeLog (EntityType, EntityId, Operation, Payload, ChangedByUserID)
+                SELECT N'ItemCosts', ItemID, N'Upsert', Payload, NULL FROM @costs ORDER BY Seq;
+
+            COMMIT TRANSACTION;
+            """,
+            central);
+        Id(command, "@id", entryId);
+        Id(command, "@business", payload.BusinessId);
+        Id(command, "@branch", payload.BranchId);
+        Text(command, "@supplier", payload.SupplierName, 200);
+        Text(command, "@key", payload.SupplierKey, 200);
+        Text(command, "@type", kind == "Approve" ? "Invoice" : "InvoiceReversal", 20);
+        Money(command, "@amount", payload.Amount);
+        Id(command, "@invoice", payload.InvoiceId);
+        command.Parameters.Add("@number", SqlDbType.Int).Value = payload.InvoiceNumber;
+        Text(command, "@supplierInvoice", payload.SupplierInvoiceNumber, 100);
+        Text(command, "@payment", payload.PaymentMethod, 20);
+        command.Parameters.Add("@date", SqlDbType.Date).Value = payload.EntryDate.ToDateTime(TimeOnly.MinValue);
+        Text(command, "@by", payload.CreatedByName, 200);
+        // صنف واحد = تكلفة واحدة: آخر قيمة له هي التي كانت تبقى عند التحديث سطراً سطراً.
+        var costs = payload.Costs
+            .Select((change, index) => (change, index))
+            .GroupBy(pair => pair.change.ItemId)
+            .Select(group => group.Last())
+            .OrderBy(pair => pair.index)
+            .Select((pair, seq) => new
             {
-                Id(exists, "@id", entryId);
-                if (Convert.ToInt32(await exists.ExecuteScalarAsync(cancellationToken)) > 0)
-                {
-                    await transaction.CommitAsync(cancellationToken);
-                    return;
-                }
-            }
-
-            await using (var insert = new SqlCommand(
-                """
-                INSERT INTO dbo.SupplierLedger
-                    (EntryID, BusinessID, BranchID, SupplierName, SupplierKey, EntryType, Amount, InvoiceID, InvoiceNumber,
-                     SupplierInvoiceNumber, PaymentMethod, EntryDate, CreatedByName)
-                VALUES (@id, @business, @branch, @supplier, @key, @type, @amount, @invoice, @number,
-                        @supplierInvoice, @payment, @date, @by);
-                """,
-                central,
-                transaction))
-            {
-                Id(insert, "@id", entryId);
-                Id(insert, "@business", payload.BusinessId);
-                Id(insert, "@branch", payload.BranchId);
-                Text(insert, "@supplier", payload.SupplierName, 200);
-                Text(insert, "@key", payload.SupplierKey, 200);
-                Text(insert, "@type", kind == "Approve" ? "Invoice" : "InvoiceReversal", 20);
-                Money(insert, "@amount", payload.Amount);
-                Id(insert, "@invoice", payload.InvoiceId);
-                insert.Parameters.Add("@number", SqlDbType.Int).Value = payload.InvoiceNumber;
-                Text(insert, "@supplierInvoice", payload.SupplierInvoiceNumber, 100);
-                Text(insert, "@payment", payload.PaymentMethod, 20);
-                insert.Parameters.Add("@date", SqlDbType.Date).Value = payload.EntryDate.ToDateTime(TimeOnly.MinValue);
-                Text(insert, "@by", payload.CreatedByName, 200);
-                await insert.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            foreach (var change in payload.Costs)
-            {
-                await using var cost = new SqlCommand(
-                    """
-                    UPDATE inventory SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
-                    FROM dbo.ItemBranchInventory AS inventory
-                    INNER JOIN dbo.Branches AS branch ON branch.BranchID = inventory.BranchID
-                    WHERE inventory.ItemID = @item AND branch.BusinessID = @business;
-
-                    IF OBJECT_ID(N'dbo.BranchStockBalances', N'U') IS NOT NULL
-                        UPDATE balance SET UnitCost = @cost, UpdatedAt = SYSUTCDATETIME()
-                        FROM dbo.BranchStockBalances AS balance
-                        INNER JOIN dbo.Branches AS branch ON branch.BranchID = balance.BranchID
-                        WHERE balance.ItemID = @item AND branch.BusinessID = @business;
-
-                    IF OBJECT_ID(N'dbo.SyncChangeLog', N'U') IS NOT NULL
-                        INSERT INTO dbo.SyncChangeLog (EntityType, EntityId, Operation, Payload, ChangedByUserID)
-                        VALUES (N'ItemCosts', @item, N'Upsert', @payload, NULL);
-                    """,
-                    central,
-                    transaction);
-                Id(cost, "@item", change.ItemId);
-                Id(cost, "@business", payload.BusinessId);
-                Money(cost, "@cost", change.UnitCost);
-                cost.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = CentralChangeApply.Serialize(new { unitCost = change.UnitCost });
-                await cost.ExecuteNonQueryAsync(cancellationToken);
-            }
-
-            await transaction.CommitAsync(cancellationToken);
-        }
-        catch
-        {
-            if (transaction.Connection is not null) await transaction.RollbackAsync(CancellationToken.None);
-            throw;
-        }
+                seq = seq + 1,
+                item = pair.change.ItemId,
+                cost = pair.change.UnitCost,
+                payload = CentralChangeApply.Serialize(new { unitCost = pair.change.UnitCost }),
+            });
+        command.Parameters.Add("@costsJson", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(costs, Json);
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task MarkFailedAsync(SqlConnection local, Guid outboxId, string error, CancellationToken cancellationToken)
@@ -1354,14 +1402,36 @@ public sealed class PurchaseService(
     // القراءة
     // ------------------------------------------------------------------
 
-    private async Task<object> DetailAsync(SqlConnection connection, PosDeviceContext actor, Guid invoiceId, CancellationToken cancellationToken)
+    /// <summary>معلومات الأصناف في رد الفاتورة: من المركز (فتح الفاتورة)، من قاعدة هذا الجهاز، أو بلا (الحفظ التلقائي).</summary>
+    private enum ItemDetail
+    {
+        Central,
+        Local,
+        None,
+    }
+
+    private async Task<object> DetailAsync(
+        SqlConnection connection,
+        PosDeviceContext actor,
+        Guid invoiceId,
+        CancellationToken cancellationToken,
+        ItemDetail items = ItemDetail.Central)
     {
         var header = await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken)
             ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
         var lines = await ReadLinesAsync(connection, null, invoiceId, cancellationToken);
         Dictionary<Guid, object> info;
-        await using (var central = await TryOpenCentralAsync(cancellationToken))
+        if (items == ItemDetail.None)
         {
+            info = [];
+        }
+        else if (items == ItemDetail.Local)
+        {
+            info = await ItemInfoAsync(connection, null, actor, lines.Select(line => line.ItemId).Distinct().ToList(), cancellationToken, invoiceId);
+        }
+        else
+        {
+            await using var central = await TryOpenCentralAsync(cancellationToken);
             info = await ItemInfoAsync(connection, central, actor, lines.Select(line => line.ItemId).Distinct().ToList(), cancellationToken, invoiceId);
         }
 
@@ -1448,11 +1518,13 @@ public sealed class PurchaseService(
         var result = new Dictionary<Guid, object>();
         if (itemIds.Count == 0) return result;
         var source = central ?? local;
-        var links = await ReadLinksAsync(source, null, cancellationToken);
         var list = string.Join(",", itemIds.Select(id => id.ToString("D")));
+        var links = new List<StockUnitLink>();
         var rows = new List<(Guid Id, string Number, string Name, decimal? Cost, decimal? Price)>();
+        // وحدات الأصناف والأصناف المطلوبة في ذهاب واحد (المركز بعيد).
         await using (var command = new SqlCommand(
-            """
+            LinksSql + """
+
             SELECT item.ItemID, item.ItemNumber, item.ItemName,
                    inventory.UnitCost,
                    (SELECT TOP (1) price.Price FROM dbo.ItemPrices AS price
@@ -1469,6 +1541,8 @@ public sealed class PurchaseService(
             Id(command, "@branch", actor.BranchId);
             command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = list;
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) links.Add(new StockUnitLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetDecimal(2)));
+            await reader.NextResultAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
                 rows.Add((
@@ -1698,13 +1772,36 @@ public sealed class PurchaseService(
         return items;
     }
 
+    private const string LinksSql =
+        "SELECT ItemID, InternalUnitItemID, UnitsPerPackage FROM dbo.ItemUnits WHERE IsActive = 1 AND InternalUnitItemID IS NOT NULL AND UnitsPerPackage > 0;";
+
+    /// <summary>الأصناف المطلوبة ووحدات كل الأصناف في ذهاب واحد (للحفظ من المركز).</summary>
+    private static async Task<(Dictionary<Guid, (string Number, string Name)> Items, IReadOnlyList<StockUnitLink> Links)> ReadItemsAndLinksAsync(
+        SqlConnection connection,
+        IReadOnlyList<Guid> itemIds,
+        CancellationToken cancellationToken)
+    {
+        var items = new Dictionary<Guid, (string Number, string Name)>();
+        var links = new List<StockUnitLink>();
+        await using var command = new SqlCommand(
+            """
+            SELECT ItemID, ItemNumber, ItemName FROM dbo.Items
+            WHERE IsActive = 1 AND ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','));
+
+            """ + LinksSql,
+            connection);
+        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", itemIds.Select(id => id.ToString("D")));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) items[reader.GetGuid(0)] = (reader.GetString(1), reader.GetString(2));
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) links.Add(new StockUnitLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetDecimal(2)));
+        return (items, links);
+    }
+
     private static async Task<IReadOnlyList<StockUnitLink>> ReadLinksAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
         var links = new List<StockUnitLink>();
-        await using var command = new SqlCommand(
-            "SELECT ItemID, InternalUnitItemID, UnitsPerPackage FROM dbo.ItemUnits WHERE IsActive = 1 AND InternalUnitItemID IS NOT NULL AND UnitsPerPackage > 0;",
-            connection,
-            transaction);
+        await using var command = new SqlCommand(LinksSql, connection, transaction);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) links.Add(new StockUnitLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetDecimal(2)));
         return links;
@@ -1787,60 +1884,32 @@ public sealed class PurchaseService(
         return later;
     }
 
-    /// <summary>
-    /// هل خُصِّص لهذه الفاتورة جزء من دفعة نشطة؟ يعمل قبل ترحيل المركز 051 أيضاً: بلا الجدول لا توجد دفعات.
-    /// </summary>
-    private static async Task<bool> HasActivePaymentAllocationsAsync(SqlConnection central, Guid invoiceId, CancellationToken cancellationToken)
-    {
-        await using var command = new SqlCommand(
-            """
-            IF OBJECT_ID(N'dbo.SupplierPaymentAllocations', N'U') IS NULL
-                SELECT 0;
-            ELSE
-                SELECT COUNT(*) FROM dbo.SupplierPaymentAllocations AS alloc
-                INNER JOIN dbo.SupplierPayments AS pay ON pay.PaymentID = alloc.PaymentID
-                WHERE alloc.InvoiceID = @invoice AND pay.Status = N'Active';
-            """,
-            central);
-        Id(command, "@invoice", invoiceId);
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
-    }
+    private const string CompanyQuantitiesSql =
+        """
+        SELECT snapshot.ItemID, SUM(CASE WHEN snapshot.OnHandQuantity > 0 THEN snapshot.OnHandQuantity ELSE 0 END)
+        FROM dbo.BranchStockSnapshots AS snapshot
+        INNER JOIN dbo.Branches AS branch ON branch.BranchID = snapshot.BranchID
+        WHERE branch.BusinessID = @business AND snapshot.IsQuantityInitialized = 1
+          AND snapshot.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))
+        GROUP BY snapshot.ItemID;
+        """;
 
-    /// <summary>كمية الشركة لكل مالك: مجموع الأرصدة الموجبة المعروفة في كل فروع المنشأة كما وصلت المركز.</summary>
-    private static async Task<Dictionary<Guid, decimal>> CompanyQuantitiesAsync(
+    /// <summary>
+    /// في ذهاب واحد إلى المركز: كمية الشركة لكل مالك (مجموع الأرصدة الموجبة المعروفة في كل فروع المنشأة)،
+    /// والتكلفة الحالية من المركز عندما لا يعرفها هذا الفرع (آخر تكلفة مسجلة للمالك في أي فرع).
+    /// </summary>
+    private static async Task<(Dictionary<Guid, decimal> Quantities, Dictionary<Guid, decimal> Costs)> CompanyQuantitiesAndCostsAsync(
         SqlConnection central,
         Guid businessId,
         IReadOnlyList<Guid> owners,
         CancellationToken cancellationToken)
     {
         var quantities = new Dictionary<Guid, decimal>();
-        await using var command = new SqlCommand(
-            """
-            SELECT snapshot.ItemID, SUM(CASE WHEN snapshot.OnHandQuantity > 0 THEN snapshot.OnHandQuantity ELSE 0 END)
-            FROM dbo.BranchStockSnapshots AS snapshot
-            INNER JOIN dbo.Branches AS branch ON branch.BranchID = snapshot.BranchID
-            WHERE branch.BusinessID = @business AND snapshot.IsQuantityInitialized = 1
-              AND snapshot.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))
-            GROUP BY snapshot.ItemID;
-            """,
-            central);
-        Id(command, "@business", businessId);
-        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", owners.Select(id => id.ToString("D")));
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        while (await reader.ReadAsync(cancellationToken)) quantities[reader.GetGuid(0)] = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
-        return quantities;
-    }
-
-    /// <summary>التكلفة الحالية من المركز، عندما لا يعرفها هذا الفرع: آخر تكلفة مسجلة للمالك في أي فرع.</summary>
-    private static async Task<Dictionary<Guid, decimal>> CentralCostsAsync(
-        SqlConnection central,
-        Guid businessId,
-        IReadOnlyList<Guid> owners,
-        CancellationToken cancellationToken)
-    {
         var costs = new Dictionary<Guid, decimal>();
         await using var command = new SqlCommand(
+            CompanyQuantitiesSql +
             """
+
             SELECT ItemID, UnitCost FROM (
                 SELECT balance.ItemID, balance.UnitCost,
                        ROW_NUMBER() OVER (PARTITION BY balance.ItemID ORDER BY balance.UpdatedAt DESC) AS Position
@@ -1854,8 +1923,43 @@ public sealed class PurchaseService(
         Id(command, "@business", businessId);
         command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", owners.Select(id => id.ToString("D")));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) quantities[reader.GetGuid(0)] = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
+        await reader.NextResultAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) costs[reader.GetGuid(0)] = reader.GetDecimal(1);
-        return costs;
+        return (quantities, costs);
+    }
+
+    /// <summary>
+    /// في ذهاب واحد: هل خُصِّص لهذه الفاتورة جزء من دفعة نشطة؟ (يعمل قبل ترحيل المركز 051 أيضاً: بلا الجدول لا توجد دفعات)،
+    /// وكمية الشركة لكل مالك.
+    /// </summary>
+    private static async Task<(bool Paid, Dictionary<Guid, decimal> Quantities)> PaymentsAndCompanyQuantitiesAsync(
+        SqlConnection central,
+        Guid invoiceId,
+        Guid businessId,
+        IReadOnlyList<Guid> owners,
+        CancellationToken cancellationToken)
+    {
+        var quantities = new Dictionary<Guid, decimal>();
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.SupplierPaymentAllocations', N'U') IS NULL
+                SELECT 0;
+            ELSE
+                SELECT COUNT(*) FROM dbo.SupplierPaymentAllocations AS alloc
+                INNER JOIN dbo.SupplierPayments AS pay ON pay.PaymentID = alloc.PaymentID
+                WHERE alloc.InvoiceID = @invoice AND pay.Status = N'Active';
+
+            """ + CompanyQuantitiesSql,
+            central);
+        Id(command, "@invoice", invoiceId);
+        Id(command, "@business", businessId);
+        command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = string.Join(",", owners.Select(id => id.ToString("D")));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var paid = await reader.ReadAsync(cancellationToken) && Convert.ToInt32(reader.GetValue(0)) > 0;
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) quantities[reader.GetGuid(0)] = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
+        return (paid, quantities);
     }
 
     // ------------------------------------------------------------------
@@ -1868,8 +1972,7 @@ public sealed class PurchaseService(
         try
         {
             await connection.OpenAsync(cancellationToken);
-            await using var check = new SqlCommand("SELECT OBJECT_ID(N'dbo.PurchaseCentralOutbox', N'U');", connection);
-            if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull)
+            if (!await TableReadyAsync(connection, "dbo.PurchaseCentralOutbox", cancellationToken))
             {
                 throw new PurchaseException("قاعدة هذا الجهاز لم تُحدَّث بعد لفواتير الشراء (الترحيل 060).", StatusCodes.Status503ServiceUnavailable);
             }
@@ -1921,11 +2024,8 @@ public sealed class PurchaseService(
         }
     }
 
-    private static async Task<bool> LedgerExistsAsync(SqlConnection central, CancellationToken cancellationToken)
-    {
-        await using var check = new SqlCommand("SELECT OBJECT_ID(N'dbo.SupplierLedger', N'U');", central);
-        return await check.ExecuteScalarAsync(cancellationToken) is not (null or DBNull);
-    }
+    private static Task<bool> LedgerExistsAsync(SqlConnection central, CancellationToken cancellationToken) =>
+        TableReadyAsync(central, "dbo.SupplierLedger", cancellationToken);
 
     private static string? Limit(string? value, int length) =>
         string.IsNullOrEmpty(value) ? null : value.Length <= length ? value : value[..length];

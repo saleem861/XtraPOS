@@ -390,3 +390,21 @@
 .purchase-prev-balance strong { font-size: 20px; line-height: 1.15; direction: ltr; }
 .purchase-prev-balance small { font-size: 12px; font-weight: 700; }
 .purchase-prev-balance + .purchase-total-box { margin-inline-start: 0; }
+
+/* الحفظ التلقائي (فاتورة الشراء وتحويل البضاعة): سطر صغير لا يزاحم الإدخال، ونسخة الجهاز تُعرض للاستعادة في القائمة. */
+.draft-autosave { margin: 0; font-size: 12px; color: #475467; }
+.draft-autosave.is-failed { color: #b54708; }
+.draft-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid #f5c26b;
+  border-radius: 12px;
+  background: #fffaeb;
+  color: #7a2e0e;
+}
+.draft-restore span { flex: 1 1 260px; font-weight: 600; }
+.draft-restore button { min-height: 40px; padding: 0 16px; border-radius: 10px; }

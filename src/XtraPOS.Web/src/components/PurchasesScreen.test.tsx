@@ -9,6 +9,7 @@ import { PurchasesScreen } from "./PurchasesScreen";
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  window.localStorage.clear();
 });
 
 const session = {
@@ -58,7 +59,7 @@ function stub(calls: { url: string; method: string; body: unknown }[], suppliers
     if (url.startsWith("/api/purchases/suppliers")) return reply({ centralAvailable: true, suppliers });
     if (url.startsWith("/api/purchases/items")) return itemsDelay ? new Promise((resolve) => setTimeout(() => resolve({ ok: true, status: 200, json: async () => ({ items: [sugar] }), headers: new Headers() }), itemsDelay)) : reply({ items: [sugar] });
     if (url === "/api/purchases/invoices/new") return reply(fresh());
-    if (url === "/api/purchases/invoices" && method === "POST") return reply({ ...invoice("Draft", 10, 11), invoiceNumber: 125 });
+    if ((url === "/api/purchases/invoices" || url === "/api/purchases/invoices?quick=true") && method === "POST") return reply({ ...invoice("Draft", 10, 11), invoiceNumber: 125 });
     if (url.endsWith("/approve")) return reply({ ...invoice("Approved", 10, 11), invoiceNumber: 125 });
     if (method === "DELETE") return reply({ deleted: true });
     return reply({});
@@ -99,7 +100,7 @@ describe("PurchasesScreen", () => {
     await user.click(within(dialog).getByRole("button", { name: "تثبيت" }));
 
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/approve"))).toBe(true));
-    const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
+    const save = calls.find((call) => call.url.startsWith("/api/purchases/invoices") && call.method === "POST");
     expect(save?.body).toMatchObject({
       invoiceId: null,
       supplierName: "مؤسسة الأمل",
@@ -415,4 +416,74 @@ describe("PurchasesScreen", () => {
     render(<HomeScreen session={session} user={makeUser(["Purchases.Manage"])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
     expect(screen.getByRole("button", { name: /الفواتير والتجار/ })).toBeTruthy();
   });
+});
+
+describe("PurchasesScreen autosave", () => {
+  async function enterLine(user: ReturnType<typeof userEvent.setup>) {
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "شركة النور" } });
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    const quantity = await screen.findByLabelText("كمية 100");
+    await user.clear(quantity);
+    await user.type(quantity, "4");
+  }
+
+  it("keeps a copy on the device at once and saves to the server in the background without a waiting screen", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    await enterLine(user);
+
+    const backup = JSON.parse(window.localStorage.getItem("xtrapos.draft.purchase") ?? "null");
+    expect(backup.data).toMatchObject({ supplier: "شركة النور", lines: [{ quantity: "4" }] });
+    expect(calls.some((call) => call.url.startsWith("/api/purchases/invoices") && call.method === "POST")).toBe(false);
+
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/invoices?quick=true")).toBe(true), { timeout: 4000 });
+    expect(screen.queryByText("يرجى الانتظار…")).toBeNull();
+    expect(await screen.findByText(/حُفظ تلقائياً/)).toBeTruthy();
+    expect(calls.find((call) => call.url === "/api/purchases/invoices?quick=true")?.body).toMatchObject({
+      invoiceId: null, supplierName: "شركة النور", lines: [{ itemId: "i1", quantity: 4, unitCost: 0 }],
+    });
+    expect(screen.getByDisplayValue("125")).toBeTruthy();
+    await waitFor(() => expect(window.localStorage.getItem("xtrapos.draft.purchase")).toBeNull());
+
+    // التعديل التالي يُحفظ على نفس الفاتورة: لا تُنشأ فاتورة ثانية ولا يُحجز رقم آخر.
+    await user.type(screen.getByLabelText("تكلفة 100"), "3");
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/purchases/invoices?quick=true")).toHaveLength(2), { timeout: 4000 });
+    expect(calls.filter((call) => call.url === "/api/purchases/invoices?quick=true")[1].body).toMatchObject({ invoiceId: "inv1", lines: [{ unitCost: 3 }] });
+  }, 15000);
+
+  it("saves on the way back instead of asking, and offers to restore a copy that never reached the server", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    const view = render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    await enterLine(user);
+    await user.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(await screen.findByRole("button", { name: /إضافة فاتورة/ })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.some((call) => call.url === "/api/purchases/invoices?quick=true")).toBe(true);
+    expect(window.localStorage.getItem("xtrapos.draft.purchase")).toBeNull();
+    view.unmount();
+
+    // انقطاع كهرباء قبل وصول الحفظ: النسخة على الجهاز تُعرض عند فتح الشاشة وتُستعاد.
+    window.localStorage.setItem("xtrapos.draft.purchase", JSON.stringify({
+      savedAt: "2026-12-15T07:10:00Z",
+      data: {
+        invoiceId: null, invoiceNumber: null, supplier: "مؤسسة الأمل", supplierInvoice: "", payment: "Cash", date: "2026-12-15", notes: "",
+        lines: [{ key: "k1", item: sugar, quantity: "6", unitCost: "8" }],
+      },
+    }));
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    expect((await screen.findByRole("alert")).textContent).toContain("مؤسسة الأمل، 1 صنف");
+    await user.click(screen.getByRole("button", { name: "استعادة" }));
+    expect(((await screen.findByLabelText("كمية 100")) as HTMLInputElement).value).toBe("6");
+    expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("8");
+    await waitFor(() => expect(calls.filter((call) => call.url === "/api/purchases/invoices?quick=true").at(-1)?.body).toMatchObject({
+      supplierName: "مؤسسة الأمل", paymentMethod: "Cash", lines: [{ quantity: 6, unitCost: 8 }],
+    }), { timeout: 4000 });
+  }, 15000);
 });

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Catalog;
 using XtraPOS.Api.Inventory;
@@ -37,19 +38,22 @@ public sealed class TransferPostingApplier(StockPostingService stock, ILogger<Tr
         }
 
         var applied = 0;
+        // النتائج تُعلَّم على المركز دفعة واحدة في النهاية بدل ذهاب لكل حركة. لو انقطع الاتصال قبلها تبقى «بانتظار التطبيق»
+        // وتُعاد في الدورة التالية دون تكرار: الحركة في الفرع معرّفها معرّف حركة المركز (Replay).
+        var marks = new List<(Guid Id, string Status, string? Message)>(pending.Count);
         foreach (var posting in pending)
         {
             var owner = await OwnerStateAsync(local, posting.ItemId, cancellationToken);
             if (owner == OwnerState.Missing)
             {
                 // الصنف لم يصل هذا الفرع بالمزامنة بعد: يبقى بانتظار الدورة التالية.
-                await MarkAsync(central, posting.Id, "Pending", "الصنف لم يصل هذا الفرع بعد.", cancellationToken);
+                marks.Add((posting.Id, "Pending", "الصنف لم يصل هذا الفرع بعد."));
                 continue;
             }
 
             if (owner == OwnerState.NotOwner)
             {
-                await MarkAsync(central, posting.Id, "Failed", "الصنف في هذا الفرع ليس مالك مخزون (وحداته مختلفة).", cancellationToken);
+                marks.Add((posting.Id, "Failed", "الصنف في هذا الفرع ليس مالك مخزون (وحداته مختلفة)."));
                 continue;
             }
 
@@ -59,16 +63,17 @@ public sealed class TransferPostingApplier(StockPostingService stock, ILogger<Tr
                     new StockDeltaRequest(branchId, posting.ItemId, posting.SourceType, posting.TransferId, posting.Id, posting.Delta, null, DateTime.UtcNow, posting.UserId),
                     null,
                     cancellationToken);
-                await MarkAsync(central, posting.Id, "Applied", null, cancellationToken);
+                marks.Add((posting.Id, "Applied", null));
                 applied++;
             }
             catch (StockPostingException exception)
             {
-                await MarkAsync(central, posting.Id, "Failed", exception.Message, cancellationToken);
+                marks.Add((posting.Id, "Failed", exception.Message));
                 logger.LogWarning("Transfer posting {Posting} failed on the branch: {Message}", posting.Id, exception.Message);
             }
         }
 
+        await MarkAsync(central, marks, cancellationToken);
         return applied;
     }
 
@@ -97,19 +102,22 @@ public sealed class TransferPostingApplier(StockPostingService stock, ILogger<Tr
         };
     }
 
-    private static async Task MarkAsync(SqlConnection central, Guid postingId, string status, string? message, CancellationToken cancellationToken)
+    private static async Task MarkAsync(SqlConnection central, IReadOnlyList<(Guid Id, string Status, string? Message)> marks, CancellationToken cancellationToken)
     {
+        if (marks.Count == 0) return;
         await using var command = new SqlCommand(
             """
-            UPDATE dbo.StockTransferPostings
-            SET Status = @status, Message = @message,
-                AppliedAt = CASE WHEN @status = N'Pending' THEN AppliedAt ELSE SYSUTCDATETIME() END
-            WHERE PostingID = @id AND Status = N'Pending';
+            UPDATE posting
+            SET Status = mark.status, Message = mark.message,
+                AppliedAt = CASE WHEN mark.status = N'Pending' THEN posting.AppliedAt ELSE SYSUTCDATETIME() END
+            FROM dbo.StockTransferPostings AS posting
+            INNER JOIN OPENJSON(@marks) WITH (id uniqueidentifier '$.id', status nvarchar(20) '$.status', message nvarchar(500) '$.message') AS mark
+                ON mark.id = posting.PostingID
+            WHERE posting.Status = N'Pending';
             """,
             central);
-        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = postingId;
-        command.Parameters.Add("@status", SqlDbType.NVarChar, 20).Value = status;
-        command.Parameters.Add("@message", SqlDbType.NVarChar, 500).Value = (object?)message ?? DBNull.Value;
+        command.Parameters.Add("@marks", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(
+            marks.Select(mark => new { id = mark.Id, status = mark.Status, message = mark.Message is { Length: > 500 } text ? text[..500] : mark.Message }));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

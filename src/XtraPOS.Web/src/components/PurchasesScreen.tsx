@@ -20,7 +20,9 @@ import {
   type PurchaseClient,
   type PurchaseInvoice,
   type PurchaseInvoiceSummary,
+  type PurchaseDraftBackup,
   type PurchaseItemInfo,
+  type SaveInvoiceRequest,
   type SupplierBalance,
   EMPTY_LEDGER_FILTERS,
   filterLedger,
@@ -36,6 +38,18 @@ import { createItemCreateClient } from "../api/itemCreate";
 import { formatDate, formatDateTime } from "../dateFormat";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { buildPurchaseInvoiceHtml } from "../inventory/purchaseInvoicePrint";
+import {
+  AUTOSAVE_RETRY_MS,
+  autosaveText,
+  clearDraftBackup,
+  PURCHASE_BACKUP_KEY,
+  readDraftBackup,
+  useAutosaveTimer,
+  useSerialQueue,
+  writeDraftBackup,
+  type AutosaveState,
+  type DraftBackup,
+} from "../inventory/draftAutosave";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
@@ -49,7 +63,7 @@ import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -84,6 +98,11 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
   const client = useMemo(() => createPurchaseClient(session), [session]);
   const [view, setView] = useState<View>({ kind: "menu" });
   const [suppliers, setSuppliers] = useState<string[]>([]);
+  // نسخة على هذا الجهاز من فاتورة لم يكتمل حفظها (انقطاع كهرباء أو مركز غير متاح): تُعرض للاستعادة.
+  const [backup, setBackup] = useState<DraftBackup<PurchaseDraftBackup> | null>(() => readDraftBackup<PurchaseDraftBackup>(PURCHASE_BACKUP_KEY));
+  useEffect(() => {
+    if (view.kind === "menu") setBackup(readDraftBackup<PurchaseDraftBackup>(PURCHASE_BACKUP_KEY));
+  }, [view]);
 
   const loadSuppliers = useCallback(async () => {
     try {
@@ -106,6 +125,7 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         session={session}
         userName={userName}
         invoiceId={view.invoiceId}
+        restore={view.restore ?? null}
         suppliers={suppliers}
         onSaved={() => void loadSuppliers()}
         onSupplierBalance={(supplier) => setView({ kind: "balance", supplier })}
@@ -160,6 +180,15 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
   return (
     <section className="card home-menu purchases" dir="rtl" aria-label="الفواتير والتجار">
       <ScreenHeader title="الفواتير والتجار" onBack={onBack} />
+      {backup ? (
+        <div className="draft-restore" role="alert">
+          <span>
+            فاتورة شراء لم يكتمل حفظها على الخادم{backup.data.invoiceNumber ? ` (رقم ${backup.data.invoiceNumber})` : ""}: {backup.data.supplier || "بلا تاجر"}، {backup.data.lines.length} صنف، آخر تعديل {timeOf(backup.savedAt)}.
+          </span>
+          <button type="button" className="primary-button" onClick={() => setView({ kind: "edit", invoiceId: backup.data.invoiceId, back: { kind: "menu" }, nonce: Date.now(), restore: backup.data })}>استعادة</button>
+          <button type="button" onClick={() => { clearDraftBackup(PURCHASE_BACKUP_KEY); setBackup(null); }}>تجاهل</button>
+        </div>
+      ) : null}
       <div className="home-nav">
         <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", invoiceId: null, back: { kind: "menu" }, nonce: Date.now() })}>
           <span className="home-nav-icon" aria-hidden="true"><Plus /></span>
@@ -211,11 +240,12 @@ function focusLine(key: string, field: "quantity" | "cost" | "total"): boolean {
   return document.activeElement === input;
 }
 
-function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSaved, onSupplierBalance, onSupplierPayment, onNew, onBack }: {
+function InvoiceEditor({ client, session, userName, invoiceId, restore, suppliers, onSaved, onSupplierBalance, onSupplierPayment, onNew, onBack }: {
   client: PurchaseClient;
   session: DeviceSession;
   userName: string;
   invoiceId: string | null;
+  restore: PurchaseDraftBackup | null;
   suppliers: string[];
   onSaved: () => void;
   onSupplierBalance: (supplier: string) => void;
@@ -250,16 +280,43 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   const itemClient = useMemo(() => createItemClient(session), [session]);
   const itemFormClient = useMemo(() => createItemCreateClient(session), [session]);
   const approved = invoice?.status === "Approved";
+  // الحفظ التلقائي: كل تعديل يزيد revision؛ الحفظ ينجح «كاملاً» إن لم يتغير شيء أثناءه.
+  const [revision, setRevision] = useState(0);
+  const revisionRef = useRef(0);
+  const [retryTick, setRetryTick] = useState(0);
+  const [autosave, setAutosave] = useState<AutosaveState>({ kind: "idle" });
+  const queue = useSerialQueue();
+  // معرّف الفاتورة على الخادم يُقرأ لحظة تنفيذ الحفظ، فحفظان متتاليان لفاتورة جديدة لا ينشئان فاتورتين.
+  const invoiceIdRef = useRef<string | null>(invoiceId);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const fill = useCallback((loaded: PurchaseInvoice) => {
+  const fill = useCallback((loaded: PurchaseInvoice, known: DraftLine[] = []) => {
+    invoiceIdRef.current = loaded.invoiceId;
     setInvoice(loaded);
     setSupplier(loaded.supplierName);
     setSupplierInvoice(loaded.supplierInvoiceNumber ?? "");
     setPayment(loaded.paymentMethod);
     setDate(loaded.invoiceDate);
     setNotes(loaded.notes ?? "");
-    setLines(toDraftLines(loaded));
+    setLines(toDraftLines(loaded, known));
     setDirty(false);
+  }, []);
+
+  /** نسخة الجهاز من فاتورة استُعيدت: تحل محل ما على الخادم وتُحفظ تلقائياً. */
+  const applyRestore = useCallback((data: PurchaseDraftBackup) => {
+    setSupplier(data.supplier);
+    setSupplierInvoice(data.supplierInvoice);
+    setPayment(data.payment);
+    setDate(data.date);
+    setNotes(data.notes);
+    setLines(data.lines);
+    setDirty(true);
+    revisionRef.current += 1;
+    setRevision(revisionRef.current);
   }, []);
 
     useEffect(() => {
@@ -267,7 +324,12 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setLoading(true);
     // فاتورة جديدة: لا يُحجز لها رقم عند الفتح (قد تُتجاهل). يُحجز رقم الشركة عند أول حفظ.
     (invoiceId ? client.get(invoiceId) : Promise.resolve(null))
-      .then((loaded) => { if (alive && loaded) fill(loaded); })
+      .then((loaded) => {
+        if (!alive) return;
+        if (loaded) fill(loaded);
+        if (restore && (!loaded || loaded.status === "Draft")) applyRestore(restore);
+        else if (restore) clearDraftBackup(PURCHASE_BACKUP_KEY);
+      })
       .catch((cause) => { if (alive) setError(message(cause, "تعذر تحميل الفاتورة.")); })
       .finally(() => {
         if (!alive) return;
@@ -275,7 +337,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
         window.setTimeout(() => focusStep(1), 0);
       });
     return () => { alive = false; };
-  }, [client, fill, invoiceId]);
+  }, [client, fill, applyRestore, invoiceId, restore]);
 
   const applyPendingFocus = useCallback(() => {
     const wanted = pendingFocus.current;
@@ -316,6 +378,72 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   function touch() {
     setDirty(true);
     setInfo("");
+    revisionRef.current += 1;
+    setRevision(revisionRef.current);
+  }
+
+  function request(): Omit<SaveInvoiceRequest, "invoiceId"> {
+    return {
+      supplierName: exactSupplier(suppliers, supplier) ?? supplier.trim(),
+      supplierInvoiceNumber: supplierInvoice,
+      paymentMethod: payment,
+      invoiceDate: date || today(),
+      notes,
+      lines: lines.map((line) => ({
+        itemId: line.item.itemId,
+        quantity: parseAmount(line.quantity) ?? 0,
+        unitCost: parseAmount(line.unitCost) ?? 0,
+      })),
+    };
+  }
+
+  // نسخة فورية على هذا الجهاز مع كل تعديل (لا تنتظر الشبكة)، وتُمسح حين يكتمل الحفظ على الخادم.
+  useEffect(() => {
+    if (!dirty || approved || loading) return;
+    writeDraftBackup<PurchaseDraftBackup>(PURCHASE_BACKUP_KEY, {
+      invoiceId: invoiceIdRef.current,
+      invoiceNumber: invoice?.invoiceNumber ?? null,
+      supplier,
+      supplierInvoice,
+      payment,
+      date,
+      notes,
+      lines,
+    });
+  }, [dirty, approved, loading, invoice, supplier, supplierInvoice, payment, date, notes, lines]);
+
+  // الحفظ التلقائي على الخادم بعد توقف الكتابة لحظات: في الخلفية، بلا شاشة انتظار. لا يحجز رقماً لفاتورة بلا أصناف.
+  const canAutosave = dirty && !approved && !loading && !!supplier.trim() && lines.length > 0 && !firstError;
+  useAutosaveTimer(revision * 1000 + retryTick, canAutosave, () => void autoSave());
+
+  function autoSave(): Promise<PurchaseInvoice | null> {
+    const body = request();
+    const startedAt = revisionRef.current;
+    return queue(async () => {
+      if (!mounted.current) return null;
+      const isNew = !invoiceIdRef.current;
+      setAutosave({ kind: "saving" });
+      try {
+        const saved = await client.save({ ...body, invoiceId: invoiceIdRef.current }, { quick: true });
+        invoiceIdRef.current = saved.invoiceId;
+        if (!mounted.current) return saved;
+        // الرأس فقط: الأسطر في النموذج تبقى كما يكتبها المستخدم.
+        setInvoice(saved);
+        if (revisionRef.current === startedAt) {
+          setDirty(false);
+          clearDraftBackup(PURCHASE_BACKUP_KEY);
+        }
+        setAutosave({ kind: "saved", at: new Date() });
+        if (isNew) onSaved();
+        return saved;
+      } catch (cause) {
+        if (mounted.current) {
+          setAutosave({ kind: "failed", message: message(cause, "تعذر الحفظ") });
+          window.setTimeout(() => { if (mounted.current) setRetryTick((value) => value + 1); }, AUTOSAVE_RETRY_MS);
+        }
+        return null;
+      }
+    });
   }
 
   // نص خانة الإجمالي كما يكتبه المستخدم أثناء التحرير: لو اشتُقّ من التكلفة المقرّبة لضاعت النقطة والأصفار والمسح.
@@ -401,29 +529,22 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     else writeFocused(key);
   }
 
-  async function save(quiet = false): Promise<PurchaseInvoice | null> {
+  /** quick: بلا معلومات الأصناف من المركز (قبل التثبيت). الأسطر تبقى بمعلوماتها الحالية. */
+  async function save(quiet = false, quick = false): Promise<PurchaseInvoice | null> {
     setError("");
     setInfo("");
     if (!approved) {
       if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه."); focusStep(1); return null; }
       if (firstError) { setError(firstError); return null; }
     }
+    const body = request();
+    const known = lines;
     setBusy("save");
     try {
-      const saved = await client.save({
-        invoiceId: invoice?.invoiceId ?? null,
-        supplierName: exactSupplier(suppliers, supplier) ?? supplier.trim(),
-        supplierInvoiceNumber: supplierInvoice,
-        paymentMethod: payment,
-        invoiceDate: date || today(),
-        notes,
-        lines: lines.map((line) => ({
-          itemId: line.item.itemId,
-          quantity: parseAmount(line.quantity) ?? 0,
-          unitCost: parseAmount(line.unitCost) ?? 0,
-        })),
-      });
-      fill(saved);
+      const saved = await queue(() => client.save({ ...body, invoiceId: invoiceIdRef.current }, { quick }));
+      fill(saved, known);
+      clearDraftBackup(PURCHASE_BACKUP_KEY);
+      setAutosave({ kind: "idle" });
       onSaved();
       if (!quiet) setInfo("تم الحفظ بنجاح.");
       return saved;
@@ -437,13 +558,16 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
 
   async function approve() {
     setConfirm(null);
-    const saved = dirty || !invoice || invoice.lines.length !== lines.length ? await save(true) : invoice;
+    const known = lines;
+    const saved = dirty || !invoice || invoice.lines.length !== lines.length ? await save(true, true) : invoice;
     if (!saved) return;
     setBusy("approve");
     setError("");
     try {
-      const result = await client.approve(saved.invoiceId);
-      fill(result);
+      const result = await queue(() => client.approve(saved.invoiceId));
+      fill(result, known);
+      clearDraftBackup(PURCHASE_BACKUP_KEY);
+      setAutosave({ kind: "idle" });
       onSaved();
       setInfo(result.centralPending > 0
         ? "ثُبّتت الفاتورة وتغيّرت الكمية والتكلفة على هذا الجهاز. قيد التاجر وتكلفة باقي الفروع بانتظار الإرسال إلى المركز."
@@ -461,7 +585,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     setBusy("unapprove");
     setError("");
     try {
-      fill(await client.unapprove(invoice.invoiceId));
+      const known = lines;
+      fill(await queue(() => client.unapprove(invoice.invoiceId)), known);
       setInfo("أُلغي التثبيت: عادت الكميات والتكلفة كما كانت، وخُصمت الفاتورة من رصيد التاجر.");
     } catch (cause) {
       setError(message(cause, "تعذر إلغاء التثبيت."));
@@ -475,7 +600,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
     if (!invoice) { onBack(); return; }
     setBusy("delete");
     try {
-      await client.remove(invoice.invoiceId);
+      await queue(() => client.remove(invoice.invoiceId));
+      clearDraftBackup(PURCHASE_BACKUP_KEY);
       onSaved();
       onBack();
     } catch (cause) {
@@ -487,10 +613,23 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
   /** الخروج: الفاتورة الجديدة التي بقيت فارغة تُحذف ولا تبقى في الاستعراض. */
   async function leave() {
     setConfirm(null);
+    clearDraftBackup(PURCHASE_BACKUP_KEY);
     if (emptyDraft && invoice) {
       try { await client.remove(invoice.invoiceId); } catch { /* تُحذف من الاستعراض بعد يوم */ }
     }
     onBack();
+  }
+
+  /** رجوع: التعديلات تُحفظ أولاً (الحفظ التلقائي)، ولا يُسأل المستخدم إلا إن تعذر حفظها. */
+  async function back() {
+    if (!dirty) { void leave(); return; }
+    if (canAutosave) {
+      setBusy("save");
+      const saved = await autoSave();
+      setBusy("");
+      if (saved) { onBack(); return; }
+    }
+    setConfirm("leave");
   }
 
   async function retry() {
@@ -580,7 +719,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
 
   return (
     <section className="new-customer purchase-screen" dir="rtl" aria-label={title} data-own-enter="">
-      {itemsOpen ? null : <ScreenHeader title={title} onBack={() => (dirty ? setConfirm("leave") : void leave())} />}
+      {itemsOpen ? null : <ScreenHeader title={title} onBack={() => void back()} />}
       <div className="pos-desktop-shell purchase-layout">
         <div className="pos-main-workspace purchase-main" style={{ position: "relative" }}>
           {loading ? <Waiting label="جاري تجهيز الفاتورة…" /> : null}
@@ -672,6 +811,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, suppliers, onSave
 
             {error ? <p className="form-error" role="alert">{error}</p> : null}
             {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
+            {!approved && autosave.kind !== "idle" ? (
+              <p className={autosave.kind === "failed" ? "draft-autosave is-failed" : "draft-autosave"} role="status" aria-label="الحفظ التلقائي">{autosaveText(autosave)}</p>
+            ) : null}
 
             <div className="purchase-lines">
               {lines.length === 0 ? <p className="purchase-empty">لا توجد أصناف بعد. أدخل رقم الصنف أو استعمل «بحث عن صنف».</p> : (
