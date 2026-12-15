@@ -187,6 +187,10 @@ public sealed class CentralMigrationRunner
     public const string LegacySupplierImportMigrationId = "070_CentralLegacySupplierImport";
     public const string LegacySupplierImportMigrationName = "Legacy supplier history markers (swstore invoices, payments, ledger)";
 
+    // «توجيه التحقق» log relayed from branches (report «التدقيق والمراجعة ← التحقق»). Same SQL file as branch 077. New table only.
+    public const string MembershipRoutingEventsMigrationId = "071_CentralMembershipRoutingEvents";
+    public const string MembershipRoutingEventsMigrationName = "Membership verification routing log";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -260,6 +264,7 @@ public sealed class CentralMigrationRunner
         (MembershipRoutingMigrationId, MembershipRoutingMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql"),
         (CashExpenseReversalsMigrationId, CashExpenseReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashExpenseReversals.sql"),
         (LegacySupplierImportMigrationId, LegacySupplierImportMigrationName, "XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql"),
+        (MembershipRoutingEventsMigrationId, MembershipRoutingEventsMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql"),
     ];
 
     private static readonly string ApplicationVersion =

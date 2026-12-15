@@ -14,6 +14,8 @@ public static class MembershipRoutingEndpoints
         app.MapGet("/api/customers/membership-routing", RulesAsync);
         app.MapPut("/api/customers/membership-routing", SaveAsync);
         app.MapPost("/api/customers/membership-routing/preview", PreviewAsync);
+        app.MapPost("/api/customers/membership-routing/events", RecordAsync);
+        app.MapGet("/api/customers/membership-routing/events", ReportAsync);
         app.MapGet("/api/pos/membership-routing/{customerId:guid}", DecideAsync);
     }
 
@@ -53,6 +55,41 @@ public static class MembershipRoutingEndpoints
         {
             return Results.Json(new { message = exception.Message }, statusCode: StatusCodes.Status400BadRequest);
         }
+    }
+
+    private static async Task<IResult> RecordAsync(MembershipRoutingEventInput? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingEventLog log, CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (body is null) return Results.Json(new { message = "الطلب فارغ." }, statusCode: StatusCodes.Status400BadRequest);
+        try
+        {
+            await log.RecordAsync(caller.Context!, body, cancellationToken);
+            return Results.Ok(new { recorded = true });
+        }
+        catch (MembershipRoutingException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: StatusCodes.Status400BadRequest);
+        }
+    }
+
+    /// <summary>«التدقيق والمراجعة ← التحقق»: لمن يراجع الجرار أو يدير الزبائن.</summary>
+    private static async Task<IResult> ReportAsync(string? from, string? to, Guid? branchId, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingEventLog log, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null || current.MustChangePassword) return Results.Unauthorized();
+        var codes = await permissions.GetPermissionCodesAsync(current.UserId, cancellationToken);
+        if (!codes.Contains(PermissionCodes.SystemAdminister) && !codes.Contains(PermissionCodes.CashDrawerReview) && !codes.Contains(PermissionCodes.CustomersManage))
+            return Results.Forbid();
+        var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        if (context is null) return Results.Unauthorized();
+        var today = MembershipCalendar.Today();
+        var start = DateOnly.TryParse(from, out var a) ? a : today;
+        var end = DateOnly.TryParse(to, out var b) ? b : today;
+        if (end < start) (start, end) = (end, start);
+        if (end.DayNumber - start.DayNumber > 92) start = end.AddDays(-92);
+        var rows = await log.ReportAsync(context.BusinessId, start, end, branchId, cancellationToken);
+        return Results.Ok(new { from = start, to = end, rows });
     }
 
     private static async Task<IResult> DecideAsync(Guid customerId, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingService routing, CancellationToken cancellationToken)

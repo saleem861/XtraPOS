@@ -2,7 +2,7 @@ namespace XtraPOS.Api.Membership;
 
 public static class MembershipCalendar
 {
-    private static readonly TimeZoneInfo Zone = ResolveZone();
+    internal static readonly TimeZoneInfo Zone = ResolveZone();
 
     public static DateOnly Today(DateTime? utcNow = null)
     {

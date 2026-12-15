@@ -60,6 +60,29 @@ export interface RoutingPreview {
   limit: number;
 }
 
+export type RoutingOutcome = "Shown" | "Verified" | "Enrolled" | "Refused" | "Mismatch" | "Skipped";
+
+export interface RoutingEventRow {
+  at: string;
+  branchName: string | null;
+  customerNumber: string | null;
+  customerName: string | null;
+  cashierName: string | null;
+  ruleName: string | null;
+  action: "Verify" | "Enroll";
+  required: boolean;
+  outcome: RoutingOutcome;
+}
+
+export const routingOutcomes: { outcome: RoutingOutcome; label: string; tone: "ok" | "bad" | "warn" | "muted" }[] = [
+  { outcome: "Verified", label: "تم التحقق", tone: "ok" },
+  { outcome: "Enrolled", label: "أُضيفت عضوية", tone: "ok" },
+  { outcome: "Refused", label: "الزبون رفض", tone: "bad" },
+  { outcome: "Mismatch", label: "حساب غير مطابق", tone: "bad" },
+  { outcome: "Skipped", label: "تخطي", tone: "warn" },
+  { outcome: "Shown", label: "لم يُحسم", tone: "muted" },
+];
+
 export interface RoutingDecision {
   action: "None" | "Verify" | "Enroll";
   required: boolean;
@@ -245,6 +268,19 @@ export function createMembershipRoutingClient(session: DeviceSession) {
         body: JSON.stringify({ rules, excluded, allMembers }),
       });
       return readJson<RoutingPreview>(response, "تعذر استعراض الزبائن.");
+    },
+    /** حدث من شاشة البيع؛ لا يوقف البيع إن فشل. */
+    record(event: { customerId: string; saleContextId: string | null; ruleName: string | null; action: string; required: boolean; outcome: RoutingOutcome }) {
+      void fetch("/api/customers/membership-routing/events", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(event),
+      }).catch(() => undefined);
+    },
+    async events(from: string, to: string) {
+      const query = new URLSearchParams({ from, to });
+      const response = await fetch(`/api/customers/membership-routing/events?${query}`, { headers });
+      return readJson<{ from: string; to: string; rows: RoutingEventRow[] }>(response, "تعذر قراءة سجل التحقق.");
     },
     async decide(customerId: string) {
       const response = await fetch(`/api/pos/membership-routing/${encodeURIComponent(customerId)}`, { headers });
