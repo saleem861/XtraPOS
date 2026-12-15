@@ -671,6 +671,7 @@ html.is-phone .new-customer { overflow-y: auto; overscroll-behavior: contain; }
 
 /* ── شاشات «لوحة جانبية + محتوى» (الجرار، المبيعات، مراجعة الجرد، فئات النقد): عمود واحد يُمرَّر ── */
 html.is-phone .sales-review-body,
+html.is-phone .cash-expenses-body,
 html.is-phone .drawer-view {
   display: flex;
   flex-direction: column;
@@ -682,6 +683,7 @@ html.is-phone .drawer-view {
 }
 
 html.is-phone .sales-review-body > *,
+html.is-phone .cash-expenses-body > *,
 html.is-phone .drawer-view > * {
   flex: 0 0 auto;
   width: 100%;
@@ -692,6 +694,10 @@ html.is-phone .drawer-view > * {
 }
 
 html.is-phone .sales-review label { font-size: 14px; }
+
+/* النفقات والميزانية من الجرار: الصفحة كلها تُمرَّر، لا قوائم داخلية تحبس اللمس (المالك 15 ديسمبر 2026). */
+html.is-phone .cash-expenses-grid,
+html.is-phone .cash-expenses-list { overflow: visible; flex: 0 0 auto; }
 
 /* جرد الجرار: الفئات بعمودين أولاً، ثم المجموع وأزرار التأكيد. */
 html.is-phone .drawer-body > .drawer-grid {
@@ -937,3 +943,12 @@ html.is-phone .pos-sale-done-title { flex-basis: 100%; font-size: 15px; }
 html.is-phone .pos-sale-done-figure { padding: 3px 8px; gap: 5px; }
 html.is-phone .pos-sale-done-figure small { font-size: 14px; }
 html.is-phone .pos-sale-done-figure b { font-size: 22px; }
+
+/* أخطاء الموظفين ومراجعة النفقات: الجسم وحده يُمرَّر عمودياً، والجدول أفقياً فقط. */
+html.is-phone .cash-errors-body { padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+html.is-phone .cash-errors-body > *,
+html.is-phone .cash-errors-results { flex: 0 0 auto; min-height: 0; }
+html.is-phone .cash-errors-table { flex: 0 0 auto; overflow-x: auto; overflow-y: hidden; }
+html.is-phone .cash-errors-filters label { flex: 1 1 100%; justify-content: space-between; }
+html.is-phone .cash-errors-filters input,
+html.is-phone .cash-errors-filters select { flex: 1 1 auto; min-width: 0; }
