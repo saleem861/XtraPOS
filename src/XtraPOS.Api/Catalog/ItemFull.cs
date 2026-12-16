@@ -199,20 +199,8 @@ public static partial class ItemCatalogStore
         }
 
         var unit = await ReadOtherUnitAsync(connection, null, itemId, cancellationToken);
-        decimal? cost = null;
-        if (costVisible)
-        {
-            await using var command = new SqlCommand(
-                """
-                SELECT COALESCE(
-                    (SELECT TOP (1) UnitCost FROM dbo.ItemBranchInventory WHERE BranchID = @branch AND ItemID = @item AND UnitCost IS NOT NULL),
-                    (SELECT TOP (1) UnitCost FROM dbo.BranchStockBalances WHERE BranchID = @branch AND ItemID = @item AND UnitCost IS NOT NULL));
-                """,
-                connection);
-            command.Parameters.AddWithValue("@branch", branchId);
-            command.Parameters.AddWithValue("@item", itemId);
-            cost = await command.ExecuteScalarAsync(cancellationToken) as decimal?;
-        }
+        // التكلفة من مصادر الاستعراض نفسها (ItemViewCost): على المركز ItemBranchInventory فارغ، فتُقرأ آخر ItemCosts.
+        var cost = costVisible ? await ItemViewCost.ReadAsync(connection, branchId, itemId, cancellationToken) : null;
 
         var (important, page) = await ReadInventoryClassAsync(connection, null, view.ItemNumber, cancellationToken);
         return view with

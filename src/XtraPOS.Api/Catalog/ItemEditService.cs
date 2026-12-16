@@ -399,6 +399,24 @@ public sealed class ItemEditService(
             var view = await ItemCatalogStore.ReadFullAsync(central, itemId, caller.BranchId, costVisible, caller.CanEditMaster, cancellationToken);
             if (view is not null)
             {
+                // تكلفة هذا الفرع من قاعدته هو أولاً (هي التي يبيع بها)، ثم ما وُجد على المركز.
+                if (costVisible)
+                {
+                    try
+                    {
+                        await using var branch = await OpenBranchAsync(cancellationToken);
+                        var own = await ItemViewCost.ReadAsync(branch, caller.BranchId, itemId, cancellationToken);
+                        if (own is not null)
+                        {
+                            view = view with { UnitCost = own };
+                        }
+                    }
+                    catch (SqlException)
+                    {
+                        // قاعدة الفرع غير متاحة: تبقى تكلفة المركز.
+                    }
+                }
+
                 return view;
             }
 
