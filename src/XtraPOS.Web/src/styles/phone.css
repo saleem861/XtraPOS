@@ -770,6 +770,10 @@ html.is-phone [class$="-table-wrap"] {
 }
 
 html.is-phone .sales-review-table table { min-width: 720px; }
+/* داخل الصفحة التي تُمرَّر كلها: الجدول بطول صفوفه. كان flex: 1 1 0 فينطوي إلى ارتفاع صفر
+   ولا تظهر عمليات الجرد في «مراجعة الجرد» على الموبايل (المالك 16 ديسمبر 2026). */
+html.is-phone .sales-review-results { flex: 0 0 auto; height: auto; }
+html.is-phone .sales-review-results .sales-review-table { flex: 0 0 auto; height: auto; max-height: none; overflow-y: visible; }
 html.is-phone table th { white-space: nowrap; }
 
 /* المسودات المحفوظة: الفلاتر عمودان، كل مسودة بطاقة، والتفاصيل تحتها. */
