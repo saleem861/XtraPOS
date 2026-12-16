@@ -191,6 +191,10 @@ public sealed class CentralMigrationRunner
     public const string MembershipRoutingEventsMigrationId = "071_CentralMembershipRoutingEvents";
     public const string MembershipRoutingEventsMigrationName = "Membership verification routing log";
 
+    // Supervisor can add and deactivate items. Same SQL file as branch 078. Permission rows only.
+    public const string SupervisorItemCreateMigrationId = "072_CentralSupervisorItemCreate";
+    public const string SupervisorItemCreateMigrationName = "Supervisor can add and deactivate items";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -265,6 +269,7 @@ public sealed class CentralMigrationRunner
         (CashExpenseReversalsMigrationId, CashExpenseReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashExpenseReversals.sql"),
         (LegacySupplierImportMigrationId, LegacySupplierImportMigrationName, "XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql"),
         (MembershipRoutingEventsMigrationId, MembershipRoutingEventsMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql"),
+        (SupervisorItemCreateMigrationId, SupervisorItemCreateMigrationName, "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
     ];
 
     private static readonly string ApplicationVersion =
