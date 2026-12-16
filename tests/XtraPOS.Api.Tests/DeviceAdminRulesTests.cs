@@ -36,6 +36,21 @@ public sealed class DeviceAdminRulesTests
         Assert.Null(none.TopUser);
     }
 
+    [Fact]
+    public void Merge_AddsCountsOfTheSameEmployeeFromCountsAndSales()
+    {
+        var day = new DateTime(2026, 12, 15, 9, 0, 0, DateTimeKind.Utc);
+        var counts = new[] { new DeviceAdminWorker("عبد الله ريان", day, 4) };
+        var sales = new[] { new DeviceAdminWorker("عبد الله ريان", day.AddDays(1), 138), new DeviceAdminWorker("سليم", day, 210) };
+        var merged = DeviceAdminService.Merge(counts, sales)!;
+        Assert.Equal(2, merged.Count);
+        var abdullah = merged.Single(worker => worker.Name == "عبد الله ريان");
+        Assert.Equal(142, abdullah.Sales);
+        Assert.Equal(day.AddDays(1), abdullah.At);
+        Assert.Same(sales, DeviceAdminService.Merge(null, sales));
+        Assert.Same(counts, DeviceAdminService.Merge(counts, []));
+    }
+
     [Theory]
     [InlineData(null, "Computer")]
     [InlineData("Windows", "FollowerComputer")]
