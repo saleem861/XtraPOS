@@ -71,35 +71,62 @@ $manifest = @{
 } | ConvertTo-Json
 Set-Content -Path (Join-Path $webOut "release.json") -Value $manifest -Encoding ascii
 
+# ssh/scp with a wall-clock timeout and one retry, so a stalled upload fails instead of blocking the deploy queue.
+# stdin is closed (a hidden caller such as XtraBridge pipes it; ssh can wait on it forever) and keep-alives drop a dead link.
+$remoteOpts = "-i `"$key`" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+function Invoke-Remote([string]$exe, [string]$arguments, [int]$timeoutSec, [string]$what, [int]$tries = 2) {
+    for ($i = 1; $i -le $tries; $i++) {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = "$remoteOpts $arguments"
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync(); $se = $p.StandardError.ReadToEndAsync()
+        if ($p.WaitForExit($timeoutSec * 1000)) {
+            $p.WaitForExit()
+            if ($so.Result) { Write-Host $so.Result.TrimEnd() }
+            if ($p.ExitCode -eq 0) { return 0 }
+            if ($se.Result) { Write-Host $se.Result.TrimEnd() -ForegroundColor Yellow }
+            Write-Host "$what failed (exit $($p.ExitCode)), attempt $i of $tries." -ForegroundColor Yellow
+        } else {
+            try { $p.Kill() } catch {}
+            Write-Host "$what timed out after $timeoutSec s, attempt $i of $tries." -ForegroundColor Yellow
+        }
+    }
+    return 1
+}
+
 $archive = Join-Path (Split-Path $release -Parent) "$version.tar.gz"
 tar -czf $archive -C $release api web
 if ($LASTEXITCODE -ne 0) { throw "Packing the release failed." }
 
-& ssh -i $key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $target "mkdir -p /tmp/xtrapos-app && chmod 755 /tmp/xtrapos-app"
-if ($LASTEXITCODE -ne 0) { throw "Could not reach the server as xtrapos-deploy." }
-& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $archive "${target}:/tmp/xtrapos-app/release.tar.gz"
-if ($LASTEXITCODE -ne 0) { throw "Copying the release failed." }
+if ((Invoke-Remote "ssh" "-n -T $target `"mkdir -p /tmp/xtrapos-app && chmod 755 /tmp/xtrapos-app`"" 60 "Preparing /tmp/xtrapos-app") -ne 0) { throw "Could not reach the server as xtrapos-deploy." }
+if ((Invoke-Remote "scp" "`"$archive`" ${target}:/tmp/xtrapos-app/release.tar.gz" 600 "Copying the release") -ne 0) { throw "Copying the release failed." }
 # سكربت لينكس بنهايات أسطر LF دائماً (Git على ويندوز قد يحوّلها إلى CRLF).
 $script = Join-Path (Split-Path $release -Parent) "app-site.sh"
 [IO.File]::WriteAllText($script, ((Get-Content (Join-Path $root "deploy\app-site\app-site.sh") -Raw) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
-& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $script "${target}:/tmp/xtrapos-app/app-site.sh"
-if ($LASTEXITCODE -ne 0) { throw "Copying the install script failed." }
+if ((Invoke-Remote "scp" "`"$script`" ${target}:/tmp/xtrapos-app/app-site.sh" 120 "Copying the install script") -ne 0) { throw "Copying the install script failed." }
 $setupScript = Join-Path (Split-Path $release -Parent) "setup-auto-update.sh"
 [IO.File]::WriteAllText($setupScript, ((Get-Content (Join-Path $root "deploy\app-site\setup-auto-update.sh") -Raw) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false)))
-& scp -i $key -o BatchMode=yes -o IdentitiesOnly=yes $setupScript "${target}:/tmp/xtrapos-app/setup-auto-update.sh"
-if ($LASTEXITCODE -ne 0) { throw "Copying the auto-update setup script failed." }
+if ((Invoke-Remote "scp" "`"$setupScript`" ${target}:/tmp/xtrapos-app/setup-auto-update.sh" 120 "Copying the auto-update setup script") -ne 0) { throw "Copying the auto-update setup script failed." }
 
 Write-Host ""
 Write-Host "Copied $version to /tmp/xtrapos-app on $Server." -ForegroundColor Green
 if ($Update) {
     # After setup-auto-update.sh ran once on the server, the deploy user may run this one command without a password.
     Write-Host "Updating the site (sudo -n /usr/local/sbin/xtrapos-app-update)..." -ForegroundColor Cyan
-    & ssh -i $key -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 $target "sudo -n /usr/local/sbin/xtrapos-app-update"
-    if ($LASTEXITCODE -eq 0) {
+    # One try only: the update itself is not repeated automatically.
+    $updateCode = Invoke-Remote "ssh" "-n -T $target `"sudo -n /usr/local/sbin/xtrapos-app-update`"" 900 "Updating the site" 1
+    if ($updateCode -eq 0) {
         Write-Host "Site updated (health: ok)." -ForegroundColor Green
         exit 0
     }
-    Write-Host "The automatic update did not finish (exit code $LASTEXITCODE)." -ForegroundColor Yellow
+    Write-Host "The automatic update did not finish (exit code $updateCode)." -ForegroundColor Yellow
     Write-Host "Sign in to the server as the administrator and run:" -ForegroundColor Yellow
     Write-Host "  sudo bash /tmp/xtrapos-app/setup-auto-update.sh    (only if it says the script changed or is not set up)"
     Write-Host "  sudo bash /tmp/xtrapos-app/app-site.sh update /tmp/xtrapos-app/release.tar.gz"
