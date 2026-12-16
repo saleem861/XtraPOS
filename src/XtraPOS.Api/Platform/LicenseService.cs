@@ -579,11 +579,31 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         return new VendorLinkQr(companyName, ticket, expiresAt);
     }
 
-    public async Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken)
+    public Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken) =>
+        RenewJoinCodeCoreAsync(request.CompanyId, (connection, transaction) => ReadCompanyAsync(connection, transaction, request, cancellationToken), address, cancellationToken);
+
+    /// <summary>
+    /// الجهاز التابع على الموقع (موبايل/حاسوب بلا برنامج فرع): شركته معروفة من سجل أجهزتها (CompanyCentralResolver)،
+    /// فلا يحمل مفتاح الشركة. حالة ترخيص شركته للقراءة، ومدير النظام فقط (تتحقق منه نقطة النهاية).
+    /// </summary>
+    public async Task<CompanyLicenseView> CompanyForFollowerAsync(Guid companyId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        return await ReadCompanyByIdAsync(connection, null, companyId, null, cancellationToken);
+    }
+
+    public Task<CompanyLicenseView> RenewJoinCodeForFollowerAsync(Guid companyId, string? address, CancellationToken cancellationToken) =>
+        RenewJoinCodeCoreAsync(companyId, (connection, transaction) => ReadCompanyByIdAsync(connection, transaction, companyId, null, cancellationToken), address, cancellationToken);
+
+    private async Task<CompanyLicenseView> RenewJoinCodeCoreAsync(
+        Guid companyId,
+        Func<SqlConnection, SqlTransaction, Task<CompanyLicenseView>> read,
+        string? address,
+        CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var current = await ReadCompanyAsync(connection, transaction, request, cancellationToken);
+        var current = await read(connection, transaction);
         var joinCode = PlatformRules.NewJoinCode();
         await using (var update = new SqlCommand(
             """
@@ -596,11 +616,11 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         {
             update.Parameters.Add("@protected", SqlDbType.NVarChar).Value = JoinProtector.Protect(joinCode);
             update.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(joinCode);
-            update.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = request.CompanyId;
+            update.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await LogAsync(connection, transaction, null, "JoinCodeRenewed", current.CompanyName, address, cancellationToken, request.CompanyId);
+        await LogAsync(connection, transaction, null, "JoinCodeRenewed", current.CompanyName, address, cancellationToken, companyId);
         await transaction.CommitAsync(cancellationToken);
         return current with { JoinCode = joinCode };
     }
@@ -612,6 +632,12 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
             throw new PlatformException("هذا الحاسوب غير مفعّل بترخيص.", StatusCodes.Status401Unauthorized);
         }
 
+        return await ReadCompanyByIdAsync(connection, transaction, request.CompanyId, PlatformRules.HashSecret(request.CompanyKey.Trim()), cancellationToken);
+    }
+
+    /// <summary>keyHash = null: الشركة معروفة من سجل الأجهزة (الجهاز التابع على الموقع)، بلا مفتاح.</summary>
+    private async Task<CompanyLicenseView> ReadCompanyByIdAsync(SqlConnection connection, SqlTransaction? transaction, Guid companyId, byte[]? keyHash, CancellationToken cancellationToken)
+    {
         await using var command = new SqlCommand(
             """
             SELECT company.Name, license.Kind, license.MaxBranches, license.MaxDevices, license.ExpiresAt,
@@ -620,12 +646,12 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
                    (SELECT COUNT(*) FROM dbo.CompanyDevices AS device WHERE device.CompanyID = company.CompanyID AND device.IsActive = 1)
             FROM dbo.Companies AS company
             JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
-            WHERE company.CompanyID = @company AND company.CompanyKeyHash = @key;
+            WHERE company.CompanyID = @company AND (@key IS NULL OR company.CompanyKeyHash = @key);
             """,
             connection,
             transaction);
-        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = request.CompanyId;
-        command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = PlatformRules.HashSecret(request.CompanyKey.Trim());
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+        command.Parameters.Add("@key", SqlDbType.VarBinary, 32).Value = (object?)keyHash ?? DBNull.Value;
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
@@ -649,7 +675,7 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         }
 
         return new CompanyLicenseView(
-            request.CompanyId,
+            companyId,
             reader.GetString(0),
             reader.GetString(1),
             PlatformRules.StatusOf(activated, suspended, expires, Today),

@@ -1554,6 +1554,7 @@ if (app.Environment.IsHostedSite())
     app.MapCentralHostEndpoints(centralHostOnly: false);
     app.MapVendorEndpoints();
     app.MapLicenseEndpoints();
+    app.MapFollowerLicenseEndpoints();
 }
 else
 {
