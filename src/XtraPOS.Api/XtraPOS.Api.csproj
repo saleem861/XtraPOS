@@ -431,6 +431,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\070_CentralLegacySupplierImport.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\074_CentralDeviceAdmin.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\065_CentralLegacySalesArchive.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql</LogicalName>
     </EmbeddedResource>

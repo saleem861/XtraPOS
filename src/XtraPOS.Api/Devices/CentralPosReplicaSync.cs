@@ -43,8 +43,25 @@ public sealed class CentralPosReplicaSync(CentralConnectionFileStore centrals, S
             {
                 return 0;
             }
+            // «أجهزة الشركة»: المدير أعاد تسمية نقطة على المركز ← محطة هذا الفرع بنفس الرقم تأخذ الاسم الجديد،
+            // فقط إن كان اسمها مطابقاً للاسم السابق في السجل (لا يُغيّر اسماً محلياً مختلفاً أصلاً).
+            var previous = new Dictionary<int, string>();
+            await using (var read = new SqlCommand("SELECT PosNumber, PosName FROM dbo.CentralPosReplica;", local))
+            await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    previous[reader.GetInt32(0)] = reader.GetString(1);
+                }
+            }
+
             foreach (var row in rows)
             {
+                if (previous.TryGetValue(row.Number, out var oldName) && !string.Equals(oldName, row.Name, StringComparison.Ordinal))
+                {
+                    await RenameStationAsync(local, row.Number, row.BranchId, oldName, row.Name, cancellationToken);
+                }
+
                 await using var merge = new SqlCommand(
                     """
                     MERGE dbo.CentralPosReplica AS target
@@ -72,6 +89,26 @@ public sealed class CentralPosReplicaSync(CentralConnectionFileStore centrals, S
             status.Report("Error", "pos-replica", detail, id);
             return 0;
         }
+    }
+
+    public static async Task RenameStationAsync(SqlConnection local, int number, Guid branchId, string oldName, string newName, CancellationToken cancellationToken)
+    {
+        if (newName.Length > 100 || !await TableExistsAsync(local, "POSStations", cancellationToken))
+        {
+            return;
+        }
+
+        await using var rename = new SqlCommand(
+            """
+            UPDATE dbo.POSStations SET StationName = @new
+            WHERE StationNumber = @number AND BranchID = @branch AND StationName = @old;
+            """,
+            local);
+        rename.Parameters.Add("@new", SqlDbType.NVarChar, 100).Value = newName;
+        rename.Parameters.Add("@old", SqlDbType.NVarChar, 200).Value = oldName;
+        rename.Parameters.Add("@number", SqlDbType.Int).Value = number;
+        rename.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        await rename.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task RemoveMissingAsync(SqlConnection connection, int[] numbers, CancellationToken cancellationToken)

@@ -579,6 +579,24 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         return new VendorLinkQr(companyName, ticket, expiresAt);
     }
 
+    /// <summary>
+    /// «إضافة موبايل جديد» من شاشة الترخيص على حاسوب الشركة (المالك 16 ديسمبر 2026): نفس تذكرة XQ- التي تصدرها
+    /// صفحة البائع، بمفتاح الشركة. الموبايل يمسحها، يختار الفرع، ثم يدخل الموظف.
+    /// </summary>
+    public async Task<DeviceLinkQr> CompanyLinkQrAsync(CompanyAuthRequest request, string origin, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        var company = await ReadCompanyAsync(connection, null, request, cancellationToken);
+        if (company.Status != PlatformRules.StatusActive)
+        {
+            throw new PlatformException("الترخيص غير فعّال (موقوف أو منتهٍ). تواصل مع مزوّد الخدمة.", StatusCodes.Status409Conflict);
+        }
+
+        var (ticket, expiresAt) = CompanyCentralResolver.IssueLinkTicket(request.CompanyId);
+        await VendorService.LogAsync(connection, null, request.CompanyId, "DeviceLinkQrIssuedByCompany", company.CompanyName, address, cancellationToken);
+        return new DeviceLinkQr(ticket, expiresAt, origin);
+    }
+
     public async Task<CompanyLicenseView> RenewJoinCodeAsync(CompanyAuthRequest request, string? address, CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
@@ -703,3 +721,6 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
 
 public sealed record VendorJoinCode(string CompanyName, string JoinCode, bool Renewed);
 public sealed record VendorLinkQr(string CompanyName, string Ticket, DateTime ExpiresAt);
+
+/// <summary>QR «إضافة موبايل جديد»: التذكرة ورابط الموقع الذي يفتحه الموبايل (‎/?link=‎).</summary>
+public sealed record DeviceLinkQr(string Ticket, DateTime ExpiresAt, string Origin);

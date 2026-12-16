@@ -130,6 +130,7 @@ if (isBranchAgent)
 }
 builder.Services.AddScoped<BranchAgentExecutor>();
 builder.Services.AddScoped<DeviceService>();
+builder.Services.AddSingleton<DeviceAdminService>();
 builder.Services.AddScoped<SecondaryDeviceRegistration>();
 builder.Services.AddScoped<LocalDeviceRecovery>();
 builder.Services.AddScoped<BranchDatabaseProvisioner>();
@@ -1595,6 +1596,7 @@ app.MapCreditHistoryEndpoints();
 app.MapOperationLogEndpoints();
 app.MapCentralEndpoints();
 app.MapDeviceSettingsEndpoints();
+app.MapDeviceAdminEndpoints();
 app.MapLocalPrinterEndpoints();
 app.MapCustomerWifiEndpoints();
 app.MapTransferEndpoints();

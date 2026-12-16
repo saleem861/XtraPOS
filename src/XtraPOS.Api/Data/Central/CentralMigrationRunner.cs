@@ -199,6 +199,10 @@ public sealed class CentralMigrationRunner
     public const string CashBudgetReversalsMigrationId = "073_CentralCashBudgetReversals";
     public const string CashBudgetReversalsMigrationName = "Cash budget reversals";
 
+    // «أجهزة الشركة» في شاشة الترخيص: نقطة موقوفة (Status Stopped) وآخر موظف دخل على الموبايل. CHECK + nullable columns.
+    public const string DeviceAdminMigrationId = "074_CentralDeviceAdmin";
+    public const string DeviceAdminMigrationName = "Device admin: stopped points and last phone user";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -275,6 +279,7 @@ public sealed class CentralMigrationRunner
         (MembershipRoutingEventsMigrationId, MembershipRoutingEventsMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql"),
         (SupervisorItemCreateMigrationId, SupervisorItemCreateMigrationName, "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
         (CashBudgetReversalsMigrationId, CashBudgetReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
+        (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
     ];
 
     private static readonly string ApplicationVersion =

@@ -616,6 +616,11 @@ public static class CentralHostEndpoints
         {
             await using var central = await identity.OpenAsync(cancellationToken);
             var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null && await CentralHostIdentity.IsStoppedAsync(central, http.Request, cancellationToken))
+            {
+                return Problem(CentralHostIdentity.StoppedByAdmin, StatusCodes.Status423Locked);
+            }
+
             if (device is null) return Problem("هذا الجهاز غير مربوط أو أُلغي ربطه.", StatusCodes.Status401Unauthorized);
             await CentralHostIdentity.TouchAsync(central, device.DeviceId, cancellationToken);
             return Results.Ok(SessionView(device, http.Request.Headers["X-Device-Token"].ToString()));
@@ -635,6 +640,11 @@ public static class CentralHostEndpoints
         {
             await using var central = await identity.OpenAsync(cancellationToken);
             var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null && await CentralHostIdentity.IsStoppedAsync(central, http.Request, cancellationToken))
+            {
+                return Problem(CentralHostIdentity.StoppedByAdmin, StatusCodes.Status423Locked);
+            }
+
             if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
             var user = await identity.VerifyAsync(central, body?.Username, body?.Password, cancellationToken);
             if (user is null)
@@ -657,6 +667,7 @@ public static class CentralHostEndpoints
 
             throttle.Succeed(key);
             await identity.SignInAsync(http, user, device);
+            await CentralHostIdentity.RecordLoginAsync(central, device.DeviceId, user.UserId, cancellationToken);
             return Results.Ok(new { user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
         });
     }
@@ -767,6 +778,11 @@ public static class CentralHostEndpoints
             if (passkeys is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
             await using var central = await identity.OpenAsync(cancellationToken);
             var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null && await CentralHostIdentity.IsStoppedAsync(central, http.Request, cancellationToken))
+            {
+                return Problem(CentralHostIdentity.StoppedByAdmin, StatusCodes.Status423Locked);
+            }
+
             if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
             var options = await passkeys.LoginOptionsAsync(device.DeviceId, cancellationToken);
             if (options is null) return Problem("البصمة غير مفعّلة على هذا الجهاز.", StatusCodes.Status404NotFound);
@@ -789,6 +805,11 @@ public static class CentralHostEndpoints
             if (passkeys is null) return Problem(PasskeyUnavailable, StatusCodes.Status404NotFound);
             await using var central = await identity.OpenAsync(cancellationToken);
             var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null && await CentralHostIdentity.IsStoppedAsync(central, http.Request, cancellationToken))
+            {
+                return Problem(CentralHostIdentity.StoppedByAdmin, StatusCodes.Status423Locked);
+            }
+
             if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
             Guid userId;
             try
@@ -818,6 +839,7 @@ public static class CentralHostEndpoints
 
             throttle.Succeed(key);
             await identity.SignInAsync(http, user, device);
+            await CentralHostIdentity.RecordLoginAsync(central, device.DeviceId, user.UserId, cancellationToken);
             return Results.Ok(new { user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
         });
     }

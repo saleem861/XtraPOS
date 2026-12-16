@@ -12,6 +12,7 @@ import {
   type LocalLicense,
 } from "../api/license";
 import type { DeviceSession } from "../types/setup";
+import { LicenseDevicesPanel } from "./LicenseDevicesPanel";
 import { ScreenHeader } from "./ScreenHeader";
 
 const kindText = { Central: "مركزي", Standalone: "فرع مستقل", "": "—" } as const;
@@ -42,6 +43,7 @@ export function LicenseScreen({ session, onBack }: { session: DeviceSession; onB
       {!license && !error ? <p className="form-notice">جاري التحميل…</p> : null}
       {license && !license.activated ? <ActivateForm session={session} onActivated={setLicense} /> : null}
       {license?.activated ? <ActivatedLicense session={session} license={license} onChange={setLicense} /> : null}
+      {license?.activated ? <LicenseDevicesPanel session={session} /> : null}
     </section>
   );
 }

@@ -7411,6 +7411,34 @@ html.pos-fit .app:has(.pos-workspace) {
 }
 .license-qr { border-radius: 12px; background: #fff; }
 
+/* «أجهزة الشركة» في شاشة الترخيص */
+.license-devices { display: flex; flex-direction: column; gap: 12px; margin-top: 18px; }
+.license-devices-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.license-devices-head .section-title { margin: 0; }
+.license-devices-qr { background: #f4f8fa; border-radius: 12px; padding: 14px; }
+.license-device-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.license-device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px solid var(--border, #dbe4ea);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.license-device.is-stopped { background: #fff5f5; border-color: #f1c4c4; }
+.license-device-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 260px; }
+.license-device-name { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.license-device-name strong { font-size: 17px; }
+.license-device-tags { color: var(--muted); font-size: 13px; }
+.license-device-badge { background: #c62828; color: #fff; border-radius: 999px; padding: 1px 10px; font-size: 12px; font-weight: 700; }
+.license-device-users { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.license-device-actions { flex-wrap: wrap; }
+.license-device-rename { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.license-device-rename input { flex: 1 1 180px; min-width: 0; }
+
 /* تثبيت SQL Server على هذا الجهاز (معالج الإعداد) */
 .local-sql-setup {
   display: flex;
