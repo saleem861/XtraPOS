@@ -1012,3 +1012,8 @@ html.is-phone .drawer-view-grid {
 html.is-phone .drawer-view-grid article { align-self: stretch; }
 html.is-phone .drawer-view-grid strong { font-size: 17px; }
 html.is-phone .drawer-view-grid b { font-size: 28px; }
+
+/* بطاقات زر «الجرار» على الجوال: عمودان. */
+html.is-phone .drawer-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+html.is-phone .drawer-action-card { min-height: 104px; }
+html.is-phone .drawer-action-card strong { font-size: 19px; }

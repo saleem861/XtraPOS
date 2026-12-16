@@ -8421,3 +8421,21 @@ html.is-phone .pos-growth-card { display: none; }
 .shift-report-who { grid-column: 1 / -1; margin: 0; color: var(--muted); text-align: center; }
 .drawer-view-report { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .drawer-view-report button { min-height: 46px; border-radius: 12px; font-weight: 800; }
+
+/* بطاقات زر «الجرار» في شاشة البيع (طلب المالك 16 ديسمبر 2026). */
+.drawer-actions-dialog { width: min(760px, calc(100vw - 32px)); }
+.drawer-actions-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.drawer-actions-grid.is-1 { grid-template-columns: 1fr; }
+.drawer-action-card { position: relative; display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 140px; padding: 14px 10px; border: 2px solid var(--line); border-radius: 16px; background: #fff; color: #14365c; font: inherit; cursor: pointer; text-align: center; transition: transform 0.08s ease, box-shadow 0.15s ease; }
+.drawer-action-card:hover { box-shadow: 0 6px 16px rgb(20 54 92 / 16%); }
+.drawer-action-card:active { transform: translateY(1px); }
+.drawer-action-card:focus-visible { outline: 3px solid #0b3f6b; outline-offset: 2px; }
+.drawer-action-card strong { font-size: 22px; }
+.drawer-action-card span { font-size: 14px; color: var(--muted); }
+.drawer-action-card svg { width: 38px; height: 38px; }
+.drawer-action-card.is-count { background: linear-gradient(180deg, #eef4fb, #dde9f7); border-color: #9fbde0; }
+.drawer-action-card.is-send { background: linear-gradient(180deg, #fff4ec, #ffe6d5); border-color: #f2b38a; color: #9a3d0b; }
+.drawer-action-card.is-receive { background: linear-gradient(180deg, #ebf8f4, #d6f1e8); border-color: #8fd3bd; color: #0b645d; }
+.drawer-action-card.is-budget { background: linear-gradient(180deg, #f3f0fc, #e6e0f8); border-color: #b9aee6; color: #47358f; }
+.drawer-action-card.is-expense { background: linear-gradient(180deg, #fdf0f0, #f9dede); border-color: #e7a7a7; color: #8f2222; }
+.drawer-action-card .drawer-quick-badge { top: 8px; inset-inline-start: 8px; }

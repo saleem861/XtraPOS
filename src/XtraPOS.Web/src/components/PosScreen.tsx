@@ -62,6 +62,8 @@ import { CreditSaleScreen } from "./CreditSaleScreen";
 import { PosCollectionScreen } from "./PosCollectionScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { CashDrawerScreen } from "./CashDrawerScreen";
+import { CashTransferReceiveDialog, CashTransferSendDialog } from "./CashTransferDialogs";
+import { DrawerActionsMenu, type DrawerAction } from "./DrawerActionsMenu";
 import { DebtAccountScreen } from "./DebtAccountScreen";
 import { DebtRepaymentScreen } from "./DebtRepaymentScreen";
 import { deviceHeaders } from "../api/client";
@@ -239,7 +241,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [salesOpen, setSalesOpen] = useState(false);
   const [purchasesOpen, setPurchasesOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  /** شاشة الجرار المفتوحة: عد الجرار أو النفقات أو الميزانية (false = مغلقة). */
+  const [drawerOpen, setDrawerOpen] = useState<false | "count" | "expense" | "budget">(false);
+  /** قائمة بطاقات زر «الجرار»، ونافذة الإرسال أو الاستقبال إن اختيرت منها. */
+  const [drawerMenu, setDrawerMenu] = useState(false);
+  const [drawerTransfer, setDrawerTransfer] = useState<"send" | "receive" | null>(null);
   const [customerTarget, setCustomerTarget] = useState<"sale" | "collection">("sale");
   const [collectionPick, setCollectionPick] = useState<CustomerListItem | null>(null);
   const [invoicePrompt, setInvoicePrompt] = useState(false);
@@ -1942,8 +1948,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                     : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
                     if (receiptAction) { void printReceiptButton(); return; }
                     if (drawerAction) {
-                      void openDrawerButton();
-                      setDrawerOpen(true);
+                      // زر «الجرار» يعرض البطاقات أولاً؛ الدرج يُفتح فقط عند اختيار «عد الجرار».
+                      setDrawerMenu(true);
                       return;
                     }
                     if (displayAction) {
@@ -2058,7 +2064,27 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           onBack={() => setPurchasesOpen(false)}
         />
       ) : null}
-      {drawerOpen ? <CashDrawerScreen session={session} onBack={() => setDrawerOpen(false)} /> : null}
+      {drawerOpen ? <CashDrawerScreen key={drawerOpen} session={session} start={drawerOpen} onBack={() => setDrawerOpen(false)} /> : null}
+      {drawerMenu ? (
+        <DrawerActionsMenu
+          session={session}
+          permissions={user.permissions}
+          onClose={() => setDrawerMenu(false)}
+          onChoose={(action: DrawerAction) => {
+            setDrawerMenu(false);
+            if (action === "count") {
+              void openDrawerButton();
+              setDrawerOpen("count");
+            } else if (action === "send" || action === "receive") {
+              setDrawerTransfer(action);
+            } else {
+              setDrawerOpen(action);
+            }
+          }}
+        />
+      ) : null}
+      {drawerTransfer === "send" ? <CashTransferSendDialog session={session} onClose={() => setDrawerTransfer(null)} onSent={() => undefined} /> : null}
+      {drawerTransfer === "receive" ? <CashTransferReceiveDialog session={session} onClose={() => setDrawerTransfer(null)} onChanged={() => undefined} /> : null}
       {collectOpen ? (
         <PosCollectionScreen
           session={session}
