@@ -401,6 +401,9 @@
     <EmbeddedResource Include="Data\Shared\CashBudgets.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashBudgets.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\SupervisorItemCreate.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\MembershipRoutingEvents.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql</LogicalName>
     </EmbeddedResource>

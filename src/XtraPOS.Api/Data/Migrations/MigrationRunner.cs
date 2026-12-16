@@ -176,6 +176,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «توجيه التحقق» log for the «التدقيق والمراجعة ← التحقق» report. Same SQL file as central 071.
     public const string MembershipRoutingEventsMigrationId = "077_MembershipRoutingEvents";
     public const string MembershipRoutingEventsMigrationName = "Membership verification routing log";
+    // المشرف يضيف الصنف ويوقفه (Items.Create, Items.Deactivate). صفوف صلاحيات فقط.
+    public const string SupervisorItemCreateMigrationId = "078_SupervisorItemCreate";
+    public const string SupervisorItemCreateMigrationName = "Supervisor can add and deactivate items";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -494,6 +497,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             MembershipRoutingEventsMigrationId,
             MembershipRoutingEventsMigrationName,
             "XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql"),
+        new(
+            SupervisorItemCreateMigrationId,
+            SupervisorItemCreateMigrationName,
+            "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
