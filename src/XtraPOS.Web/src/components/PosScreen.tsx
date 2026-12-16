@@ -1338,14 +1338,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setMembershipOpen(false);
       setLinkError("");
       const current = saleCustomerRef.current;
-      const asked = routingRef.current;
       if (current && memberMismatch(current.customerId)) {
         // للزبون عضوية مسجلة والحساب الممسوح غير مربوط بها: لا يُربط، وينزل التسعير درجة بصمت (قرار المالك 15 ديسمبر 2026).
         void refuseRouting(true);
         return;
       }
-      if (current && asked && asked.customerId === current.customerId && asked.decision.action !== "None") {
-        // «توجيه التحقق»: الحساب الممسوح يُضاف لزبون البيع مباشرة (عضوية جديدة أو حساب إضافي له) ويتم التحقق.
+      if (current) {
+        // قرار المالك 16 ديسمبر 2026: رقم الزبون مُدخل في البيع، فالحساب الممسوح يُربط به مباشرة دون سؤال البائع،
+        // ويظهر «نجح التحقق» بجانب رقمه والبيع مستمر (عضوية جديدة أو حساب إضافي له).
         void linkAccount(current.customerId, true).then((linked) => {
           if (linked) chooseCustomer(current, true);
           else setUnlinkedAccount(account);
@@ -1763,7 +1763,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}</strong></button></div>
+        <div><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}{membershipMark === "ok" && saleCustomer ? <small className="pos-member-ok-text">نجح التحقق</small> : null}</strong></button></div>
         <div><button type="button" onClick={openCustomerSearch}><span>اسم الزبون</span><strong title={saleCustomer?.name ?? "زبون عادي"}>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : cart.pricingStepDown && cart.customerId ? (priceTier || "—") : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>

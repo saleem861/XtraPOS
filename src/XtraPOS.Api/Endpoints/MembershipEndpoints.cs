@@ -650,7 +650,7 @@ public static class MembershipEndpoints
     }
 
     /// <summary>م3: البائع يضيف زبوناً جديداً للحساب غير المسجّل، أو يربطه بزبون موجود.</summary>
-    private static async Task<IResult> LinkCounterAsync(HttpContext http, AuthService auth, PermissionService permissions, MembershipAuthService membershipAuth, MembershipRoutingService routing, CounterLinkRequest? request, CancellationToken cancellationToken)
+    private static async Task<IResult> LinkCounterAsync(HttpContext http, AuthService auth, PermissionService permissions, MembershipAuthService membershipAuth, CounterLinkRequest? request, CancellationToken cancellationToken)
     {
         var device = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         var current = await auth.GetCurrentAsync(http, cancellationToken);
@@ -658,10 +658,10 @@ public static class MembershipEndpoints
         if (request is null || request.CustomerId == Guid.Empty) return Results.BadRequest(new { message = "اختر الزبون." });
         if (!await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CustomersCreate, cancellationToken)
             && !await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CustomersManage, cancellationToken)
-            // «توجيه التحقق»: البائع يضيف الحساب الممسوح لزبون البيع حين تطلب القواعد التحقق منه أو إضافة عضويته.
+            // قرار المالك 16 ديسمبر 2026: الزبون المُدخل في البيع يمسح رمز الكاونتر بنفسه، فيُربط حسابه به مباشرة
+            // لمن يبيع، دون خطوة ربط من البائع (المسح من هاتف الزبون هو إثبات ملكية الحساب).
             && !(request.Routing
-                && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.PosSell, cancellationToken)
-                && (await routing.DecideAsync(device.BusinessId, request.CustomerId, cancellationToken)).Action != MembershipRoutingRules.ActionNone))
+                && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.PosSell, cancellationToken)))
         {
             return Results.Json(new { message = "ليست لديك صلاحية ربط حساب بزبون." }, statusCode: StatusCodes.Status403Forbidden);
         }
