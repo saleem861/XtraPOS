@@ -2064,7 +2064,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           onBack={() => setPurchasesOpen(false)}
         />
       ) : null}
-      {drawerOpen ? <CashDrawerScreen key={drawerOpen} session={session} start={drawerOpen} onBack={() => setDrawerOpen(false)} /> : null}
+      {drawerOpen ? <CashDrawerScreen key={drawerOpen} session={session} start={drawerOpen} onBack={() => setDrawerOpen(false)} onCountTypeChosen={() => void openDrawerButton()} /> : null}
       {drawerMenu ? (
         <DrawerActionsMenu
           session={session}
@@ -2073,7 +2073,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           onChoose={(action: DrawerAction) => {
             setDrawerMenu(false);
             if (action === "count") {
-              void openDrawerButton();
+              // الدرج يُفتح بعد اختيار نوع الجرد (استلام/إنهاء شيفت/دوري)، لا عند اختيار البطاقة.
               setDrawerOpen("count");
             } else if (action === "send" || action === "receive") {
               setDrawerTransfer(action);

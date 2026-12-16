@@ -34,7 +34,7 @@ describe("cash drawer expenses and manager view", () => {
     expect(expenseProblem("12.5")).toBeNull();
   });
 
-  it("shows the drawer value and the expenses button only when the server allows them", async () => {
+  it("shows the drawer value to the manager and no expenses or transfer buttons in the count", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
       ok: true,
@@ -43,8 +43,9 @@ describe("cash drawer expenses and manager view", () => {
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
     expect(await screen.findByText("قيمة الجرار")).toBeTruthy();
     expect(screen.getByText("₪ 250.00")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "نفقات" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "تحويل" })).toBeTruthy();
+    // النفقات والتحويل تُختار من بطاقات زر «الجرار» قبل العد، لا من شاشة العد.
+    expect(screen.queryByRole("button", { name: "نفقات" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "تحويل" })).toBeNull();
   });
 
   it("hides the drawer value and expenses from a cashier and shows everything at once", async () => {

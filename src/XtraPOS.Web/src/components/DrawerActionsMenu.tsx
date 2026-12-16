@@ -45,7 +45,7 @@ function BudgetIcon() {
 }
 
 const CARDS: Record<DrawerAction, { label: string; hint: string; icon: () => ReactNode }> = {
-  count: { label: "عد الجرار", hint: "يفتح الدرج ويبدأ الجرد", icon: CountIcon },
+  count: { label: "عد الجرار", hint: "اختر نوع الجرد ثم يُفتح الدرج", icon: CountIcon },
   send: { label: "إرسال", hint: "تحويل مبلغ إلى نقطة أخرى", icon: SendIcon },
   receive: { label: "استقبال", hint: "استلام مبلغ محوَّل إليك", icon: ReceiveIcon },
   budget: { label: "ميزانية", hint: "تسجيل ميزانية من الجرار", icon: BudgetIcon },

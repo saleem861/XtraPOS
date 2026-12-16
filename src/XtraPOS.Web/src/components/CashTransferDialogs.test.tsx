@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
+import { DrawerActionsMenu } from "./DrawerActionsMenu";
 import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cleanAmount, drawerSign, newRequestId } from "./CashTransferDialogs";
 import { CashDrawerScreen } from "./CashDrawerScreen";
 
@@ -72,21 +73,13 @@ describe("cash transfer helpers", () => {
 });
 
 describe("cash drawer quick actions", () => {
-  it("puts transfer and receive above the first count with the waiting count", async () => {
+  it("send and receive are cards of the sale-screen drawer button, with the waiting count, not count-screen buttons", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
-      ok: true,
-      json: async () => ({ shiftOpen: true, denominations: [], transfers: { enabled: true, incoming: 2 } }),
-    })));
-    const view = render(<CashDrawerScreen session={session} onBack={() => undefined} />);
-    const send = await screen.findByRole("button", { name: /تحويل/ });
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ incoming: [{}, {}] }) })));
+    render(<DrawerActionsMenu session={session} permissions={["CashDrawer.Transfer"]} onChoose={() => undefined} onClose={() => undefined} />);
+    expect(screen.getByRole("button", { name: /إرسال/ })).toBeTruthy();
     const receive = screen.getByRole("button", { name: /استقبال/ });
-    expect(receive.textContent).toContain("2");
-    const side = view.container.querySelector(".drawer-side") as HTMLElement;
-    expect(side.firstElementChild?.classList.contains("drawer-quick")).toBe(true);
-    const order = [...side.querySelectorAll("button, span")].map((node) => node.textContent);
-    expect(order.indexOf("تحويل")).toBeLessThan(order.indexOf("العد الأول"));
-    expect(send).toBeTruthy();
+    await waitFor(() => expect(receive.textContent).toContain("2"));
   });
 
   it("hides the buttons without the transfer permission", async () => {
