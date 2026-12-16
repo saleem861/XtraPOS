@@ -848,6 +848,48 @@ describe("POS cashier screen", () => {
     expect(linkCalls).toEqual([]);
   });
 
+  it("links a scanned new account to the typed customer without asking and shows نجح التحقق", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const linkBodies: unknown[] = [];
+    let scanned = false;
+    const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "Enroll", required: true, ruleName: "التجار", hasMembership: false });
+      if (path.includes("/api/pos/membership-counter/result")) return json(scanned ? { status: "Unlinked", account: "new@gmail.com" } : { status: "Waiting" });
+      if (init?.method === "POST" && path.includes("/api/pos/membership-counter/link")) {
+        linkBodies.push(JSON.parse(String(init.body)));
+        return json({ linked: true });
+      }
+      if (path.includes("/api/pricing/items/")) {
+        const itemId = path.split("/api/pricing/items/")[1]?.split("/")[0] ?? "";
+        return json({ itemId, priceTypeId: "p1", priceTypeCode: "Price1", resolvedPrice: 15, basePrice: 20, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/customers/c1/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c1")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const fast = await screen.findByLabelText("رقم الصنف");
+    await cashier.type(fast, "#224{Enter}");
+    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
+    await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("أحمد"));
+    expect(await screen.findByRole("dialog", { name: "توجيه التحقق" })).toBeTruthy();
+    scanned = true;
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 4000 })).toBeTruthy();
+    expect(linkBodies).toEqual([{ customerId: "c1", routing: true }]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "ربط بزبون" })).toBeNull();
+  });
+
   it("shows the four customer synchronization states without blocking search", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();

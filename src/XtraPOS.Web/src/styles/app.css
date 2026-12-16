@@ -1783,6 +1783,13 @@ html.pos-pro-shell .topbar {
   background: #1f8a4c;
 }
 
+.pos-member-ok-text {
+  color: #1f8a4c;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
 .pos-member-mark.is-bad {
   background: #e07a1f;
 }
