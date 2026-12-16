@@ -7,25 +7,9 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { CashBudgetsScreen } from "./CashBudgetsScreen";
 import { CashExpensesScreen } from "./CashExpensesScreen";
-import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon, cleanAmount } from "./CashTransferDialogs";
-import { CountTypeDialog, ShiftReportDialog, countTypeLabel, isShiftType, printShiftReport, type CountType } from "./CashShiftReport";
-
-function ExpenseIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-      <path d="M4 7h16v11H4zM4 11h16M8 15h3" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+import { cleanAmount } from "./CashTransferDialogs";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
-
-function BudgetIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
-      <path d="M3 10l9-5 9 5M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
+import { CountTypeDialog, ShiftReportDialog, countTypeLabel, isShiftType, printShiftReport, type CountType } from "./CashShiftReport";
 
 interface Denomination {
   denominationId: string;
@@ -39,11 +23,6 @@ export const DEFERRED_LABEL = "مبلغ مؤجل (ورقي)";
 
 /** فئة البطاقات (إن فُعّلت في فئات النقد): مجموع دفع البطاقة يُدخل بقيمته ويُحسب كأنه نقد. */
 export const CARD_LABEL = "بطاقات";
-
-interface TransferSummary {
-  enabled: boolean;
-  incoming: number;
-}
 
 interface SubmitResult {
   outcome: "Saved" | "Retry" | "Review";
@@ -64,7 +43,13 @@ interface SubmitResult {
  * start: من أي بطاقة في قائمة زر «الجرار» فُتحت الشاشة. النفقات والميزانية تفتح شاشتها مباشرة،
  * والرجوع منها يعود إلى شاشة البيع لا إلى العد.
  */
-export function CashDrawerScreen({ session, onBack, start = "count" }: { session: DeviceSession; onBack: () => void; start?: "count" | "expense" | "budget" }) {
+export function CashDrawerScreen({ session, onBack, start = "count", onCountTypeChosen }: {
+  session: DeviceSession;
+  onBack: () => void;
+  start?: "count" | "expense" | "budget";
+  /** يُستدعى مرة واحدة عند أول اختيار لنوع الجرد: شاشة البيع تفتح الدرج عندها (طلب المالك 16 ديسمبر 2026). */
+  onCountTypeChosen?: () => void;
+}) {
   const [denominations, setDenominations] = useState<Denomination[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [deferred, setDeferred] = useState("");
@@ -79,13 +64,9 @@ export function CashDrawerScreen({ session, onBack, start = "count" }: { session
   const [shiftOpen, setShiftOpen] = useState(true);
   const [pending, setPending] = useState(false);
   const [focus, setFocus] = useState(0);
-  const [transfers, setTransfers] = useState<TransferSummary | null>(null);
-  const [transferDialog, setTransferDialog] = useState<"send" | "receive" | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [expected, setExpected] = useState<number | null>(null);
-  const [expensesEnabled, setExpensesEnabled] = useState(false);
   const [expensesOpen, setExpensesOpen] = useState(start === "expense");
-  const [budgetsEnabled, setBudgetsEnabled] = useState(false);
   const [budgetsOpen, setBudgetsOpen] = useState(start === "budget");
   const [countType, setCountType] = useState<CountType | null>(null);
   const [typeDialog, setTypeDialog] = useState(true);
@@ -112,18 +93,12 @@ export function CashDrawerScreen({ session, onBack, start = "count" }: { session
           shiftOpen: boolean;
           denominations: Denomination[];
           cardsEnabled?: boolean;
-          transfers?: TransferSummary | null;
           expected?: number | null;
-          expensesEnabled?: boolean;
-          budgetsEnabled?: boolean;
         }>;
       })
       .then((payload) => {
         // كل شيء يظهر مرة واحدة بعد وصول البيانات، لا على أجزاء.
         setExpected(typeof payload.expected === "number" ? payload.expected : null);
-        setExpensesEnabled(Boolean(payload.expensesEnabled));
-        setBudgetsEnabled(Boolean(payload.budgetsEnabled));
-        setTransfers(payload.transfers?.enabled ? payload.transfers : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
         setCardsEnabled(Boolean(payload.cardsEnabled));
@@ -143,17 +118,6 @@ export function CashDrawerScreen({ session, onBack, start = "count" }: { session
     void loadContext(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
-
-  async function refreshTransfers() {
-    try {
-      const response = await fetch("/api/cash-transfers", { headers: deviceHeaders(session) });
-      if (!response.ok) return;
-      const payload = await response.json() as { incoming?: unknown[] };
-      setTransfers((current) => current ? { ...current, incoming: Array.isArray(payload.incoming) ? payload.incoming.length : current.incoming } : current);
-    } catch {
-      // العدد يبقى كما هو.
-    }
-  }
 
   function fieldOrder() {
     return [...document.querySelectorAll<HTMLElement>("[data-drawer-field='qty'], [data-drawer-field='justification']")]
@@ -295,35 +259,7 @@ export function CashDrawerScreen({ session, onBack, start = "count" }: { session
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
-            {transfers || expensesEnabled || budgetsEnabled ? (
-              <div className="drawer-quick" role="group" aria-label="إجراءات سريعة">
-                {transfers ? (
-                  <>
-                <button className="drawer-quick-button is-send" type="button" onClick={() => setTransferDialog("send")}>
-                  <SendIcon />
-                  <span>تحويل</span>
-                </button>
-                <button className="drawer-quick-button is-receive" type="button" onClick={() => setTransferDialog("receive")}>
-                  <ReceiveIcon />
-                  <span>استقبال</span>
-                  {transfers.incoming > 0 ? <b className="drawer-quick-badge" aria-label={`${transfers.incoming} بانتظار الاستلام`}>{transfers.incoming}</b> : null}
-                </button>
-                  </>
-                ) : null}
-                {expensesEnabled ? (
-                  <button className="drawer-quick-button is-expense" type="button" onClick={() => setExpensesOpen(true)}>
-                    <ExpenseIcon />
-                    <span>نفقات</span>
-                  </button>
-                ) : null}
-                {budgetsEnabled ? (
-                  <button className="drawer-quick-button is-budget" type="button" onClick={() => setBudgetsOpen(true)}>
-                    <BudgetIcon />
-                    <span>ميزانية</span>
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
+            {/* التحويل والاستقبال والنفقات والميزانية تُختار من بطاقات زر «الجرار» قبل العد، فلا أزرار لها هنا (المالك 16 ديسمبر 2026). */}
             {countType ? (
               <button
                 className={`drawer-type-chip is-${countType.toLowerCase()}`}
@@ -437,17 +373,11 @@ export function CashDrawerScreen({ session, onBack, start = "count" }: { session
         <KeyboardToggle />
       ) : null}
       {desktop && keyboardOpen ? <FullKeyboard onEnter={moveFromPad} /> : null}
-      {transferDialog === "send" ? (
-        <CashTransferSendDialog session={session} onClose={() => setTransferDialog(null)} onSent={() => undefined} />
-      ) : null}
-      {transferDialog === "receive" ? (
-        <CashTransferReceiveDialog session={session} onClose={() => { setTransferDialog(null); void refreshTransfers(); }} onChanged={() => void refreshTransfers()} />
-      ) : null}
       {typeDialog && !saved ? (
         <CountTypeDialog
           initial={countType}
           onBack={() => { if (countType) setTypeDialog(false); else onBack(); }}
-          onConfirm={(type) => { setCountType(type); setTypeDialog(false); }}
+          onConfirm={(type) => { if (!countType) onCountTypeChosen?.(); setCountType(type); setTypeDialog(false); }}
         />
       ) : null}
       {reportOpen && saved?.countId ? (

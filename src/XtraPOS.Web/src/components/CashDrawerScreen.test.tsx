@@ -266,4 +266,19 @@ describe("cash drawer recount", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "رجوع" }));
     expect(back).toHaveBeenCalledTimes(1);
   });
+
+  it("asks the sale screen to open the drawer only once the count type is confirmed", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) })));
+    const kick = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={() => undefined} onCountTypeChosen={kick} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /استلام شيفت/ }));
+    expect(kick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد" }));
+    expect(kick).toHaveBeenCalledTimes(1);
+    // تغيير النوع لاحقاً لا يفتح الدرج مرة ثانية.
+    fireEvent.click(screen.getByRole("button", { name: "نوع الجرد: استلام شيفت" }));
+    await chooseType("إنهاء شيفت");
+    expect(kick).toHaveBeenCalledTimes(1);
+  });
 });

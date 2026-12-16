@@ -34,21 +34,21 @@ describe("cash drawer budget (ميزانية)", () => {
     expect(budgetProblem("300")).toBeNull();
   });
 
-  it("shows the budget button only when the server allows it", async () => {
+  it("the count screen has no transfer, expense or budget buttons; the budget card opens its screen directly", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
       ok: true,
-      json: async () => ({ shiftOpen: true, denominations: [denomination], expensesEnabled: true, budgetsEnabled: true }),
+      json: async () => ({ shiftOpen: true, denominations: [denomination], expensesEnabled: true, budgetsEnabled: true, transfers: { enabled: true, incoming: 1 } }),
     })));
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
-    expect(await screen.findByRole("button", { name: "ميزانية" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "نفقات" })).toBeTruthy();
+    await screen.findByLabelText("كمية عشرة");
+    for (const name of ["ميزانية", "نفقات", "تحويل", "استقبال"]) expect(screen.queryByRole("button", { name })).toBeNull();
     cleanup();
 
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) })));
-    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
-    await screen.findByLabelText("كمية عشرة");
-    expect(screen.queryByRole("button", { name: "ميزانية" })).toBeNull();
+    const onBack = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ destinations: [], budgets: [] }) })));
+    render(<CashDrawerScreen session={session} start="budget" onBack={onBack} />);
+    expect(screen.queryByLabelText("كمية عشرة")).toBeNull();
   });
 
   it("saves a budget to the default destination and lets the manager audit a row", async () => {
