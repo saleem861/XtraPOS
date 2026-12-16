@@ -1,3 +1,4 @@
+using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Security;
 
 namespace XtraPOS.Api.Platform;
@@ -26,6 +27,64 @@ public static class LocalLicenseEndpoints
 
         group.MapPost("/renew-join-code", (HttpContext http, AuthService auth, LocalLicenseService licenses, CancellationToken cancellationToken) =>
             Admin(http, auth, cancellationToken, async _ => Results.Ok(await licenses.RenewJoinCodeAsync(cancellationToken))));
+    }
+
+    /// <summary>
+    /// على الموقع (app.vellpos.com): الجهاز التابع (موبايل أو حاسوب بلا برنامج فرع) يفتح «ترخيص VellPOS» بنفس المسارات.
+    /// شركته من سجل أجهزة المنصّة (أو من مركز الموقع إن لم يُسجَّل الجهاز)، فيرى المدير حالة الترخيص ورمز الشركة
+    /// ويجدّده. إدخال رمز ترخيص جديد يبقى من حاسوب الشركة.
+    /// </summary>
+    public static void MapFollowerLicenseEndpoints(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/license/local");
+
+        group.MapGet("", (HttpContext http, AuthService auth, LicenseService licenses, CancellationToken cancellationToken) =>
+            Admin(http, auth, cancellationToken, async _ =>
+            {
+                var companyId = await FollowerCompanyAsync(http, cancellationToken);
+                if (companyId is null) return Results.Ok(new LocalLicenseView(false, false, SiteOrigin(http), null, null));
+                var company = await licenses.CompanyForFollowerAsync(companyId.Value, cancellationToken);
+                return Results.Ok(new LocalLicenseView(true, false, SiteOrigin(http), company, null));
+            }));
+
+        group.MapPost("/check", (HttpContext http, AuthService auth, CancellationToken cancellationToken) =>
+            Admin(http, auth, cancellationToken, _ => Task.FromResult(Message(ActivateOnCompanyPc, StatusCodes.Status400BadRequest))));
+
+        group.MapPost("/activate", (HttpContext http, AuthService auth, CancellationToken cancellationToken) =>
+            Admin(http, auth, cancellationToken, _ => Task.FromResult(Message(ActivateOnCompanyPc, StatusCodes.Status400BadRequest))));
+
+        group.MapPost("/renew-join-code", (HttpContext http, AuthService auth, LicenseService licenses, CancellationToken cancellationToken) =>
+            Admin(http, auth, cancellationToken, async _ =>
+            {
+                var companyId = await FollowerCompanyAsync(http, cancellationToken)
+                    ?? throw new PlatformException(NoCompany, StatusCodes.Status404NotFound);
+                var company = await licenses.RenewJoinCodeForFollowerAsync(companyId, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+                return Results.Ok(new LocalLicenseView(true, false, SiteOrigin(http), company, null));
+            }));
+    }
+
+    public const string ActivateOnCompanyPc = "يُفعَّل رمز الترخيص من حاسوب الشركة (الإعدادات ← ترخيص VellPOS)، لا من هذا الجهاز.";
+    public const string NoCompany = "هذا الجهاز غير مربوط بترخيص شركة على الموقع.";
+
+    private static string SiteOrigin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}";
+
+    /// <summary>شركة الجهاز التابع: من سجل أجهزة المنصّة، وإلا الشركة التي يطابق ترخيصُها مركزَ هذا الطلب.</summary>
+    private static async Task<Guid?> FollowerCompanyAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        var identity = http.RequestServices.GetService<CentralHostIdentity>();
+        if (identity is null) return null;
+        try
+        {
+            if (await identity.CurrentCompanyAsync(cancellationToken) is { } company) return company.CompanyId;
+            var resolver = http.RequestServices.GetService<CompanyCentralResolver>();
+            var settings = await identity.ReadSettingsAsync(cancellationToken);
+            if (resolver is not { Enabled: true } || settings is null) return null;
+            return (await resolver.ForCentralAsync(settings.Server, settings.Port, settings.DatabaseName, cancellationToken)).CompanyId;
+        }
+        catch (CentralHostException exception)
+        {
+            throw new PlatformException(exception.Message, exception.Status);
+        }
     }
 
     private sealed record Caller(PosDeviceContext Device, CurrentUserResponse User);
