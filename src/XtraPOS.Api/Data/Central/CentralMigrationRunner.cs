@@ -203,6 +203,10 @@ public sealed class CentralMigrationRunner
     public const string DeviceAdminMigrationId = "074_CentralDeviceAdmin";
     public const string DeviceAdminMigrationName = "Device admin: stopped points and last phone user";
 
+    // نوع جرد الجرار (استلام شيفت / إنهاء شيفت / دوري). Same SQL file as branch 080. Additive.
+    public const string CashDrawerCountTypeMigrationId = "075_CentralCashDrawerCountType";
+    public const string CashDrawerCountTypeMigrationName = "Cash drawer count type";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -280,6 +284,7 @@ public sealed class CentralMigrationRunner
         (SupervisorItemCreateMigrationId, SupervisorItemCreateMigrationName, "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
         (CashBudgetReversalsMigrationId, CashBudgetReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
         (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
+        (CashDrawerCountTypeMigrationId, CashDrawerCountTypeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
     ];
 
     private static readonly string ApplicationVersion =
