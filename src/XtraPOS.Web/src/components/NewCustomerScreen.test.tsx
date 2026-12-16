@@ -179,6 +179,29 @@ describe("إضافة زبون جديد", () => {
     expect(JSON.parse(String(update?.[1].body))).toMatchObject({ name: "سليم أحمد", customerClassificationId: "class", priceTypeId: "price" });
   });
 
+  it("ignores a stale enrollment attempt from the session when editing a customer whose account is already linked", async () => {
+    sessionStorage.setItem("xtrapos-pending-enrollment", "attempt-old");
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push(String(url));
+      if (String(url).endsWith("/classifications")) return json({ classifications: [{ customerClassificationId: "class", name: "عادي" }] });
+      if (String(url).endsWith("/price-types")) return json([{ priceTypeId: "price", priceCode: "Price0", priceName: "السعر" }]);
+      if (String(url).endsWith("/calling-codes")) return json([{ code: "972", name: "إسرائيل" }]);
+      if (String(url).includes("special-prices")) return json([]);
+      if (String(url).includes("/taken")) return json({ taken: true });
+      if (String(url).includes("credit-policy")) return json({ creditEnabled: false, creditLimit: 0, paymentTermDays: 30, creditStatus: "Inactive", rowVersion: "", configured: false, outstanding: 0, available: 0, centralReachable: false });
+      if (init?.method === "PUT") return json({ customer: { customerId: "customer-1", name: "ابو اوسم", customerNumber: "0599964946", rowVersion: "AQIDBAUGBwg=", phoneVerificationStatus: "Verified", whatsAppPhoneE164: "+972599964946", priceCode: "Price0", classificationName: "عادي" } });
+      return json({ customerId: "customer-1", name: "ابو اوسم", customerNumber: "0599964946", customerClassificationId: "class", priceTypeId: "price", rowVersion: "AQIDBAUGBwg=", phoneVerificationStatus: "Verified", whatsAppPhoneE164: "+972599964946" });
+    }));
+    render(<NewCustomerScreen session={session} customerId="customer-1" title="تعديل زبون" onBack={() => undefined} onSaved={() => undefined} />);
+    const save = await screen.findByRole("button", { name: "حفظ" });
+    await act(async () => { fireEvent.click(save); });
+    expect(await screen.findByRole("dialog", { name: "تم حفظ تعديلات الزبون بنجاح" })).toBeTruthy();
+    expect(screen.queryByText("مفتاح التعريف مستخدم بالفعل.")).toBeNull();
+    expect(calls.some((url) => url.includes("/taken") || url.includes("enrollment/commit"))).toBe(false);
+    sessionStorage.clear();
+  });
+
   it("sends the central price type when the opened customer still has the branch id", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (String(url).endsWith("/classifications")) return json({ classifications: [{ customerClassificationId: "class", name: "زبون مميز" }] });

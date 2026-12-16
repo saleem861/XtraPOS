@@ -216,6 +216,12 @@ public sealed class MembershipAuthService(
     }
 
     public async Task<bool> AttemptIdentityTakenAsync(Guid attemptId, CancellationToken cancellationToken)
+        => await AttemptIdentityTakenAsync(attemptId, null, cancellationToken);
+
+    /// <summary>
+    /// الحساب «مستخدم» إذا كان مربوطاً بزبون آخر. حسابٌ مربوط بالزبون نفسه (أثناء تعديله) ليس تعارضاً.
+    /// </summary>
+    public async Task<bool> AttemptIdentityTakenAsync(Guid attemptId, Guid? ownerCustomerId, CancellationToken cancellationToken)
     {
         await using var connection = await membership.OpenCentralAsync(cancellationToken);
         await using var command = new SqlCommand(
@@ -229,10 +235,12 @@ public sealed class MembershipAuthService(
                    AND linked.Status = N'Active'
                 WHERE attempt.AttemptID = @id
                   AND attempt.ProviderSubject IS NOT NULL
+                  AND (@owner IS NULL OR linked.CustomerID <> @owner)
             ) THEN 1 ELSE 0 END;
             """,
             connection);
         command.Parameters.AddWithValue("@id", attemptId);
+        command.Parameters.Add("@owner", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)ownerCustomerId ?? DBNull.Value;
         return (int)(await command.ExecuteScalarAsync(cancellationToken) ?? 0) == 1;
     }
 
