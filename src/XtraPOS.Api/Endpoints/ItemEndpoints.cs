@@ -171,9 +171,13 @@ public static class ItemEndpoints
         });
     }
 
+    /// <summary>
+    /// قوائم الخصائص وأنواع الأسعار: تحتاجها «إضافة صنف» و«تفاصيل الصنف» معاً، فتكفيها صلاحية الاستعراض.
+    /// (كانت تطلب Items.Create فتُغلق «تفاصيل الصنف» على المشرف والمستخدم.)
+    /// </summary>
     private static async Task<IResult> CreateSetupAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
     {
-        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate], cancellationToken);
+        var access = await RequireViewAsync(http, auth, cancellationToken);
         if (access.Result is not null)
         {
             return access.Result;
