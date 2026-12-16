@@ -20,6 +20,8 @@ export interface AdminDevice {
   lastSeenAt: string | null;
   lastUser: DeviceWorker | null;
   topUser: DeviceWorker | null;
+  /** false: كاونتر فرع رئيسي خارج سجل النقاط، للعرض فقط. */
+  managed?: boolean;
 }
 
 export interface AdminDeviceList {

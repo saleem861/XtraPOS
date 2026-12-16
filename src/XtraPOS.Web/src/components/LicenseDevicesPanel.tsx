@@ -111,10 +111,12 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
       {devices && devices.length > 0 ? (
         <ul className="license-device-list">
           {devices.map((device) => {
+            const managed = device.managed !== false;
             const rowBusy = busy === device.posNumber;
-            const isEditing = editing?.posNumber === device.posNumber;
+            const isEditing = managed && editing?.posNumber === device.posNumber;
+            const key = managed ? `device-${device.posNumber}` : `station-${device.branchId}-${device.posNumber}`;
             return (
-              <li key={device.posNumber} className={`license-device${device.stopped ? " is-stopped" : ""}`} data-testid={`device-${device.posNumber}`}>
+              <li key={key} className={`license-device${device.stopped ? " is-stopped" : ""}`} data-testid={key}>
                 <div className="license-device-main">
                   {isEditing ? (
                     <form
@@ -152,13 +154,15 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                       <span className="vendor-muted">لم يعمل عليه أحد خلال {days} يوماً</span>
                     )}
                     {device.topUser && device.topUser.name !== device.lastUser?.name ? (
-                      <span>الأكثر عملاً: <b>{device.topUser.name}</b> ({device.topUser.sales} فاتورة)</span>
+                      <span>الأكثر عملاً: <b>{device.topUser.name}</b> ({device.topUser.sales} عملية)</span>
                     ) : device.topUser ? (
-                      <span>{device.topUser.sales} فاتورة خلال {days} يوماً</span>
+                      <span>{device.topUser.sales} عملية خلال {days} يوماً</span>
                     ) : null}
                   </p>
                 </div>
-                {!isEditing ? (
+                {!managed ? (
+                  <p className="vendor-muted license-device-note">كاونتر الفرع الرئيسي: تسميته وإيقافه من جهازه.</p>
+                ) : !isEditing ? (
                   <div className="vendor-actions license-device-actions">
                     <button type="button" className="ghost-button" disabled={rowBusy} onClick={() => { setConfirmStop(null); setEditing({ posNumber: device.posNumber, name: device.name }); }}>
                       إعادة تسمية

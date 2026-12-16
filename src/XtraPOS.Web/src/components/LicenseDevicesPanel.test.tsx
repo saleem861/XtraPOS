@@ -45,6 +45,11 @@ function devices(stopped = false) {
         lastUser: { name: "عبد الله ريان", at: recent, sales: 0 },
         topUser: { name: "سامي", at: recent, sales: 42 },
       },
+      {
+        posNumber: 1, name: "كاونتر 1", branchId: "br2", branchName: "الفرع الثاني", kind: "Computer", platform: null,
+        stopped: false, isCurrent: false, lastSeenAt: recent, managed: false,
+        lastUser: { name: "محمد زياد", at: recent, sales: 0 }, topUser: { name: "محمد زياد", at: recent, sales: 356 },
+      },
     ],
   };
 }
@@ -69,7 +74,13 @@ describe("LicenseDevicesPanel", () => {
     expect(within(phone).getByText("موبايل 5")).toBeTruthy();
     expect(within(phone).getByText("عبد الله ريان")).toBeTruthy();
     expect(within(phone).getByText("سامي")).toBeTruthy();
-    expect(phone.textContent).toContain("42 فاتورة");
+    expect(phone.textContent).toContain("42 عملية");
+    // كاونتر الفرع الرئيسي خارج سجل النقاط: يظهر بعمله، بلا تسمية ولا فصل.
+    const counter = screen.getByTestId("station-br2-1");
+    expect(counter.textContent).toContain("محمد زياد");
+    expect(counter.textContent).toContain("356 عملية");
+    expect(within(counter).queryByText("فصل")).toBeNull();
+    expect(within(counter).queryByText("إعادة تسمية")).toBeNull();
     // الجهاز الحالي لا يُفصل من نفسه.
     expect(within(screen.getByTestId("device-1")).queryByText("فصل")).toBeNull();
 

@@ -5,7 +5,7 @@ using XtraPOS.Api.Sync;
 
 namespace XtraPOS.Api.Devices;
 
-/// <summary>آخر موظف عمل على الجهاز، أو أكثرهم عملاً عليه.</summary>
+/// <summary>آخر موظف عمل على الجهاز، أو أكثرهم عملاً عليه. Sales = عدد العمليات (فواتير وجرد).</summary>
 public sealed record DeviceAdminWorker(string Name, DateTime? At, int Sales);
 
 /// <summary>جهاز (موبايل أو حاسوب) كما يظهر للمدير في «أجهزة الشركة».</summary>
@@ -20,7 +20,9 @@ public sealed record DeviceAdminRow(
     bool IsCurrent,
     DateTime? LastSeenAt,
     DeviceAdminWorker? LastUser,
-    DeviceAdminWorker? TopUser);
+    DeviceAdminWorker? TopUser,
+    bool Managed = true,
+    Guid? DeviceId = null);
 
 public sealed record DeviceAdminList(IReadOnlyList<DeviceAdminRow> Devices, int ActivityDays);
 
@@ -91,13 +93,18 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
                     current.Matches(number, branchId, deviceId),
                     reader.IsDBNull(7) ? null : Utc(reader.GetDateTime(7)),
                     lastName is null ? null : new DeviceAdminWorker(lastName, lastLogin, 0),
-                    null));
+                    null,
+                    true,
+                    deviceId));
             }
         }
 
-        var activity = await ActivityAsync(central, cancellationToken);
+        rows.AddRange(await MainStationsAsync(central, rows, current, cancellationToken));
+        var (byDevice, byStation) = await ActivityAsync(central, cancellationToken);
         var result = rows
-            .Select(row => WithActivity(row, activity.GetValueOrDefault((row.BranchId, row.PosNumber))))
+            .Select(row => WithActivity(row, Merge(
+                row.DeviceId is Guid id ? byDevice.GetValueOrDefault(id) : null,
+                byStation.GetValueOrDefault((row.BranchId, row.PosNumber)))))
             .OrderByDescending(row => row.IsCurrent)
             .ThenBy(row => row.BranchName ?? "", StringComparer.CurrentCulture)
             .ThenBy(row => row.PosNumber)
@@ -194,45 +201,144 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
     };
 
     /// <summary>
-    /// من فواتير المركز في آخر 30 يوماً: الموظف الأكثر فواتير على الجهاز، وآخر موظف باع عليه.
-    /// فواتير الجهاز التابع على محطة رقمها 100000 + رقم النقطة.
+    /// كاونترات الفروع الرئيسية (حاسوب بقاعدة فرع) التي لا رقم لها في سجل النقاط: تظهر من محطات المركز
+    /// بفواتيرها، للعرض فقط (رقم المحطة لكل فرع وقد يتكرر مع رقم نقطة في السجل).
     /// </summary>
-    private static async Task<Dictionary<(Guid Branch, int Number), List<DeviceAdminWorker>>> ActivityAsync(SqlConnection central, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<DeviceAdminRow>> MainStationsAsync(
+        SqlConnection central,
+        IReadOnlyList<DeviceAdminRow> registered,
+        CurrentPoint current,
+        CancellationToken cancellationToken)
     {
-        var result = new Dictionary<(Guid, int), List<DeviceAdminWorker>>();
-        if (!await TableExistsAsync(central, "dbo.Sales", cancellationToken) || !await TableExistsAsync(central, "dbo.POSStations", cancellationToken))
+        if (!await TableExistsAsync(central, "dbo.POSStations", cancellationToken)) return [];
+        var known = registered.Select(row => (row.BranchId, row.PosNumber)).ToHashSet();
+        var rows = new List<DeviceAdminRow>();
+        // جهاز الكاونتر على المركز (لجلسات الجرد التي تمت عليه).
+        var device = await TableExistsAsync(central, "dbo.Devices", cancellationToken)
+            ? "(SELECT TOP (1) d.DeviceID FROM dbo.Devices AS d WHERE d.StationID = station.StationID ORDER BY d.IsActive DESC)"
+            : "CAST(NULL AS uniqueidentifier)";
+        await using var command = new SqlCommand(
+            string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            """
+            SELECT station.StationNumber, station.StationName, station.BranchID, branch.BranchName,
+                   {0}
+            FROM dbo.POSStations AS station
+            JOIN dbo.Branches AS branch ON branch.BranchID = station.BranchID
+            WHERE station.IsActive = 1 AND branch.IsActive = 1 AND station.StationNumber > 0 AND station.StationNumber < @followerBase;
+            """,
+            device),
+            central);
+        command.Parameters.Add("@followerBase", SqlDbType.Int).Value = CentralFollowerRoute.StationNumberBase;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
         {
-            return result;
+            var number = reader.GetInt32(0);
+            var branchId = reader.GetGuid(2);
+            if (!known.Add((branchId, number))) continue;
+            rows.Add(new DeviceAdminRow(
+                number,
+                reader.GetString(1),
+                branchId,
+                reader.GetString(3),
+                "Computer",
+                null,
+                false,
+                current.Matches(number, branchId, null),
+                null,
+                null,
+                null,
+                Managed: false,
+                DeviceId: reader.IsDBNull(4) ? null : reader.GetGuid(4)));
         }
 
-        await using var command = new SqlCommand(
-            """
-            SELECT station.BranchID,
-                   CASE WHEN station.StationNumber >= @followerBase THEN station.StationNumber - @followerBase ELSE station.StationNumber END,
-                   COALESCE(NULLIF(LTRIM(RTRIM(cashier.FullName)), N''), cashier.DisplayName, cashier.Username),
-                   COUNT(*), MAX(COALESCE(sale.CompletedAt, sale.CreatedAt))
-            FROM dbo.Sales AS sale
-            JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
-            JOIN dbo.Users AS cashier ON cashier.UserID = sale.CashierUserID
-            WHERE sale.Status = N'Completed' AND sale.CreatedAt >= DATEADD(day, -@days, SYSUTCDATETIME())
-            GROUP BY station.BranchID,
-                     CASE WHEN station.StationNumber >= @followerBase THEN station.StationNumber - @followerBase ELSE station.StationNumber END,
-                     cashier.UserID, cashier.FullName, cashier.DisplayName, cashier.Username;
-            """,
-            central)
+        return rows;
+    }
+
+    /// <summary>
+    /// عمل آخر 30 يوماً من المركز:
+    /// - لكل جهاز تابع/موبايل (بمعرّفه): جلسات الجرد (InventorySessions) وفواتيره على محطته 100000 + رقم النقطة.
+    /// - لكل كاونتر فرع (الفرع + رقم المحطة): الفواتير التي وصلت المركز من حاسوب الفرع.
+    /// كل سطر = موظف، عدد عملياته، وآخر وقت عمل.
+    /// </summary>
+    private static async Task<(Dictionary<Guid, List<DeviceAdminWorker>> ByDevice, Dictionary<(Guid Branch, int Number), List<DeviceAdminWorker>> ByStation)> ActivityAsync(
+        SqlConnection central,
+        CancellationToken cancellationToken)
+    {
+        var byDevice = new Dictionary<Guid, List<DeviceAdminWorker>>();
+        var byStation = new Dictionary<(Guid, int), List<DeviceAdminWorker>>();
+        var hasSales = await TableExistsAsync(central, "dbo.Sales", cancellationToken) && await TableExistsAsync(central, "dbo.POSStations", cancellationToken);
+        var hasSessions = await ColumnExistsAsync(central, "dbo.InventorySessions", "UserName", cancellationToken);
+        if (!hasSales && !hasSessions) return (byDevice, byStation);
+
+        var deviceParts = new List<string>();
+        if (hasSales)
         {
-            CommandTimeout = 20,
-        };
+            deviceParts.Add(
+                """
+                SELECT sale.DeviceID, sale.CashierUserID AS UserID, CAST(NULL AS nvarchar(200)) AS UserName, COALESCE(sale.CompletedAt, sale.CreatedAt) AS At
+                FROM dbo.Sales AS sale
+                JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
+                WHERE sale.Status = N'Completed' AND sale.CreatedAt >= @since AND station.StationNumber >= @followerBase
+                """);
+        }
+
+        if (hasSessions)
+        {
+            deviceParts.Add(
+                """
+                SELECT inv.DeviceID, inv.UserID, inv.UserName, COALESCE(inv.LastSavedAt, inv.StartedAt) AS At
+                FROM dbo.InventorySessions AS inv
+                WHERE COALESCE(inv.LastSavedAt, inv.StartedAt) >= @since
+                """);
+        }
+
+        var sql = $"""
+            SELECT w.DeviceID, w.Name, COUNT(*), MAX(w.At)
+            FROM (
+                SELECT activity.DeviceID, activity.At,
+                       COALESCE(NULLIF(LTRIM(RTRIM(person.FullName)), N''), person.DisplayName, person.Username, activity.UserName, N'—') AS Name
+                FROM ({string.Join(" UNION ALL ", deviceParts)}) AS activity
+                LEFT JOIN dbo.Users AS person ON person.UserID = activity.UserID
+                WHERE activity.DeviceID IS NOT NULL
+            ) AS w
+            GROUP BY w.DeviceID, w.Name;
+            """;
+        if (hasSales)
+        {
+            sql += """
+
+                SELECT station.BranchID, station.StationNumber,
+                       COALESCE(NULLIF(LTRIM(RTRIM(person.FullName)), N''), person.DisplayName, person.Username, N'—'),
+                       COUNT(*), MAX(COALESCE(sale.CompletedAt, sale.CreatedAt))
+                FROM dbo.Sales AS sale
+                JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
+                LEFT JOIN dbo.Users AS person ON person.UserID = sale.CashierUserID
+                WHERE sale.Status = N'Completed' AND sale.CreatedAt >= @since AND station.StationNumber < @followerBase
+                GROUP BY station.BranchID, station.StationNumber, person.UserID, person.FullName, person.DisplayName, person.Username;
+                """;
+        }
+
+        await using var command = new SqlCommand(sql, central) { CommandTimeout = 20 };
         command.Parameters.Add("@followerBase", SqlDbType.Int).Value = CentralFollowerRoute.StationNumberBase;
-        command.Parameters.Add("@days", SqlDbType.Int).Value = ActivityDays;
+        command.Parameters.Add("@since", SqlDbType.DateTime2).Value = DateTime.UtcNow.AddDays(-ActivityDays);
         try
         {
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                var key = (reader.GetGuid(0), reader.GetInt32(1));
-                if (!result.TryGetValue(key, out var list)) result[key] = list = [];
-                list.Add(new DeviceAdminWorker(reader.GetString(2), Utc(reader.GetDateTime(4)), reader.GetInt32(3)));
+                var key = reader.GetGuid(0);
+                if (!byDevice.TryGetValue(key, out var list)) byDevice[key] = list = [];
+                list.Add(new DeviceAdminWorker(reader.GetString(1), Utc(reader.GetDateTime(3)), reader.GetInt32(2)));
+            }
+
+            if (hasSales && await reader.NextResultAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    var key = (reader.GetGuid(0), reader.GetInt32(1));
+                    if (!byStation.TryGetValue(key, out var list)) byStation[key] = list = [];
+                    list.Add(new DeviceAdminWorker(reader.GetString(2), Utc(reader.GetDateTime(4)), reader.GetInt32(3)));
+                }
             }
         }
         catch (SqlException)
@@ -240,7 +346,18 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
             // النشاط إضافة للقائمة: إن تعذّر (مهلة) تظهر الأجهزة بلا أسماء الموظفين.
         }
 
-        return result;
+        return (byDevice, byStation);
+    }
+
+    /// <summary>يجمع عمل الموظف نفسه من المصدرين (جرد الجهاز وفواتير محطته).</summary>
+    public static IReadOnlyList<DeviceAdminWorker>? Merge(IReadOnlyList<DeviceAdminWorker>? first, IReadOnlyList<DeviceAdminWorker>? second)
+    {
+        if (first is null || first.Count == 0) return second;
+        if (second is null || second.Count == 0) return first;
+        return first.Concat(second)
+            .GroupBy(worker => worker.Name, StringComparer.Ordinal)
+            .Select(group => new DeviceAdminWorker(group.Key, group.Max(worker => worker.At), group.Sum(worker => worker.Sales)))
+            .ToArray();
     }
 
     /// <summary>آخر مستخدم = الأحدث بين آخر دخول على الموبايل وآخر فاتورة؛ الأكثر عملاً = الأكثر فواتير.</summary>
