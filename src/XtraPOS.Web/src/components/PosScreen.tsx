@@ -115,7 +115,7 @@ import {
 import { NumericEditModal } from "./NumericEditModal";
 import { NumericKeypad } from "./NumericKeypad";
 import { nextScale, scaleLabel, setDisplayScale, useDesktopFit, useDisplayScale } from "./displayFit";
-import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
+import { priceTypeArabicName, usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { ItemListItem } from "../catalog/types";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { createMembershipRoutingClient, type RoutingDecision, type RoutingOutcome } from "../api/membershipRouting";
@@ -2193,7 +2193,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                     <span className="customer-search-cell" role="cell" title={customer.name}>{customer.name}</span>
                     <span className="customer-search-cell" role="cell" dir="ltr">{customer.phone ?? "—"}</span>
                     <span className="customer-search-cell" role="cell">{customer.classificationName ?? "—"}</span>
-                    <span className="customer-search-cell" role="cell" dir="ltr">{customer.priceCode ?? "—"}</span>
+                    <span className="customer-search-cell" role="cell">{customer.priceCode ? priceTypeArabicName(customer.priceCode) : "—"}</span>
                   </button>
                 ))}
                 {customerDone && !customerError && !customerLoading && orderedCustomers.length === 0 ? <p className="pos-search-empty">لا يوجد زبائن مطابقون للبحث</p> : null}

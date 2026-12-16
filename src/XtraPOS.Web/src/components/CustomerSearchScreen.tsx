@@ -7,6 +7,7 @@ import { FullKeyboard } from "./FullKeyboard";
 import { NewCustomerScreen } from "./NewCustomerScreen";
 import { Waiting } from "./Waiting";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { priceTypeArabicName } from "../customers/newCustomerForm";
 
 function customerSyncLabel(state: string | null): string {
   switch (state) {
@@ -128,7 +129,7 @@ export function CustomerSearchScreen({ session, permissions, onClose, onChoose }
                 <span className="customer-search-cell" role="cell" title={customer.name}>{customer.name}</span>
                 <span className="customer-search-cell" role="cell" dir="ltr">{customer.phone ?? "—"}</span>
                 <span className="customer-search-cell" role="cell">{customer.classificationName ?? "—"}</span>
-                <span className="customer-search-cell" role="cell" dir="ltr">{customer.priceCode ?? "—"}</span>
+                <span className="customer-search-cell" role="cell">{customer.priceCode ? priceTypeArabicName(customer.priceCode) : "—"}</span>
               </button>
             ))}
             {done && !error && !loading && ordered.length === 0 ? <p className="pos-search-empty">لا يوجد زبائن مطابقون للبحث</p> : null}

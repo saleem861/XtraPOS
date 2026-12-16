@@ -16,6 +16,9 @@ import {
   customerSaveConfirmed,
   customerTypeDefault,
   customerTypeOrder,
+  orderCustomerTypes,
+  orderPriceTypes,
+  priceTypeArabicName,
   defaultCallingCode,
   destinationE164,
   displayCallingCode,
@@ -257,10 +260,10 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
   const destination = destinationE164(countryCode, whatsAppLocal);
   const saveEnabled = !readOnly && canSaveCustomer({ verifiedDestination, originalDestination, countryCode, whatsAppLocal, name, classificationId, priceTypeId, passkeyVerified, skipElectronicId: skipMembership, membershipVerified: Boolean(pendingEnrollment || scannedAccount) });
   const wait = Math.max(0, Math.ceil((resendAt - now) / 1000));
-  const orderedTypes = customerTypeOrder
-    .map((label) => classifications.find((row) => row.name === label))
-    .filter((row): row is { customerClassificationId: string; name: string } => Boolean(row));
-  const shownTypes = orderedTypes.length > 0 ? orderedTypes : classifications;
+  const orderedTypes = orderCustomerTypes(classifications);
+  const knownTypes = orderedTypes.filter((row) => (customerTypeOrder as readonly string[]).includes(row.name.trim()));
+  const shownTypes = knownTypes.length > 0 ? knownTypes : orderedTypes;
+  const shownPrices = orderPriceTypes(priceTypes);
 
   function focusField(id: string | null) {
     if (!id) return;
@@ -722,8 +725,8 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
           <label className="is-type"><span>نوع الزبون <i>*</i></span>
             <FieldCombo id="customer-type" label="نوع الزبون" value={classificationId} placeholder="اختر" options={shownTypes.map((row) => ({ value: row.customerClassificationId, label: row.name }))} onChange={changeType} onKeyDown={(event) => onEnter(event, "customer-type")} />
           </label>
-          <label className="is-price"><span>نوع التسعيرة (كود النظام)</span>
-            <FieldCombo id="customer-price" label="نوع التسعيرة (كود النظام)" value={priceTypeId} placeholder="اختر" options={priceTypes.map((row) => ({ value: row.priceTypeId, label: row.priceCode }))} onChange={setPriceTypeId} onKeyDown={(event) => onEnter(event, "customer-price")} />
+          <label className="is-price"><span>نوع التسعيرة</span>
+            <FieldCombo id="customer-price" label="نوع التسعيرة" value={priceTypeId} placeholder="اختر" options={shownPrices.map((row) => ({ value: row.priceTypeId, label: priceTypeArabicName(row.priceCode, row.priceName) }))} onChange={setPriceTypeId} onKeyDown={(event) => onEnter(event, "customer-price")} />
           </label>
           <label className="is-discount"><span>نسبة الخصم</span><span className="discount-field"><input id="customer-discount" aria-label="نسبة الخصم" inputMode="decimal" value={discount} onChange={(event) => setDiscount(event.target.value.replace(/[^\d.]/g, ""))} onKeyDown={(event) => onEnter(event, "customer-discount")} /><Pencil aria-hidden="true" />{discount ? <b>%</b> : null}</span></label>
           <label className="new-customer-notes"><span>ملاحظات</span><input id="customer-notes" aria-label="ملاحظات" placeholder="ملاحظات إضافية عن الزبون ..." value={notes} onChange={(event) => setNotes(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-notes")} /></label>

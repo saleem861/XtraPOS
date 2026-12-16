@@ -56,8 +56,8 @@ describe("إضافة زبون جديد", () => {
     fireEvent.click(countryOptions[0]);
     fireEvent.click(await screen.findByLabelText("نوع الزبون"));
     fireEvent.click(screen.getByRole("option", { name: "عادي" }));
-    fireEvent.click(screen.getByLabelText("نوع التسعيرة (كود النظام)"));
-    fireEvent.click(screen.getByRole("option", { name: "Price0" }));
+    fireEvent.click(screen.getByLabelText("نوع التسعيرة"));
+    fireEvent.click(screen.getByRole("option", { name: "عادي" }));
     fireEvent.click(screen.getByRole("button", { name: "إرسال رمز التحقق" }));
     const calls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.map((call) => String(call[0]));
     expect(calls.some((url) => url === "/api/customers" || url.endsWith("/api/customers"))).toBe(false);
@@ -127,8 +127,8 @@ describe("إضافة زبون جديد", () => {
     fireEvent.keyDown(screen.getByLabelText("رقم الزبون"), { key: "Enter" });
     expect(document.activeElement).toBe(screen.getByLabelText("اسم الزبون"));
     fireEvent.keyDown(screen.getByLabelText("نوع الزبون"), { key: "Enter" });
-    expect(document.activeElement).toBe(screen.getByLabelText("نوع التسعيرة (كود النظام)"));
-    fireEvent.keyDown(screen.getByLabelText("نوع التسعيرة (كود النظام)"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByLabelText("نوع التسعيرة"));
+    fireEvent.keyDown(screen.getByLabelText("نوع التسعيرة"), { key: "Enter" });
     expect(document.activeElement).toBe(screen.getByLabelText("نسبة الخصم"));
     fireEvent.keyDown(screen.getByLabelText("نسبة الخصم"), { key: "Enter" });
     expect(document.activeElement).toBe(notes);
@@ -215,7 +215,7 @@ describe("إضافة زبون جديد", () => {
       return json({ customerId: "customer-1", name: "أسيد حمدان", customerNumber: "0595497078", customerClassificationId: "class", priceTypeId: "branch-price", priceCode: "SpecialCustomer", variableValueDiscountPercent: 10, notes: "", rowVersion: "AQIDBAUGBwg=", phoneVerificationStatus: "Verified", whatsAppPhoneE164: "+972595497078" });
     }));
     render(<NewCustomerScreen session={session} customerId="customer-1" permissions={["Customers.Manage"]} onBack={() => undefined} onSaved={() => undefined} />);
-    expect((await screen.findByRole("combobox", { name: "نوع التسعيرة (كود النظام)" })).textContent).toContain("SpecialCustomer");
+    expect((await screen.findByRole("combobox", { name: "نوع التسعيرة" })).textContent).toContain("زبون مميز");
     fireEvent.change(screen.getByLabelText("ملاحظات"), { target: { value: "ملاحظة محفوظة" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "حفظ" })); });
     expect(await screen.findByRole("dialog", { name: "تم حفظ تعديلات الزبون بنجاح" })).toBeTruthy();
@@ -247,7 +247,7 @@ describe("إضافة زبون جديد", () => {
     }));
     render(<NewCustomerScreen session={session} customerId="customer-1" onBack={() => undefined} onSaved={() => undefined} />);
     expect(await screen.findByDisplayValue("27.27")).toBeTruthy();
-    expect((await screen.findByRole("combobox", { name: "نوع التسعيرة (كود النظام)" })).textContent).toContain("Dealer");
+    expect((await screen.findByRole("combobox", { name: "نوع التسعيرة" })).textContent).toContain("محل تجاري");
     expect((screen.getByLabelText("نسبة الخصم") as HTMLInputElement).value).toBe("27.27");
     expect(await screen.findByText("الرصيد القائم 0 — المتاح 0")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "إعادة المحاولة" })).toBeNull();
