@@ -179,6 +179,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // المشرف يضيف الصنف ويوقفه (Items.Create, Items.Deactivate). صفوف صلاحيات فقط.
     public const string SupervisorItemCreateMigrationId = "078_SupervisorItemCreate";
     public const string SupervisorItemCreateMigrationName = "Supervisor can add and deactivate items";
+    // «عكس الحركة» للميزانيات: negative reversal rows in CashBudgets (ReversalOfBudgetID). Same SQL file as central 073.
+    public const string CashBudgetReversalsMigrationId = "079_CashBudgetReversals";
+    public const string CashBudgetReversalsMigrationName = "Cash budget reversals";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -501,6 +504,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             SupervisorItemCreateMigrationId,
             SupervisorItemCreateMigrationName,
             "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
+        new(
+            CashBudgetReversalsMigrationId,
+            CashBudgetReversalsMigrationName,
+            "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

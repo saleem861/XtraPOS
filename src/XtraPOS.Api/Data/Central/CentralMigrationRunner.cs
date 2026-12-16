@@ -195,6 +195,10 @@ public sealed class CentralMigrationRunner
     public const string SupervisorItemCreateMigrationId = "072_CentralSupervisorItemCreate";
     public const string SupervisorItemCreateMigrationName = "Supervisor can add and deactivate items";
 
+    // «عكس الحركة» للميزانيات: negative reversal rows in CashBudgets. Same SQL file as branch 079. Additive.
+    public const string CashBudgetReversalsMigrationId = "073_CentralCashBudgetReversals";
+    public const string CashBudgetReversalsMigrationName = "Cash budget reversals";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -270,6 +274,7 @@ public sealed class CentralMigrationRunner
         (LegacySupplierImportMigrationId, LegacySupplierImportMigrationName, "XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql"),
         (MembershipRoutingEventsMigrationId, MembershipRoutingEventsMigrationName, "XtraPOS.Api.Data.Shared.MembershipRoutingEvents.sql"),
         (SupervisorItemCreateMigrationId, SupervisorItemCreateMigrationName, "XtraPOS.Api.Data.Shared.SupervisorItemCreate.sql"),
+        (CashBudgetReversalsMigrationId, CashBudgetReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
     ];
 
     private static readonly string ApplicationVersion =

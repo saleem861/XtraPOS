@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet } from "lucide-react";
+import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -23,6 +23,7 @@ import { CashDrawerReviewScreen } from "./CashDrawerReviewScreen";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
+import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
@@ -61,6 +62,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showSales, setShowSales] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
+  const [showBudgets, setShowBudgets] = useState(false);
   const [showRoutingAudit, setShowRoutingAudit] = useState(false);
   const [showProfitLoss, setShowProfitLoss] = useState(false);
   const [showFixedCosts, setShowFixedCosts] = useState(false);
@@ -119,6 +121,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowSales(false);
       setShowErrors(false);
       setShowExpenses(false);
+      setShowBudgets(false);
       setShowStars(false);
       setShowRouting(false);
       setShowQuickItems(false);
@@ -294,6 +297,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <MembershipRoutingAuditScreen session={session} onBack={() => setShowRoutingAudit(false)} />;
   }
 
+  if (showBudgets && canReviewDrawer) {
+    return <CashBudgetsReviewScreen session={session} user={user} onBack={() => setShowBudgets(false)} />;
+  }
+
   if (showExpenses && canReviewDrawer) {
     return <CashExpensesReviewScreen session={session} user={user} onBack={() => setShowExpenses(false)} />;
   }
@@ -346,6 +353,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>النفقات</strong>
               <small>تدقيق النفقات وعكسها</small>
+            </span>
+          </button>
+          <button className="home-nav-card" type="button" onClick={() => setShowBudgets(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><Landmark /></span>
+            <span>
+              <strong>الميزانيات</strong>
+              <small>تدقيق الميزانيات وعكس الحركة</small>
             </span>
           </button>
           <button className="home-nav-card" type="button" onClick={() => setShowRoutingAudit(true)}>
@@ -548,7 +562,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span className="home-nav-icon" aria-hidden="true"><ShieldCheck /></span>
             <span>
               <strong>التدقيق والمراجعة</strong>
-              <small>المبيعات والأخطاء والجرد والنفقات</small>
+              <small>المبيعات والأخطاء والجرد والنفقات والميزانيات</small>
             </span>
           </button>
         ) : null}
