@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { CashDrawerScreen } from "./CashDrawerScreen";
@@ -22,6 +22,12 @@ const session = {
 const denomination = { denominationId: "coin", unitValue: 1, displayName: "شيكل", sortOrder: 1 };
 const sentence = "المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد.";
 
+/** نافذة نوع الجرد تظهر أولاً: يختار الموظف النوع ثم يؤكد. */
+async function chooseType(label = "جرد طبيعي دوري") {
+  fireEvent.click(await screen.findByRole("radio", { name: new RegExp(label) }));
+  fireEvent.click(screen.getByRole("button", { name: "تأكيد" }));
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -41,6 +47,7 @@ describe("cash drawer recount", () => {
     }));
 
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
     const quantity = await screen.findByLabelText("كمية شيكل");
     fireEvent.change(quantity, { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
@@ -72,6 +79,7 @@ describe("cash drawer recount", () => {
     })));
 
     const view = render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
     await screen.findByLabelText("كمية خمسمائة شيكل");
     const grid = view.container.querySelector(".drawer-grid") as HTMLElement;
     expect(grid.style.gridTemplateColumns).toBe("repeat(3, minmax(0, 1fr))");
@@ -93,6 +101,7 @@ describe("cash drawer recount", () => {
 
     const back = vi.fn();
     render(<CashDrawerScreen session={session} onBack={back} />);
+    await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("مبلغ مؤجل (ورقي)"), { target: { value: "37.555" } });
     expect((screen.getByLabelText("مبلغ مؤجل (ورقي)") as HTMLInputElement).value).toBe("37.55");
@@ -120,6 +129,7 @@ describe("cash drawer recount", () => {
 
     const back = vi.fn();
     render(<CashDrawerScreen session={session} onBack={back} />);
+    await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
     fireEvent.change(screen.getByLabelText("بطاقات"), { target: { value: "120" } });
     expect(screen.getByText("₪ 140.00")).toBeTruthy();
@@ -133,6 +143,7 @@ describe("cash drawer recount", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [{ ...denomination, unitValue: 10, displayName: "عشرة" }] }) })));
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
     await screen.findByLabelText("كمية عشرة");
     expect(screen.queryByLabelText("بطاقات")).toBeNull();
   });
@@ -146,6 +157,7 @@ describe("cash drawer recount", () => {
       return Promise.resolve({ ok: false, status: 500, json: async () => { throw new SyntaxError("Unexpected end of JSON input"); } });
     }));
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     expect(await screen.findByText(/تعذر حفظ الجرد \(رمز 500\)/)).toBeTruthy();
@@ -160,77 +172,98 @@ describe("cash drawer recount", () => {
       return Promise.reject(new TypeError("Failed to fetch"));
     }));
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     expect(await screen.findByText("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.")).toBeTruthy();
   });
 
-  it("after the second confirm shows expected, difference and status, then saves with an optional reason and goes back", async () => {
+  it("the second confirm saves at once, then an optional reason has its own save, and «إنهاء» goes back", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const bodies: Record<string, unknown>[] = [];
+    const urls: string[] = [];
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (String(url).endsWith("/context")) {
         return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
       }
+      urls.push(String(url));
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
       bodies.push(body);
+      if (String(url).endsWith("/justification")) {
+        return Promise.resolve({ ok: true, json: async () => ({ countId: "second", justification: body.justification }) });
+      }
       const reply = bodies.length === 1
         ? { outcome: "Retry", attempt: 1, status: "Shortage", difference: -6, counted: 4, countId: "first", charged: false, message: sentence }
-        : body.finish
-          ? { outcome: "Saved", attempt: 2, status: "Shortage", difference: -5, counted: 5, expected: 10, countId: "second", charged: true, message: "تم الجرد." }
-          : { outcome: "Review", attempt: 2, status: "Shortage", difference: -5, counted: 5, expected: 10, countId: "first", charged: false, message: "" };
+        : { outcome: "Saved", attempt: 2, status: "Shortage", difference: -5, counted: 5, expected: 10, countId: "second", countType: "Periodic", charged: true, message: "تم الجرد." };
       return Promise.resolve({ ok: true, json: async () => reply });
     });
     vi.stubGlobal("fetch", fetchMock);
     const back = vi.fn();
 
     render(<CashDrawerScreen session={session} onBack={back} />);
+    await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     await screen.findByText(sentence);
-    expect(bodies[0].finish).toBe(true);
+    expect(bodies[0]).toMatchObject({ finish: true, countType: "Periodic" });
 
     fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "5" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     const result = await screen.findByRole("group", { name: "نتيجة الجرد" });
-    expect(bodies[1]).toMatchObject({ parentCountId: "first", finish: false, justification: null });
-    expect(result.textContent).toContain("مبلغ الجرار المفترض");
+    // العد الثاني يحفظ مباشرة (لا زر «حفظ الجرد»).
+    expect(bodies[1]).toMatchObject({ parentCountId: "first", finish: true, justification: null });
+    expect(screen.queryByRole("button", { name: "حفظ الجرد" })).toBeNull();
     expect(result.textContent).toContain("₪ 10.00");
     expect(result.textContent).toContain("₪ 5.00");
     expect(result.textContent).toContain("نقص");
     expect(back).not.toHaveBeenCalled();
+    // الجرد الدوري: لا تقرير شيفت.
+    expect(screen.queryByRole("button", { name: "استعراض التقرير" })).toBeNull();
 
-    // التبرير اختياري: الحفظ يعمل دون كتابة شيء.
-    const save = screen.getByRole("button", { name: "حفظ الجرد" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(false);
-    fireEvent.click(save);
-    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
-    expect(bodies[2]).toMatchObject({ parentCountId: "first", finish: true, justification: null });
+    expect(screen.queryByRole("button", { name: "حفظ التبرير" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("التبرير (اختياري)"), { target: { value: "أعطيت باقي زائد" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ التبرير" }));
+    expect(await screen.findByText("تم حفظ التبرير.")).toBeTruthy();
+    expect(urls[2]).toBe("/api/cash-drawer/counts/second/justification");
+    expect(bodies[2]).toEqual({ justification: "أعطيت باقي زائد" });
+
+    fireEvent.click(screen.getByRole("button", { name: "إنهاء" }));
+    expect(back).toHaveBeenCalledTimes(1);
   });
 
-  it("changing a quantity after the result hides it so the count is confirmed again", async () => {
+  it("a shift end count keeps the result open with report view and print buttons", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-    let calls = 0;
-    vi.stubGlobal("fetch", vi.fn((url: string) => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
       if (String(url).endsWith("/context")) {
         return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
       }
-      calls += 1;
-      const reply = calls === 1
-        ? { outcome: "Retry", attempt: 1, status: "Surplus", difference: 2, counted: 12, countId: "first", charged: false, message: sentence }
-        : { outcome: "Review", attempt: 2, status: "Surplus", difference: 2, counted: 12, expected: 10, countId: "first", charged: false, message: "" };
-      return Promise.resolve({ ok: true, json: async () => reply });
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ outcome: "Saved", attempt: 1, status: "Matched", difference: 0, counted: 10, expected: 10, countId: "end", countType: "ShiftEnd", charged: false, message: "تم الجرد." }) });
     }));
-    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
-    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "12" } });
+    const back = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={back} />);
+    await chooseType("إنهاء شيفت");
+    expect(screen.getByRole("button", { name: "نوع الجرد: إنهاء شيفت" })).toBeTruthy();
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    await screen.findByText(sentence);
-    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "12" } });
-    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    expect((await screen.findByRole("group", { name: "نتيجة الجرد" })).textContent).toContain("زيادة");
-    fireEvent.change(screen.getByLabelText("التبرير (اختياري)"), { target: { value: "خطأ في الباقي" } });
-    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "11" } });
-    expect(screen.queryByRole("group", { name: "نتيجة الجرد" })).toBeNull();
-    expect(screen.getByRole("button", { name: "تأكيد العد" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "استعراض التقرير" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "طباعة التقرير" })).toBeTruthy();
+    expect(bodies[0]).toMatchObject({ countType: "ShiftEnd" });
+    expect(back).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "تأكيد العد" })).toBeNull();
+  });
+
+  it("back on the count type dialog leaves the drawer screen", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) })));
+    const back = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={back} />);
+    const dialog = await screen.findByRole("dialog", { name: "نوع الجرد" });
+    expect(dialog.textContent).toContain("استلام شيفت");
+    expect(dialog.textContent).toContain("جرد طبيعي دوري");
+    expect((screen.getByRole("button", { name: "تأكيد" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "رجوع" }));
+    expect(back).toHaveBeenCalledTimes(1);
   });
 });

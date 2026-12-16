@@ -9,6 +9,8 @@ public static class CashDrawerEndpoints
     {
         app.MapGet("/api/cash-drawer/context", ContextAsync);
         app.MapPost("/api/cash-drawer/counts", SubmitAsync);
+        app.MapPost("/api/cash-drawer/counts/{countId:guid}/justification", JustifyAsync);
+        app.MapGet("/api/cash-drawer/counts/{countId:guid}/shift-report", ShiftReportAsync);
         app.MapGet("/api/cash-drawer/denominations", DenominationsAsync);
         app.MapPost("/api/cash-drawer/denominations", SaveDenominationAsync);
         app.MapGet("/api/cash-drawer/settings", SettingsAsync);
@@ -204,7 +206,7 @@ public static class CashDrawerEndpoints
         try
         {
             var lines = (body?.Lines ?? []).Select(line => (line.DenominationId, line.Quantity)).ToArray();
-            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m, body?.CardAmount ?? 0m, body?.Finish ?? true));
+            return Results.Ok(await drawer.SubmitAsync(actor.Context!, body?.ParentCountId, lines, body?.Justification, cancellationToken, body?.DeferredAmount ?? 0m, body?.CardAmount ?? 0m, body?.Finish ?? true, body?.CountType));
         }
         catch (CashDrawerException exception)
         {
@@ -224,6 +226,47 @@ public static class CashDrawerEndpoints
             return Results.Json(
                 new { message = "تعذر حفظ الجرد: " + exception.GetType().Name + " " + exception.Message },
                 statusCode: StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    private static async Task<IResult> JustifyAsync(Guid countId, JustificationBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerCount, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        try
+        {
+            return Results.Ok(await drawer.JustifyAsync(actor.Context!, countId, body?.Justification, cancellationToken));
+        }
+        catch (CashDrawerException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
+    }
+
+    /// <summary>تقرير الشيفت: الموظف يرى تقرير جرده، والمراجع (التدقيق والمراجعة) يرى أي تقرير.</summary>
+    private static async Task<IResult> ShiftReportAsync(Guid countId, HttpContext http, AuthService auth, PermissionService permissions, CashShiftReportService reports, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerCount, cancellationToken);
+        if (actor.Result is not null)
+        {
+            actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerReview, cancellationToken);
+            if (actor.Result is not null) return actor.Result;
+        }
+
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        var reviewer = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerReview, cancellationToken);
+        try
+        {
+            return Results.Ok(await reports.ReportAsync(countId, reviewer ? null : actor.Context!.UserId, cancellationToken));
+        }
+        catch (CashDrawerException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
+        catch (Microsoft.Data.SqlClient.SqlException exception)
+        {
+            http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("CashDrawer").LogError(exception, "Shift report failed.");
+            return Results.Json(new { message = "تعذر قراءة تقرير الشيفت: " + SalesInquiryLocal.SqlFailure(exception.Number, exception.Message) }, statusCode: StatusCodes.Status500InternalServerError);
         }
     }
 
@@ -279,6 +322,7 @@ public static class CashDrawerEndpoints
         DateTime? dateTo,
         string? status,
         string? decision,
+        string? countType,
         int? skip,
         int? take,
         HttpContext http,
@@ -289,7 +333,7 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerReview, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        return Results.Ok(await drawer.ReviewAsync(branchId, stationId, userId, dateFrom, dateTo, status, decision, skip ?? 0, take ?? 50, cancellationToken));
+        return Results.Ok(await drawer.ReviewAsync(branchId, stationId, userId, dateFrom, dateTo, status, decision, skip ?? 0, take ?? 50, cancellationToken, countType));
     }
 
     private static async Task<IResult> DetailAsync(Guid countId, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
@@ -354,6 +398,14 @@ public static class CashDrawerEndpoints
 
         /// <summary>false في العد الثاني = اعرض النتيجة دون حفظ؛ true = احفظ.</summary>
         public bool Finish { get; set; } = true;
+
+        /// <summary>Periodic | ShiftReceive | ShiftEnd (الفارغ = دوري).</summary>
+        public string? CountType { get; set; }
+    }
+
+    private sealed class JustificationBody
+    {
+        public string? Justification { get; set; }
     }
 
     private sealed class CountLineBody

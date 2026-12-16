@@ -8,6 +8,7 @@ import { Waiting } from "./Waiting";
 import { CashBudgetsScreen } from "./CashBudgetsScreen";
 import { CashExpensesScreen } from "./CashExpensesScreen";
 import { CashTransferReceiveDialog, CashTransferSendDialog, ReceiveIcon, SendIcon, cleanAmount } from "./CashTransferDialogs";
+import { CountTypeDialog, ShiftReportDialog, countTypeLabel, isShiftType, printShiftReport, type CountType } from "./CashShiftReport";
 
 function ExpenseIcon() {
   return (
@@ -53,6 +54,7 @@ interface SubmitResult {
   deferred?: number;
   card?: number;
   expected?: number;
+  countType?: CountType;
   countId: string | null;
   charged: boolean;
   message: string;
@@ -81,6 +83,12 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [budgetsEnabled, setBudgetsEnabled] = useState(false);
   const [budgetsOpen, setBudgetsOpen] = useState(false);
+  const [countType, setCountType] = useState<CountType | null>(null);
+  const [typeDialog, setTypeDialog] = useState(true);
+  /** الجرد محفوظ (بعد العد الثاني أو جرد شيفت): تظهر النتيجة والتبرير والتقرير، ولا تتغير الكميات. */
+  const [saved, setSaved] = useState<SubmitResult | null>(null);
+  const [savedNote, setSavedNote] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
@@ -116,6 +124,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setDenominations(payload.denominations);
         setCardsEnabled(Boolean(payload.cardsEnabled));
         if (reset) {
+          setSaved(null);
           setAttempt(1);
           setParentCountId(null);
           setFirstCounted(null);
@@ -181,6 +190,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
           parentCountId: attempt === 2 ? parentCountId : null,
           justification: finish && justification.trim() ? justification.trim() : null,
           finish,
+          countType: countType ?? "Periodic",
           lines: denominations.map((item) => ({ denominationId: item.denominationId, quantity: Number(quantities[item.denominationId] || "0") })),
           deferredAmount: deferredValue,
           cardAmount: cardValue,
@@ -213,13 +223,48 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
         setMessage("");
         return;
       }
-      // تم الحفظ: لا شاشة تقرير، يعود للشاشة السابقة (مثل شاشة البيع).
-      onBack();
+      // الجرد الدوري المطابق من أول مرة: يعود للشاشة السابقة (مثل شاشة البيع).
+      if (payload.attempt === 1 && payload.status === "Matched" && !isShiftType(payload.countType ?? countType)) {
+        onBack();
+        return;
+      }
+      // غير ذلك تبقى النتيجة ظاهرة: التبرير الاختياري وتقرير الشيفت.
+      setReview(null);
+      setSaved({ ...payload, countType: payload.countType ?? countType ?? "Periodic" });
+      setSavedNote("");
     } catch {
       setMessage("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.");
     } finally {
       setPending(false);
     }
+  }
+
+  async function saveJustification() {
+    if (!saved?.countId || !justification.trim()) return;
+    setMessage("");
+    setPending(true);
+    try {
+      const response = await fetch(`/api/cash-drawer/counts/${saved.countId}/justification`, {
+        method: "POST",
+        headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+        body: JSON.stringify({ justification: justification.trim() }),
+      });
+      const payload = await response.json().catch(() => null) as { message?: string } | null;
+      if (!response.ok) {
+        setMessage(payload?.message || `تعذر حفظ التبرير (رمز ${response.status}).`);
+        return;
+      }
+      setSavedNote("تم حفظ التبرير.");
+    } catch {
+      setMessage("تعذر الاتصال ببرنامج الفرع. تحقق من الاتصال وأعد المحاولة.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function printReport() {
+    if (!saved?.countId) return;
+    setMessage(await printShiftReport(session, saved.countId));
   }
 
   if (expensesOpen) {
@@ -239,6 +284,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
     );
   }
 
+  const result = saved ?? review;
   return (
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
@@ -273,6 +319,17 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                 ) : null}
               </div>
             ) : null}
+            {countType ? (
+              <button
+                className={`drawer-type-chip is-${countType.toLowerCase()}`}
+                type="button"
+                disabled={attempt !== 1 || saved !== null}
+                aria-label={`نوع الجرد: ${countTypeLabel(countType)}`}
+                onClick={() => setTypeDialog(true)}
+              >
+                {countTypeLabel(countType)}
+              </button>
+            ) : null}
             {expected !== null ? (
               <article className="drawer-expected"><span>قيمة الجرار</span><strong>₪ {money(expected)}</strong></article>
             ) : null}
@@ -285,26 +342,43 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
             ) : (
               <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
             )}
-            {review ? (
+            {result ? (
               <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
-                <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(review.expected ?? 0)}</strong></article>
-                <article className="drawer-result-box"><span>الفارق</span><strong>₪ {money(Math.abs(review.difference))}</strong></article>
-                <article className={`drawer-result-box is-${review.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(review.status)}</strong></article>
-                {review.status !== "Matched" ? (
+                <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(result.expected ?? 0)}</strong></article>
+                <article className="drawer-result-box"><span>الفارق</span><strong>₪ {money(Math.abs(result.difference))}</strong></article>
+                <article className={`drawer-result-box is-${result.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(result.status)}</strong></article>
+                {result.status !== "Matched" ? (
                   <label className="drawer-note">التبرير (اختياري)
-                    <textarea data-drawer-field="justification" value={justification} onChange={(event) => setJustification(event.target.value)} rows={2} />
+                    <textarea data-drawer-field="justification" value={justification} onChange={(event) => { setSavedNote(""); setJustification(event.target.value); }} rows={2} />
                   </label>
                 ) : null}
+                {saved && saved.status !== "Matched" && justification.trim() ? (
+                  <button className="ghost-button drawer-justify" type="button" disabled={pending} onClick={() => void saveJustification()}>حفظ التبرير</button>
+                ) : null}
+                {savedNote ? <p className="drawer-saved-note" role="status">{savedNote}</p> : null}
               </div>
             ) : null}
             {message ? <p className="form-error">{message}</p> : null}
             {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
-            {review ? (
-              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(true)}>حفظ الجرد</button>
+            {saved ? (
+              <>
+                {isShiftType(saved.countType) && saved.countId ? (
+                  <div className="drawer-report-actions" role="group" aria-label="تقرير الشيفت">
+                    <button className="ghost-button" type="button" onClick={() => setReportOpen(true)}>استعراض التقرير</button>
+                    <button className="ghost-button" type="button" onClick={() => void printReport()}>طباعة التقرير</button>
+                  </div>
+                ) : null}
+                <button className="primary-button drawer-action" type="button" disabled={pending} onClick={onBack}>إنهاء</button>
+              </>
+            ) : review ? (
+              // استجابة قديمة (Review) من برنامج فرع لم يُحدَّث: الحفظ بزر التأكيد نفسه.
+              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(true)}>تأكيد العد</button>
             ) : (
-              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(attempt === 1)}>تأكيد العد</button>
+              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || !countType} onClick={() => void confirm(true)}>تأكيد العد</button>
             )}
-            <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
+            {saved ? null : (
+              <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
+            )}
           </aside>
           <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
             {denominations.map((item, index) => (
@@ -314,6 +388,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   data-drawer-field="qty"
                   inputMode="numeric"
                   aria-label={`كمية ${item.displayName}`}
+                  readOnly={saved !== null}
                   value={quantities[item.denominationId] ?? ""}
                   onFocus={() => setFocus(index)}
                   onChange={(event) => { clearReview(); setQuantities((current) => ({ ...current, [item.denominationId]: event.target.value.replace(/\D/g, "") })); }}
@@ -328,6 +403,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                 inputMode="decimal"
                 aria-label={DEFERRED_LABEL}
                 placeholder="المبلغ"
+                readOnly={saved !== null}
                 value={deferred}
                 onFocus={() => setFocus(denominations.length)}
                 onChange={(event) => { clearReview(); setDeferred(cleanAmount(event.target.value)); }}
@@ -342,6 +418,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
                   inputMode="decimal"
                   aria-label={CARD_LABEL}
                   placeholder="مجموع البطاقات"
+                  readOnly={saved !== null}
                   value={card}
                   onFocus={() => setFocus(denominations.length + 1)}
                   onChange={(event) => { clearReview(); setCard(cleanAmount(event.target.value)); }}
@@ -360,6 +437,16 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
       ) : null}
       {transferDialog === "receive" ? (
         <CashTransferReceiveDialog session={session} onClose={() => { setTransferDialog(null); void refreshTransfers(); }} onChanged={() => void refreshTransfers()} />
+      ) : null}
+      {typeDialog && !saved ? (
+        <CountTypeDialog
+          initial={countType}
+          onBack={() => { if (countType) setTypeDialog(false); else onBack(); }}
+          onConfirm={(type) => { setCountType(type); setTypeDialog(false); }}
+        />
+      ) : null}
+      {reportOpen && saved?.countId ? (
+        <ShiftReportDialog session={session} countId={saved.countId} onClose={() => setReportOpen(false)} />
       ) : null}
       {pending ? (
         <div className="drawer-wait">

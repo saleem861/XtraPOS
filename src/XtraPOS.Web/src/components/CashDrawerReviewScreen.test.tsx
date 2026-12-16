@@ -102,4 +102,49 @@ describe("cash drawer review display", () => {
     expect(tab.getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "فئات العد الثاني" })).toBeNull();
   });
+
+  it("shift receive/end counts show their type and open the shift report from the list", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      urls.push(String(url));
+      if (String(url).includes("/shift-report")) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({
+            countId: "end", countType: "ShiftEnd", countTypeLabel: "إنهاء شيفت", cashier: "أحمد", branchName: "شمس", stationNumber: 1, stationName: "كاونتر",
+            countedAt: "2026-12-16T18:00:00", attempt: 1, counted: 500, cardAmount: 0, deferredAmount: 0, expected: 500, difference: 0, status: "Matched",
+            justification: null, decision: null, startType: "ShiftReceive", startAt: "2026-12-16T10:00:00", startCashier: "سليم", openingAmount: 200,
+            salesCount: 3, cashSales: 300, cardSales: 0, creditSales: 0, otherSales: 0, totalSales: 300, collections: 0, expenses: 0, budgets: 0,
+            transfersIn: 0, transfersOut: 0, periodicCounts: [], periodicShortage: 0, periodicSurplus: 0,
+          }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          total: 2,
+          shortageTotal: 0,
+          lines: [
+            { countId: "end", countedAt: "2026-12-16T18:00:00", cashier: "أحمد", branchName: "شمس", stationNumber: 1, stationName: "كاونتر", attempt: 1, countedAmount: 500, difference: 0, status: "Matched", justification: null, final: true, decision: null, countType: "ShiftEnd" },
+            { countId: "p", countedAt: "2026-12-16T14:00:00", cashier: "أحمد", branchName: "شمس", stationNumber: 1, stationName: "كاونتر", attempt: 1, countedAmount: 300, difference: 0, status: "Matched", justification: null, final: true, decision: null, countType: "Periodic" },
+          ],
+          options: { branches: [], stations: [], users: [] },
+        }),
+      });
+    }));
+
+    render(<CashDrawerReviewScreen session={session} onBack={() => undefined} />);
+    await screen.findAllByRole("button", { name: "تقرير" });
+    const rows = screen.getAllByRole("row").slice(1).map((row) => row.querySelectorAll("td")[1].textContent);
+    expect(rows).toEqual(["إنهاء شيفتتقرير", "جرد طبيعي دوري"]);
+    const reports = screen.getAllByRole("button", { name: "تقرير" });
+    expect(reports).toHaveLength(1);
+    fireEvent.click(reports[0]);
+    const dialog = await screen.findByRole("dialog", { name: "تقرير الشيفت" });
+    expect(await screen.findByText("قيمة الجرار عند الاستلام")).toBeTruthy();
+    expect(dialog.textContent).toContain("₪ 200.00");
+    expect(urls).toContain("/api/cash-drawer/counts/end/shift-report");
+    expect(screen.getByRole("button", { name: "طباعة التقرير" })).toBeTruthy();
+  });
 });

@@ -301,6 +301,7 @@ builder.Services.AddScoped<VariableValuePricingResolver>();
 builder.Services.AddScoped<SalePostingService>();
 builder.Services.AddScoped<CashSessionService>();
 builder.Services.AddScoped<CashDrawerService>();
+builder.Services.AddScoped<CashShiftReportService>();
 builder.Services.AddScoped<CashTransferService>();
 builder.Services.AddScoped<CashExpenseService>();
 builder.Services.AddScoped<CashExpenseReviewService>();

@@ -9,6 +9,40 @@ public static class CashDrawerRules
     public const string KeepSurplus = "KeepSurplus";
     public const string Waive = "Waive";
 
+    /// <summary>نوع الجرد يختاره الموظف عند البدء (طلب المالك 16 ديسمبر 2026).</summary>
+    public const string Periodic = "Periodic";
+    public const string ShiftReceive = "ShiftReceive";
+    public const string ShiftEnd = "ShiftEnd";
+
+    /// <summary>نوع الجرد من الطلب: الفارغ = دوري (الشاشات القديمة)، وغير المعروف مرفوض.</summary>
+    public static string CountType(string? value)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text))
+        {
+            return Periodic;
+        }
+
+        foreach (var type in new[] { Periodic, ShiftReceive, ShiftEnd })
+        {
+            if (string.Equals(text, type, StringComparison.OrdinalIgnoreCase))
+            {
+                return type;
+            }
+        }
+
+        throw new CashDrawerException("نوع الجرد غير معروف.", 400);
+    }
+
+    public static bool IsShift(string countType) => countType is ShiftReceive or ShiftEnd;
+
+    public static string CountTypeLabel(string countType) => countType switch
+    {
+        ShiftReceive => "استلام شيفت",
+        ShiftEnd => "إنهاء شيفت",
+        _ => "جرد طبيعي دوري",
+    };
+
     public static decimal Difference(decimal counted, decimal expected) =>
         decimal.Round(counted - expected, 4, MidpointRounding.AwayFromZero);
 

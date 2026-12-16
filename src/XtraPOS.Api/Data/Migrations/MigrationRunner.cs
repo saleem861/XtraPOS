@@ -182,6 +182,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «عكس الحركة» للميزانيات: negative reversal rows in CashBudgets (ReversalOfBudgetID). Same SQL file as central 073.
     public const string CashBudgetReversalsMigrationId = "079_CashBudgetReversals";
     public const string CashBudgetReversalsMigrationName = "Cash budget reversals";
+    // نوع جرد الجرار (استلام شيفت / إنهاء شيفت / دوري). Same SQL file as central 075.
+    public const string CashDrawerCountTypeMigrationId = "080_CashDrawerCountType";
+    public const string CashDrawerCountTypeMigrationName = "Cash drawer count type";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -508,6 +511,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CashBudgetReversalsMigrationId,
             CashBudgetReversalsMigrationName,
             "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
+        new(
+            CashDrawerCountTypeMigrationId,
+            CashDrawerCountTypeMigrationName,
+            "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

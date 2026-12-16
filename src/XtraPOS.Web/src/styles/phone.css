@@ -985,3 +985,12 @@ html.is-phone .cash-errors-table { flex: 0 0 auto; overflow-x: auto; overflow-y:
 html.is-phone .cash-errors-filters label { flex: 1 1 100%; justify-content: space-between; }
 html.is-phone .cash-errors-filters input,
 html.is-phone .cash-errors-filters select { flex: 1 1 auto; min-width: 0; }
+
+/* نوع الجرد وتقرير الشيفت على الموبايل */
+html.is-phone .count-type-dialog,
+html.is-phone .shift-report-dialog { width: 100%; padding: 12px; }
+html.is-phone .count-type-option { min-height: 64px; padding: 10px 12px; }
+html.is-phone .count-type-option strong { font-size: 20px; }
+html.is-phone .shift-report-body { grid-template-columns: 1fr; }
+html.is-phone .shift-report-section dd { white-space: normal; text-align: left; }
+html.is-phone .drawer-report-actions button { min-height: 48px; }
