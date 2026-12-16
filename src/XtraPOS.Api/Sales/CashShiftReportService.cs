@@ -169,7 +169,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             reader.GetGuid(2),
             reader.GetGuid(3),
             reader.GetString(4),
-            reader.GetDateTime(5),
+            DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc),
             reader.GetByte(6),
             reader.GetBoolean(7),
             reader.GetDecimal(8),
@@ -226,7 +226,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             if (await reader.ReadAsync(cancellationToken))
             {
-                return new ShiftStart(reader.GetString(0), reader.GetDateTime(1), reader.GetString(2), reader.GetDecimal(3));
+                return new ShiftStart(reader.GetString(0), DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc), reader.GetString(2), reader.GetDecimal(3));
             }
         }
 
@@ -245,7 +245,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
         {
             return new ShiftStart(
                 "SessionOpen",
-                sessionReader.GetDateTime(0),
+                DateTime.SpecifyKind(sessionReader.GetDateTime(0), DateTimeKind.Utc),
                 sessionReader.IsDBNull(1) ? null : sessionReader.GetString(1),
                 sessionReader.GetDecimal(2));
         }
@@ -404,7 +404,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
         {
             rows.Add(new CashShiftPeriodicCount(
                 reader.GetGuid(0),
-                reader.GetDateTime(1),
+                DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
                 reader.GetString(2),
                 reader.GetDecimal(3),
                 reader.GetDecimal(4),

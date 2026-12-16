@@ -518,7 +518,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             rows.Add(new
             {
                 countId = reader.GetGuid(0),
-                countedAt = reader.GetDateTime(1),
+                countedAt = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
                 cashier = reader.GetString(2),
                 branchName = reader.GetString(3),
                 stationNumber = reader.GetInt32(4),
@@ -1024,7 +1024,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             reader.IsDBNull(1) ? null : reader.GetGuid(1),
             reader.GetGuid(2),
             reader.GetGuid(3),
-            reader.GetDateTime(4),
+            DateTime.SpecifyKind(reader.GetDateTime(4), DateTimeKind.Utc),
             reader.GetString(5),
             reader.GetString(6),
             reader.GetInt32(7),
@@ -1038,7 +1038,7 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             reader.IsDBNull(15) ? null : reader.GetString(15),
             reader.IsDBNull(16) ? null : reader.GetString(16),
             reader.IsDBNull(17) ? null : reader.GetString(17),
-            reader.IsDBNull(18) ? null : reader.GetDateTime(18),
+            reader.IsDBNull(18) ? null : DateTime.SpecifyKind(reader.GetDateTime(18), DateTimeKind.Utc),
             [],
             reader.GetDecimal(19),
             reader.GetDecimal(20),

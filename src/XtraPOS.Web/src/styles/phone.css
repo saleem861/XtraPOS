@@ -998,3 +998,17 @@ html.is-phone .count-type-option strong { font-size: 20px; }
 html.is-phone .shift-report-body { grid-template-columns: 1fr; }
 html.is-phone .shift-report-section dd { white-space: normal; text-align: left; }
 html.is-phone .drawer-report-actions button { min-height: 48px; }
+
+/* «عرض جرد الموظف» على الجوال: شبكة الفئات بطولها الطبيعي، صفوف تلقائية، لا تداخل مع الأزرار فوقها (المالك 16 ديسمبر 2026). */
+html.is-phone .drawer-view-main { flex: 0 0 auto; }
+html.is-phone .drawer-view-grid {
+  flex: 0 0 auto;
+  height: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-template-rows: none !important;
+  grid-auto-rows: auto;
+  align-content: start;
+}
+html.is-phone .drawer-view-grid article { align-self: stretch; }
+html.is-phone .drawer-view-grid strong { font-size: 17px; }
+html.is-phone .drawer-view-grid b { font-size: 28px; }
