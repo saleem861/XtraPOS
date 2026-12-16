@@ -129,6 +129,9 @@ public sealed class CashShiftReportFlowTests
             Assert.Equal(80m, report.Counted);
             Assert.Equal(-5m, report.Difference);
             Assert.Equal("أعطيت باقي زائد", report.Justification);
+            // الأوقات مخزّنة UTC وتُرسل بعلامة Z ليعرضها المتصفح بتوقيت فلسطين.
+            Assert.Equal(DateTimeKind.Utc, report.CountedAt.Kind);
+            Assert.Equal(DateTimeKind.Utc, report.StartAt!.Value.Kind);
 
             // الموظف لا يرى تقرير غيره؛ الجرد الدوري بلا تقرير.
             await Assert.ThrowsAsync<CashDrawerException>(() => reports.ReportAsync(endId, User, CancellationToken.None));
