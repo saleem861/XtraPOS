@@ -3,6 +3,9 @@ import {
   alternatePalestinianPrefix,
   canSaveCustomer,
   customerTypeDefault,
+  orderCustomerTypes,
+  orderPriceTypes,
+  priceTypeArabicName,
   exceptionalPriceSummary,
   nextCustomerField,
   defaultCallingCode,
@@ -114,5 +117,25 @@ describe("new customer form", () => {
   it("splits a pasted international number for display", () => {
     expect(splitPastedCallingCode("+970592594707", countries)).toEqual({ countryCode: "970", localNumber: "592594707" });
     expect(splitPastedCallingCode("00972592594707", countries)).toEqual({ countryCode: "972", localNumber: "592594707" });
+  });
+});
+
+describe("Arabic price types in tier order", () => {
+  it("names price codes in Arabic and falls back to the stored name or code", () => {
+    expect(priceTypeArabicName("Price1", "Price1")).toBe("ذهبي");
+    expect(priceTypeArabicName("specialcustomer")).toBe("زبون مميز");
+    expect(priceTypeArabicName("DealerPrice")).toBe("محل تجاري");
+    expect(priceTypeArabicName("Staff", "موظفين")).toBe("موظفين");
+    expect(priceTypeArabicName("Staff", "Staff")).toBe("Staff");
+  });
+
+  it("orders price types from the smallest discount to the largest", () => {
+    const rows = ["Dealer", "Price1", "Staff", "MajorCustomer", "Price3", "Price0", "SpecialCustomer", "Price2"].map((priceCode) => ({ priceCode }));
+    expect(orderPriceTypes(rows).map((row) => row.priceCode)).toEqual(["Price0", "SpecialCustomer", "Price3", "Price2", "Price1", "MajorCustomer", "Dealer", "Staff"]);
+  });
+
+  it("orders customer types the same way", () => {
+    const rows = ["مستهلك كبير", "ذهبي", "محل تجاري", "عادي", "فضي", "زبون مميز", "برونزي"].map((name) => ({ name }));
+    expect(orderCustomerTypes(rows).map((row) => row.name)).toEqual(["عادي", "زبون مميز", "برونزي", "فضي", "ذهبي", "مستهلك كبير", "محل تجاري"]);
   });
 });

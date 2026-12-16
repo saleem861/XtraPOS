@@ -53,7 +53,57 @@ export function whatsAppLocalFromCustomerNumber(customerNumber: string): string 
 
 export const otpCodeLength = 4;
 
-export const customerTypeOrder = ["عادي", "برونزي", "فضي", "ذهبي", "محل تجاري", "زبون مميز", "مستهلك كبير"] as const;
+/** أنواع الزبائن من أقل خصم لأعلى خصم (ترتيب المالك، 16 ديسمبر): عادي، مميز، برونزي، فضي، ذهبي، مستهلك كبير، محل تجاري. */
+export const customerTypeOrder = ["عادي", "زبون مميز", "برونزي", "فضي", "ذهبي", "مستهلك كبير", "محل تجاري"] as const;
+
+/** رموز التسعيرة بنفس الترتيب (أقل خصم أولاً) مع أسمائها العربية. */
+const priceTierNames: { codes: string[]; name: string }[] = [
+  { codes: ["Price0"], name: "عادي" },
+  { codes: ["SpecialCustomer", "SpecialCustomerPrice"], name: "زبون مميز" },
+  { codes: ["Price3"], name: "برونزي" },
+  { codes: ["Price2"], name: "فضي" },
+  { codes: ["Price1"], name: "ذهبي" },
+  { codes: ["MajorCustomer", "MajorCustomerPrice"], name: "مستهلك كبير" },
+  { codes: ["Dealer", "DealerPrice"], name: "محل تجاري" },
+];
+
+function priceTierIndex(code: string | null | undefined): number {
+  const text = (code ?? "").trim();
+  if (!text) return -1;
+  return priceTierNames.findIndex((tier) => tier.codes.some((known) => known.localeCompare(text, undefined, { sensitivity: "accent" }) === 0));
+}
+
+/** اسم التسعيرة بالعربية: الاسم المعروف للرمز، وإلا اسمها المخزّن إن كان غير الرمز، وإلا الرمز نفسه. */
+export function priceTypeArabicName(code: string | null | undefined, storedName?: string | null): string {
+  const index = priceTierIndex(code);
+  if (index >= 0) return priceTierNames[index].name;
+  const name = (storedName ?? "").trim();
+  if (name && name !== code) return name;
+  return (code ?? "").trim();
+}
+
+/** يرتّب أنواع التسعيرة من أقل خصم لأعلى خصم؛ غير المعروفة في الآخر بترتيبها الأصلي. */
+export function orderPriceTypes<T extends { priceCode: string }>(rows: T[]): T[] {
+  const rank = (row: T) => {
+    const index = priceTierIndex(row.priceCode);
+    return index >= 0 ? index : priceTierNames.length;
+  };
+  return rows.map((row, position) => ({ row, position }))
+    .sort((a, b) => rank(a.row) - rank(b.row) || a.position - b.position)
+    .map((entry) => entry.row);
+}
+
+/** يرتّب أنواع الزبائن بترتيب customerTypeOrder؛ غير المعروفة في الآخر بترتيبها الأصلي. */
+export function orderCustomerTypes<T extends { name: string }>(rows: T[]): T[] {
+  const order = customerTypeOrder as readonly string[];
+  const rank = (row: T) => {
+    const index = order.indexOf(row.name.trim());
+    return index >= 0 ? index : order.length;
+  };
+  return rows.map((row, position) => ({ row, position }))
+    .sort((a, b) => rank(a.row) - rank(b.row) || a.position - b.position)
+    .map((entry) => entry.row);
+}
 
 const customerTypeDefaults: Record<string, { priceCodes: string[]; discount: number }> = {
   "عادي": { priceCodes: ["Price0"], discount: 0 },
