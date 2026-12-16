@@ -8,6 +8,7 @@ namespace XtraPOS.Api.Platform;
 /// POST /api/license/activate         تفعيل الرمز لشركة تعمل أصلاً
 /// POST /api/license/company          حالة الشركة ورمز انضمامها (بمفتاح الشركة)
 /// POST /api/license/company/renew-join-code
+/// POST /api/license/company/link-qr   QR «إضافة موبايل جديد» (تذكرة XQ- بمفتاح الشركة)
 /// POST /api/license/device           حالة موقّعة لحاسوب مسجّل بلا مفتاح شركة (بمعرّفه وبصمته)
 /// </summary>
 public static class LicenseEndpoints
@@ -30,6 +31,10 @@ public static class LicenseEndpoints
         group.MapPost("/device", (DeviceStatusRequest request, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
             Guarded(http, "device", async address => Results.Ok(await licenses.DeviceAsync(
                 request, address, cancellationToken, http.RequestServices.GetService<CompanyCentralResolver>()))));
+
+        group.MapPost("/company/link-qr", (CompanyAuthRequest request, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
+            Guarded(http, "company", async address => Results.Ok(await licenses.CompanyLinkQrAsync(
+                request, $"{http.Request.Scheme}://{http.Request.Host}", address, cancellationToken))));
 
         group.MapPost("/company/renew-join-code", (CompanyAuthRequest request, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
             Guarded(http, "company", async address => Results.Ok(await licenses.RenewJoinCodeAsync(request, address, cancellationToken))));

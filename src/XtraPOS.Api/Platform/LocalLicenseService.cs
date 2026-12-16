@@ -252,6 +252,14 @@ public sealed class LocalLicenseService(
         return new LocalLicenseView(true, false, LicenseSite.Upgrade(file.SiteOrigin), company, null);
     }
 
+    /// <summary>«إضافة موبايل جديد» في «أجهزة الشركة»: تذكرة QR من موقع الترخيص بمفتاح الشركة.</summary>
+    public async Task<DeviceLinkQr> LinkQrAsync(CancellationToken cancellationToken)
+    {
+        var file = await ReadFileAsync(cancellationToken)
+            ?? throw new PlatformException("فعّل ترخيص VellPOS على هذا الحاسوب أولاً، ثم أضف الموبايلات.", StatusCodes.Status409Conflict);
+        return await PostAsync<DeviceLinkQr>(LicenseSite.Upgrade(file.SiteOrigin), "api/license/company/link-qr", Auth(file), cancellationToken);
+    }
+
     /// <summary>الشركة من قاعدة المركز (إن كان الحاسوب مربوطاً بمركز)، وإلا فهذا الفرع وهذا الجهاز فقط.</summary>
     private async Task<ActivationRequest> BuildRequestAsync(string? code, ActivationSource device, CancellationToken cancellationToken)
     {

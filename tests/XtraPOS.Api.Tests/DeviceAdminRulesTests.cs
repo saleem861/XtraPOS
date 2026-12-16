@@ -1,0 +1,84 @@
+using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Data.Central;
+using XtraPOS.Api.Devices;
+using Xunit;
+
+namespace XtraPOS.Api.Tests;
+
+public sealed class DeviceAdminRulesTests
+{
+    private static readonly Guid Branch = Guid.Parse("11111111-1111-1111-1111-111111111111");
+
+    private static DeviceAdminRow Row(DeviceAdminWorker? lastLogin = null, DateTime? seen = null) =>
+        new(5, "موبايل 5", Branch, "المقاطعة", "Phone", "Android", false, false, seen, lastLogin, null);
+
+    [Fact]
+    public void Activity_TopIsMostSales_LastIsNewestOfLoginAndSale()
+    {
+        var older = new DateTime(2026, 12, 15, 8, 0, 0, DateTimeKind.Utc);
+        var newer = new DateTime(2026, 12, 16, 9, 0, 0, DateTimeKind.Utc);
+        var workers = new[]
+        {
+            new DeviceAdminWorker("سامي", older, 40),
+            new DeviceAdminWorker("عبد الله ريان", newer, 3),
+        };
+
+        var fromSales = DeviceAdminService.WithActivity(Row(new DeviceAdminWorker("قديم", older.AddDays(-1), 0)), workers);
+        Assert.Equal("سامي", fromSales.TopUser!.Name);
+        Assert.Equal("عبد الله ريان", fromSales.LastUser!.Name);
+        Assert.Equal(newer, fromSales.LastSeenAt);
+
+        var fromLogin = DeviceAdminService.WithActivity(Row(new DeviceAdminWorker("علي", newer.AddHours(1), 0)), workers);
+        Assert.Equal("علي", fromLogin.LastUser!.Name);
+
+        var none = DeviceAdminService.WithActivity(Row(), null);
+        Assert.Null(none.LastUser);
+        Assert.Null(none.TopUser);
+    }
+
+    [Theory]
+    [InlineData(null, "Computer")]
+    [InlineData("Windows", "FollowerComputer")]
+    [InlineData("Android", "Phone")]
+    [InlineData("iOS", "Phone")]
+    public void Kind_FromPlatform(string? platform, string kind) =>
+        Assert.Equal(kind, DeviceAdminService.KindOf(platform));
+
+    [Fact]
+    public void Name_IsTrimmedAndLimited()
+    {
+        Assert.Equal("موبايل علي", DeviceAdminService.NormalizeName("  موبايل   علي "));
+        Assert.Throws<DeviceAdminException>(() => DeviceAdminService.NormalizeName("   "));
+        Assert.Throws<DeviceAdminException>(() => DeviceAdminService.NormalizeName(new string('x', 101)));
+    }
+
+    [Fact]
+    public void CurrentPoint_MatchesByDeviceOrBranchAndNumber()
+    {
+        var device = Guid.NewGuid();
+        var current = new CurrentPoint(device, Branch, 3);
+        Assert.True(current.Matches(9, Guid.NewGuid(), device));
+        Assert.True(current.Matches(3, Branch, null));
+        Assert.False(current.Matches(3, Guid.NewGuid(), null));
+        Assert.False(current.Matches(5, Branch, Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void Migration_AllowsStoppedAndAddsLastPhoneUser()
+    {
+        using var stream = typeof(DeviceAdminService).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("CHECK (Status IN (N'Active', N'Revoked', N'Stopped'))", sql);
+        Assert.Contains("ADD LastUserID uniqueidentifier NULL", sql);
+        Assert.Contains("ADD LastLoginAt datetime2(0) NULL", sql);
+        Assert.Equal("074_CentralDeviceAdmin", CentralMigrationRunner.DeviceAdminMigrationId);
+    }
+
+    [Fact]
+    public void DeviceAdmin_RunsOnCentralFromFollowers()
+    {
+        Assert.True(CentralFollowerRoute.IsSalePath("/api/device-admin"));
+        Assert.True(CentralFollowerRoute.IsSalePath("/api/device-admin/5/stop"));
+    }
+}

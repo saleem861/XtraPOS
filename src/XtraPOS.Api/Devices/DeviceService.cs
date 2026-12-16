@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Setup;
@@ -78,6 +79,56 @@ public sealed class DeviceService(BranchDbContext db)
         }
 
         return new DeviceAccess(device, DeviceAccessProblem.None);
+    }
+
+    /// <summary>
+    /// «أجهزة الشركة» في شاشة الترخيص: المدير أوقف نقطة هذا الجهاز على المركز (Status Stopped)، فلا يدخل عليه أحد
+    /// حتى يعيد المدير تشغيله. يُقرأ من نسخة سجل النقاط في قاعدة الفرع (تُسحب من المركز كل دقيقتين)، فيعمل بلا إنترنت أيضاً.
+    /// الجهاز نفسه يبقى مربوطاً (لا تُمسح بياناته ولا إعداده).
+    /// </summary>
+    public async Task<bool> IsStoppedByAdminAsync(Device device, CancellationToken cancellationToken)
+    {
+        if (device.Station is not { } station || station.StationNumber <= 0)
+        {
+            return false;
+        }
+
+        var connection = db.Database.GetDbConnection();
+        var opened = connection.State != System.Data.ConnectionState.Open;
+        if (opened)
+        {
+            await connection.OpenAsync(cancellationToken);
+        }
+
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.Transaction = db.Database.CurrentTransaction?.GetDbTransaction();
+            command.CommandText =
+                """
+                IF OBJECT_ID(N'dbo.CentralPosReplica', N'U') IS NULL
+                    SELECT 0;
+                ELSE
+                    SELECT COUNT(*) FROM dbo.CentralPosReplica
+                    WHERE PosNumber = @number AND BranchID = @branch AND Status = N'Stopped';
+                """;
+            var number = command.CreateParameter();
+            number.ParameterName = "@number";
+            number.Value = station.StationNumber;
+            command.Parameters.Add(number);
+            var branch = command.CreateParameter();
+            branch.ParameterName = "@branch";
+            branch.Value = device.BranchId;
+            command.Parameters.Add(branch);
+            return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
+        }
+        finally
+        {
+            if (opened)
+            {
+                await connection.CloseAsync();
+            }
+        }
     }
 
     private async Task<Device?> AuthenticateAsync(HttpRequest request, CancellationToken cancellationToken)

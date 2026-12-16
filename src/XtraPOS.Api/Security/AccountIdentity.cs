@@ -85,4 +85,5 @@ public static class LoginFailureReasons
     public const string InactiveStation = "InactiveStation";
     public const string NoBranchAccess = "NoBranchAccess";
     public const string UnregisteredDevice = "UnregisteredDevice";
+    public const string StoppedByAdmin = "StoppedByAdmin";
 }

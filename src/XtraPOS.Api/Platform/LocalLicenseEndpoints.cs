@@ -69,7 +69,7 @@ public static class LocalLicenseEndpoints
     private static string SiteOrigin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}";
 
     /// <summary>شركة الجهاز التابع: من سجل أجهزة المنصّة، وإلا الشركة التي يطابق ترخيصُها مركزَ هذا الطلب.</summary>
-    private static async Task<Guid?> FollowerCompanyAsync(HttpContext http, CancellationToken cancellationToken)
+    public static async Task<Guid?> FollowerCompanyAsync(HttpContext http, CancellationToken cancellationToken)
     {
         var identity = http.RequestServices.GetService<CentralHostIdentity>();
         if (identity is null) return null;

@@ -305,11 +305,61 @@ public sealed class CentralHostIdentity(
             reader.IsDBNull(10) ? null : reader.GetString(10));
     }
 
+    public const string StoppedByAdmin = "أوقف المدير هذا الجهاز من «أجهزة الشركة» في شاشة الترخيص. تواصل مع المدير ليعيد تشغيله.";
+
+    /// <summary>
+    /// جهاز تابع رمزه صحيح لكن المدير أوقفه (نقطته Stopped): يُعرض له سبب واضح بدل شاشة الربط،
+    /// ولا يُمسح ربطه من الجهاز، فيعود للعمل إن أعاد المدير تشغيله.
+    /// </summary>
+    public static async Task<bool> IsStoppedAsync(SqlConnection central, HttpRequest request, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(request.Headers["X-Device-Id"], out var deviceId)) return false;
+        var token = request.Headers["X-Device-Token"].ToString();
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken)) return false;
+        await using var command = new SqlCommand(
+            """
+            SELECT device.DeviceTokenHash
+            FROM dbo.CentralMobileDevices AS device
+            JOIN dbo.CentralPosRegistry AS registry ON registry.PosNumber = device.PosNumber AND registry.DeviceID = device.DeviceID
+            WHERE device.DeviceID = @id AND registry.Status = N'Stopped';
+            """,
+            central);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = deviceId;
+        return await command.ExecuteScalarAsync(cancellationToken) is byte[] hash && DeviceTokenService.Matches(hash, token);
+    }
+
     public static async Task<bool> TableExistsAsync(SqlConnection central, string name, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(@name, N'U') IS NULL THEN 0 ELSE 1 END;", central);
         command.Parameters.Add("@name", SqlDbType.NVarChar, 256).Value = name;
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    /// <summary>
+    /// «أجهزة الشركة» في شاشة الترخيص: آخر موظف دخل على هذا الجهاز التابع (الترحيل 074).
+    /// لا يمنع الدخول إن لم تُحدَّث القاعدة بعد.
+    /// </summary>
+    public static async Task RecordLoginAsync(SqlConnection central, Guid deviceId, Guid userId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var command = new SqlCommand(
+                """
+                IF COL_LENGTH(N'dbo.CentralMobileDevices', N'LastUserID') IS NOT NULL
+                    EXEC sys.sp_executesql
+                        N'UPDATE dbo.CentralMobileDevices SET LastUserID = @user, LastLoginAt = SYSUTCDATETIME(), LastSeenAt = SYSUTCDATETIME() WHERE DeviceID = @id;',
+                        N'@user uniqueidentifier, @id uniqueidentifier',
+                        @user = @user, @id = @id;
+                """,
+                central);
+            command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = deviceId;
+            command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        catch (SqlException)
+        {
+        }
     }
 
     public static async Task TouchAsync(SqlConnection central, Guid deviceId, CancellationToken cancellationToken)

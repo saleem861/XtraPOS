@@ -23,6 +23,7 @@ public sealed class AuthService(
     public const string InvalidCredentialsMessage = "اسم المستخدم أو كلمة المرور غير صحيحة.";
     public const string LockedMessage = "تعذر تسجيل الدخول حالياً. حاول مرة أخرى لاحقاً.";
     public const string DeviceMessage = "تعذر تسجيل الدخول من هذا الجهاز.";
+    public const string StoppedByAdminMessage = "أوقف المدير هذا الجهاز من «أجهزة الشركة» في شاشة الترخيص. تواصل مع المدير ليعيد تشغيله.";
 
     public async Task<LoginResult> LoginAsync(
         HttpContext http,
@@ -58,6 +59,12 @@ public sealed class AuthService(
         }
 
         var device = access.Device;
+        if (await devices.IsStoppedByAdminAsync(device, cancellationToken))
+        {
+            await WriteAuditAsync(null, device.DeviceId, username, false, LoginFailureReasons.StoppedByAdmin, http, cancellationToken);
+            return LoginResult.Fail(StoppedByAdminMessage);
+        }
+
         var normalized = AccountIdentity.NormalizeUsername(username);
         // الموظف يدخل برقمه كما في النظام القديم، أو باسم المستخدم. اسم المستخدم يُقدَّم إن تطابق الاثنان.
         var user = await db.Users.SingleOrDefaultAsync(
@@ -257,6 +264,11 @@ public sealed class AuthService(
 
         var access = await devices.EvaluateAccessAsync(http.Request, cancellationToken);
         if (access.Problem != DeviceAccessProblem.None || access.Device is null || access.Device.DeviceId != claimedDeviceId)
+        {
+            return null;
+        }
+
+        if (await devices.IsStoppedByAdminAsync(access.Device, cancellationToken))
         {
             return null;
         }

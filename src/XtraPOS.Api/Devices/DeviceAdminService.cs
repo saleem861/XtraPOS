@@ -1,0 +1,323 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.Devices;
+
+/// <summary>آخر موظف عمل على الجهاز، أو أكثرهم عملاً عليه.</summary>
+public sealed record DeviceAdminWorker(string Name, DateTime? At, int Sales);
+
+/// <summary>جهاز (موبايل أو حاسوب) كما يظهر للمدير في «أجهزة الشركة».</summary>
+public sealed record DeviceAdminRow(
+    int PosNumber,
+    string Name,
+    Guid BranchId,
+    string? BranchName,
+    string Kind,
+    string? Platform,
+    bool Stopped,
+    bool IsCurrent,
+    DateTime? LastSeenAt,
+    DeviceAdminWorker? LastUser,
+    DeviceAdminWorker? TopUser);
+
+public sealed record DeviceAdminList(IReadOnlyList<DeviceAdminRow> Devices, int ActivityDays);
+
+public sealed record DeviceRenameRequest(string? Name);
+
+public sealed class DeviceAdminException(string message, int status = StatusCodes.Status400BadRequest) : Exception(message)
+{
+    public int Status { get; } = status;
+}
+
+/// <summary>
+/// «أجهزة الشركة» في شاشة الترخيص (طلب المالك 16 ديسمبر 2026)، للمدير فقط:
+/// كل نقاط البيع والموبايلات من سجل نقاط المركز، مع آخر موظف عمل على كل جهاز وأكثرهم عملاً عليه،
+/// وإعادة تسمية الجهاز، وإيقافه («فصل») فلا يُفتح عليه حتى يعيد المدير تشغيله. لا يُحذف شيء.
+/// يعمل من حاسوب الفرع (عبر اتصال المركز المحفوظ) ومن الجهاز التابع (المركز مباشرة).
+/// </summary>
+public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
+{
+    public const int ActivityDays = 30;
+    public const int MaxName = 100;
+    public const string Stopped = "Stopped";
+
+    public const string NoCentral = "هذا الجهاز غير مربوط بالمركز، فلا توجد أجهزة شركة لعرضها.";
+    public const string Unreachable = "تعذر الاتصال بقاعدة المركز. تأكد من الإنترنت ثم حاول.";
+    public const string SelfStop = "لا يمكنك إيقاف الجهاز الذي تعمل عليه الآن. افعل ذلك من جهاز آخر.";
+    public const string UnknownPoint = "هذا الجهاز غير موجود. أعد فتح القائمة.";
+
+    public async Task<DeviceAdminList> ListAsync(CurrentPoint current, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenAsync(cancellationToken);
+        var hasMobile = await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken);
+        var hasLastUser = hasMobile && await ColumnExistsAsync(central, "dbo.CentralMobileDevices", "LastUserID", cancellationToken);
+        var hasPointType = await ColumnExistsAsync(central, "dbo.CentralPosRegistry", "PointType", cancellationToken);
+
+        var rows = new List<DeviceAdminRow>();
+        await using (var command = new SqlCommand(
+            $"""
+            SELECT registry.PosNumber, registry.PosName, registry.BranchID, branch.BranchName, registry.Status, registry.DeviceID,
+                   {(hasMobile ? "mobile.Platform, mobile.LastSeenAt" : "CAST(NULL AS nvarchar(20)), CAST(NULL AS datetime2(0))")},
+                   {(hasLastUser ? "mobile.LastLoginAt, COALESCE(NULLIF(LTRIM(RTRIM(lastUser.FullName)), N''), lastUser.DisplayName, lastUser.Username)" : "CAST(NULL AS datetime2(0)), CAST(NULL AS nvarchar(200))")}
+            FROM dbo.CentralPosRegistry AS registry
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = registry.BranchID
+            {(hasMobile ? "LEFT JOIN dbo.CentralMobileDevices AS mobile ON mobile.DeviceID = registry.DeviceID AND mobile.PosNumber = registry.PosNumber" : "")}
+            {(hasLastUser ? "LEFT JOIN dbo.Users AS lastUser ON lastUser.UserID = mobile.LastUserID" : "")}
+            WHERE registry.Status IN (N'Active', N'Stopped')
+              {(hasPointType ? "AND registry.PointType = N'Sales'" : "")}
+              AND (branch.BranchID IS NULL OR branch.IsActive = 1);
+            """,
+            central))
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var number = reader.GetInt32(0);
+                var branchId = reader.GetGuid(2);
+                Guid? deviceId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
+                var platform = reader.IsDBNull(6) ? null : reader.GetString(6);
+                var lastLogin = reader.IsDBNull(8) ? (DateTime?)null : Utc(reader.GetDateTime(8));
+                var lastName = reader.IsDBNull(9) ? null : reader.GetString(9);
+                rows.Add(new DeviceAdminRow(
+                    number,
+                    reader.GetString(1),
+                    branchId,
+                    reader.IsDBNull(3) ? null : reader.GetString(3),
+                    KindOf(platform),
+                    platform,
+                    string.Equals(reader.GetString(4), Stopped, StringComparison.Ordinal),
+                    current.Matches(number, branchId, deviceId),
+                    reader.IsDBNull(7) ? null : Utc(reader.GetDateTime(7)),
+                    lastName is null ? null : new DeviceAdminWorker(lastName, lastLogin, 0),
+                    null));
+            }
+        }
+
+        var activity = await ActivityAsync(central, cancellationToken);
+        var result = rows
+            .Select(row => WithActivity(row, activity.GetValueOrDefault((row.BranchId, row.PosNumber))))
+            .OrderByDescending(row => row.IsCurrent)
+            .ThenBy(row => row.BranchName ?? "", StringComparer.CurrentCulture)
+            .ThenBy(row => row.PosNumber)
+            .ToArray();
+        return new DeviceAdminList(result, ActivityDays);
+    }
+
+    public async Task RenameAsync(int posNumber, string? name, CancellationToken cancellationToken)
+    {
+        var text = NormalizeName(name);
+        await using var central = await OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+        var point = await ReadPointAsync(central, transaction, posNumber, cancellationToken)
+            ?? throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+
+        await using (var duplicate = new SqlCommand(
+            """
+            SELECT COUNT(*) FROM dbo.CentralPosRegistry
+            WHERE BranchID = @branch AND PosNumber <> @number AND Status IN (N'Active', N'Stopped')
+              AND LOWER(LTRIM(RTRIM(PosName))) = LOWER(@name);
+            """,
+            central,
+            transaction))
+        {
+            duplicate.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = point.BranchId;
+            duplicate.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
+            duplicate.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = text;
+            if (Convert.ToInt32(await duplicate.ExecuteScalarAsync(cancellationToken)) > 0)
+            {
+                throw new DeviceAdminException("يوجد جهاز آخر بهذا الاسم في نفس الفرع. اختر اسماً مختلفاً.", StatusCodes.Status409Conflict);
+            }
+        }
+
+        var hasMobile = await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken, transaction);
+        var hasSettings = await ColumnExistsAsync(central, "dbo.CentralPosDeviceSettings", "DeviceName", cancellationToken, transaction);
+        var hasStations = await TableExistsAsync(central, "dbo.POSStations", cancellationToken, transaction);
+        var hasDevices = await TableExistsAsync(central, "dbo.Devices", cancellationToken, transaction);
+        await using (var update = new SqlCommand(
+            $"""
+            UPDATE dbo.CentralPosRegistry SET PosName = @name WHERE PosNumber = @number;
+            {(hasMobile ? "UPDATE dbo.CentralMobileDevices SET DeviceName = @name WHERE PosNumber = @number;" : "")}
+            {(hasSettings ? "UPDATE dbo.CentralPosDeviceSettings SET DeviceName = @name WHERE DeviceID = @device;" : "")}
+            {(hasStations ? "UPDATE dbo.POSStations SET StationName = @name WHERE BranchID = @branch AND StationNumber IN (@number, @followerNumber);" : "")}
+            {(hasDevices ? "UPDATE dbo.Devices SET DeviceName = @name WHERE DeviceID = @device;" : "")}
+            """,
+            central,
+            transaction))
+        {
+            update.Parameters.Add("@name", SqlDbType.NVarChar, MaxName).Value = text;
+            update.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
+            update.Parameters.Add("@followerNumber", SqlDbType.Int).Value = CentralFollowerRoute.StationNumber(posNumber);
+            update.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = point.BranchId;
+            update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)point.DeviceId ?? DBNull.Value;
+            await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>«فصل»: النقطة تبقى برقمها واسمها، والجهاز لا يُفتح حتى «إعادة التشغيل».</summary>
+    public async Task SetStoppedAsync(int posNumber, bool stop, CurrentPoint current, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenAsync(cancellationToken);
+        var point = await ReadPointAsync(central, null, posNumber, cancellationToken)
+            ?? throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+        if (stop && current.Matches(posNumber, point.BranchId, point.DeviceId))
+        {
+            throw new DeviceAdminException(SelfStop, StatusCodes.Status409Conflict);
+        }
+
+        await using var update = new SqlCommand(
+            "UPDATE dbo.CentralPosRegistry SET Status = @to WHERE PosNumber = @number AND Status = @from;",
+            central);
+        update.Parameters.Add("@to", SqlDbType.NVarChar, 20).Value = stop ? Stopped : "Active";
+        update.Parameters.Add("@from", SqlDbType.NVarChar, 20).Value = stop ? "Active" : Stopped;
+        update.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
+        await update.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public static string NormalizeName(string? name)
+    {
+        var text = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (text.Length == 0) throw new DeviceAdminException("اكتب اسم الجهاز.");
+        if (text.Length > MaxName) throw new DeviceAdminException($"اسم الجهاز طويل جداً (حتى {MaxName} حرفاً).");
+        return text;
+    }
+
+    /// <summary>Android/iOS = موبايل، Windows تابع = حاسوب تابع، بلا سجل موبايل = حاسوب فرع (قاعدة خاصة به).</summary>
+    public static string KindOf(string? platform) => platform switch
+    {
+        null => "Computer",
+        "Windows" => "FollowerComputer",
+        _ => "Phone",
+    };
+
+    /// <summary>
+    /// من فواتير المركز في آخر 30 يوماً: الموظف الأكثر فواتير على الجهاز، وآخر موظف باع عليه.
+    /// فواتير الجهاز التابع على محطة رقمها 100000 + رقم النقطة.
+    /// </summary>
+    private static async Task<Dictionary<(Guid Branch, int Number), List<DeviceAdminWorker>>> ActivityAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<(Guid, int), List<DeviceAdminWorker>>();
+        if (!await TableExistsAsync(central, "dbo.Sales", cancellationToken) || !await TableExistsAsync(central, "dbo.POSStations", cancellationToken))
+        {
+            return result;
+        }
+
+        await using var command = new SqlCommand(
+            """
+            SELECT station.BranchID,
+                   CASE WHEN station.StationNumber >= @followerBase THEN station.StationNumber - @followerBase ELSE station.StationNumber END,
+                   COALESCE(NULLIF(LTRIM(RTRIM(cashier.FullName)), N''), cashier.DisplayName, cashier.Username),
+                   COUNT(*), MAX(COALESCE(sale.CompletedAt, sale.CreatedAt))
+            FROM dbo.Sales AS sale
+            JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
+            JOIN dbo.Users AS cashier ON cashier.UserID = sale.CashierUserID
+            WHERE sale.Status = N'Completed' AND sale.CreatedAt >= DATEADD(day, -@days, SYSUTCDATETIME())
+            GROUP BY station.BranchID,
+                     CASE WHEN station.StationNumber >= @followerBase THEN station.StationNumber - @followerBase ELSE station.StationNumber END,
+                     cashier.UserID, cashier.FullName, cashier.DisplayName, cashier.Username;
+            """,
+            central)
+        {
+            CommandTimeout = 20,
+        };
+        command.Parameters.Add("@followerBase", SqlDbType.Int).Value = CentralFollowerRoute.StationNumberBase;
+        command.Parameters.Add("@days", SqlDbType.Int).Value = ActivityDays;
+        try
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var key = (reader.GetGuid(0), reader.GetInt32(1));
+                if (!result.TryGetValue(key, out var list)) result[key] = list = [];
+                list.Add(new DeviceAdminWorker(reader.GetString(2), Utc(reader.GetDateTime(4)), reader.GetInt32(3)));
+            }
+        }
+        catch (SqlException)
+        {
+            // النشاط إضافة للقائمة: إن تعذّر (مهلة) تظهر الأجهزة بلا أسماء الموظفين.
+        }
+
+        return result;
+    }
+
+    /// <summary>آخر مستخدم = الأحدث بين آخر دخول على الموبايل وآخر فاتورة؛ الأكثر عملاً = الأكثر فواتير.</summary>
+    public static DeviceAdminRow WithActivity(DeviceAdminRow row, IReadOnlyList<DeviceAdminWorker>? workers)
+    {
+        if (workers is null || workers.Count == 0) return row;
+        var top = workers.OrderByDescending(worker => worker.Sales).ThenByDescending(worker => worker.At).First();
+        var lastSale = workers.OrderByDescending(worker => worker.At).First();
+        var last = row.LastUser is { } login && (login.At ?? DateTime.MinValue) >= (lastSale.At ?? DateTime.MinValue)
+            ? login
+            : lastSale with { Sales = 0 };
+        var seen = new[] { row.LastSeenAt, lastSale.At }.Max();
+        return row with { LastUser = last, TopUser = top, LastSeenAt = seen };
+    }
+
+    private sealed record Point(Guid BranchId, Guid? DeviceId);
+
+    private static async Task<Point?> ReadPointAsync(SqlConnection central, SqlTransaction? transaction, int posNumber, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT BranchID, DeviceID FROM dbo.CentralPosRegistry WHERE PosNumber = @number AND Status IN (N'Active', N'Stopped');",
+            central,
+            transaction);
+        command.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return new Point(reader.GetGuid(0), reader.IsDBNull(1) ? null : reader.GetGuid(1));
+    }
+
+    private async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
+    {
+        string connectionString;
+        if (CentralFollowerRoute.Current is { } route)
+        {
+            connectionString = route.ConnectionString;
+        }
+        else
+        {
+            var settings = await centrals.ReadAsync(cancellationToken)
+                ?? throw new DeviceAdminException(NoCentral, StatusCodes.Status409Conflict);
+            connectionString = settings.BuildConnectionString(settings.DatabaseName);
+        }
+
+        var connection = new SqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch (SqlException)
+        {
+            await connection.DisposeAsync();
+            throw new DeviceAdminException(Unreachable, StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<bool> TableExistsAsync(SqlConnection connection, string name, CancellationToken cancellationToken, SqlTransaction? transaction = null)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(@name, N'U') IS NULL THEN 0 ELSE 1 END;", connection, transaction);
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 256).Value = name;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    private static async Task<bool> ColumnExistsAsync(SqlConnection connection, string table, string column, CancellationToken cancellationToken, SqlTransaction? transaction = null)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN COL_LENGTH(@table, @column) IS NULL THEN 0 ELSE 1 END;", connection, transaction);
+        command.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = table;
+        command.Parameters.Add("@column", SqlDbType.NVarChar, 128).Value = column;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+}
+
+/// <summary>الجهاز الذي يعمل عليه المدير الآن: لا يظهر زر إيقافه.</summary>
+public sealed record CurrentPoint(Guid? DeviceId, Guid BranchId, int PosNumber)
+{
+    public bool Matches(int posNumber, Guid branchId, Guid? deviceId) =>
+        (DeviceId is Guid id && deviceId == id) || (PosNumber > 0 && posNumber == PosNumber && branchId == BranchId);
+}
