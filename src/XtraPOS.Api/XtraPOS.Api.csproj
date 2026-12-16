@@ -410,6 +410,9 @@
     <EmbeddedResource Include="Data\Shared\MembershipRoutingRules.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.MembershipRoutingRules.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\CashBudgetReversals.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.CashBudgetReversals.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\CashExpenseReversals.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashExpenseReversals.sql</LogicalName>
     </EmbeddedResource>
