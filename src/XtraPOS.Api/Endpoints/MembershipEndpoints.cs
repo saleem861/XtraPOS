@@ -292,11 +292,11 @@ public static class MembershipEndpoints
         }
     }
 
-    private static async Task<IResult> AttemptTakenAsync(Guid attemptId, HttpContext http, AuthService authService, MembershipAuthService auth, CancellationToken cancellationToken)
+    private static async Task<IResult> AttemptTakenAsync(Guid attemptId, Guid? customerId, HttpContext http, AuthService authService, MembershipAuthService auth, CancellationToken cancellationToken)
     {
         var current = await authService.GetCurrentAsync(http, cancellationToken);
         if (current is null) return Results.Unauthorized();
-        var taken = await auth.AttemptIdentityTakenAsync(attemptId, cancellationToken);
+        var taken = await auth.AttemptIdentityTakenAsync(attemptId, customerId, cancellationToken);
         return Results.Ok(new { taken });
     }
 

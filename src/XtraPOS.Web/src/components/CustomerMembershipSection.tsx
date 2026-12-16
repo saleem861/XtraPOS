@@ -112,7 +112,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
         const body = await response.json().catch(() => ({})) as { status?: string; display?: string; attemptId?: string };
         traceUi("customer", "enrollment-poll", response.ok ? (body.status ?? "unknown") : String(response.status));
         if (!response.ok || body.status !== "Ready" || !body.attemptId) return;
-        const takenResponse = await fetch(`/api/membership/enrollment/attempt/${encodeURIComponent(body.attemptId)}/taken`, { credentials: "same-origin", headers: deviceHeaders(session) });
+        const takenResponse = await fetch(`/api/membership/enrollment/attempt/${encodeURIComponent(body.attemptId)}/taken${customerId ? `?customerId=${encodeURIComponent(customerId)}` : ""}`, { credentials: "same-origin", headers: deviceHeaders(session) });
         const takenBody = takenResponse.ok ? await takenResponse.json().catch(() => ({})) as { taken?: boolean } : null;
         if (!alive) return;
         if (!takenBody) {

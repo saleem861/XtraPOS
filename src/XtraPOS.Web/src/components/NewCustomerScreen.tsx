@@ -478,9 +478,12 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
         return "رقم الهاتف مستخدم بالفعل.";
       }
     }
-    const attempt = pendingEnrollment || sessionStorage.getItem(pendingEnrollmentKey) || "";
+    // عند تعديل زبون موجود لا يُعتد بمحاولة تسجيل قديمة باقية في الجلسة، والحساب المربوط بالزبون نفسه ليس تعارضاً.
+    const ownerId = customerId || savedCustomerId || "";
+    const attempt = ownerId ? pendingEnrollment : pendingEnrollment || sessionStorage.getItem(pendingEnrollmentKey) || "";
     if (attempt) {
-      const response = await fetch(`/api/membership/enrollment/attempt/${encodeURIComponent(attempt)}/taken`, { credentials: "same-origin", headers: deviceHeaders(session) }).catch(() => null);
+      const owner = ownerId ? `?customerId=${encodeURIComponent(ownerId)}` : "";
+      const response = await fetch(`/api/membership/enrollment/attempt/${encodeURIComponent(attempt)}/taken${owner}`, { credentials: "same-origin", headers: deviceHeaders(session) }).catch(() => null);
       if (response?.ok) {
         const body = await response.json().catch(() => ({})) as { taken?: boolean };
         if (body.taken) return "مفتاح التعريف مستخدم بالفعل.";
@@ -548,7 +551,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
       }
       const creditCustomerId = saved?.customerId || existingId;
       if (saved) {
-        const pending = sessionStorage.getItem(pendingEnrollmentKey);
+        const pending = existingId ? pendingEnrollment : sessionStorage.getItem(pendingEnrollmentKey);
         if (pending) {
           const committed = await fetch("/api/membership/enrollment/commit", {
             method: "POST",
