@@ -60,7 +60,11 @@ interface SubmitResult {
   message: string;
 }
 
-export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
+/**
+ * start: من أي بطاقة في قائمة زر «الجرار» فُتحت الشاشة. النفقات والميزانية تفتح شاشتها مباشرة،
+ * والرجوع منها يعود إلى شاشة البيع لا إلى العد.
+ */
+export function CashDrawerScreen({ session, onBack, start = "count" }: { session: DeviceSession; onBack: () => void; start?: "count" | "expense" | "budget" }) {
   const [denominations, setDenominations] = useState<Denomination[]>([]);
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [deferred, setDeferred] = useState("");
@@ -80,9 +84,9 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   const [loaded, setLoaded] = useState(false);
   const [expected, setExpected] = useState<number | null>(null);
   const [expensesEnabled, setExpensesEnabled] = useState(false);
-  const [expensesOpen, setExpensesOpen] = useState(false);
+  const [expensesOpen, setExpensesOpen] = useState(start === "expense");
   const [budgetsEnabled, setBudgetsEnabled] = useState(false);
-  const [budgetsOpen, setBudgetsOpen] = useState(false);
+  const [budgetsOpen, setBudgetsOpen] = useState(start === "budget");
   const [countType, setCountType] = useState<CountType | null>(null);
   const [typeDialog, setTypeDialog] = useState(true);
   /** الجرد محفوظ (بعد العد الثاني أو جرد شيفت): تظهر النتيجة والتبرير والتقرير، ولا تتغير الكميات. */
@@ -135,6 +139,7 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   }
 
   useEffect(() => {
+    if (start !== "count") return;
     void loadContext(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
@@ -268,11 +273,11 @@ export function CashDrawerScreen({ session, onBack }: { session: DeviceSession; 
   }
 
   if (expensesOpen) {
-    return <CashExpensesScreen session={session} desktop={desktop} onBack={() => { setExpensesOpen(false); void loadContext(false); }} />;
+    return <CashExpensesScreen session={session} desktop={desktop} onBack={() => { if (start !== "count") { onBack(); return; } setExpensesOpen(false); void loadContext(false); }} />;
   }
 
   if (budgetsOpen) {
-    return <CashBudgetsScreen session={session} desktop={desktop} onBack={() => { setBudgetsOpen(false); void loadContext(false); }} />;
+    return <CashBudgetsScreen session={session} desktop={desktop} onBack={() => { if (start !== "count") { onBack(); return; } setBudgetsOpen(false); void loadContext(false); }} />;
   }
 
   if (!loaded) {
