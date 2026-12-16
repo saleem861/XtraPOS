@@ -57,13 +57,13 @@ public static class DeviceAdminEndpoints
         var identity = http.RequestServices.GetService<CentralHostIdentity>();
         if (identity?.Handles(http) == true)
         {
-            var company = identity.RequiresJoinCode ? await identity.CurrentCompanyAsync(cancellationToken) : null;
-            if (company is null)
+            var companyId = identity.RequiresJoinCode ? await LocalLicenseEndpoints.FollowerCompanyAsync(http, cancellationToken) : null;
+            if (companyId is null)
             {
-                throw new DeviceAdminException("هذا الجهاز غير مسجّل في شركة مفعّلة على الموقع.", StatusCodes.Status409Conflict);
+                throw new DeviceAdminException(LocalLicenseEndpoints.NoCompany, StatusCodes.Status409Conflict);
             }
 
-            var (ticket, expiresAt) = CompanyCentralResolver.IssueLinkTicket(company.CompanyId);
+            var (ticket, expiresAt) = CompanyCentralResolver.IssueLinkTicket(companyId.Value);
             return new DeviceLinkQr(ticket, expiresAt, $"{http.Request.Scheme}://{http.Request.Host}");
         }
 
