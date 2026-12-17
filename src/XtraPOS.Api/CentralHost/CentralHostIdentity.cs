@@ -405,6 +405,8 @@ public sealed class CentralHostIdentity(
     /// <summary>
     /// الأرقام المستعملة: سجل نقاط المركز، ونقاط البيع (POSStations) وصناديق الفروع التي وصلت المركز،
     /// فلا يأخذ كاونتر جديد رقم نقطة حاسوب الفرع الرئيسي (المركز يرفض تكرار رقم النقطة أو الصندوق في الفرع).
+    /// وأرقام الموبايلات حتى الملغاة: سطرها يبقى (IsActive = 0) والفهرس UX_CentralMobileDevices_PosNumber فريد،
+    /// فإعادة ربط موبايل بعد إعادة التهيئة كانت تأخذ رقمه القديم وتفشل بـ«تعذر الاتصال بقاعدة المركز» (17 ديسمبر 2026).
     /// </summary>
     private static async Task<List<int>> UsedPointNumbersAsync(SqlConnection central, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
@@ -414,6 +416,7 @@ public sealed class CentralHostIdentity(
             SELECT PosNumber FROM dbo.CentralPosRegistry{(transaction is null ? "" : " WITH (UPDLOCK, HOLDLOCK)")};
             IF OBJECT_ID(N'dbo.POSStations', N'U') IS NOT NULL SELECT StationNumber FROM dbo.POSStations;
             IF OBJECT_ID(N'dbo.Cashboxes', N'U') IS NOT NULL SELECT CashboxNumber FROM dbo.Cashboxes;
+            IF OBJECT_ID(N'dbo.CentralMobileDevices', N'U') IS NOT NULL SELECT PosNumber FROM dbo.CentralMobileDevices;
             """,
             central,
             transaction);
