@@ -24,6 +24,7 @@ import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
+import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
@@ -63,6 +64,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showErrors, setShowErrors] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
   const [showBudgets, setShowBudgets] = useState(false);
+  const [showDrawerMoves, setShowDrawerMoves] = useState(false);
   const [showRoutingAudit, setShowRoutingAudit] = useState(false);
   const [showProfitLoss, setShowProfitLoss] = useState(false);
   const [showFixedCosts, setShowFixedCosts] = useState(false);
@@ -122,6 +124,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowErrors(false);
       setShowExpenses(false);
       setShowBudgets(false);
+      setShowDrawerMoves(false);
       setShowStars(false);
       setShowRouting(false);
       setShowQuickItems(false);
@@ -297,6 +300,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <MembershipRoutingAuditScreen session={session} onBack={() => setShowRoutingAudit(false)} />;
   }
 
+  if (showDrawerMoves && canReviewDrawer) {
+    return <CashDrawerMovementsScreen session={session} user={user} onBack={() => setShowDrawerMoves(false)} />;
+  }
+
   if (showBudgets && canReviewDrawer) {
     return <CashBudgetsReviewScreen session={session} user={user} onBack={() => setShowBudgets(false)} />;
   }
@@ -360,6 +367,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>الميزانيات</strong>
               <small>تدقيق الميزانيات وعكس الحركة</small>
+            </span>
+          </button>
+          <button className="home-nav-card" type="button" onClick={() => setShowDrawerMoves(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
+            <span>
+              <strong>حركات الجرار</strong>
+              <small>التحويلات والنفقات والميزانيات لنقطة</small>
             </span>
           </button>
           <button className="home-nav-card" type="button" onClick={() => setShowRoutingAudit(true)}>

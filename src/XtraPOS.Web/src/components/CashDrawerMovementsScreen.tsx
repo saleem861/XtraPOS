@@ -1,0 +1,260 @@
+import { FileSpreadsheet, RefreshCw, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createDrawerMovesClient,
+  drawerMovesQuery,
+  emptyDrawerMovesFilters,
+  money,
+  moveKindText,
+  moveStatusText,
+  signedMoney,
+  today,
+  type DrawerMoveItem,
+  type DrawerMoveKind,
+  type DrawerMovesFilters,
+  type DrawerMovesList,
+  type DrawerMovesSummary,
+} from "../api/cashDrawerMovements";
+import { formatDateTime } from "../dateFormat";
+import type { CurrentUser, DeviceSession } from "../types/setup";
+import { DateInput } from "./DateInput";
+import { ScreenHeader } from "./ScreenHeader";
+import { Waiting } from "./Waiting";
+import "./employeeCashErrors.css";
+import "./cashDrawerMovements.css";
+
+function stamp(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : formatDateTime(date);
+}
+
+function amountClass(item: DrawerMoveItem) {
+  if (!item.counted) return "is-zero";
+  return item.amount < 0 ? "is-short" : "is-over";
+}
+
+function kindClass(item: DrawerMoveItem) {
+  if (item.kind === "Transfer") return item.direction === "In" ? "is-in" : "is-out";
+  return item.kind === "Expense" ? "is-expense" : "is-budget";
+}
+
+/** أثر الحركة كما يظهر: المبلغ بإشارته، أو المبلغ بين قوسين إن كانت لا تمس الجرار. */
+function shownAmount(item: DrawerMoveItem) {
+  if (item.counted) return signedMoney(item.amount);
+  return `(${money(Math.abs(item.amount))})`;
+}
+
+/**
+ * «التدقيق والمراجعة ← حركات الجرار»: ما دخل جرار نقطة أو خرج منه غير المبيعات
+ * (تحويلات صادرة وواردة، نفقات، ميزانيات). الفرع والنقطة إلزاميان، والافتراض نقطة هذا الجهاز واليوم.
+ */
+export function CashDrawerMovementsScreen({ session, user, onBack }: { session: DeviceSession; user: CurrentUser; onBack: () => void }) {
+  const client = useMemo(() => createDrawerMovesClient(session), [session]);
+  const [filters, setFilters] = useState<DrawerMovesFilters>(() => emptyDrawerMovesFilters());
+  const [data, setData] = useState<DrawerMovesList | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const request = useRef(0);
+  const loadedKey = useRef<string | null>(null);
+
+  const load = useCallback(async (next: DrawerMovesFilters) => {
+    const id = request.current + 1;
+    request.current = id;
+    setLoading(true);
+    setError("");
+    try {
+      const list = await client.list(next);
+      if (request.current !== id) return;
+      setData(list);
+      if (!next.branchId || !next.stationId) {
+        // الخادم اختار فرع ونقطة هذا الجهاز: تظهر في القوائم دون تحميل ثانٍ.
+        const resolved = { ...next, branchId: list.branchId, stationId: list.stationId };
+        loadedKey.current = drawerMovesQuery(resolved).toString();
+        setFilters(resolved);
+      } else {
+        loadedKey.current = drawerMovesQuery(next).toString();
+      }
+    } catch (caught) {
+      if (request.current === id) setError(caught instanceof Error ? caught.message : "تعذر تحميل حركات الجرار.");
+    } finally {
+      if (request.current === id) setLoading(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    if (loadedKey.current === drawerMovesQuery(filters).toString()) return;
+    const timer = window.setTimeout(() => void load(filters), 300);
+    return () => window.clearTimeout(timer);
+  }, [filters, load]);
+
+  const branches = useMemo(() => {
+    const list = data?.options.branches ?? [];
+    if (data && !list.some((branch) => branch.id === data.branchId)) {
+      return [{ id: data.branchId, name: data.branchName ?? user.branchName }, ...list];
+    }
+    return list;
+  }, [data, user.branchName]);
+  const stations = useMemo(() => {
+    const list = (data?.options.stations ?? []).filter((station) => station.branchId === filters.branchId);
+    if (data && filters.stationId === data.stationId && !list.some((station) => station.id === data.stationId)) {
+      return [{ id: data.stationId, branchId: filters.branchId, stationNumber: data.stationNumber ?? 0, name: data.stationName ?? user.stationName }, ...list];
+    }
+    return list;
+  }, [data, filters.branchId, filters.stationId, user.stationName]);
+  const items = data?.items ?? [];
+
+  function change(patch: Partial<DrawerMovesFilters>) {
+    setFilters((current) => ({ ...current, ...patch }));
+  }
+
+  function chooseBranch(branchId: string) {
+    const first = (data?.options.stations ?? []).find((station) => station.branchId === branchId);
+    change({ branchId, stationId: first?.id ?? "" });
+  }
+
+  function shiftDays(days: number) {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    change({ from: today(date), to: today(date) });
+  }
+
+  async function exportExcel() {
+    try {
+      const file = await client.exportExcel(filters);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(file.blob);
+      link.download = file.fileName;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "تعذر التصدير.");
+    }
+  }
+
+  const pointLabel = data ? `${data.branchName ?? ""} · نقطة ${data.stationNumber ?? ""} ${data.stationName ?? ""}`.trim() : user.branchName;
+
+  return (
+    <section className="new-customer sales-review cash-errors drawer-moves" dir="rtl" aria-label="حركات الجرار">
+      <ScreenHeader title="حركات الجرار" context={pointLabel} onBack={onBack} />
+      <div className="cash-errors-body">
+        <div className="cash-errors-filters">
+          <label>الفرع
+            <select value={filters.branchId} disabled={!data?.canManageAll} aria-label="الفرع" onChange={(event) => chooseBranch(event.target.value)}>
+              {filters.branchId ? null : <option value="">{user.branchName}</option>}
+              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+            </select>
+          </label>
+          <label>النقطة
+            <select value={filters.stationId} aria-label="النقطة" onChange={(event) => change({ stationId: event.target.value })}>
+              {filters.stationId ? null : <option value="">{filters.branchId ? "اختر النقطة" : user.stationName}</option>}
+              {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
+            </select>
+          </label>
+          <label className="drawer-moves-date">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="drawer-moves-date">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <div className="cash-errors-presets">
+            <button type="button" onClick={() => shiftDays(0)}>اليوم</button>
+            <button type="button" onClick={() => shiftDays(-1)}>أمس</button>
+            <button type="button" onClick={() => {
+              const start = new Date();
+              start.setDate(1);
+              change({ from: today(start), to: today() });
+            }}>هذا الشهر</button>
+          </div>
+          <label>النوع
+            <select value={filters.kind} aria-label="النوع" onChange={(event) => change({ kind: event.target.value as DrawerMoveKind })}>
+              <option value="">كل الحركات</option>
+              <option value="Transfer">التحويلات</option>
+              <option value="Expense">النفقات</option>
+              <option value="Budget">الميزانيات</option>
+            </select>
+          </label>
+          <div className="cash-errors-tools">
+            <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
+            <button type="button" onClick={() => { loadedKey.current = null; setFilters(emptyDrawerMovesFilters()); }}><RotateCcw aria-hidden="true" />نقطتي اليوم</button>
+            <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
+          </div>
+        </div>
+
+        {data?.notice ? <p className="cash-errors-notice">{data.notice}</p> : null}
+        {data?.truncated ? <p className="cash-errors-notice">تظهر أحدث 2000 حركة فقط. ضيّق الفترة.</p> : null}
+        {data ? <SummaryCards summary={data.summary} /> : null}
+
+        <div className="cash-errors-results" style={{ position: "relative" }}>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+          {loading && !data ? <Waiting label="جاري تحميل حركات الجرار…" /> : null}
+          {loading && data ? <Waiting variant="overlay" label="جاري التحديث…" /> : null}
+          {data ? <MovesTable items={items} /> : null}
+          {data ? <MovesCards items={items} /> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SummaryCards({ summary }: { summary: DrawerMovesSummary }) {
+  return (
+    <div className="cash-errors-cards drawer-moves-cards-summary">
+      <article className="is-over"><span>دخل الجرار</span><strong>{money(summary.totalIn)}</strong><small>تحويلات واردة {money(summary.transfersIn)}</small></article>
+      <article className="is-short"><span>خرج من الجرار</span><strong>{money(summary.totalOut)}</strong><small>{summary.count} حركة</small></article>
+      <article><span>تحويلات صادرة</span><strong>{money(summary.transfersOut)}</strong>{summary.pending ? <small>{summary.pending} بانتظار الاستقبال</small> : null}</article>
+      <article><span>النفقات</span><strong>{money(summary.expenses)}</strong></article>
+      <article><span>الميزانيات</span><strong>{money(summary.budgets)}</strong></article>
+      <article className="is-net"><span>الصافي على الجرار</span><strong>{signedMoney(summary.net)}</strong></article>
+    </div>
+  );
+}
+
+export function MovesTable({ items }: { items: DrawerMoveItem[] }) {
+  return (
+    <div className="cash-errors-table drawer-moves-table">
+      <table>
+        <thead>
+          <tr>
+            <th>التاريخ</th>
+            <th>النوع</th>
+            <th>من / إلى / الوجهة</th>
+            <th>المبلغ</th>
+            <th>الحالة</th>
+            <th>الملاحظة</th>
+            <th>الموظف</th>
+            <th>المرجع</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.length === 0 ? <tr><td colSpan={8} className="cash-errors-empty">لا توجد حركات على هذه النقطة في الفترة المختارة.</td></tr> : items.map((item) => (
+            <tr key={item.moveId} className={item.counted ? undefined : "is-closed"}>
+              <td>{stamp(item.at)}</td>
+              <td><span className={`drawer-moves-kind ${kindClass(item)}`}>{moveKindText(item)}</span></td>
+              <td>{item.counterpart}</td>
+              <td className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}</td>
+              <td>{moveStatusText(item)}</td>
+              <td className="cash-errors-reason">{item.note || "—"}</td>
+              <td>{item.userName || "—"}</td>
+              <td>{item.reference ?? "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** على الموبايل والشاشات الضيقة: بطاقة لكل حركة بدل الجدول. */
+export function MovesCards({ items }: { items: DrawerMoveItem[] }) {
+  return (
+    <ul className="drawer-moves-list" aria-label="الحركات">
+      {items.length === 0 ? <li className="drawer-moves-empty">لا توجد حركات على هذه النقطة في الفترة المختارة.</li> : items.map((item) => (
+        <li key={item.moveId} className={`drawer-moves-item ${kindClass(item)}${item.counted ? "" : " is-closed"}`}>
+          <div className="drawer-moves-item-top">
+            <span className={`drawer-moves-kind ${kindClass(item)}`}>{moveKindText(item)}</span>
+            <b className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}</b>
+          </div>
+          <p className="drawer-moves-item-what">{item.counterpart}</p>
+          {item.note ? <p className="drawer-moves-item-note">{item.note}</p> : null}
+          <small>{stamp(item.at)} · {item.userName || "—"} · {moveStatusText(item)}</small>
+        </li>
+      ))}
+    </ul>
+  );
+}
