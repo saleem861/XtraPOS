@@ -6,7 +6,7 @@ namespace XtraPOS.Api.Tests;
 public sealed class CashDrawerMovementsTests
 {
     private static CashDrawerMovementItem Move(string kind, string direction, decimal amount, bool counted = true, string status = "Active") =>
-        new("m" + Guid.NewGuid(), kind, direction, DateTime.UtcNow, amount, counted, "الخليل", 1, "الصندوق", "", null, "شادي", status, null);
+        new("m" + Guid.NewGuid(), kind, direction, DateTime.UtcNow, amount, counted, "الخليل", 1, "الصندوق", "", null, "شادي", status, null, Guid.NewGuid(), false);
 
     [Fact]
     public void Summary_CountsOnlyWhatTouchesTheDrawer()

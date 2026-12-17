@@ -67,3 +67,5 @@ html.is-phone .drawer-moves .drawer-moves-date .date-input input { width: 100%; 
   .drawer-moves .drawer-moves-date .date-input { flex: 1 1 auto; min-width: 0; }
   .drawer-moves .drawer-moves-date .date-input input { width: 100%; min-width: 0; }
 }
+.drawer-moves-reject { color: #b42318; }
+.drawer-moves-item .drawer-moves-reject { align-self: flex-start; margin-top: 4px; min-height: 40px; }

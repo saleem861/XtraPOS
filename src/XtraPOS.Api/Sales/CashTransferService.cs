@@ -501,6 +501,101 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         return new { transfer = saved!.ToView(actor.StationId), returnId, message = "تم الرفض وأُعيد المبلغ إلى المرسل." };
     }
 
+    /// <summary>
+    /// «رفض الحركة» من «حركات الجرار» (للمدير): يرفض تحويلاً معلّقاً نيابةً عن النقطة المستلمة، ويُنشئ تحويلاً معاكساً
+    /// بانتظار استلام النقطة المرسلة («استقبال»)، فيعود المبلغ إلى جرارها حين تستلمه. يُكتب على المركز (مُرحَّلاً)؛
+    /// النقطة المرسلة تسحب المعاكس، والمستلمة تعرف بالرفض في السحب التالي. بلا مركز (فرع مستقل): على قاعدة هذا الجهاز.
+    /// </summary>
+    public async Task<object> ManagerRejectAsync(PosDeviceContext actor, Guid transferId, string? reason, CancellationToken cancellationToken)
+    {
+        var cleanReason = CashTransferRules.CleanReason(reason)
+            ?? throw new CashTransferException("اكتب سبب الرفض.", StatusCodes.Status400BadRequest);
+        var hasCentral = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null
+            || CentralOpenerForTests is not null
+            || await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken) is not null;
+        await using var target = hasCentral
+            ? await OpenCentralAsync(cancellationToken)
+                ?? throw new CashTransferException("تعذر الوصول إلى الإدارة المركزية. أعد المحاولة بعد قليل.", StatusCodes.Status503ServiceUnavailable)
+            : await OpenLocalAsync(cancellationToken);
+        await RequireLocalReadyAsync(target, cancellationToken);
+        var row = await ReadRowAsync(target, transferId, cancellationToken)
+            ?? throw new CashTransferException("التحويل غير موجود. حدّث القائمة.", StatusCodes.Status404NotFound);
+        if (!CashTransferRules.CanReject(row.Kind))
+        {
+            throw new CashTransferException("هذا مبلغ مُرجَع من تحويل مرفوض، ولا يُرفض.", StatusCodes.Status409Conflict);
+        }
+
+        if (row.Status == CashTransferRules.Rejected)
+        {
+            throw new CashTransferException("التحويل مرفوض مسبقاً.", StatusCodes.Status409Conflict);
+        }
+
+        if (row.Status != CashTransferRules.Pending)
+        {
+            throw new CashTransferException("التحويل مستلَم ولا يُرفض. تستطيع النقطة المستلمة تحويله بتحويل جديد.", StatusCodes.Status409Conflict);
+        }
+
+        var text = "رفض المدير: " + cleanReason;
+        var note = text.Length > CashTransferRules.MaxNote ? text[..CashTransferRules.MaxNote] : text;
+        var receiver = new StationInfo(row.ToStationId, row.ToStationNumber, row.ToStationName, row.ToBranchId, row.ToBranchName);
+        var sender = new StationInfo(row.FromStationId, row.FromStationNumber, row.FromStationName, row.FromBranchId, row.FromBranchName);
+        var returnId = Guid.NewGuid();
+        await using (var transaction = (SqlTransaction)await target.BeginTransactionAsync(cancellationToken))
+        {
+            var reference = await ReferenceAsync(target, transaction, row.ToBranchId, row.ToStationNumber, cancellationToken);
+            await using var update = new SqlCommand(
+                $"""
+                UPDATE dbo.CashTransfers
+                SET Status = N'Rejected', ReceivedByUserID = @user, ReceivedByName = @name, ReceivedDeviceID = @device,
+                    ReceivedAt = SYSUTCDATETIME(), RejectReason = @reason, UpdatedAt = SYSUTCDATETIME(){(hasCentral ? ", RelayedAt = SYSUTCDATETIME()" : "")}
+                WHERE TransferID = @id AND Status = N'Pending' AND Kind = N'Transfer';
+                """,
+                target,
+                transaction);
+            update.Parameters.AddWithValue("@user", actor.UserId);
+            update.Parameters.AddWithValue("@name", Name(actor.DisplayName));
+            update.Parameters.AddWithValue("@device", actor.DeviceId);
+            update.Parameters.AddWithValue("@reason", note);
+            update.Parameters.AddWithValue("@id", transferId);
+            if (await update.ExecuteNonQueryAsync(cancellationToken) != 1)
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                throw new CashTransferException("تغيرت حالة التحويل. حدّث القائمة.", StatusCodes.Status409Conflict);
+            }
+
+            // المعاكس لا يخرج من جرار المستلم (لم يستلم شيئاً)، ويعود للمرسل حين يستلمه.
+            await InsertTransferAsync(target, transaction, new NewTransfer(
+                returnId,
+                reference,
+                row.BusinessId,
+                CashTransferRules.KindReturn,
+                transferId,
+                row.Amount,
+                CashTransferRules.ReturnNote(note),
+                receiver,
+                actor.DeviceId,
+                null,
+                actor.UserId,
+                actor.DisplayName,
+                sender), cancellationToken);
+            await InsertEventAsync(target, transaction, transferId, "Rejected", row.Amount, actor, note, cancellationToken);
+            await InsertEventAsync(target, transaction, returnId, "ReturnSent", row.Amount, actor, note, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        if (hasCentral)
+        {
+            await MarkRelayedAsync(target, transferId, cancellationToken);
+            await MarkRelayedAsync(target, returnId, cancellationToken);
+        }
+
+        return new
+        {
+            returnId,
+            message = $"تم رفض التحويل. يظهر المبلغ ({row.Amount:0.00}) في «استقبال» عند {row.FromBranchName} — نقطة {row.FromStationNumber}، ويعود إلى جرارها حين تستلمه.",
+        };
+    }
+
     // ---------------------------------------------------------------- relay & pull
 
     /// <summary>
@@ -730,6 +825,49 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             update.Parameters.AddWithValue("@name", (object?)remote.ReceivedByName ?? DBNull.Value);
             update.Parameters.AddWithValue("@device", (object?)remote.ReceivedDeviceId ?? DBNull.Value);
             update.Parameters.AddWithValue("@session", (object?)remote.ReceiverCashSessionId ?? DBNull.Value);
+            update.Parameters.Add("@at", SqlDbType.DateTime2).Value = (object?)remote.ReceivedAt ?? DBNull.Value;
+            update.Parameters.AddWithValue("@reason", (object?)remote.RejectReason ?? DBNull.Value);
+            update.Parameters.AddWithValue("@id", id);
+            changed += await update.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        // تحويلات واردة ما زالت معلّقة هنا ورفضها المدير على المركز: تصير مرفوضة فلا تُستلم.
+        var stale = new List<Guid>();
+        await using (var command = new SqlCommand(
+            """
+            SELECT TOP (200) TransferID FROM dbo.CashTransfers
+            WHERE ToBranchID = @branch AND Status = N'Pending' AND Kind = N'Transfer'
+            ORDER BY SentAt;
+            """,
+            local))
+        {
+            command.Parameters.AddWithValue("@branch", branchId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                stale.Add(reader.GetGuid(0));
+            }
+        }
+
+        foreach (var id in stale)
+        {
+            var remote = await ReadRowAsync(central, id, cancellationToken);
+            if (remote is null || remote.Status != CashTransferRules.Rejected)
+            {
+                continue;
+            }
+
+            await using var update = new SqlCommand(
+                """
+                UPDATE dbo.CashTransfers
+                SET Status = N'Rejected', ReceivedByUserID = @user, ReceivedByName = @name, ReceivedDeviceID = @device,
+                    ReceivedAt = @at, RejectReason = @reason, RelayedAt = COALESCE(RelayedAt, SYSUTCDATETIME()), UpdatedAt = SYSUTCDATETIME()
+                WHERE TransferID = @id AND Status = N'Pending';
+                """,
+                local);
+            update.Parameters.AddWithValue("@user", (object?)remote.ReceivedByUserId ?? DBNull.Value);
+            update.Parameters.AddWithValue("@name", (object?)remote.ReceivedByName ?? DBNull.Value);
+            update.Parameters.AddWithValue("@device", (object?)remote.ReceivedDeviceId ?? DBNull.Value);
             update.Parameters.Add("@at", SqlDbType.DateTime2).Value = (object?)remote.ReceivedAt ?? DBNull.Value;
             update.Parameters.AddWithValue("@reason", (object?)remote.RejectReason ?? DBNull.Value);
             update.Parameters.AddWithValue("@id", id);

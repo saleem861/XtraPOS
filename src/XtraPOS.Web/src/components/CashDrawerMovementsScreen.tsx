@@ -1,4 +1,4 @@
-import { FileSpreadsheet, RefreshCw, RotateCcw } from "lucide-react";
+import { Ban, CheckCheck, FileSpreadsheet, RefreshCw, RotateCcw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createDrawerMovesClient,
@@ -7,6 +7,7 @@ import {
   money,
   moveKindText,
   moveStatusText,
+  rejectEffectText,
   signedMoney,
   today,
   type DrawerMoveItem,
@@ -54,6 +55,8 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
   const [data, setData] = useState<DrawerMovesList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
+  const [rejecting, setRejecting] = useState<DrawerMoveItem | null>(null);
   const request = useRef(0);
   const loadedKey = useRef<string | null>(null);
 
@@ -104,6 +107,7 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
   const items = data?.items ?? [];
 
   function change(patch: Partial<DrawerMovesFilters>) {
+    setInfo("");
     setFilters((current) => ({ ...current, ...patch }));
   }
 
@@ -129,6 +133,11 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "تعذر التصدير.");
     }
+  }
+
+  function startReject(item: DrawerMoveItem) {
+    setInfo("");
+    setRejecting(item);
   }
 
   const pointLabel = data ? `${data.branchName ?? ""} · نقطة ${data.stationNumber ?? ""} ${data.stationName ?? ""}`.trim() : user.branchName;
@@ -182,12 +191,26 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
 
         <div className="cash-errors-results" style={{ position: "relative" }}>
           {error ? <p className="form-error" role="alert">{error}</p> : null}
+          {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
           {loading && !data ? <Waiting label="جاري تحميل حركات الجرار…" /> : null}
           {loading && data ? <Waiting variant="overlay" label="جاري التحديث…" /> : null}
-          {data ? <MovesTable items={items} /> : null}
-          {data ? <MovesCards items={items} /> : null}
+          {data ? <MovesTable items={items} canReject={data.canReject} onReject={startReject} /> : null}
+          {data ? <MovesCards items={items} canReject={data.canReject} onReject={startReject} /> : null}
         </div>
       </div>
+
+      {rejecting ? (
+        <RejectDialog
+          item={rejecting}
+          onCancel={() => setRejecting(null)}
+          onSubmit={async (reason) => {
+            const result = await client.reject(rejecting, reason);
+            setRejecting(null);
+            setInfo(result.message);
+            await load(filters);
+          }}
+        />
+      ) : null}
     </section>
   );
 }
@@ -205,7 +228,18 @@ function SummaryCards({ summary }: { summary: DrawerMovesSummary }) {
   );
 }
 
-export function MovesTable({ items }: { items: DrawerMoveItem[] }) {
+type RowActions = { canReject: boolean; onReject: (item: DrawerMoveItem) => void };
+
+function RejectButton({ item, canReject, onReject }: { item: DrawerMoveItem } & RowActions) {
+  if (!canReject || !item.rejectable) return null;
+  return (
+    <button type="button" className="cash-errors-row-action drawer-moves-reject" aria-label={`رفض ${moveKindText(item)} ${money(Math.abs(item.amount))}`} onClick={() => onReject(item)}>
+      <Ban aria-hidden="true" />رفض الحركة
+    </button>
+  );
+}
+
+export function MovesTable({ items, canReject, onReject }: { items: DrawerMoveItem[] } & RowActions) {
   return (
     <div className="cash-errors-table drawer-moves-table">
       <table>
@@ -219,10 +253,11 @@ export function MovesTable({ items }: { items: DrawerMoveItem[] }) {
             <th>الملاحظة</th>
             <th>الموظف</th>
             <th>المرجع</th>
+            {canReject ? <th>إجراءات</th> : null}
           </tr>
         </thead>
         <tbody>
-          {items.length === 0 ? <tr><td colSpan={8} className="cash-errors-empty">لا توجد حركات على هذه النقطة في الفترة المختارة.</td></tr> : items.map((item) => (
+          {items.length === 0 ? <tr><td colSpan={canReject ? 9 : 8} className="cash-errors-empty">لا توجد حركات على هذه النقطة في الفترة المختارة.</td></tr> : items.map((item) => (
             <tr key={item.moveId} className={item.counted ? undefined : "is-closed"}>
               <td>{stamp(item.at)}</td>
               <td><span className={`drawer-moves-kind ${kindClass(item)}`}>{moveKindText(item)}</span></td>
@@ -232,6 +267,7 @@ export function MovesTable({ items }: { items: DrawerMoveItem[] }) {
               <td className="cash-errors-reason">{item.note || "—"}</td>
               <td>{item.userName || "—"}</td>
               <td>{item.reference ?? "—"}</td>
+              {canReject ? <td>{item.rejectable ? <RejectButton item={item} canReject={canReject} onReject={onReject} /> : "—"}</td> : null}
             </tr>
           ))}
         </tbody>
@@ -241,7 +277,7 @@ export function MovesTable({ items }: { items: DrawerMoveItem[] }) {
 }
 
 /** على الموبايل والشاشات الضيقة: بطاقة لكل حركة بدل الجدول. */
-export function MovesCards({ items }: { items: DrawerMoveItem[] }) {
+export function MovesCards({ items, canReject, onReject }: { items: DrawerMoveItem[] } & RowActions) {
   return (
     <ul className="drawer-moves-list" aria-label="الحركات">
       {items.length === 0 ? <li className="drawer-moves-empty">لا توجد حركات على هذه النقطة في الفترة المختارة.</li> : items.map((item) => (
@@ -253,8 +289,53 @@ export function MovesCards({ items }: { items: DrawerMoveItem[] }) {
           <p className="drawer-moves-item-what">{item.counterpart}</p>
           {item.note ? <p className="drawer-moves-item-note">{item.note}</p> : null}
           <small>{stamp(item.at)} · {item.userName || "—"} · {moveStatusText(item)}</small>
+          <RejectButton item={item} canReject={canReject} onReject={onReject} />
         </li>
       ))}
     </ul>
+  );
+}
+
+function RejectDialog({ item, onCancel, onSubmit }: {
+  item: DrawerMoveItem;
+  onCancel: () => void;
+  onSubmit: (reason: string) => Promise<void>;
+}) {
+  const [reason, setReason] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit() {
+    if (!reason.trim()) {
+      setError("اكتب سبب الرفض.");
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      await onSubmit(reason);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "تعذر رفض الحركة.");
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="cash-errors-dialog-backdrop" role="presentation">
+      <div className="cash-errors-dialog" role="dialog" aria-modal="true" aria-label="رفض الحركة" style={{ position: "relative" }}>
+        <h3>رفض الحركة</h3>
+        <p className="cash-errors-dialog-who">{moveKindText(item)} — {money(Math.abs(item.amount))} — {item.counterpart}</p>
+        <p className="cash-errors-dialog-explain">{rejectEffectText(item)}</p>
+        <label className="cash-errors-field">سبب الرفض
+          <textarea rows={3} value={reason} maxLength={250} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        {error ? <p className="form-error">{error}</p> : null}
+        <div className="cash-errors-dialog-actions">
+          <button type="button" className="primary-button" disabled={pending} onClick={() => void submit()}><CheckCheck aria-hidden="true" />تأكيد الرفض</button>
+          <button type="button" className="ghost-button" disabled={pending} onClick={onCancel}>رجوع</button>
+        </div>
+        {pending ? <Waiting variant="overlay" label="جاري الرفض…" /> : null}
+      </div>
+    </div>
   );
 }
