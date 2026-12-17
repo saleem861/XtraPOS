@@ -27,6 +27,8 @@ describe("matchesPoint", () => {
     expect(matchesPoint(fresh, "الاول")).toBe(false);
     expect(matchesPoint(safe, "الأول")).toBe(true);
     expect(matchesPoint(fresh, "")).toBe(true);
+    // جرار المخزن ورقم موبايل المالك نفسه: البحث باسم الموبايل يجد النقطة.
+    expect(matchesPoint({ ...safe, sharedWith: "موبايل الدكتور" }, "موبايل الدكتور")).toBe(true);
   });
 });
 
@@ -34,12 +36,13 @@ describe("MoneyPointsScreen", () => {
   it("filters by name and saves a switch for the chosen point", async () => {
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === "PUT") return reply({ saved: true });
-      return reply({ points: [safe, fresh], notice: null });
+      return reply({ points: [{ ...safe, sharedWith: "موبايل الدكتور" }, fresh], notice: null });
     });
     vi.stubGlobal("fetch", fetchMock);
     render(<MoneyPointsScreen session={session} onBack={() => undefined} />);
 
     expect(await screen.findByText("الخزنة")).toBeTruthy();
+    expect(screen.getByText(/ومعها «موبايل الدكتور» بالرقم نفسه/)).toBeTruthy();
     expect(screen.getByText("موبايل المخزن")).toBeTruthy();
     // نقطة جديدة: غير مفعّلة للاثنين.
     expect((screen.getByLabelText("إرسال — موبايل المخزن") as HTMLInputElement).checked).toBe(false);

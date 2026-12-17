@@ -7,6 +7,8 @@ export interface MoneyPoint {
   branchName: string;
   stationNumber: number;
   stationName: string;
+  /** جهاز آخر يحمل رقم النقطة نفسه في الفرع (مثل موبايل المالك 1 مع جرار المخزن 1): يشتركان في المفتاحين. */
+  sharedWith?: string | null;
   canSend: boolean;
   canReceive: boolean;
   current: boolean;
@@ -62,6 +64,6 @@ export function searchKey(text: string): string {
 export function matchesPoint(point: MoneyPoint, query: string): boolean {
   const words = searchKey(query).split(" ").filter(Boolean);
   if (words.length === 0) return true;
-  const haystack = searchKey(`${point.stationName} ${point.branchName} ${point.stationNumber}`);
+  const haystack = searchKey(`${point.stationName} ${point.sharedWith ?? ""} ${point.branchName} ${point.stationNumber}`);
   return words.every((word) => haystack.includes(word));
 }
