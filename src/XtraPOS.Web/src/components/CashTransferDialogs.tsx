@@ -207,7 +207,7 @@ export function CashTransferSendDialog({ session, onClose, onSent }: { session: 
           <form className="cash-transfer-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
             <label>وجهة التحويل
               <select value={stationId} onChange={(event) => setStationId(event.target.value)} disabled={destinations === null} aria-label="وجهة التحويل">
-                <option value="">{destinations === null ? "جاري التحميل…" : destinations.length === 0 ? "لا توجد نقاط أخرى" : "اختر النقطة"}</option>
+                <option value="">{destinations === null ? "جاري التحميل…" : destinations.length === 0 ? "لا توجد نقاط مفعّلة للاستقبال" : "اختر النقطة"}</option>
                 {groups.map(([branch, items]) => (
                   <optgroup key={branch} label={branch}>
                     {items.map((item) => (

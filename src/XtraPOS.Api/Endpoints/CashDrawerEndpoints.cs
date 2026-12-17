@@ -21,6 +21,8 @@ public static class CashDrawerEndpoints
         app.MapGet("/api/cash-transfers", TransfersAsync);
         app.MapGet("/api/cash-transfers/destinations", DestinationsAsync);
         app.MapGet("/api/cash-transfers/incoming-count", IncomingCountAsync);
+        app.MapGet("/api/cash-transfers/points", PointSwitchesAsync);
+        app.MapPut("/api/cash-transfers/points", SavePointSwitchAsync);
         app.MapPost("/api/cash-transfers", SendTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/accept", AcceptTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/reject", RejectTransferAsync);
@@ -142,6 +144,27 @@ public static class CashDrawerEndpoints
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
         if (actor.Result is not null) return actor.Result;
         return Results.Ok(await transfers.DestinationsAsync(actor.Context!, cancellationToken));
+    }
+
+    /// <summary>«نقاط إرسال واستقبال المال» في الإعدادات: لمن يضبط الجرار (المدير والمشرف).</summary>
+    private static async Task<IResult> PointSwitchesAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerConfigure, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.PointSwitchesAsync(actor.Context!, cancellationToken));
+    }
+
+    private static async Task<IResult> SavePointSwitchAsync(PointSwitchBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerConfigure, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return await TransferResultAsync(() => transfers.SavePointSwitchAsync(
+            actor.Context!,
+            body?.BranchId ?? Guid.Empty,
+            body?.StationNumber ?? 0,
+            body?.CanSend ?? false,
+            body?.CanReceive ?? false,
+            cancellationToken));
     }
 
     private static async Task<IResult> SendTransferAsync(TransferBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
@@ -457,6 +480,14 @@ public static class CashDrawerEndpoints
     private sealed class DestinationBody
     {
         public string? Name { get; set; }
+    }
+
+    private sealed class PointSwitchBody
+    {
+        public Guid BranchId { get; set; }
+        public int StationNumber { get; set; }
+        public bool CanSend { get; set; }
+        public bool CanReceive { get; set; }
     }
 
     private sealed class RejectBody

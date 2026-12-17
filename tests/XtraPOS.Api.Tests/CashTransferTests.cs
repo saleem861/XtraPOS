@@ -53,6 +53,27 @@ public sealed class CashTransferRulesTests
     }
 
     [Fact]
+    public void Point_switch_blocks_only_when_explicitly_off()
+    {
+        Assert.False(CashTransferRules.SwitchOn(false));
+        Assert.True(CashTransferRules.SwitchOn(true));
+        // غير معروف (المركز قبل الترحيل 081): يبقى التحويل كما كان.
+        Assert.True(CashTransferRules.SwitchOn(null));
+    }
+
+    [Fact]
+    public void Money_points_migration_keeps_existing_points_on_and_new_points_off()
+    {
+        Assert.Equal("081_CentralCashTransferPoints", XtraPOS.Api.Data.Central.CentralMigrationRunner.CashTransferPointsMigrationId);
+        using var stream = typeof(CashTransferRules).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("DF_CashTransferPoints_CanSend DEFAULT (0)", sql);
+        Assert.Contains("DF_CashTransferPoints_CanReceive DEFAULT (0)", sql);
+        Assert.Contains("SELECT DISTINCT station.BranchID, station.StationNumber, 1, 1", sql);
+    }
+
+    [Fact]
     public void Transfer_operations_do_not_hold_the_head_of_the_branch_queue()
     {
         Assert.Equal(["CashTransferSend", "CashTransferAccept", "CashTransferReject"], CashTransferRules.OperationTypes);

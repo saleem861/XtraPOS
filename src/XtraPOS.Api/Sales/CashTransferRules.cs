@@ -88,6 +88,12 @@ public static class CashTransferRules
         return new Guid(hash);
     }
 
+    /// <summary>مفتاح «نقاط تحويل المال»: false مغلق؛ true أو null (غير معروف، قبل الترحيل 081) مفتوح كما كان.</summary>
+    public static bool SwitchOn(bool? value) => value != false;
+
+    public const string SendOff = "هذه النقطة غير مفعّلة لإرسال المال. يفعّلها المدير من الإعدادات ← نقاط إرسال واستقبال المال.";
+    public const string ReceiveOff = "النقطة المختارة غير مفعّلة لاستقبال المال.";
+
     public static string StatusText(string status) => status switch
     {
         Pending => "بانتظار الاستلام",

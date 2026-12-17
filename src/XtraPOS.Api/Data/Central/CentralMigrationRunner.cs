@@ -227,6 +227,11 @@ public sealed class CentralMigrationRunner
     public const string UserPermissionOverridesMigrationId = "080_CentralUserPermissionOverrides";
     public const string UserPermissionOverridesMigrationName = "Per-employee permissions (view profit)";
 
+    // «نقاط تحويل المال»: كل نقطة تُفعَّل للإرسال و/أو الاستقبال من الإعدادات؛ النقطة الجديدة غير فعّالة (المالك 17 ديسمبر 2026).
+    // New table; existing points seeded ON for both. Additive.
+    public const string CashTransferPointsMigrationId = "081_CentralCashTransferPoints";
+    public const string CashTransferPointsMigrationName = "Cash transfer points (send/receive switches)";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -310,6 +315,7 @@ public sealed class CentralMigrationRunner
         (SupplierPaymentMethodsMigrationId, SupplierPaymentMethodsMigrationName, "XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql"),
         (SupplierCashPaymentsMigrationId, SupplierCashPaymentsMigrationName, "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
         (UserPermissionOverridesMigrationId, UserPermissionOverridesMigrationName, "XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql"),
+        (CashTransferPointsMigrationId, CashTransferPointsMigrationName, "XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql"),
     ];
 
     private static readonly string ApplicationVersion =
