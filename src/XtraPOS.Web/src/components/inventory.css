@@ -3460,3 +3460,18 @@
   background: #c62828;
   color: #fff;
 }
+
+/* «تحديد المواقع»: تحذير من يجرد فرعاً وهو موجود في فرع آخر. */
+.inventory-wrong-branch {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #f5c26b;
+  border-inline-start: 5px solid #dc6803;
+  border-radius: 12px;
+  background: #fffaeb;
+  color: #7a2e0e;
+  text-align: start;
+  font-size: 15px;
+  line-height: 1.6;
+}
+.inventory-wrong-branch strong { display: block; font-size: 17px; margin-bottom: 2px; }

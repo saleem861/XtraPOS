@@ -9,6 +9,7 @@ import {
   type InventorySession,
   type InventoryType,
 } from "../api/inventory";
+import { createBranchLocationClient, currentPosition, wrongBranchAt, type BranchLocation } from "../api/branchLocations";
 import { createInventoryReviewClient } from "../api/inventoryReview";
 import { createShortageClient } from "../api/shortages";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
@@ -103,6 +104,10 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   const [branchNotice, setBranchNotice] = useState("");
   const [centralMode, setCentralMode] = useState(false);
   const [countPending, setCountPending] = useState(0);
+  // «تحديد المواقع»: الفرع الذي يقف فيه الجهاز إن كان غير فرع الجرد المختار (تحذير لا يمنع).
+  const [wrongBranch, setWrongBranch] = useState<BranchLocation | null>(null);
+  const locationCheck = useRef(0);
+  const branchLocations = useRef<BranchLocation[] | null>(null);
   const baseClient = useMemo(() => createInventoryClient(session), [session]);
 
   const client = useMemo(() => createInventoryClient(session, branch?.branchId ?? ""), [session, branch]);
@@ -276,6 +281,27 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
     if (branch?.branchId !== chosen.branchId) setConfig(null);
     setBranch(chosen);
     setStep("branchConfirmed");
+    void checkLocation(chosen.branchId);
+  }
+
+  /**
+   * طلب المالك (17 ديسمبر 2026): من يجرد فرعاً وهو موجود جغرافياً في فرع آخر يرى تحذيراً باسم الفرع الذي هو فيه.
+   * بلا إذن موقع، أو موقع غير دقيق، أو بلا مواقع محفوظة: لا تحذير ولا تأخير.
+   */
+  async function checkLocation(chosenId: string) {
+    const ticket = ++locationCheck.current;
+    setWrongBranch(null);
+    try {
+      const position = await currentPosition();
+      if (!position || ticket !== locationCheck.current) return;
+      if (!branchLocations.current) {
+        branchLocations.current = (await createBranchLocationClient(session).list()).branches ?? [];
+      }
+      if (ticket !== locationCheck.current) return;
+      setWrongBranch(wrongBranchAt(position, chosenId, branchLocations.current));
+    } catch {
+      // التحذير مساعدة فقط: فشل قراءة المواقع لا يوقف الجرد.
+    }
   }
 
   /** المهمة: بطاقة النوع (متابعة / جديد). الدوري: الصفحات وتحتها متابعة / جديد. اليدوي: يدوي أو مخصص ويفتح. */
@@ -460,13 +486,26 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
             <small>تم اختيار الفرع</small>
             <strong>{branch.branchName}</strong>
             {centralMode && !phone ? <small className="inventory-hint">الجرد يجري على المركز، ويُثبَّت الفارق عليه أولاً، ويأخذه الفرع في أول مزامنة.</small> : null}
-            <button type="button" className="primary-button" onClick={() => { setMessage(""); setStep("type"); }}>متابعة</button>
+{wrongBranch && branch ? (
+              <div className="inventory-wrong-branch" role="alert">
+                <strong>أنت موجود في {wrongBranch.branchName}</strong>
+                اخترت جرد {branch.branchName}. تحقق من مكانك قبل البدء بعملية الجرد.
+              </div>
+            ) : null}
+            <button type="button" className="primary-button" onClick={() => { setMessage(""); setStep("type"); }}>{wrongBranch ? "متابعة رغم ذلك" : "متابعة"}</button>
+            {wrongBranch ? <button type="button" className="ghost-button" onClick={() => { setMessage(""); setWrongBranch(null); locationCheck.current += 1; setStep("branch"); }}>تغيير الفرع</button> : null}
           </div>
         ) : null}
 
         {step === "type" ? (
           <div className="inventory-menu">
             {phone ? null : <p className="inventory-hint">الفرع: {branch?.branchName ?? session.branchName} · اختر نوع الجرد</p>}
+            {wrongBranch && branch ? (
+              <div className="inventory-wrong-branch" role="alert">
+                <strong>أنت موجود في {wrongBranch.branchName}</strong>
+                اخترت جرد {branch.branchName}. تحقق من مكانك قبل البدء بعملية الجرد.
+              </div>
+            ) : null}
             {INVENTORY_TYPES.map((option) => (
               <button key={option.value} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseType(option.value)}>
                 <strong>{option.label}</strong>

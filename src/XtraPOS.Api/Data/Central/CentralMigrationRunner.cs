@@ -211,6 +211,10 @@ public sealed class CentralMigrationRunner
     public const string StockTransferPointMigrationId = "076_CentralStockTransferPoint";
     public const string StockTransferPointMigrationName = "Stock transfer receiving point";
 
+    // «تحديد المواقع»: موقع كل فرع على الخريطة لتحذير الجرد من فرع آخر (المالك 17 ديسمبر 2026). Nullable columns.
+    public const string BranchLocationMigrationId = "077_CentralBranchLocation";
+    public const string BranchLocationMigrationName = "Branch map location";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -290,6 +294,7 @@ public sealed class CentralMigrationRunner
         (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
         (CashDrawerCountTypeMigrationId, CashDrawerCountTypeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
         (StockTransferPointMigrationId, StockTransferPointMigrationName, "XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql"),
+        (BranchLocationMigrationId, BranchLocationMigrationName, "XtraPOS.Api.Data.Central.Migrations.077_CentralBranchLocation.sql"),
     ];
 
     private static readonly string ApplicationVersion =
