@@ -443,6 +443,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\076_CentralStockTransferPoint.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\077_CentralBranchLocation.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.077_CentralBranchLocation.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\078_CentralSupplierPaymentMethods.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql</LogicalName>
     </EmbeddedResource>

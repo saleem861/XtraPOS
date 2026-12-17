@@ -211,6 +211,10 @@ public sealed class CentralMigrationRunner
     public const string StockTransferPointMigrationId = "076_CentralStockTransferPoint";
     public const string StockTransferPointMigrationName = "Stock transfer receiving point";
 
+    // «تحديد المواقع»: موقع كل فرع على الخريطة لتحذير الجرد من فرع آخر (المالك 17 ديسمبر 2026). Nullable columns.
+    public const string BranchLocationMigrationId = "077_CentralBranchLocation";
+    public const string BranchLocationMigrationName = "Branch map location";
+
     // «دفع التجار»: نقدي / شيك / شيك خارجي، دفاتر الشيكات، وصورة الشيك (طلب المالك 17 ديسمبر 2026). Additive.
     public const string SupplierPaymentMethodsMigrationId = "078_CentralSupplierPaymentMethods";
     public const string SupplierPaymentMethodsMigrationName = "Supplier payment methods, cheque books and images";
@@ -298,6 +302,7 @@ public sealed class CentralMigrationRunner
         (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
         (CashDrawerCountTypeMigrationId, CashDrawerCountTypeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
         (StockTransferPointMigrationId, StockTransferPointMigrationName, "XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql"),
+        (BranchLocationMigrationId, BranchLocationMigrationName, "XtraPOS.Api.Data.Central.Migrations.077_CentralBranchLocation.sql"),
         (SupplierPaymentMethodsMigrationId, SupplierPaymentMethodsMigrationName, "XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql"),
         (SupplierCashPaymentsMigrationId, SupplierCashPaymentsMigrationName, "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
     ];

@@ -776,6 +776,15 @@ html.is-phone .sales-review-results { flex: 0 0 auto; height: auto; }
 html.is-phone .sales-review-results .sales-review-table { flex: 0 0 auto; height: auto; max-height: none; overflow-y: visible; }
 html.is-phone table th { white-space: nowrap; }
 
+/* إدارة المستخدمين على الهاتف: بطاقات دائماً (حتى بالوضع الأفقي)، والقائمة بطول محتواها داخل الصفحة. */
+html.is-phone .user-table-wrap { display: none; }
+html.is-phone .user-cards { display: grid; gap: 12px; }
+html.is-phone .user-scroll { max-height: none; overflow: visible; }
+html.is-phone .user-card h2 { font-size: 20px; margin: 0 0 8px; }
+html.is-phone .user-card dl { display: grid; gap: 4px; margin: 0 0 8px; }
+html.is-phone .user-card dl > div { display: flex; justify-content: space-between; gap: 10px; }
+html.is-phone .user-card dd { margin: 0; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+
 /* المسودات المحفوظة: الفلاتر عمودان، كل مسودة بطاقة، والتفاصيل تحتها. */
 html.is-phone .held-drafts-content { display: flex; flex-direction: column; gap: 10px; padding: 10px 10px calc(10px + env(safe-area-inset-bottom)); overflow: visible; }
 html.is-phone .held-drafts-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
