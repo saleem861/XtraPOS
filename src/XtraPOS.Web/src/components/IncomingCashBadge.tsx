@@ -12,6 +12,30 @@ const POLL_MS = 20000;
 export interface IncomingCash {
   incoming: number;
   total: number;
+  /** وقت إرسال أحدث مبلغ معلق. */
+  latest?: string | null;
+}
+
+/** المالك (17 ديسمبر 2026): بالنقر تختفي الإشارة حتى لو بقيت مبالغ غير مستلمة، وتعود فقط عند ورود مبلغ أحدث. */
+function dismissKey(session: DeviceSession) {
+  return `xtrapos.incomingCash.seen.${session.deviceId}`;
+}
+
+function readSeen(session: DeviceSession): string {
+  try { return window.localStorage.getItem(dismissKey(session)) ?? ""; } catch { return ""; }
+}
+
+function writeSeen(session: DeviceSession, mark: string) {
+  try { window.localStorage.setItem(dismissKey(session), mark); } catch { /* تبقى في الذاكرة فقط */ }
+}
+
+/** بصمة المبالغ المعلقة: أحدث وقت إرسال، أو العدد والمجموع من برنامج فرع لا يرسل الوقت. */
+export function incomingCashMark(state: IncomingCash): string {
+  return state.latest || `${state.incoming}:${state.total}`;
+}
+
+export function incomingCashVisible(state: IncomingCash, seen: string): boolean {
+  return state.incoming > 0 && incomingCashMark(state) !== seen;
 }
 
 function money(value: number) {
@@ -35,6 +59,7 @@ export function IncomingCashBadge({ session }: { session: DeviceSession }) {
   const [enabled, setEnabled] = useState(true);
   const [open, setOpen] = useState(false);
   const off = useRef(false);
+  const [seen, setSeen] = useState(() => readSeen(session));
 
   const load = useCallback(async () => {
     if (off.current) return;
@@ -51,7 +76,7 @@ export function IncomingCashBadge({ session }: { session: DeviceSession }) {
       }
       if (!response.ok) return;
       const body = await response.json() as Partial<IncomingCash>;
-      setState({ incoming: Number(body.incoming) || 0, total: Number(body.total) || 0 });
+      setState({ incoming: Number(body.incoming) || 0, total: Number(body.total) || 0, latest: typeof body.latest === "string" ? body.latest : null });
     } catch {
       // انقطاع مؤقت: تبقى آخر حالة معروفة.
     }
@@ -77,8 +102,19 @@ export function IncomingCashBadge({ session }: { session: DeviceSession }) {
   const label = incomingCashLabel(state);
   return (
     <>
-      {state.incoming > 0 ? (
-        <button className="incoming-cash" type="button" title={label} aria-label={label} onClick={() => setOpen(true)}>
+      {incomingCashVisible(state, seen) ? (
+        <button
+          className="incoming-cash"
+          type="button"
+          title={label}
+          aria-label={label}
+          onClick={() => {
+            const mark = incomingCashMark(state);
+            writeSeen(session, mark);
+            setSeen(mark);
+            setOpen(true);
+          }}
+        >
           <span className="incoming-cash-icon" aria-hidden="true"><ReceiveIcon /></span>
           <span className="incoming-cash-text">وارد ₪ {money(state.total)}</span>
           {state.incoming > 1 ? <b className="incoming-cash-count" aria-hidden="true">{state.incoming}</b> : null}

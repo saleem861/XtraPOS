@@ -74,8 +74,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
     {
         await using var local = await OpenLocalAsync(cancellationToken);
         await using var command = new SqlCommand(
-            "IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NULL SELECT 0, CAST(0 AS decimal(18,2)); " +
-            "ELSE SELECT COUNT(*), ISNULL(SUM(t.Amount), 0) FROM dbo.CashTransfers t " +
+            "IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NULL SELECT 0, CAST(0 AS decimal(18,2)), CAST(NULL AS datetime2); " +
+            "ELSE SELECT COUNT(*), ISNULL(SUM(t.Amount), 0), MAX(t.SentAt) FROM dbo.CashTransfers t " +
             "WHERE t.Status = N'Pending' AND (t.ToStationID = @station OR (t.ToBranchID = @branch AND t.ToStationNumber = " +
             "(SELECT s.StationNumber FROM dbo.POSStations s WHERE s.StationID = @station)));",
             local);
@@ -84,13 +84,19 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var incoming = 0;
         var total = 0m;
+        string? latest = null;
         if (await reader.ReadAsync(cancellationToken))
         {
             incoming = Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture);
             total = Convert.ToDecimal(reader.GetValue(1), CultureInfo.InvariantCulture);
+            // أحدث مبلغ معلق: الإشارة تختفي بالنقر وتعود فقط إذا ورد مبلغ أحدث (طلب المالك 17 ديسمبر 2026).
+            if (!reader.IsDBNull(2))
+            {
+                latest = Convert.ToDateTime(reader.GetValue(2), CultureInfo.InvariantCulture).ToString("O", CultureInfo.InvariantCulture);
+            }
         }
 
-        return new { incoming, total };
+        return new { incoming, total, latest };
     }
 
     public async Task<IReadOnlyList<object>> DestinationsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
