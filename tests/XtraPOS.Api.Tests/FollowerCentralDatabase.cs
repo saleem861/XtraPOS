@@ -100,9 +100,18 @@ internal sealed class FollowerCentralDatabase : IAsyncDisposable
     }
 
     /// <summary>يشغّل الكود كطلب من الجهاز التابع: «قاعدة الفرع» لهذا الطلب هي المركز.</summary>
-    public async Task<T> AsFollowerAsync<T>(Func<Task<T>> action)
+    public Task<T> AsFollowerAsync<T>(Func<Task<T>> action) => AsFollowerAsync(Branch, PosNumber, action);
+
+    /// <summary>كطلب من جهاز تابع لفرع ونقطة أخرى (مثلاً نقطة الاستلام في الفرع المستلِم).</summary>
+    public Task AsPointAsync(Guid branch, int posNumber, Func<Task> action) => AsFollowerAsync<object?>(branch, posNumber, async () =>
     {
-        CentralFollowerRoute.Set(new CentralFollowerRoute(Endpoint, Device, Business, Branch, PosNumber));
+        await action();
+        return null;
+    });
+
+    private async Task<T> AsFollowerAsync<T>(Guid branch, int posNumber, Func<Task<T>> action)
+    {
+        CentralFollowerRoute.Set(new CentralFollowerRoute(Endpoint, Device, Business, branch, posNumber));
         try
         {
             return await action();

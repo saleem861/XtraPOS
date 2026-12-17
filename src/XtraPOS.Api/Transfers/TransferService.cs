@@ -35,6 +35,8 @@ public sealed class TransferService(
         public Guid? TransferId { get; set; }
         public Guid? FromBranchId { get; set; }
         public Guid? ToBranchId { get; set; }
+        /// <summary>نقطة الاستلام في الفرع المستلِم (مطلوبة للتثبيت حين يلزم تأكيد الاستلام).</summary>
+        public int? ToPosNumber { get; set; }
         public string? Notes { get; set; }
         public List<LineRequest>? Lines { get; set; }
     }
@@ -69,7 +71,12 @@ public sealed class TransferService(
         Guid ToBranchId,
         string Status,
         bool RequiresReceipt,
-        int SendRound);
+        int SendRound,
+        int? ToPosNumber,
+        string? ToPosName);
+
+    /// <summary>نقطة بيع في فرع: من سجل نقاط المركز أو محطات الفروع المنسوخة إليه.</summary>
+    private sealed record PointRow(Guid BranchId, int PosNumber, string PosName);
 
     private sealed record LineRow(
         Guid LineId,
@@ -91,9 +98,12 @@ public sealed class TransferService(
         await using var central = await OpenCentralAsync(cancellationToken);
         // أسماء غير مكررة: عند تكرار الاسم يبقى فرع الجهاز أو الفرع الذي يعمل فعلاً (قرار المالك 9 ديسمبر).
         var branches = await BranchDirectory.ReadDistinctAsync(central, null, actor.BranchId, actor.BusinessId, cancellationToken);
+        var points = await PointsAsync(central, null, actor.BusinessId, cancellationToken);
         return new
         {
             currentBranchId = actor.BranchId,
+            currentPosNumber = await ActorPosAsync(actor, cancellationToken),
+            points = points.Select(point => new { branchId = point.BranchId, posNumber = point.PosNumber, posName = point.PosName }),
             requireReceipt = await RequireReceiptAsync(central, null, actor.BusinessId, cancellationToken),
             canManageSettings,
             branches = branches.Select(branch => new
@@ -173,8 +183,10 @@ public sealed class TransferService(
         Id(command, "@business", actor.BusinessId);
         if (incoming)
         {
-            filters.Add("transfer.ToBranchID = @current AND transfer.Status = N'InTransit'");
+            // الواردة إليّ: إلى هذه النقطة، أو تحويل قديم بلا نقطة إلى هذا الفرع.
+            filters.Add("transfer.ToBranchID = @current AND transfer.Status = N'InTransit' AND (transfer.ToPosNumber IS NULL OR transfer.ToPosNumber = @pos)");
             Id(command, "@current", actor.BranchId);
+            command.Parameters.Add("@pos", SqlDbType.Int).Value = await ActorPosAsync(actor, cancellationToken);
         }
         else
         {
@@ -211,7 +223,8 @@ public sealed class TransferService(
                     transfer.CreatedByName, transfer.SentAt, transfer.SentByName, transfer.ReceivedAt, transfer.ReceivedByName,
                     transfer.Notes,
                     (SELECT COUNT(*) FROM dbo.StockTransferPostings AS posting
-                     WHERE posting.TransferID = transfer.TransferID AND posting.Status <> N'Applied') AS Waiting
+                     WHERE posting.TransferID = transfer.TransferID AND posting.Status <> N'Applied') AS Waiting,
+                    transfer.ToPosNumber, transfer.ToPosName
              FROM dbo.StockTransfers AS transfer
              LEFT JOIN dbo.Branches AS fromBranch ON fromBranch.BranchID = transfer.FromBranchID
              LEFT JOIN dbo.Branches AS toBranch ON toBranch.BranchID = transfer.ToBranchID
@@ -246,6 +259,8 @@ public sealed class TransferService(
                 receivedByName = NullableString(reader, 16),
                 notes = NullableString(reader, 17),
                 waitingBranches = reader.GetInt32(18),
+                toPosNumber = reader.IsDBNull(19) ? (int?)null : reader.GetInt32(19),
+                toPosName = NullableString(reader, 20),
             });
         }
 
@@ -276,6 +291,13 @@ public sealed class TransferService(
         var (branches, links, items) = await SaveLookupsAsync(central, actor.BusinessId, lines.Select(line => line.ItemId).ToList(), cancellationToken);
         if (!branches.ContainsKey(fromBranch)) throw new TransferException("الفرع المرسِل غير موجود أو غير نشط.");
         if (!branches.ContainsKey(toBranch)) throw new TransferException("الفرع المستلِم غير موجود أو غير نشط.");
+        PointRow? toPoint = null;
+        if (request.ToPosNumber is int wantedPos && wantedPos > 0)
+        {
+            toPoint = (await PointsAsync(central, null, actor.BusinessId, cancellationToken))
+                .FirstOrDefault(point => point.BranchId == toBranch && point.PosNumber == wantedPos)
+                ?? throw new TransferException("نقطة الاستلام ليست من الفرع المستلِم أو موقوفة. اخترها من جديد.");
+        }
 
         var rows = new List<object>(lines.Count);
         var number = 0;
@@ -318,7 +340,7 @@ public sealed class TransferService(
                 IF @status IS NULL BEGIN ROLLBACK TRANSACTION; SELECT -1; RETURN; END;
                 IF @status <> N'Draft' BEGIN ROLLBACK TRANSACTION; SELECT -2; RETURN; END;
                 UPDATE dbo.StockTransfers
-                SET FromBranchID = @from, ToBranchID = @to, Notes = @notes, UpdatedAt = SYSUTCDATETIME()
+                SET FromBranchID = @from, ToBranchID = @to, ToPosNumber = @toPos, ToPosName = @toPosName, Notes = @notes, UpdatedAt = SYSUTCDATETIME()
                 WHERE TransferID = @id;
                 DELETE FROM dbo.StockTransferLines WHERE TransferID = @id;
             END
@@ -327,8 +349,8 @@ public sealed class TransferService(
                 DECLARE @number int = ISNULL((SELECT MAX(TransferNumber) FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
                                               WHERE BusinessID = @business), 0) + 1;
                 INSERT INTO dbo.StockTransfers
-                    (TransferID, BusinessID, TransferNumber, FromBranchID, ToBranchID, Status, Notes, CreatedByUserID, CreatedByName)
-                VALUES (@id, @business, @number, @from, @to, N'Draft', @notes, @user, @userName);
+                    (TransferID, BusinessID, TransferNumber, FromBranchID, ToBranchID, ToPosNumber, ToPosName, Status, Notes, CreatedByUserID, CreatedByName)
+                VALUES (@id, @business, @number, @from, @to, @toPos, @toPosName, N'Draft', @notes, @user, @userName);
             END;
 
             INSERT INTO dbo.StockTransferLines
@@ -357,6 +379,8 @@ public sealed class TransferService(
             Id(save, "@business", actor.BusinessId);
             Id(save, "@from", fromBranch);
             Id(save, "@to", toBranch);
+            save.Parameters.Add("@toPos", SqlDbType.Int).Value = (object?)toPoint?.PosNumber ?? DBNull.Value;
+            Text(save, "@toPosName", Limit(toPoint?.PosName, 200), 200);
             Text(save, "@notes", notes, TransferRules.MaxNotes);
             Id(save, "@user", actor.UserId);
             Text(save, "@userName", Limit(actor.DisplayName, 200), 200);
@@ -447,6 +471,21 @@ public sealed class TransferService(
                 }
 
                 if (lines.Count == 0) throw new TransferException("أضف صنفاً واحداً على الأقل.");
+                if (requires)
+                {
+                    // تأكيد الاستلام مفعّل: لا يُثبَّت التحويل إلا لنقطة محددة في الفرع المستلِم، فلا يستلمه غيرها.
+                    if (header.ToPosNumber is not int toPos)
+                    {
+                        throw new TransferException("اختر نقطة الاستلام في الفرع المستلِم قبل التثبيت.");
+                    }
+
+                    if (!(await PointsAsync(central, transaction, actor.BusinessId, cancellationToken))
+                            .Any(point => point.BranchId == header.ToBranchId && point.PosNumber == toPos))
+                    {
+                        throw new TransferException("نقطة الاستلام لم تعد نشطة في الفرع المستلِم. اختر نقطة أخرى.");
+                    }
+                }
+
                 var round = header.SendRound + 1;
                 var states = lines.Select(line => State(line, numbers)).ToList();
                 var plans = TransferRules.PlanSend(header.FromBranchId, header.ToBranchId, states, requires);
@@ -527,9 +566,11 @@ public sealed class TransferService(
                 await CentralStock.RequireReadyAsync(central, transaction, cancellationToken);
                 var (header, _, lines, _, numbers) = await LoadForPostingAsync(central, transaction, actor, transferId, cancellationToken);
                 if (header.Status != TransferStatuses.InTransit) throw new TransferException("التحويل ليس بانتظار الاستلام.", StatusCodes.Status409Conflict);
-                if (header.ToBranchId != actor.BranchId && !isAdmin)
+                var receiveProblem = TransferRules.ReceiveProblem(
+                    header.ToBranchId, header.ToPosNumber, header.ToPosName, actor.BranchId, await ActorPosAsync(actor, cancellationToken));
+                if (receiveProblem is not null)
                 {
-                    throw new TransferException("الاستلام من جهاز في الفرع المستلِم، أو بواسطة المدير.", StatusCodes.Status403Forbidden);
+                    throw new TransferException(receiveProblem, StatusCodes.Status403Forbidden);
                 }
 
                 var received = TransferRules.CleanReceived(
@@ -817,7 +858,8 @@ public sealed class TransferService(
                    (SELECT COUNT(*) FROM dbo.StockTransferPostings AS posting
                     WHERE posting.TransferID = transfer.TransferID AND posting.Status = N'Pending'),
                    (SELECT TOP (1) posting.Message FROM dbo.StockTransferPostings AS posting
-                    WHERE posting.TransferID = transfer.TransferID AND posting.Status = N'Failed' ORDER BY posting.AppliedAt DESC)
+                    WHERE posting.TransferID = transfer.TransferID AND posting.Status = N'Failed' ORDER BY posting.AppliedAt DESC),
+                   transfer.ToPosNumber, transfer.ToPosName
             FROM dbo.StockTransfers AS transfer
             LEFT JOIN dbo.Branches AS fromBranch ON fromBranch.BranchID = transfer.FromBranchID
             LEFT JOIN dbo.Branches AS toBranch ON toBranch.BranchID = transfer.ToBranchID
@@ -842,9 +884,12 @@ public sealed class TransferService(
             transaction);
         Id(command, "@id", transferId);
         Id(command, "@business", actor.BusinessId);
+        var actorPos = await ActorPosAsync(actor, cancellationToken);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
         var toBranch = reader.GetGuid(4);
+        int? toPosNumber = reader.IsDBNull(21) ? null : reader.GetInt32(21);
+        var toPosName = NullableString(reader, 22);
         var status = reader.GetString(6);
         var requires = reader.GetBoolean(7);
         var header = new
@@ -871,7 +916,10 @@ public sealed class TransferService(
             receivedByName = NullableString(reader, 18),
             pendingPostings = reader.GetInt32(19),
             failedMessage = NullableString(reader, 20),
-            canReceive = status == TransferStatuses.InTransit && (toBranch == actor.BranchId || isAdmin),
+            toPosNumber,
+            toPosName,
+            canReceive = status == TransferStatuses.InTransit
+                && TransferRules.ReceiveProblem(toBranch, toPosNumber, toPosName, actor.BranchId, actorPos) is null,
         };
 
         await reader.NextResultAsync(cancellationToken);
@@ -1077,7 +1125,7 @@ public sealed class TransferService(
     {
         await using var command = new SqlCommand(
             $"""
-             SELECT TransferID, TransferNumber, BusinessID, FromBranchID, ToBranchID, Status, RequiresReceipt, SendRound
+             SELECT TransferID, TransferNumber, BusinessID, FromBranchID, ToBranchID, Status, RequiresReceipt, SendRound, ToPosNumber, ToPosName
              FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
              WHERE TransferID = @id AND BusinessID = @business;
              {BranchesSql}
@@ -1094,7 +1142,8 @@ public sealed class TransferService(
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
         var header = new Header(reader.GetGuid(0), reader.GetInt32(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(4),
-            reader.GetString(5), reader.GetBoolean(6), reader.GetInt32(7));
+            reader.GetString(5), reader.GetBoolean(6), reader.GetInt32(7),
+            reader.IsDBNull(8) ? null : reader.GetInt32(8), NullableString(reader, 9));
         await reader.NextResultAsync(cancellationToken);
         var branches = new Dictionary<Guid, string>();
         while (await reader.ReadAsync(cancellationToken)) branches[reader.GetGuid(0)] = reader.GetString(1);
@@ -1118,7 +1167,7 @@ public sealed class TransferService(
     {
         await using var command = new SqlCommand(
             """
-            SELECT TransferID, TransferNumber, BusinessID, FromBranchID, ToBranchID, Status, RequiresReceipt, SendRound
+            SELECT TransferID, TransferNumber, BusinessID, FromBranchID, ToBranchID, Status, RequiresReceipt, SendRound, ToPosNumber, ToPosName
             FROM dbo.StockTransfers WITH (UPDLOCK, HOLDLOCK)
             WHERE TransferID = @id AND BusinessID = @business;
             """,
@@ -1129,7 +1178,8 @@ public sealed class TransferService(
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
         return new Header(reader.GetGuid(0), reader.GetInt32(1), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(4),
-            reader.GetString(5), reader.GetBoolean(6), reader.GetInt32(7));
+            reader.GetString(5), reader.GetBoolean(6), reader.GetInt32(7),
+            reader.IsDBNull(8) ? null : reader.GetInt32(8), NullableString(reader, 9));
     }
 
     private static async Task<List<LineRow>> LinesAsync(SqlConnection central, SqlTransaction? transaction, Guid transferId, CancellationToken cancellationToken)
@@ -1174,6 +1224,74 @@ public sealed class TransferService(
     private static TransferLineState State(LineRow line, IReadOnlyDictionary<Guid, (string Number, string? Name)> owners) =>
         new(line.LineId, line.OwnerItemId, owners.TryGetValue(line.OwnerItemId, out var owner) ? owner.Number : line.ItemNumber,
             line.OwnerFactor, line.Quantity, line.ReceivedQuantity);
+
+    /// <summary>
+    /// نقاط البيع النشطة في فروع المنشأة: سجل نقاط المركز (نقاط البيع، لا قواعد المزامنة) ومحطات الفروع المنسوخة للمركز
+    /// (محطات الأجهزة التابعة 100000+رقم تظهر من السجل برقمها الحقيقي).
+    /// </summary>
+    private static async Task<List<PointRow>> PointsAsync(SqlConnection central, SqlTransaction? transaction, Guid businessId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT registry.BranchID, registry.PosNumber, registry.PosName
+            FROM dbo.CentralPosRegistry AS registry
+            INNER JOIN dbo.Branches AS branch ON branch.BranchID = registry.BranchID
+            WHERE registry.Status = N'Active' AND registry.PointType = N'Sales'
+              AND branch.IsActive = 1 AND branch.BusinessID = @business;
+            SELECT station.BranchID, station.StationNumber, station.StationName
+            FROM dbo.POSStations AS station
+            INNER JOIN dbo.Branches AS branch ON branch.BranchID = station.BranchID
+            WHERE station.IsActive = 1 AND station.StationNumber > 0 AND station.StationNumber < @followerBase
+              AND branch.IsActive = 1 AND branch.BusinessID = @business;
+            """,
+            central,
+            transaction);
+        Id(command, "@business", businessId);
+        command.Parameters.Add("@followerBase", SqlDbType.Int).Value = XtraPOS.Api.CentralHost.CentralFollowerRoute.StationNumberBase;
+        var points = new List<PointRow>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        do
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var point = new PointRow(reader.GetGuid(0), reader.GetInt32(1), NullableString(reader, 2) ?? "");
+                if (!points.Any(known => known.BranchId == point.BranchId && known.PosNumber == point.PosNumber)) points.Add(point);
+            }
+        }
+        while (await reader.NextResultAsync(cancellationToken));
+
+        return points
+            .Select(point => point with { PosName = string.IsNullOrWhiteSpace(point.PosName) ? $"نقطة {point.PosNumber}" : point.PosName.Trim() })
+            .OrderBy(point => point.PosNumber)
+            .ToList();
+    }
+
+    /// <summary>
+    /// رقم نقطة هذا الجهاز: النقطة التابعة من ربطها، وحاسوب الفرع من محطته في قاعدة الفرع. صفر = غير معروف (لا يستلم تحويلاً لنقطة).
+    /// </summary>
+    private async Task<int> ActorPosAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is { } route) return route.PosNumber;
+        var connectionString = connections.TryCreateBranchConnectionString();
+        if (connectionString is null) return 0;
+        try
+        {
+            await using var local = new SqlConnection(connectionString);
+            await local.OpenAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                "SELECT StationNumber FROM dbo.POSStations WHERE StationID = @station;",
+                local);
+            Id(command, "@station", actor.StationId);
+            return await command.ExecuteScalarAsync(cancellationToken) is int number
+                ? XtraPOS.Api.Sales.CashTransferService.PointNumber(number)
+                : 0;
+        }
+        catch (SqlException exception)
+        {
+            logger.LogWarning(exception, "Could not read this device's POS number for stock transfer receipt.");
+            return 0;
+        }
+    }
 
     private const string BranchesSql =
         """

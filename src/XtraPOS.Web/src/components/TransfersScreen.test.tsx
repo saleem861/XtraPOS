@@ -30,6 +30,12 @@ const sugar: TransferItemInfo = {
 
 const setup = {
   currentBranchId: "store",
+  currentPosNumber: 1,
+  points: [
+    { branchId: "store", posNumber: 1, posName: "كاونتر 1" },
+    { branchId: "nablus", posNumber: 5, posName: "كاونتر 5" },
+    { branchId: "nablus", posNumber: 6, posName: "كاونتر 6" },
+  ],
   requireReceipt: false,
   canManageSettings: true,
   branches: [
@@ -43,6 +49,7 @@ function detail(status: TransferDetail["transfer"]["status"], quantity: number, 
   return {
     transfer: {
       transferId: "t1", transferNumber: 12, fromBranchId: "store", fromBranchName: "المستودع", toBranchId: "nablus", toBranchName: "فرع نابلس",
+      toPosNumber: requiresReceipt ? 5 : null, toPosName: requiresReceipt ? "كاونتر 5" : null,
       status, statusText: "", requiresReceipt, notes: null, totalQuantity: quantity, lineCount: 1, hasDifference: false, everSent: sent,
       createdAt: "2026-12-09T08:00:00Z", createdByName: "مشرف", sentAt: sent ? "2026-12-09T08:05:00Z" : null, sentByName: sent ? "مشرف" : null,
       receivedAt: status === "Received" ? "2026-12-09T08:05:00Z" : null, receivedByName: null, pendingPostings: 0, failedMessage: null, canReceive,
@@ -57,12 +64,12 @@ function detail(status: TransferDetail["transfer"]["status"], quantity: number, 
 
 type Call = { url: string; method: string; body: unknown };
 
-function stub(calls: Call[], options: { list?: TransferSummary[]; get?: TransferDetail } = {}) {
+function stub(calls: Call[], options: { list?: TransferSummary[]; get?: TransferDetail; requireReceipt?: boolean } = {}) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
-    if (url === "/api/transfers/setup") return reply(setup);
+    if (url === "/api/transfers/setup") return reply({ ...setup, requireReceipt: options.requireReceipt ?? false });
     if (url.startsWith("/api/transfers/items")) return reply({ items: [sugar] });
     if (url === "/api/transfers" && method === "POST") return reply(detail("Draft", 5));
     if (url.endsWith("/send")) return reply(detail("Received", 5));
@@ -106,10 +113,39 @@ describe("TransfersScreen", () => {
 
     await screen.findByText(/ثُبّت التحويل/);
     const save = calls.find((call) => call.url === "/api/transfers" && call.method === "POST");
-    expect(save?.body).toEqual({ transferId: null, fromBranchId: "store", toBranchId: "nablus", notes: "", lines: [{ itemId: "i1", quantity: 5 }] });
+    expect(save?.body).toEqual({ transferId: null, fromBranchId: "store", toBranchId: "nablus", toPosNumber: null, notes: "", lines: [{ itemId: "i1", quantity: 5 }] });
     expect(JSON.stringify(save?.body)).not.toContain("cost");
     expect(calls.some((call) => call.url === "/api/transfers/t1/send" && call.method === "POST")).toBe(true);
     expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
+  });
+
+  it("with receipt confirmation, asks for the receiving point and sends it with the transfer", async () => {
+    const calls: Call[] = [];
+    stub(calls, { requireReceipt: true });
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await screen.findByDisplayValue("عند الحفظ");
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    await screen.findByLabelText("كمية 100");
+
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("اختر نقطة الاستلام");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // نقاط الفرع المستلِم فقط.
+    const point = screen.getByLabelText("نقطة الاستلام") as HTMLSelectElement;
+    expect(Array.from(point.options).map((option) => option.textContent)).toEqual(["اختر النقطة", "كاونتر 5 (5)", "كاونتر 6 (6)"]);
+    fireEvent.change(point, { target: { value: "5" } });
+
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
+    const dialog = await screen.findByRole("dialog", { name: "تثبيت التحويل" });
+    expect(dialog.textContent).toContain("فرع نابلس — كاونتر 5 (5)");
+    await user.click(within(dialog).getByRole("button", { name: "تثبيت" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/transfers/t1/send")).toBe(true));
+    const save = calls.find((call) => call.url === "/api/transfers" && call.method === "POST");
+    expect((save?.body as { toPosNumber: number }).toPosNumber).toBe(5);
   });
 
   it("receives an incoming transfer with the quantity that arrived", async () => {

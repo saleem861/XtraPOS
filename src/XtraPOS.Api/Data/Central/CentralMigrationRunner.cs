@@ -207,6 +207,10 @@ public sealed class CentralMigrationRunner
     public const string CashDrawerCountTypeMigrationId = "075_CentralCashDrawerCountType";
     public const string CashDrawerCountTypeMigrationName = "Cash drawer count type";
 
+    // تحويل البضاعة يُستلم من النقطة التي اختارها المرسِل فقط (قرار المالك 17 ديسمبر 2026). Nullable columns.
+    public const string StockTransferPointMigrationId = "076_CentralStockTransferPoint";
+    public const string StockTransferPointMigrationName = "Stock transfer receiving point";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -285,6 +289,7 @@ public sealed class CentralMigrationRunner
         (CashBudgetReversalsMigrationId, CashBudgetReversalsMigrationName, "XtraPOS.Api.Data.Shared.CashBudgetReversals.sql"),
         (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
         (CashDrawerCountTypeMigrationId, CashDrawerCountTypeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
+        (StockTransferPointMigrationId, StockTransferPointMigrationName, "XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql"),
     ];
 
     private static readonly string ApplicationVersion =

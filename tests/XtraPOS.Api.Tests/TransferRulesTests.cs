@@ -112,4 +112,20 @@ public sealed class TransferRulesTests
         Assert.Equal("مستلمة", TransferRules.StatusText(TransferStatuses.Received, true));
         Assert.Equal("مرسلة، بانتظار الاستلام", TransferRules.StatusText(TransferStatuses.InTransit, true));
     }
+
+    [Fact]
+    public void Receipt_OnlyFromTheChosenPoint_NoManagerException()
+    {
+        var store = Guid.NewGuid();
+        var shop = Guid.NewGuid();
+        Assert.Null(TransferRules.ReceiveProblem(store, 5, "كاونتر 5", store, 5));
+        Assert.Contains("كاونتر 5 (5)", TransferRules.ReceiveProblem(store, 5, "كاونتر 5", store, 6));
+        Assert.NotNull(TransferRules.ReceiveProblem(store, 5, "كاونتر 5", shop, 5));
+        Assert.NotNull(TransferRules.ReceiveProblem(store, 5, null, store, 0));
+        // تحويل قديم بلا نقطة: أي نقطة في الفرع المستلِم، ولا أحد من فرع آخر.
+        Assert.Null(TransferRules.ReceiveProblem(store, null, null, store, 6));
+        Assert.NotNull(TransferRules.ReceiveProblem(store, null, null, shop, 1));
+        Assert.Equal("076_CentralStockTransferPoint", XtraPOS.Api.Data.Central.CentralMigrationRunner.StockTransferPointMigrationId);
+        Assert.NotNull(typeof(TransferRules).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql"));
+    }
 }

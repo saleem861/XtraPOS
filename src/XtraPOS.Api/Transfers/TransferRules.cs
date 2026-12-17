@@ -137,6 +137,24 @@ public static class TransferRules
     public static bool HasDifference(IEnumerable<TransferLineState> lines) =>
         lines.Any(line => line.ReceivedQuantity is decimal received && received != line.Quantity);
 
+    /// <summary>
+    /// من يستلم (قرار المالك 17 ديسمبر 2026): النقطة التي اختارها المرسِل فقط، ولا استثناء للمدير من جهاز آخر.
+    /// تحويل قديم بلا نقطة: أي نقطة في الفرع المستلِم. null = مسموح، وإلا سبب المنع.
+    /// </summary>
+    public static string? ReceiveProblem(Guid toBranchId, int? toPosNumber, string? toPosName, Guid actorBranchId, int actorPosNumber)
+    {
+        if (actorBranchId != toBranchId) return "الاستلام من نقطة في الفرع المستلِم فقط.";
+        if (toPosNumber is int wanted && wanted != actorPosNumber)
+        {
+            return $"هذا التحويل يُستلم من نقطة «{PointText(toPosNumber, toPosName)}» فقط.";
+        }
+
+        return null;
+    }
+
+    public static string PointText(int? posNumber, string? posName) =>
+        posNumber is not int number ? "" : string.IsNullOrWhiteSpace(posName) ? $"نقطة {number}" : $"{posName.Trim()} ({number})";
+
     public static string StatusText(string status, bool requiresReceipt) => status switch
     {
         TransferStatuses.Draft => "مسودة",

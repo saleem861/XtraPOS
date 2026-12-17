@@ -136,6 +136,7 @@ public sealed class PurchaseTransferBatchTests(ITestOutputHelper output)
             $"""
              INSERT INTO dbo.BranchStockSnapshots (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, BalanceUpdatedAt)
              SELECT '{from}', ItemID, ItemNumber, 100, 1, SYSUTCDATETIME() FROM dbo.Items WHERE ItemNumber LIKE N'BP-%';
+             INSERT INTO dbo.CentralPosRegistry (PosNumber, BranchID, PosName, Status) VALUES (5, '{to}', N'كاونتر 5', N'Active'), (6, '{to}', N'كاونتر 6', N'Active');
              """);
 
         var lines = new List<TransferService.LineRequest>();
@@ -198,16 +199,57 @@ public sealed class PurchaseTransferBatchTests(ITestOutputHelper output)
 
             // بتأكيد الاستلام: التثبيت يُنقص المرسِل فقط، والاستلام يُضيف المستلَم فعلاً (مع فرق في سطر).
             await central.ExecuteAsync($"INSERT INTO dbo.StockTransferSettings (BusinessID, RequireReceipt) VALUES ('{FollowerCentralDatabase.Business}', 1);");
+            // قرار المالك 17 ديسمبر: لا تثبيت بلا نقطة استلام، والنقطة من الفرع المستلِم.
+            var noPoint = await Assert.ThrowsAsync<TransferException>(() => transfers.SendAsync(actor, transferId, isAdmin: true, CancellationToken.None));
+            Assert.Contains("نقطة الاستلام", noPoint.Message);
+            request.ToPosNumber = FollowerCentralDatabase.PosNumber;
+            await Assert.ThrowsAsync<TransferException>(() => transfers.SaveAsync(actor, request, isAdmin: true, CancellationToken.None));
+            request.ToPosNumber = 5;
+            var withPoint = Json(await transfers.SaveAsync(actor, request, isAdmin: true, CancellationToken.None));
+            Assert.Equal(5, withPoint.GetProperty("transfer").GetProperty("toPosNumber").GetInt32());
+            Assert.Equal("كاونتر 5", withPoint.GetProperty("transfer").GetProperty("toPosName").GetString());
+
             var inTransit = Json(await transfers.SendAsync(actor, transferId, isAdmin: true, CancellationToken.None));
             Assert.Equal("InTransit", inTransit.GetProperty("transfer").GetProperty("status").GetString());
+            // المرسِل (حتى لو كان مديراً) لا يستلم.
+            Assert.False(inTransit.GetProperty("transfer").GetProperty("canReceive").GetBoolean());
             var received = inTransit.GetProperty("lines").EnumerateArray()
                 .Select((line, index) => new TransferService.ReceivedLine
                 {
                     LineId = line.GetProperty("lineId").GetGuid(),
                     ReceivedQuantity = index == 0 ? 0m : line.GetProperty("quantity").GetDecimal(),
                 }).ToList();
+            var byAdmin = await Assert.ThrowsAsync<TransferException>(() => transfers.ReceiveAsync(actor, transferId, new TransferService.ReceiveRequest { Lines = received }, isAdmin: true, CancellationToken.None));
+            Assert.Equal(403, byAdmin.StatusCode);
+        });
+
+        var receiver = actor with { BranchId = to };
+        // نقطة أخرى في الفرع المستلِم: لا تراه في «الواردة إليّ» ولا تستلمه.
+        await central.AsPointAsync(to, 6, async () =>
+        {
+            var transferId = (Guid)(await central.ScalarAsync("SELECT TOP (1) TransferID FROM dbo.StockTransfers;"))!;
+            var incoming = Json(await transfers.ListAsync(receiver, null, null, null, null, incoming: true, CancellationToken.None));
+            Assert.Equal(0, incoming.GetProperty("transfers").GetArrayLength());
+            var other = await Assert.ThrowsAsync<TransferException>(() => transfers.ReceiveAsync(receiver, transferId, new TransferService.ReceiveRequest(), isAdmin: true, CancellationToken.None));
+            Assert.Equal(403, other.StatusCode);
+            Assert.Contains("كاونتر 5", other.Message);
+        });
+
+        await central.AsPointAsync(to, 5, async () =>
+        {
+            var transferId = (Guid)(await central.ScalarAsync("SELECT TOP (1) TransferID FROM dbo.StockTransfers;"))!;
+            var incoming = Json(await transfers.ListAsync(receiver, null, null, null, null, incoming: true, CancellationToken.None));
+            Assert.Equal(1, incoming.GetProperty("transfers").GetArrayLength());
+            var detail = Json(await transfers.GetAsync(receiver, transferId, isAdmin: false, CancellationToken.None));
+            Assert.True(detail.GetProperty("transfer").GetProperty("canReceive").GetBoolean());
+            var received = detail.GetProperty("lines").EnumerateArray()
+                .Select((line, index) => new TransferService.ReceivedLine
+                {
+                    LineId = line.GetProperty("lineId").GetGuid(),
+                    ReceivedQuantity = index == 0 ? 0m : line.GetProperty("quantity").GetDecimal(),
+                }).ToList();
             watch.Restart();
-            var done = Json(await transfers.ReceiveAsync(actor, transferId, new TransferService.ReceiveRequest { Lines = received }, isAdmin: true, CancellationToken.None));
+            var done = Json(await transfers.ReceiveAsync(receiver, transferId, new TransferService.ReceiveRequest { Lines = received }, isAdmin: false, CancellationToken.None));
             output.WriteLine($"receive: {watch.ElapsedMilliseconds} ms");
             Assert.Equal("Received", done.GetProperty("transfer").GetProperty("status").GetString());
             Assert.True(done.GetProperty("transfer").GetProperty("hasDifference").GetBoolean());
