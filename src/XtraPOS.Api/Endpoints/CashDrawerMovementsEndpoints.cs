@@ -13,6 +13,7 @@ public static class CashDrawerMovementsEndpoints
     {
         app.MapGet("/api/cash-drawer/movements", ListAsync);
         app.MapGet("/api/cash-drawer/movements/export", ExportAsync);
+        app.MapPost("/api/cash-drawer/movements/reject", RejectAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -94,6 +95,38 @@ public static class CashDrawerMovementsEndpoints
         var fileName = $"حركات-الجرار-{start:yyyyMMdd}-{end:yyyyMMdd}.xlsx";
         http.Response.Headers["X-Export-File-Name"] = Uri.EscapeDataString(fileName);
         return Results.File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
+    }
+
+    private static async Task<IResult> RejectAsync(
+        RejectBody? body,
+        HttpContext http,
+        AuthService auth,
+        PermissionService permissions,
+        CashDrawerMovementsService movements,
+        CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(http, auth, permissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (body is null || body.Id == Guid.Empty)
+        {
+            return Results.Json(new { message = "الحركة غير موجودة." }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
+        try
+        {
+            return Results.Ok(await movements.RejectAsync(caller.Context!, caller.ManageAll, body.Kind, body.Id, body.Reason, cancellationToken));
+        }
+        catch (CashDrawerMovementsException exception)
+        {
+            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+        }
+    }
+
+    private sealed class RejectBody
+    {
+        public string? Kind { get; set; }
+        public Guid Id { get; set; }
+        public string? Reason { get; set; }
     }
 
     private static CashDrawerMovementsFilter Filter(DateOnly start, DateOnly end, Guid? branchId, Guid? stationId, string? kind)

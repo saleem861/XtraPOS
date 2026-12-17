@@ -19,6 +19,10 @@ export interface DrawerMoveItem {
   userName: string;
   status: string;
   reference: string | null;
+  /** معرّف التحويل أو النفقة أو الميزانية. */
+  sourceId: string;
+  /** يمكن رفضها: تحويل معلّق، أو نفقة/ميزانية فعّالة. */
+  rejectable: boolean;
 }
 
 export interface DrawerMovesSummary {
@@ -37,6 +41,8 @@ export interface DrawerMovesList {
   source: "central" | "local";
   notice: string | null;
   canManageAll: boolean;
+  /** «رفض الحركة» للمدير فقط. */
+  canReject: boolean;
   branchId: string;
   stationId: string;
   branchName: string | null;
@@ -139,6 +145,14 @@ export function createDrawerMovesClient(session: DeviceSession) {
       const response = await fetch(`/api/cash-drawer/movements?${drawerMovesQuery(filters)}`, { headers });
       return readJson<DrawerMovesList>(response, "تعذر تحميل حركات الجرار.");
     },
+    async reject(item: DrawerMoveItem, reason: string) {
+      const response = await fetch("/api/cash-drawer/movements/reject", {
+        method: "POST",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: item.kind, id: item.sourceId, reason: reason.trim() }),
+      });
+      return readJson<{ message: string }>(response, "تعذر رفض الحركة.");
+    },
     async exportExcel(filters: DrawerMovesFilters) {
       const response = await fetch(`/api/cash-drawer/movements/export?${drawerMovesQuery(filters)}`, { headers });
       if (!response.ok) await readJson<never>(response, "تعذر تصدير حركات الجرار.");
@@ -146,4 +160,13 @@ export function createDrawerMovesClient(session: DeviceSession) {
       return { blob: await response.blob(), fileName: name ? decodeURIComponent(name) : "حركات-الجرار.xlsx" };
     },
   };
+}
+
+/** ما يحدث عند رفض الحركة، كما يُشرح في نافذة التأكيد. */
+export function rejectEffectText(item: DrawerMoveItem) {
+  if (item.kind === "Transfer") {
+    return "يُرفض التحويل ولا تستلمه النقطة المستلمة، ويظهر المبلغ في «استقبال» عند النقطة المرسلة، ويعود إلى جرارها حين تستلمه.";
+  }
+  const what = item.kind === "Expense" ? "نفقة" : "ميزانية";
+  return `يُسجَّل قيد ${what} معاكس بنفس المبلغ على نفس النقطة، فيعود المبلغ إلى جرارها. الحركة الأصلية تبقى ولا تُحذف.`;
 }

@@ -34,7 +34,9 @@ public sealed record CashDrawerMovementItem(
     string? Note,
     string UserName,
     string Status,
-    string? Reference);
+    string? Reference,
+    Guid SourceId,
+    bool Rejectable);
 
 public sealed record CashDrawerMovementsSummary(
     int Count,
@@ -57,7 +59,13 @@ public sealed class CashDrawerMovementsException(string message, int statusCode)
 /// (التحويلات بين النقاط، النفقات، الميزانيات) في فترة. الفرع والنقطة إلزاميان، والافتراض نقطة هذا الجهاز.
 /// المدير يختار أي فرع، والمشرف فرعه فقط. قراءة فقط.
 /// </summary>
-public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, CashBudgetService budgets, CashExpenseService expenses)
+public sealed class CashDrawerMovementsService(
+    SyncEndpointStore endpoints,
+    CashBudgetService budgets,
+    CashExpenseService expenses,
+    CashTransferService transfers,
+    CashExpenseReviewService expenseReview,
+    CashBudgetReviewService budgetReview)
 {
     public const int MaxRows = 2000;
     public const string KindTransfer = "Transfer";
@@ -89,6 +97,8 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
             source,
             notice,
             canManageAll = manageAll,
+            // «رفض الحركة» للمدير فقط.
+            canReject = manageAll,
             branchId = branchKey,
             stationId = stationKey,
             branchName = scope.BranchName,
@@ -117,6 +127,48 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
         var items = await ReadItemsAsync(connection, scope, filter, cancellationToken);
         var point = $"{scope.BranchName ?? "—"} — نقطة {scope.StationNumber?.ToString(CultureInfo.InvariantCulture) ?? ""} {scope.StationName ?? ""}".Trim();
         return (items, Summarize(items), source, point);
+    }
+
+    /// <summary>
+    /// «رفض الحركة» (للمدير): التحويل المعلّق يُرفض ويعود معاكسه لاستقبال النقطة المرسلة؛
+    /// النفقة والميزانية تُعكسان بقيد سالب على نفس النقطة فيعود المبلغ إلى جرارها. لا حذف.
+    /// </summary>
+    public async Task<object> RejectAsync(PosDeviceContext actor, bool manageAll, string? kind, Guid sourceId, string? reason, CancellationToken cancellationToken)
+    {
+        if (!manageAll)
+        {
+            throw new CashDrawerMovementsException("رفض الحركة للمدير فقط.", StatusCodes.Status403Forbidden);
+        }
+
+        var text = (reason ?? "").Trim();
+        if (text.Length == 0)
+        {
+            throw new CashDrawerMovementsException("اكتب سبب الرفض.", StatusCodes.Status400BadRequest);
+        }
+
+        var note = "رفض المدير: " + text;
+        try
+        {
+            return kind switch
+            {
+                KindTransfer => await transfers.ManagerRejectAsync(actor, sourceId, text, cancellationToken),
+                KindExpense => await expenseReview.ReverseAsync(actor, true, sourceId, note, cancellationToken),
+                KindBudget => await budgetReview.ReverseAsync(actor, true, sourceId, note, cancellationToken),
+                _ => throw new CashDrawerMovementsException("نوع الحركة غير معروف.", StatusCodes.Status400BadRequest),
+            };
+        }
+        catch (CashTransferException exception)
+        {
+            throw new CashDrawerMovementsException(exception.Message, exception.StatusCode);
+        }
+        catch (CashExpenseException exception)
+        {
+            throw new CashDrawerMovementsException(exception.Message, exception.StatusCode);
+        }
+        catch (CashBudgetException exception)
+        {
+            throw new CashDrawerMovementsException(exception.Message, exception.StatusCode);
+        }
     }
 
     public static CashDrawerMovementsSummary Summarize(IReadOnlyCollection<CashDrawerMovementItem> items)
@@ -329,7 +381,8 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
                             THEN COALESCE(t.Note + N' — ', N'') + N'سبب الرفض: ' + t.RejectReason ELSE t.Note END,
                        t.SentByName,
                        CASE WHEN t.Kind = N'Return' THEN N'ReturnSent' ELSE t.Status END,
-                       t.ReferenceNumber
+                       t.ReferenceNumber, t.TransferID,
+                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END
                 FROM dbo.CashTransfers AS t
                 WHERE t.FromStationID IN (SELECT StationID FROM @stations) AND t.SentAt >= @start AND t.SentAt < @end
                 UNION ALL
@@ -343,7 +396,8 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
                             THEN COALESCE(t.Note + N' — ', N'') + N'سبب الرفض: ' + t.RejectReason ELSE t.Note END,
                        COALESCE(t.ReceivedByName, t.SentByName),
                        t.Status,
-                       t.ReferenceNumber
+                       t.ReferenceNumber, t.TransferID,
+                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END
                 FROM dbo.CashTransfers AS t
                 WHERE t.ToStationID IN (SELECT StationID FROM @stations)
                   AND COALESCE(t.ReceivedAt, t.SentAt) >= @start AND COALESCE(t.ReceivedAt, t.SentAt) < @end
@@ -386,7 +440,7 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
             """);
         sql.Append(CultureInfo.InvariantCulture, $"SELECT TOP ({MaxRows}) * FROM (\n");
         sql.Append(string.Join("\nUNION ALL\n", parts));
-        sql.Append("\n) AS moves (MoveID, Kind, Direction, At, Amount, Counted, BranchName, StationNumber, StationName, Counterpart, Note, UserName, Status, Reference)\nORDER BY At DESC, MoveID;");
+        sql.Append("\n) AS moves (MoveID, Kind, Direction, At, Amount, Counted, BranchName, StationNumber, StationName, Counterpart, Note, UserName, Status, Reference, SourceID, Rejectable)\nORDER BY At DESC, MoveID;");
 
         await using var command = new SqlCommand(sql.ToString(), connection);
         command.Parameters.Add("@station", SqlDbType.UniqueIdentifier).Value = scope.StationKey;
@@ -410,7 +464,9 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
                 reader.IsDBNull(10) ? null : reader.GetString(10),
                 reader.IsDBNull(11) ? "" : reader.GetString(11),
                 reader.GetString(12),
-                reader.IsDBNull(13) ? null : reader.GetString(13)));
+                reader.IsDBNull(13) ? null : reader.GetString(13),
+                reader.GetGuid(14),
+                Convert.ToInt32(reader.GetValue(15), CultureInfo.InvariantCulture) == 1));
         }
 
         return rows;
@@ -424,11 +480,15 @@ public sealed class CashDrawerMovementsService(SyncEndpointStore endpoints, Cash
         var status = reversalColumn is null
             ? "N'Active'"
             : $"CASE WHEN e.{reversalColumn} IS NOT NULL THEN N'Reversal' WHEN EXISTS (SELECT 1 FROM dbo.{table} AS r WHERE r.{reversalColumn} = e.{idColumn}) THEN N'Reversed' ELSE N'Active' END";
+        var rejectable = reversalColumn is null
+            ? "0"
+            : $"CASE WHEN e.Amount > 0 AND e.{reversalColumn} IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.{table} AS r2 WHERE r2.{reversalColumn} = e.{idColumn}) THEN 1 ELSE 0 END";
         return
             $"""
             SELECT CONVERT(nvarchar(36), e.{idColumn}), {kindLiteral}, N'Out', e.{atColumn}, -e.Amount, 1,
                    b.BranchName, st.StationNumber, st.StationName, e.DestinationName, e.Note, e.UserName,
-                   {status}, CAST(NULL AS nvarchar(40))
+                   {status}, CAST(NULL AS nvarchar(40)), e.{idColumn},
+                   {rejectable}
             FROM dbo.{table} AS e
             LEFT JOIN dbo.Branches AS b ON b.BranchID = e.BranchID
             LEFT JOIN dbo.POSStations AS st ON st.StationID = e.POSStationID

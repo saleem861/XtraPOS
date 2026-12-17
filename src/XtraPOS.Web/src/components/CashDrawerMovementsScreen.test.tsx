@@ -22,15 +22,18 @@ const out: DrawerMoveItem = {
   userName: "شادي",
   status: "Pending",
   reference: "TR-1",
+  sourceId: "t1",
+  rejectable: true,
 };
 const expense: DrawerMoveItem = { ...out, moveId: "e1", kind: "Expense", amount: -25, counterpart: "منظفات", status: "Active", reference: null, note: "صابون" };
 const pendingIn: DrawerMoveItem = { ...out, moveId: "t2:in", direction: "In", amount: 80, counted: false, counterpart: "من: دورا — نقطة 2 الصندوق" };
 
-function list(branchId = "b1", stationId = "s1") {
+function list(branchId = "b1", stationId = "s1", canReject = true) {
   return {
     source: "central",
     notice: null,
     canManageAll: true,
+    canReject,
     branchId,
     stationId,
     branchName: "الخليل",
@@ -88,5 +91,34 @@ describe("drawer movements (التدقيق والمراجعة ← حركات ا�
 
     fireEvent.change(screen.getByLabelText("الفرع"), { target: { value: "b2" } });
     await waitFor(() => expect(urls.some((url) => url.includes("branchId=b2") && url.includes("stationId=s2"))).toBe(true));
+  });
+
+  it("lets the manager reject a row with a reason; others see no reject button", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const calls: { url: string; init?: RequestInit }[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith("/reject")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ message: "تم رفض التحويل." }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => list() });
+    }));
+    render(<CashDrawerMovementsScreen session={session} user={user} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText("منظفات").length).toBeGreaterThan(0));
+    const buttons = screen.getAllByRole("button", { name: /^رفض تحويل صادر 300.00/ });
+    fireEvent.click(buttons[0]);
+    fireEvent.click(screen.getByRole("button", { name: /تأكيد الرفض/ }));
+    expect(await screen.findByText("اكتب سبب الرفض.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("سبب الرفض"), { target: { value: "خطأ" } });
+    fireEvent.click(screen.getByRole("button", { name: /تأكيد الرفض/ }));
+    await waitFor(() => expect(screen.getByText("تم رفض التحويل.")).toBeTruthy());
+    const post = calls.find((call) => call.url.endsWith("/reject"));
+    expect(JSON.parse(String(post?.init?.body))).toEqual({ kind: "Transfer", id: "t1", reason: "خطأ" });
+    cleanup();
+
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => list("b1", "s1", false) })));
+    render(<CashDrawerMovementsScreen session={session} user={user} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText("منظفات").length).toBeGreaterThan(0));
+    expect(screen.queryByRole("button", { name: /^رفض / })).toBeNull();
   });
 });
