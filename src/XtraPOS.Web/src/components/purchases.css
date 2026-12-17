@@ -412,6 +412,7 @@
 /* رصيد التاجر: زر «فلاتر» يظهر على الموبايل فقط (انظر phone.css)، وعلى الحاسوب الحقول كما هي. */
 .ledger-filters-head { display: contents; }
 .ledger-filters-toggle { display: none; }
+.transfer-filters-summary { display: none; }
 
 /* دفع التجار: نقدي / شيك / شيك خارجي (طلب المالك 17 ديسمبر 2026). */
 .supplier-payments .supplier-method-options { display: inline-flex; gap: 0; border: 1px solid #8fb3dc; border-radius: 10px; overflow: hidden; }

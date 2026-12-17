@@ -884,6 +884,21 @@ html.is-phone .ledger-filters .purchase-filter-tools button { flex: 1 1 0; }
 html.is-phone .ledger-filters ~ .purchase-balance { padding-block: 8px; }
 html.is-phone .ledger-filters ~ .purchase-list { flex-shrink: 0; }
 
+/* استعراض التحويلات: سطر واحد يلخّص الفلاتر الحالية بجانب زر «فلاتر»، والباقي مطوي. */
+html.is-phone .transfer-filters-summary {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+  overflow: hidden;
+  color: #14365c;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.is-phone .transfer-filters .purchase-filter-tools { flex-wrap: wrap; }
+html.is-phone .transfer-filters .purchase-filter-tools button { flex: 1 1 calc(50% - 4px); }
+
 /* الشاشات التي لا تأخذ هوامش (تسديد دين، تأجيل الدفع...). */
 html.is-phone .credit-sale-sheet { margin: 10px; }
 
