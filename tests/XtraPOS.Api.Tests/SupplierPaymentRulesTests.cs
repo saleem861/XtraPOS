@@ -277,10 +277,10 @@ public sealed class SupplierPaymentRulesTests
     [Fact]
     public void Supplier_payment_methods_migrations_are_registered()
     {
-        Assert.Equal("077_CentralSupplierPaymentMethods", CentralMigrationRunner.SupplierPaymentMethodsMigrationId);
-        Assert.Equal("078_CentralSupplierCashPayments", CentralMigrationRunner.SupplierCashPaymentsMigrationId);
+        Assert.Equal("078_CentralSupplierPaymentMethods", CentralMigrationRunner.SupplierPaymentMethodsMigrationId);
+        Assert.Equal("079_CentralSupplierCashPayments", CentralMigrationRunner.SupplierCashPaymentsMigrationId);
         Assert.Equal("081_SupplierCashPayments", MigrationRunner.SupplierCashPaymentsMigrationId);
-        var methods = Resource("XtraPOS.Api.Data.Central.Migrations.077_CentralSupplierPaymentMethods.sql");
+        var methods = Resource("XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql");
         Assert.Contains("ExternalCheque", methods);
         Assert.Contains("dbo.ChequeBooks", methods);
         var cash = Resource("XtraPOS.Api.Data.Shared.SupplierCashPayments.sql");

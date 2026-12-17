@@ -27,7 +27,7 @@ public sealed class SupplierPaymentService(
     private const string SaveFailed = "تعذر الحفظ على المركز. لم يُحفظ شيء.";
     private const string PaymentNotFound = "الدفعة غير موجودة.";
     private const string ChequeIndex = "UX_SupplierPayments_Cheque";
-    private const string MethodsNotReady = "المركز لم يُحدَّث بعد للدفع النقدي والشيك الخارجي ودفاتر الشيكات (الترحيل 077). شغّل النسخة المحدثة على المركز.";
+    private const string MethodsNotReady = "المركز لم يُحدَّث بعد للدفع النقدي والشيك الخارجي ودفاتر الشيكات (الترحيل 078). شغّل النسخة المحدثة على المركز.";
     public const string BookMissingCode = "cheque-book-missing";
     private static readonly HashSet<string> ImageTypes = new(StringComparer.OrdinalIgnoreCase) { "image/jpeg", "image/png", "image/webp" };
 
@@ -370,7 +370,7 @@ public sealed class SupplierPaymentService(
         return books;
     }
 
-    /// <summary>هل المركز محدَّث بالترحيل 077 (طرق الدفع، الدفاتر، الصور)؟</summary>
+    /// <summary>هل المركز محدَّث بالترحيل 078 (طرق الدفع، الدفاتر، الصور)؟</summary>
     private static async Task<bool> HasMethodsAsync(SqlConnection central, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(

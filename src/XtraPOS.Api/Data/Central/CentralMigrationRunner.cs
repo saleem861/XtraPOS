@@ -212,11 +212,11 @@ public sealed class CentralMigrationRunner
     public const string StockTransferPointMigrationName = "Stock transfer receiving point";
 
     // «دفع التجار»: نقدي / شيك / شيك خارجي، دفاتر الشيكات، وصورة الشيك (طلب المالك 17 ديسمبر 2026). Additive.
-    public const string SupplierPaymentMethodsMigrationId = "077_CentralSupplierPaymentMethods";
+    public const string SupplierPaymentMethodsMigrationId = "078_CentralSupplierPaymentMethods";
     public const string SupplierPaymentMethodsMigrationName = "Supplier payment methods, cheque books and images";
 
     // وجهة النفقة الثابتة «دفع تاجر» للدفعات النقدية من الجرار. Same SQL file as branch 081.
-    public const string SupplierCashPaymentsMigrationId = "078_CentralSupplierCashPayments";
+    public const string SupplierCashPaymentsMigrationId = "079_CentralSupplierCashPayments";
     public const string SupplierCashPaymentsMigrationName = "Supplier cash payments drawer destination";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
@@ -298,7 +298,7 @@ public sealed class CentralMigrationRunner
         (DeviceAdminMigrationId, DeviceAdminMigrationName, "XtraPOS.Api.Data.Central.Migrations.074_CentralDeviceAdmin.sql"),
         (CashDrawerCountTypeMigrationId, CashDrawerCountTypeMigrationName, "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
         (StockTransferPointMigrationId, StockTransferPointMigrationName, "XtraPOS.Api.Data.Central.Migrations.076_CentralStockTransferPoint.sql"),
-        (SupplierPaymentMethodsMigrationId, SupplierPaymentMethodsMigrationName, "XtraPOS.Api.Data.Central.Migrations.077_CentralSupplierPaymentMethods.sql"),
+        (SupplierPaymentMethodsMigrationId, SupplierPaymentMethodsMigrationName, "XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql"),
         (SupplierCashPaymentsMigrationId, SupplierCashPaymentsMigrationName, "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
     ];
 
