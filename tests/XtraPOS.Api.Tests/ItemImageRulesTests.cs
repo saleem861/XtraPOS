@@ -47,4 +47,15 @@ public sealed class ItemImageRulesTests
             100,
             100)));
     }
+
+    [Theory]
+    [InlineData("{\"deleted\":true}", true)]
+    [InlineData("{\"contentHash\":\"abc\"}", false)]
+    [InlineData("{\"deleted\":false}", false)]
+    [InlineData(null, false)]
+    [InlineData("not json", false)]
+    public void IsDeletion_reads_the_delete_marker(string? payload, bool expected)
+    {
+        Assert.Equal(expected, ItemImageStore.IsDeletion(payload));
+    }
 }

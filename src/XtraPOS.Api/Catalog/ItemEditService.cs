@@ -1198,6 +1198,74 @@ public sealed class ItemEditService(
         }
     }
 
+    public async Task DeleteImageAsync(CatalogCaller caller, Guid itemId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await DeleteImageCoreAsync(caller, itemId, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            var topology = await ResolveAsync(cancellationToken);
+            var status = exception.Number is 207 or 208
+                ? StatusCodes.Status503ServiceUnavailable
+                : StatusCodes.Status500InternalServerError;
+            throw new ItemEditException(status, ItemCreateRules.DatabaseFailureMessage(exception.Number, topology.Mode != ItemEditing.Standalone));
+        }
+    }
+
+    private async Task DeleteImageCoreAsync(CatalogCaller caller, Guid itemId, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode == ItemEditing.Standalone)
+        {
+            await using var local = await OpenBranchAsync(cancellationToken);
+            await ItemImageStore.DeleteAsync(local, null, itemId, caller.UserId, writeLog: false, cancellationToken);
+            return;
+        }
+
+        var centralString = await RequireCentralConnectionAsync(topology, cancellationToken);
+        long sequence;
+        await using (var central = new SqlConnection(centralString))
+        {
+            await central.OpenAsync(cancellationToken);
+            await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                sequence = await ItemImageStore.DeleteAsync(central, transaction, itemId, caller.UserId, writeLog: true, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }
+
+        if (topology.Mode != ItemEditing.CentralLinked)
+        {
+            return;
+        }
+
+        // القراءة تبدأ بقاعدة الفرع، فتُحذف منها أيضاً حتى لا تعود الصورة القديمة.
+        await using var branch = await OpenBranchAsync(cancellationToken);
+        await ItemImageStore.DeleteAsync(branch, null, itemId, caller.UserId, writeLog: false, cancellationToken);
+        if (sequence > 0 && topology.EndpointId is Guid endpoint)
+        {
+            await using var inbox = new SqlCommand(
+                """
+                IF NOT EXISTS (SELECT 1 FROM dbo.SyncInbox WHERE EndpointID = @endpoint AND ChangeSequence = @sequence)
+                    INSERT INTO dbo.SyncInbox (EndpointID, ChangeSequence, EntityType, EntityId)
+                    VALUES (@endpoint, @sequence, N'ItemImages', @id);
+                """,
+                branch);
+            inbox.Parameters.AddWithValue("@endpoint", endpoint);
+            inbox.Parameters.AddWithValue("@sequence", sequence);
+            inbox.Parameters.AddWithValue("@id", itemId);
+            await inbox.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
     private static ItemEditException ItemDatabaseFailure(SqlException exception, bool writesToCentral)
     {
         if (exception.Number is 2601 or 2627)

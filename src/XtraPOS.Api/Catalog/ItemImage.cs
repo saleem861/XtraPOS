@@ -156,6 +156,46 @@ public static class ItemImageStore
         return (long)(await log.ExecuteScalarAsync(cancellationToken) ?? 0L);
     }
 
+    /// <summary>يحذف صورة الصنف. مع writeLog يُسجَّل تغيير «Delete» ليحذفها كل فرع مرتبط عند المزامنة.</summary>
+    public static async Task<long> DeleteAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        Guid itemId,
+        Guid userId,
+        bool writeLog,
+        CancellationToken cancellationToken)
+    {
+        if (await TableMissingAsync(connection, transaction, cancellationToken))
+        {
+            return 0;
+        }
+
+        await using (var delete = new SqlCommand("DELETE FROM dbo.ItemImages WHERE ItemID = @id;", connection, transaction))
+        {
+            delete.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = itemId;
+            await delete.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!writeLog)
+        {
+            return 0;
+        }
+
+        var payload = JsonSerializer.Serialize(new { deleted = true }, Json);
+        await using var log = new SqlCommand(
+            """
+            INSERT INTO dbo.SyncChangeLog (EntityType, EntityId, Operation, Payload, ChangedByUserID)
+            OUTPUT inserted.ChangeSequence
+            VALUES (N'ItemImages', @id, N'Delete', @payload, @user);
+            """,
+            connection,
+            transaction);
+        log.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = itemId;
+        log.Parameters.Add("@payload", SqlDbType.NVarChar, -1).Value = payload;
+        log.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        return (long)(await log.ExecuteScalarAsync(cancellationToken) ?? 0L);
+    }
+
     public static async Task<StoredItemImage?> ReadAsync(
         SqlConnection connection,
         Guid itemId,
@@ -191,6 +231,12 @@ public static class ItemImageStore
         string? payload,
         CancellationToken cancellationToken)
     {
+        if (IsDeletion(payload))
+        {
+            await DeleteIfGoneAsync(source, sourceDatabase, destination, itemId, cancellationToken);
+            return;
+        }
+
         var hash = ReadHash(payload);
         if (hash is null || await TableMissingAsync(destination, null, cancellationToken))
         {
@@ -253,6 +299,54 @@ public static class ItemImageStore
         }
 
         await SaveAsync(destination, null, itemId, user, type, full, thumb, width, height, foundHash, writeLog: false, cancellationToken);
+    }
+
+    /// <summary>يحذف صورة الفرع فقط إذا لم تعد موجودة في المركز (رفع لاحق بعد الحذف يبقى).</summary>
+    private static async Task DeleteIfGoneAsync(
+        SqlConnection source,
+        string? sourceDatabase,
+        SqlConnection destination,
+        Guid itemId,
+        CancellationToken cancellationToken)
+    {
+        if (await TableMissingAsync(destination, null, cancellationToken))
+        {
+            return;
+        }
+
+        var from = string.IsNullOrWhiteSpace(sourceDatabase) ? "dbo.ItemImages" : $"[{sourceDatabase}].dbo.ItemImages";
+        await using (var check = new SqlCommand($"SELECT 1 FROM {from} WHERE ItemID = @id;", source))
+        {
+            check.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = itemId;
+            if (await check.ExecuteScalarAsync(cancellationToken) is not null)
+            {
+                return;
+            }
+        }
+
+        await using var delete = new SqlCommand("DELETE FROM dbo.ItemImages WHERE ItemID = @id;", destination);
+        delete.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = itemId;
+        await delete.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public static bool IsDeletion(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("deleted", out var value)
+                && value.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string? ReadHash(string? payload)
