@@ -107,6 +107,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         var points = await PointsAsync(central, local, cancellationToken);
         return points
             .Where(point => point.StationId != actor.StationId && !(point.BranchId == actor.BranchId && point.StationNumber == myNumber))
+            .Where(point => CashTransferRules.SwitchOn(point.CanReceive))
             .OrderBy(point => point.BranchId == actor.BranchId ? 0 : 1)
             .ThenBy(point => point.BranchName, StringComparer.CurrentCulture)
             .ThenBy(point => point.StationNumber)
@@ -122,6 +123,83 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             .ToList();
     }
 
+    // ---------------------------------------------------------------- «نقاط إرسال واستقبال المال» (الإعدادات)
+
+    public const string PointsCentralRequired = "إعداد نقاط المال يحتاج الاتصال بالمركز، والمركز غير متاح الآن.";
+    public const string PointsMigrationMissing = "قاعدة المركز لم تُحدَّث بعد لنقاط المال (الترحيل 081).";
+
+    /// <summary>كل النقاط (كل الفروع) مع مفتاحي الإرسال والاستقبال، من المركز فقط.</summary>
+    public async Task<object> PointSwitchesAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenCentralAsync(cancellationToken);
+        if (central is null) return new { points = Array.Empty<object>(), notice = PointsCentralRequired };
+        if (!await SwitchTableExistsAsync(central, cancellationToken)) return new { points = Array.Empty<object>(), notice = PointsMigrationMissing };
+        await using var local = await OpenLocalAsync(cancellationToken);
+        var myNumber = await StationNumberAsync(local, actor.StationId, cancellationToken);
+        var points = await PointsAsync(central, local, cancellationToken);
+        var rows = points
+            .OrderBy(point => point.BranchId == actor.BranchId ? 0 : 1)
+            .ThenBy(point => point.BranchName, StringComparer.CurrentCulture)
+            .ThenBy(point => point.StationNumber)
+            .Select(point => (object)new
+            {
+                branchId = point.BranchId,
+                branchName = point.BranchName,
+                stationNumber = point.StationNumber,
+                stationName = point.StationName,
+                canSend = point.CanSend == true,
+                canReceive = point.CanReceive == true,
+                current = point.BranchId == actor.BranchId && point.StationNumber == myNumber,
+            })
+            .ToList();
+        return new { points = rows, notice = (string?)null };
+    }
+
+    public async Task<object> SavePointSwitchAsync(
+        PosDeviceContext actor,
+        Guid branchId,
+        int stationNumber,
+        bool canSend,
+        bool canReceive,
+        CancellationToken cancellationToken)
+    {
+        if (branchId == Guid.Empty || stationNumber <= 0)
+        {
+            throw new CashTransferException("اختر النقطة.", StatusCodes.Status400BadRequest);
+        }
+
+        await using var central = await OpenCentralAsync(cancellationToken)
+            ?? throw new CashTransferException(PointsCentralRequired, StatusCodes.Status503ServiceUnavailable);
+        if (!await SwitchTableExistsAsync(central, cancellationToken))
+        {
+            throw new CashTransferException(PointsMigrationMissing, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        await using var command = new SqlCommand(
+            """
+            UPDATE dbo.CashTransferPoints
+            SET CanSend = @send, CanReceive = @receive, UpdatedAt = SYSUTCDATETIME(), UpdatedBy = @by
+            WHERE BranchID = @branch AND PosNumber = @number;
+            IF @@ROWCOUNT = 0
+                INSERT INTO dbo.CashTransferPoints (BranchID, PosNumber, CanSend, CanReceive, UpdatedBy)
+                VALUES (@branch, @number, @send, @receive, @by);
+            """,
+            central);
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        command.Parameters.Add("@number", SqlDbType.Int).Value = stationNumber;
+        command.Parameters.Add("@send", SqlDbType.Bit).Value = canSend;
+        command.Parameters.Add("@receive", SqlDbType.Bit).Value = canReceive;
+        command.Parameters.Add("@by", SqlDbType.NVarChar, 200).Value = Name(actor.DisplayName);
+        await command.ExecuteNonQueryAsync(cancellationToken);
+        return new { saved = true, canSend, canReceive };
+    }
+
+    private static async Task<bool> SwitchTableExistsAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.CashTransferPoints', N'U') IS NULL THEN 0 ELSE 1 END;", central);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken), CultureInfo.InvariantCulture) == 1;
+    }
+
     /// <summary>
     /// كل نقاط البيع النشطة: نقاط POSStations في المركز، ونقاط سجل المركز (CentralPosRegistry) التي لم تُرحّل منها
     /// أي عملية بعد (فرع جديد لا تظهر نقطته في POSStations المركز إلا مع أول بيعة/جرد). بلا مركز: نقاط قاعدة الفرع.
@@ -129,7 +207,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
     /// </summary>
     private static async Task<IReadOnlyList<StationInfo>> PointsAsync(SqlConnection? central, SqlConnection local, CancellationToken cancellationToken)
     {
-        var points = new List<StationInfo>();
+        List<StationInfo> points = [];
         var source = central ?? local;
         try
         {
@@ -167,6 +245,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
         if (central is not null)
         {
+            try
+            {
+                points = await WithSwitchesAsync(central, points, cancellationToken);
+            }
+            catch (SqlException)
+            {
+                // المفاتيح تُقرأ في المرة القادمة؛ لا تُوقف التحويل.
+            }
+
             // نسخة محلية من قائمة النقاط: تبقى الوجهات ظاهرة حين ينقطع الإنترنت (قرار المالك 13 ديسمبر 2026).
             PointsCache.Save(local.Database, points);
             return points;
@@ -184,6 +271,43 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         }
 
         return cached;
+    }
+
+    /// <summary>
+    /// «نقاط تحويل المال» (المالك 17 ديسمبر 2026): مفتاحا الإرسال والاستقبال لكل نقطة من dbo.CashTransferPoints.
+    /// نقطة بلا سطر = غير فعّالة للاثنين (كل نقطة جديدة). بلا جدول (المركز قبل الترحيل 081) تبقى null فيُسمح كما كان.
+    /// </summary>
+    private static async Task<List<StationInfo>> WithSwitchesAsync(SqlConnection central, List<StationInfo> points, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            IF OBJECT_ID(N'dbo.CashTransferPoints', N'U') IS NULL SELECT CAST(0 AS bit);
+            ELSE BEGIN
+                SELECT CAST(1 AS bit);
+                SELECT BranchID, PosNumber, CanSend, CanReceive FROM dbo.CashTransferPoints;
+            END
+            """,
+            central);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || !reader.GetBoolean(0))
+        {
+            return points;
+        }
+
+        var switches = new Dictionary<(Guid, int), (bool Send, bool Receive)>();
+        if (await reader.NextResultAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                switches[(reader.GetGuid(0), reader.GetInt32(1))] = (reader.GetBoolean(2), reader.GetBoolean(3));
+            }
+        }
+
+        return points
+            .Select(point => switches.TryGetValue((point.BranchId, point.StationNumber), out var value)
+                ? point with { CanSend = value.Send, CanReceive = value.Receive }
+                : point with { CanSend = false, CanReceive = false })
+            .ToList();
     }
 
     /// <summary>ملف JSON في ProgramData\XtraPOS لكل قاعدة فرع. أي خطأ في القراءة أو الكتابة لا يوقف التحويل.</summary>
@@ -326,13 +450,28 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             return new { transfer = existing.ToView(actor.StationId), duplicate = true, message = "التحويل محفوظ مسبقاً." };
         }
 
-        var destination = (await PointsAsync(central, local, cancellationToken)).FirstOrDefault(point => point.StationId == toStationId)
+        var points = await PointsAsync(central, local, cancellationToken);
+        var destination = points.FirstOrDefault(point => point.StationId == toStationId)
             ?? throw new CashTransferException("وجهة التحويل غير موجودة أو موقوفة.", StatusCodes.Status400BadRequest);
         var origin = await ReadStationAsync(local, actor.StationId, cancellationToken)
             ?? throw new CashTransferException("بيانات هذه النقطة غير مكتملة.", StatusCodes.Status409Conflict);
         if (destination.BranchId == origin.BranchId && destination.StationNumber == origin.StationNumber)
         {
             throw new CashTransferException("لا يمكن التحويل إلى نفس النقطة.", StatusCodes.Status400BadRequest);
+        }
+
+        // «نقاط تحويل المال»: المرسل مفعّل للإرسال والوجهة مفعّلة للاستقبال. نقطة غير معروفة في القائمة تأخذ حكم الجديدة
+        // (غير فعّالة) إذا عُرفت المفاتيح، وإلا يُسمح كما كان (المركز قبل الترحيل 081).
+        var switchesKnown = points.Any(point => point.CanSend is not null);
+        var self = points.FirstOrDefault(point => point.BranchId == origin.BranchId && point.StationNumber == origin.StationNumber);
+        if (!CashTransferRules.SwitchOn(self?.CanSend ?? (switchesKnown ? false : null)))
+        {
+            throw new CashTransferException(CashTransferRules.SendOff, StatusCodes.Status403Forbidden);
+        }
+
+        if (!CashTransferRules.SwitchOn(destination.CanReceive))
+        {
+            throw new CashTransferException(CashTransferRules.ReceiveOff, StatusCodes.Status400BadRequest);
         }
 
         var session = await sessions.EnsureOpenAsync(actor, cancellationToken);
@@ -1355,7 +1494,15 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         parameter.Value = value;
     }
 
-    private sealed record StationInfo(Guid StationId, int StationNumber, string StationName, Guid BranchId, string BranchName);
+    /// <summary>CanSend/CanReceive من «نقاط تحويل المال» في المركز؛ null = غير معروف (المركز قبل الترحيل 081 أو نسخة محلية قديمة) فيُسمح كما كان.</summary>
+    private sealed record StationInfo(
+        Guid StationId,
+        int StationNumber,
+        string StationName,
+        Guid BranchId,
+        string BranchName,
+        bool? CanSend = null,
+        bool? CanReceive = null);
 
     private sealed record NewTransfer(
         Guid TransferId,

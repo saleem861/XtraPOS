@@ -1,0 +1,18 @@
+/* «نقاط إرسال واستقبال المال» (الإعدادات): بحث بالاسم ثم قائمة نقاط بمفتاحي إرسال/استقبال. */
+.money-points { display: flex; flex-direction: column; gap: 12px; }
+.money-points-search {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px;
+  border: 1px solid var(--xp-border, #d5e1ee); border-radius: 12px; background: #fff;
+}
+.money-points-search svg { width: 18px; height: 18px; color: var(--muted, #5b6b7b); flex: none; }
+.money-points-search input { flex: 1; min-width: 0; border: 0; outline: none; padding: 10px 0; font: inherit; background: transparent; }
+.money-points-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.money-points-list li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; border: 1px solid var(--xp-border, #d5e1ee); border-radius: 12px; background: #fff;
+}
+.money-points-list li.is-on { border-color: #9fd3b6; background: #f3fbf6; }
+.money-point-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.money-point-name small { color: var(--muted, #5b6b7b); }
+.money-point-switches { display: flex; gap: 16px; }
+.money-point-switches .check-line { margin: 0; }
