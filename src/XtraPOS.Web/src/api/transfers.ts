@@ -269,6 +269,11 @@ export function createTransferClient(session: DeviceSession) {
       if (fromBranchId) params.set("fromBranchId", fromBranchId);
       return get<{ items: TransferItemInfo[] }>(`/api/transfers/items?${params}`, "تعذر البحث عن الصنف.");
     },
+    /** كمية فرعٍ (المستلِم) الحالية لأصناف معينة، بوحدة كل صنف. يُطلب بالخلفية. */
+    quantities: (branchId: string, itemIds: string[]) => {
+      const params = new URLSearchParams({ branchId, itemIds: itemIds.join(",") });
+      return get<{ quantities: Record<string, number | null> }>(`/api/transfers/quantities?${params}`, "تعذر تحميل كميات المستلِم.");
+    },
     settings: () => get<TransferSettings>("/api/transfers/settings", "تعذر تحميل إعداد التحويل."),
     saveSettings: (requireReceipt: boolean) =>
       send<TransferSettings>("/api/transfers/settings", { requireReceipt }, "تعذر حفظ إعداد التحويل.", "PUT"),

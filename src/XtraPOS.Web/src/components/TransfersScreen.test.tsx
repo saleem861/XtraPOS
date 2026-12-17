@@ -71,6 +71,7 @@ function stub(calls: Call[], options: { list?: TransferSummary[]; get?: Transfer
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
     if (url === "/api/transfers/setup") return reply({ ...setup, requireReceipt: options.requireReceipt ?? false });
     if (url.startsWith("/api/transfers/items")) return reply({ items: [sugar] });
+    if (url.startsWith("/api/transfers/quantities")) return reply({ quantities: { i1: url.includes("branchId=nablus") ? 9 : 2 } });
     if (url === "/api/transfers" && method === "POST") return reply(detail("Draft", 5));
     if (url.endsWith("/send")) return reply(detail("Received", 5));
     if (url.endsWith("/receive")) return reply({ ...detail("Received", 5, true), transfer: { ...detail("Received", 5, true).transfer, hasDifference: true } });
@@ -117,6 +118,26 @@ describe("TransfersScreen", () => {
     expect(JSON.stringify(save?.body)).not.toContain("cost");
     expect(calls.some((call) => call.url === "/api/transfers/t1/send" && call.method === "POST")).toBe(true);
     expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
+  });
+
+  it("fills the receiver quantity in the background after the item is entered", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await waitFor(() => expect((screen.getByLabelText("الفرع المرسِل") as HTMLSelectElement).value).toBe("store"));
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    const quantity = await screen.findByLabelText("كمية 100");
+    // الإدخال لا ينتظر الكمية: السطر جاهز والتركيز على كميته.
+    expect(document.activeElement).toBe(quantity);
+    const row = quantity.closest("tr") as HTMLTableRowElement;
+    await waitFor(() => expect(row.cells[4].textContent).toBe("9"));
+    const requests = calls.filter((call) => call.url.startsWith("/api/transfers/quantities"));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toContain("itemIds=i1");
   });
 
   it("with receipt confirmation, asks for the receiving point and sends it with the transfer", async () => {

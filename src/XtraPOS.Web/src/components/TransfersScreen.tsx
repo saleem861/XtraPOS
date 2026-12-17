@@ -226,6 +226,42 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     return () => { mounted.current = false; };
   }, []);
 
+  // كمية المستلِم قبل التثبيت: تُطلب بالخلفية بعد إدخال الصنف (طلب واحد لكل دفعة أصناف)، فلا تؤخر الإدخال.
+  const requestedTo = useRef(new Set<string>());
+  const toBranchRef = useRef("");
+  toBranchRef.current = toBranch;
+  useEffect(() => {
+    if (!toBranch || detail?.transfer && detail.transfer.status !== "Draft") return;
+    const missing = lines
+      .filter((line) => live[line.itemId]?.to == null && !requestedTo.current.has(`${toBranch}:${line.itemId}`))
+      .map((line) => line.itemId);
+    if (missing.length === 0) return;
+    const timer = window.setTimeout(() => {
+      const branch = toBranch;
+      const ids = missing.filter((itemId) => !requestedTo.current.has(`${branch}:${itemId}`));
+      if (ids.length === 0) return;
+      ids.forEach((itemId) => requestedTo.current.add(`${branch}:${itemId}`));
+      client.quantities(branch, ids)
+        .then((result) => {
+          if (!mounted.current || toBranchRef.current !== branch) return;
+          setLive((current) => {
+            const next = { ...current };
+            for (const itemId of ids) {
+              const value = result.quantities?.[itemId];
+              if (value === undefined) continue;
+              next[itemId] = { from: current[itemId]?.from ?? null, to: value };
+            }
+            return next;
+          });
+        })
+        .catch(() => {
+          // لا رسالة: العمود يبقى «—»، ويُعاد الطلب عند إدخال صنف آخر.
+          ids.forEach((itemId) => requestedTo.current.delete(`${branch}:${itemId}`));
+        });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [client, detail, lines, live, toBranch]);
+
   const applyRestore = useCallback((data: TransferDraftBackup) => {
     setFromBranch(data.fromBranchId);
     setToBranch(data.toBranchId);
@@ -657,7 +693,13 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
                 </select>
               </label>
               <label className="purchase-field">إلى
-                <select data-step={2} value={toBranch} disabled={!editable} aria-label="الفرع المستلِم" onKeyDown={onEnterKey} onChange={(event) => { setToBranch(event.target.value); setToPos(""); touch(); }}>
+                <select data-step={2} value={toBranch} disabled={!editable} aria-label="الفرع المستلِم" onKeyDown={onEnterKey} onChange={(event) => {
+                  setToBranch(event.target.value);
+                  setToPos("");
+                  requestedTo.current.clear();
+                  setLive((current) => Object.fromEntries(Object.entries(current).map(([itemId, value]) => [itemId, { from: value.from, to: null }])));
+                  touch();
+                }}>
                   <option value="">اختر الفرع</option>
                   {branches.filter((branch) => branch.branchId !== fromBranch).map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الفرع)" : ""}</option>)}
                 </select>

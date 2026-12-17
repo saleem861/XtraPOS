@@ -49,6 +49,10 @@ public static class TransferEndpoints
         group.MapGet("/items", (string? search, Guid? fromBranchId, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
             Run(http, auth, permissions, token, (actor, _) => service.ItemsAsync(actor, search, fromBranchId, token)));
 
+        // كمية فرعٍ (المستلِم) لأصناف التحويل: تُطلب بالخلفية بعد إدخال الصنف فلا تؤخر الإدخال.
+        group.MapGet("/quantities", (Guid? branchId, string? itemIds, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, (actor, _) => service.QuantitiesAsync(actor, branchId, itemIds, token)));
+
         // الإعداد في «القيم الأولية»: القراءة لمن يفتح الشاشة، والتعديل للمدير والمشرف.
         group.MapGet("/settings", (HttpContext http, AuthService auth, TransferService service, CancellationToken token) =>
             RunSettings(http, auth, token, false, (actor, canManage) => service.SettingsAsync(actor, canManage, token)));
