@@ -28,6 +28,9 @@ public sealed record DeviceAdminList(IReadOnlyList<DeviceAdminRow> Devices, int 
 
 public sealed record DeviceRenameRequest(string? Name);
 
+/// <summary>فحص توفر اسم الجهاز: Name بعد التنظيف، Message سبب عدم التوفر.</summary>
+public sealed record DeviceNameCheck(string Name, bool Available, string? Message);
+
 public sealed class DeviceAdminException(string message, int status = StatusCodes.Status400BadRequest) : Exception(message)
 {
     public int Status { get; } = status;
@@ -49,6 +52,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
     public const string Unreachable = "تعذر الاتصال بقاعدة المركز. تأكد من الإنترنت ثم حاول.";
     public const string SelfStop = "لا يمكنك إيقاف الجهاز الذي تعمل عليه الآن. افعل ذلك من جهاز آخر.";
     public const string UnknownPoint = "هذا الجهاز غير موجود. أعد فتح القائمة.";
+    public const string NameTaken = "يوجد جهاز آخر بهذا الاسم في نفس الفرع. اختر اسماً مختلفاً.";
 
     public async Task<DeviceAdminList> ListAsync(CurrentPoint current, CancellationToken cancellationToken)
     {
@@ -119,30 +123,87 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
         await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
         var point = await ReadPointAsync(central, transaction, posNumber, cancellationToken)
             ?? throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+        await RenamePointAsync(central, transaction, posNumber, point, text, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
 
-        await using (var duplicate = new SqlCommand(
-            """
-            SELECT COUNT(*) FROM dbo.CentralPosRegistry
-            WHERE BranchID = @branch AND PosNumber <> @number AND Status IN (N'Active', N'Stopped')
-              AND LOWER(LTRIM(RTRIM(PosName))) = LOWER(@name);
-            """,
-            central,
-            transaction))
+    /// <summary>هل هذا الجهاز مربوط بالمركز (جهاز تابع، أو حاسوب فرع له اتصال مركز محفوظ)؟</summary>
+    public async Task<bool> HasCentralAsync(CancellationToken cancellationToken) =>
+        CentralFollowerRoute.Current is not null || await centrals.ReadAsync(cancellationToken) is not null;
+
+    /// <summary>
+    /// «إعادة تسمية الجهاز» من إعدادات الجهاز نفسه (طلب المالك 17 ديسمبر 2026):
+    /// هل الاسم مستخدم لجهاز آخر في نفس الفرع (سجل النقاط أو محطات المركز)؟
+    /// </summary>
+    public async Task<bool> CurrentNameTakenAsync(CurrentPoint current, string name, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenAsync(cancellationToken);
+        var point = await ReadPointAsync(central, null, current.PosNumber, cancellationToken);
+        return await NameTakenAsync(central, null, current.BranchId, Exclusion(current, point), name, cancellationToken);
+    }
+
+    /// <summary>
+    /// يعيد تسمية الجهاز الحالي على المركز: نقطة في السجل (موبايل، تابع، حاسوب فرع مسجل) كما في «أجهزة الشركة»،
+    /// وكاونتر الفرع الرئيسي (خارج السجل) في محطات المركز وأجهزته.
+    /// </summary>
+    public async Task RenameCurrentAsync(CurrentPoint current, string name, CancellationToken cancellationToken)
+    {
+        var text = NormalizeName(name);
+        await using var central = await OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+        var point = await ReadPointAsync(central, transaction, current.PosNumber, cancellationToken);
+        if (point is not null && point.BranchId == current.BranchId)
         {
-            duplicate.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = point.BranchId;
-            duplicate.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
-            duplicate.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = text;
-            if (Convert.ToInt32(await duplicate.ExecuteScalarAsync(cancellationToken)) > 0)
+            await RenamePointAsync(central, transaction, current.PosNumber, point, text, cancellationToken);
+        }
+        else
+        {
+            if (await NameTakenAsync(central, transaction, current.BranchId, Exclusion(current, null), text, cancellationToken))
             {
-                throw new DeviceAdminException("يوجد جهاز آخر بهذا الاسم في نفس الفرع. اختر اسماً مختلفاً.", StatusCodes.Status409Conflict);
+                throw new DeviceAdminException(NameTaken, StatusCodes.Status409Conflict);
             }
+
+            var hasStations = await TableExistsAsync(central, "dbo.POSStations", cancellationToken, transaction);
+            var hasDevices = await TableExistsAsync(central, "dbo.Devices", cancellationToken, transaction);
+            if (hasStations || hasDevices)
+            {
+                await using var update = new SqlCommand(
+                    $"""
+                    {(hasStations ? "UPDATE dbo.POSStations SET StationName = @name WHERE BranchID = @branch AND StationNumber = @number;" : "")}
+                    {(hasDevices ? "UPDATE dbo.Devices SET DeviceName = @name WHERE DeviceID = @device;" : "")}
+                    """,
+                    central,
+                    transaction);
+                update.Parameters.Add("@name", SqlDbType.NVarChar, MaxName).Value = text;
+                update.Parameters.Add("@number", SqlDbType.Int).Value = current.PosNumber;
+                update.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = current.BranchId;
+                update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)current.DeviceId ?? DBNull.Value;
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>ما يُستثنى من فحص التكرار: الجهاز نفسه (رقمه في السجل ومحطتاه، أو محطة الكاونتر الرئيسي وحدها).</summary>
+    private static NameExclusion Exclusion(CurrentPoint current, Point? point) =>
+        point is not null && point.BranchId == current.BranchId
+            ? new NameExclusion(current.PosNumber, current.PosNumber, CentralFollowerRoute.StationNumber(current.PosNumber))
+            : new NameExclusion(null, current.PosNumber, current.PosNumber);
+
+    private async Task RenamePointAsync(SqlConnection central, SqlTransaction transaction, int posNumber, Point point, string text, CancellationToken cancellationToken)
+    {
+        var exclusion = new NameExclusion(posNumber, posNumber, CentralFollowerRoute.StationNumber(posNumber));
+        if (await NameTakenAsync(central, transaction, point.BranchId, exclusion, text, cancellationToken))
+        {
+            throw new DeviceAdminException(NameTaken, StatusCodes.Status409Conflict);
         }
 
         var hasMobile = await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken, transaction);
         var hasSettings = await ColumnExistsAsync(central, "dbo.CentralPosDeviceSettings", "DeviceName", cancellationToken, transaction);
         var hasStations = await TableExistsAsync(central, "dbo.POSStations", cancellationToken, transaction);
         var hasDevices = await TableExistsAsync(central, "dbo.Devices", cancellationToken, transaction);
-        await using (var update = new SqlCommand(
+        await using var update = new SqlCommand(
             $"""
             UPDATE dbo.CentralPosRegistry SET PosName = @name WHERE PosNumber = @number;
             {(hasMobile ? "UPDATE dbo.CentralMobileDevices SET DeviceName = @name WHERE PosNumber = @number;" : "")}
@@ -151,17 +212,39 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
             {(hasDevices ? "UPDATE dbo.Devices SET DeviceName = @name WHERE DeviceID = @device;" : "")}
             """,
             central,
-            transaction))
-        {
-            update.Parameters.Add("@name", SqlDbType.NVarChar, MaxName).Value = text;
-            update.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
-            update.Parameters.Add("@followerNumber", SqlDbType.Int).Value = CentralFollowerRoute.StationNumber(posNumber);
-            update.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = point.BranchId;
-            update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)point.DeviceId ?? DBNull.Value;
-            await update.ExecuteNonQueryAsync(cancellationToken);
-        }
+            transaction);
+        update.Parameters.Add("@name", SqlDbType.NVarChar, MaxName).Value = text;
+        update.Parameters.Add("@number", SqlDbType.Int).Value = posNumber;
+        update.Parameters.Add("@followerNumber", SqlDbType.Int).Value = CentralFollowerRoute.StationNumber(posNumber);
+        update.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = point.BranchId;
+        update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)point.DeviceId ?? DBNull.Value;
+        await update.ExecuteNonQueryAsync(cancellationToken);
+    }
 
-        await transaction.CommitAsync(cancellationToken);
+    /// <summary>
+    /// الاسم مستخدم إن حمله جهاز آخر فعّال أو موقوف في نفس الفرع: نقطة في السجل، أو محطة على المركز
+    /// (كاونترات الفروع الرئيسية ومحطات النقاط التابعة). المقارنة بلا فرق أحرف كبيرة/صغيرة ومسافات الأطراف.
+    /// </summary>
+    private static async Task<bool> NameTakenAsync(SqlConnection central, SqlTransaction? transaction, Guid branchId, NameExclusion exclusion, string name, CancellationToken cancellationToken)
+    {
+        var hasStations = await TableExistsAsync(central, "dbo.POSStations", cancellationToken, transaction);
+        await using var command = new SqlCommand(
+            $"""
+            SELECT COUNT(*) FROM (
+                SELECT PosName AS Name FROM dbo.CentralPosRegistry
+                WHERE BranchID = @branch AND (@exceptPos IS NULL OR PosNumber <> @exceptPos) AND Status IN (N'Active', N'Stopped')
+                {(hasStations ? "UNION ALL SELECT StationName FROM dbo.POSStations WHERE BranchID = @branch AND IsActive = 1 AND StationNumber NOT IN (@exceptStation, @exceptFollower)" : "")}
+            ) AS taken
+            WHERE LOWER(LTRIM(RTRIM(taken.Name))) = LOWER(@name);
+            """,
+            central,
+            transaction);
+        command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        command.Parameters.Add("@exceptPos", SqlDbType.Int).Value = (object?)exclusion.RegistryPos ?? DBNull.Value;
+        command.Parameters.Add("@exceptStation", SqlDbType.Int).Value = exclusion.Station;
+        command.Parameters.Add("@exceptFollower", SqlDbType.Int).Value = exclusion.FollowerStation;
+        command.Parameters.Add("@name", SqlDbType.NVarChar, 200).Value = name;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
     /// <summary>«فصل»: النقطة تبقى برقمها واسمها، والجهاز لا يُفتح حتى «إعادة التشغيل».</summary>
@@ -374,6 +457,9 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
     }
 
     private sealed record Point(Guid BranchId, Guid? DeviceId);
+
+    /// <summary>RegistryPos: رقم الجهاز في السجل (null لكاونتر رئيسي خارجه)؛ Station/FollowerStation: محطتاه على المركز.</summary>
+    private sealed record NameExclusion(int? RegistryPos, int Station, int FollowerStation);
 
     private static async Task<Point?> ReadPointAsync(SqlConnection central, SqlTransaction? transaction, int posNumber, CancellationToken cancellationToken)
     {

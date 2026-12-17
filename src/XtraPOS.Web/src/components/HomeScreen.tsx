@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark } from "lucide-react";
+import { ArrowLeftRight, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -21,6 +21,7 @@ import { UserManagementScreen } from "./UserManagementScreen";
 import { CashDenominationScreen } from "./CashDenominationScreen";
 import { CashDrawerReviewScreen } from "./CashDrawerReviewScreen";
 import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
+import { DeviceRenameScreen } from "./DeviceRenameScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
@@ -59,6 +60,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showDenominations, setShowDenominations] = useState(false);
   const [showDrawerReview, setShowDrawerReview] = useState(false);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
+  const [showRename, setShowRename] = useState(false);
+  // الاسم بعد «إعادة تسمية الجهاز» (يظهر في رأس الإعدادات دون إعادة الدخول).
+  const [renamedTo, setRenamedTo] = useState<string | null>(null);
   const [showAudit, setShowAudit] = useState(false);
   const [showSales, setShowSales] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
@@ -119,6 +123,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowDenominations(false);
       setShowDrawerReview(false);
       setShowDeviceSettings(false);
+      setShowRename(false);
       setShowAudit(false);
       setShowSales(false);
       setShowErrors(false);
@@ -418,12 +423,30 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <DeviceInitialValuesScreen session={session} user={user} onBack={() => setShowDeviceSettings(false)} />;
   }
 
+  // جهاز تابع/موبايل: اسم المحطة هو اسم الجهاز. حاسوب الفرع: اسم محطته (كاونتر 1…).
+  const deviceTitle = renamedTo ?? (user.stationName || user.deviceName);
+  const settingsContext = renamedTo
+    ? `${user.branchName} · ${renamedTo}`
+    : `${user.branchName} · ${user.stationName} · ${user.deviceName}`;
+
+  if (showRename && canConfigureDevice) {
+    return (
+      <DeviceRenameScreen
+        session={session}
+        currentName={deviceTitle}
+        context={settingsContext}
+        onRenamed={setRenamedTo}
+        onBack={() => setShowRename(false)}
+      />
+    );
+  }
+
   if (showSettings) {
     return (
       <section className="card settings-screen">
         <ScreenHeader
           title="الإعدادات"
-          context={`${user.branchName} · ${user.stationName} · ${user.deviceName}`}
+          context={settingsContext}
           onBack={() => {
             setResetOpen(false);
             setShowSettings(false);
@@ -468,6 +491,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowDeviceSettings(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Monitor /></span>
                 <span><strong>القيم الأولية</strong></span>
+              </button>
+            ) : null}
+            {canConfigureDevice ? (
+              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowRename(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><PencilLine /></span>
+                <span>
+                  <strong>إعادة تسمية الجهاز</strong>
+                  <small>{deviceTitle}</small>
+                </span>
               </button>
             ) : null}
             {canManageStars ? (

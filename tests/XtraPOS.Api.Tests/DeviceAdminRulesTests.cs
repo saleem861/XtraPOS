@@ -96,4 +96,20 @@ public sealed class DeviceAdminRulesTests
         Assert.True(CentralFollowerRoute.IsSalePath("/api/device-admin"));
         Assert.True(CentralFollowerRoute.IsSalePath("/api/device-admin/5/stop"));
     }
+
+    [Theory]
+    [InlineData("System.Administer", null, true)]
+    [InlineData("Devices.ConfigureCurrent", null, true)]
+    [InlineData("Devices.ManageAll", null, true)]
+    [InlineData(null, "Supervisor", true)]
+    [InlineData("Sales.Create", "Cashier", false)]
+    public void RenameCurrent_ForAdminsSupervisorsAndDeviceConfigurers(string? permission, string? role, bool allowed)
+    {
+        var user = new XtraPOS.Api.Security.CurrentUserResponse
+        {
+            Permissions = permission is null ? [] : [permission],
+            Roles = role is null ? [] : [new XtraPOS.Api.Security.RoleInfo(role, role)],
+        };
+        Assert.Equal(allowed, XtraPOS.Api.Endpoints.DeviceAdminEndpoints.CanRenameCurrent(user));
+    }
 }
