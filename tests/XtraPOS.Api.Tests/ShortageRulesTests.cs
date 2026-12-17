@@ -159,4 +159,35 @@ public sealed class ShortageRulesTests
         Assert.True(CustomInventoryExpiry.IsExpired(created, created.AddDays(20)));
         Assert.Equal(0, CustomInventoryExpiry.DaysLeft(created, created.AddDays(25)));
     }
+    [Fact]
+    public void ImportantQuantity_UsesBalanceWhenItChangedAfterTheCount()
+    {
+        // لورد ليمون 17 ديسمبر: جرد 0 مساء أمس، ثم ترحيل 8 اليوم، فالمعتمد 8 لا 0.
+        var countedAt = new DateTime(2026, 12, 16, 21, 11, 47);
+        var transferAt = new DateTime(2026, 12, 17, 9, 18, 21);
+        Assert.Equal(8m, ShortageRules.ImportantQuantity(0m, countedAt, 8m, transferAt));
+
+        // لا حركة بعد الجرد: كمية الجرد.
+        Assert.Equal(2m, ShortageRules.ImportantQuantity(2m, countedAt, 5m, countedAt.AddHours(-3)));
+        Assert.Equal(2m, ShortageRules.ImportantQuantity(2m, countedAt, 5m, countedAt));
+
+        // رصيد غير معروف: كمية الجرد.
+        Assert.Equal(2m, ShortageRules.ImportantQuantity(2m, countedAt, null, null));
+        Assert.Equal(2m, ShortageRules.ImportantQuantity(2m, countedAt, 5m, null));
+
+        // جرد بلا وقت ورصيد معروف: الرصيد.
+        Assert.Equal(5m, ShortageRules.ImportantQuantity(2m, null, 5m, transferAt));
+    }
+
+    [Fact]
+    public void Calculate_LordLemonCase_GivesBalanceNotPurchase()
+    {
+        var first = ShortageRules.ImportantQuantity(0m, new DateTime(2026, 12, 16, 21, 11, 47), 8m, new DateTime(2026, 12, 17, 9, 18, 21));
+        var second = ShortageRules.ImportantQuantity(0m, new DateTime(2026, 12, 16, 17, 40, 45), 4m, new DateTime(2026, 12, 17, 9, 39, 59));
+        var result = ShortageRules.Calculate([new(A, first, 0.619477m), new(B, second, 0.770161m)], 7);
+        Assert.Equal(2m, result.TotalNeed);
+        Assert.Equal(3m, result.TotalSurplus);
+        Assert.Equal(0m, result.Required);
+        Assert.Equal(2m, result.Balance);
+    }
 }

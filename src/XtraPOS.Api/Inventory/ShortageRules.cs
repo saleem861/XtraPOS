@@ -91,6 +91,13 @@ public static class ShortageRules
             ? days.Value
             : throw new InventoryException("أيام التوفير يجب أن تكون من 1 إلى 365.");
 
+    /// <summary>
+    /// كمية الفرع في نواقص الأصناف المهمة: كمية آخر جرد مهم، إلا إذا تغيّر الرصيد بعده (ترحيل أو بيع أو شراء)
+    /// فيُعتمد الرصيد الحالي (قرار المالك 17 ديسمبر 2026). الوقتان بتوقيت UTC.
+    /// </summary>
+    public static decimal? ImportantQuantity(decimal counted, DateTime? countedAt, decimal? balance, DateTime? balanceAt) =>
+        balance is not null && balanceAt is { } changed && (countedAt is null || changed > countedAt.Value) ? balance : counted;
+
     public static ShortageItemResult Calculate(IEnumerable<ShortageBranchInput> branches, int supplyDays)
     {
         var results = new List<ShortageBranchResult>();
