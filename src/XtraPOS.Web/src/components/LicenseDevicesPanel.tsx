@@ -6,6 +6,7 @@ import {
   kindText,
   listAdminDevices,
   renameAdminDevice,
+  renameBranchStation,
   resumeAdminDevice,
   sinceText,
   stopAdminDevice,
@@ -30,7 +31,7 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<number | "qr" | null>(null);
-  const [editing, setEditing] = useState<{ posNumber: number; name: string } | null>(null);
+  const [editing, setEditing] = useState<{ key: string; name: string } | null>(null);
   const [confirmStop, setConfirmStop] = useState<number | null>(null);
   const [qr, setQr] = useState<{ link: DeviceLinkQr; image: string } | null>(null);
 
@@ -113,8 +114,8 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
           {devices.map((device) => {
             const managed = device.managed !== false;
             const rowBusy = busy === device.posNumber;
-            const isEditing = managed && editing?.posNumber === device.posNumber;
             const key = managed ? `device-${device.posNumber}` : `station-${device.branchId}-${device.posNumber}`;
+            const isEditing = editing?.key === key;
             return (
               <li key={key} className={`license-device${device.stopped ? " is-stopped" : ""}`} data-testid={key}>
                 <div className="license-device-main">
@@ -123,7 +124,12 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                       className="license-device-rename"
                       onSubmit={(event) => {
                         event.preventDefault();
-                        void act(device.posNumber, () => renameAdminDevice(session, device.posNumber, editing.name), "تم حفظ الاسم الجديد.");
+                        void act(
+                          device.posNumber,
+                          () => managed
+                            ? renameAdminDevice(session, device.posNumber, editing.name)
+                            : renameBranchStation(session, device.branchId, device.posNumber, editing.name),
+                          "تم حفظ الاسم الجديد.");
                       }}
                     >
                       <input
@@ -131,7 +137,7 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                         value={editing.name}
                         maxLength={100}
                         autoFocus
-                        onChange={(event) => setEditing({ posNumber: device.posNumber, name: event.target.value })}
+                        onChange={(event) => setEditing({ key, name: event.target.value })}
                       />
                       <button type="submit" className="primary-button" disabled={rowBusy || !editing.name.trim()}>حفظ</button>
                       <button type="button" className="ghost-button" disabled={rowBusy} onClick={() => setEditing(null)}>إلغاء</button>
@@ -160,11 +166,16 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                     ) : null}
                   </p>
                 </div>
-                {!managed ? (
-                  <p className="vendor-muted license-device-note">كاونتر الفرع الرئيسي: تسميته وإيقافه من جهازه.</p>
-                ) : !isEditing ? (
+                {!managed && !isEditing ? (
                   <div className="vendor-actions license-device-actions">
-                    <button type="button" className="ghost-button" disabled={rowBusy} onClick={() => { setConfirmStop(null); setEditing({ posNumber: device.posNumber, name: device.name }); }}>
+                    <button type="button" className="ghost-button" disabled={rowBusy} onClick={() => { setConfirmStop(null); setEditing({ key, name: device.name }); }}>
+                      إعادة تسمية
+                    </button>
+                    <p className="vendor-muted license-device-note">كاونتر الفرع الرئيسي: إيقافه من جهازه.</p>
+                  </div>
+                ) : !managed ? null : !isEditing ? (
+                  <div className="vendor-actions license-device-actions">
+                    <button type="button" className="ghost-button" disabled={rowBusy} onClick={() => { setConfirmStop(null); setEditing({ key, name: device.name }); }}>
                       إعادة تسمية
                     </button>
                     {device.stopped ? (

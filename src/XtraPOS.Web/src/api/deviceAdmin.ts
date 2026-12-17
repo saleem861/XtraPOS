@@ -64,6 +64,10 @@ export const listAdminDevices = (session: DeviceSession) =>
 export const renameAdminDevice = (session: DeviceSession, posNumber: number, name: string) =>
   send<unknown>(session, `/api/device-admin/${posNumber}/name`, { method: "PUT", body: JSON.stringify({ name }) }, "تعذر حفظ الاسم.");
 
+/** كاونتر فرع رئيسي (managed=false): رقمه لكل فرع، فيُعرف بالفرع والرقم. */
+export const renameBranchStation = (session: DeviceSession, branchId: string, number: number, name: string) =>
+  send<unknown>(session, `/api/device-admin/station/${encodeURIComponent(branchId)}/${number}/name`, { method: "PUT", body: JSON.stringify({ name }) }, "تعذر حفظ الاسم.");
+
 export const stopAdminDevice = (session: DeviceSession, posNumber: number) =>
   send<unknown>(session, `/api/device-admin/${posNumber}/stop`, { method: "POST" }, "تعذر فصل الجهاز.");
 

@@ -121,4 +121,21 @@ public sealed class DeviceAdminRulesTests
         Assert.Contains("THEN @followerNumber ELSE @number END", withMobile);
         Assert.EndsWith("StationNumber = @number;", DeviceAdminService.StationRenameSql(false));
     }
+
+    [Fact]
+    public void PhoneWithTheSameNumber_DoesNotHideTheBranchMainCounter()
+    {
+        var phone = Row();
+        var counterPc = phone with { Kind = "Computer", Platform = null };
+        Assert.False(DeviceAdminService.OwnsMainStation(phone));
+        Assert.False(DeviceAdminService.StationActivity(phone));
+        Assert.True(DeviceAdminService.OwnsMainStation(counterPc));
+
+        var warehousePc = Guid.NewGuid();
+        var phoneDevice = Guid.NewGuid();
+        var current = new CurrentPoint(warehousePc, Branch, 1);
+        Assert.False(current.Matches(1, Branch, phoneDevice));
+        Assert.True(current.Matches(1, Branch, warehousePc));
+        Assert.True(current.Matches(1, Branch, null));
+    }
 }
