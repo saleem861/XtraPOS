@@ -1017,3 +1017,6 @@ html.is-phone .drawer-view-grid b { font-size: 28px; }
 html.is-phone .drawer-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 html.is-phone .drawer-action-card { min-height: 104px; }
 html.is-phone .drawer-action-card strong { font-size: 19px; }
+
+/* إشارة «مبلغ وارد» على الهاتف: أصغر، الأيقونة والمبلغ فقط. */
+html.is-phone .incoming-cash { height: 32px; padding: 0 8px; gap: 4px; font-size: 12px; }
