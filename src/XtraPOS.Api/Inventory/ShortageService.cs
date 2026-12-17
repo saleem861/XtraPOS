@@ -331,11 +331,12 @@ public sealed class ShortageService(InventoryCountService counting)
                 """,
         };
 
-        var rows = new List<(Guid ItemId, string Number, string? Name, Guid BranchId, decimal? Quantity, decimal? Rate)>();
+        var rows = new List<(Guid ItemId, string Number, string? Name, Guid BranchId, decimal? Quantity, decimal? Rate, DateTime? BalanceAt)>();
         await using (var command = new SqlCommand(
             $"""
              SELECT item.ItemID, item.ItemNumber, item.ItemName, target.BranchID,
-                    ISNULL(CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, 0), snapshot.DailySalesRate
+                    ISNULL(CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.OnHandQuantity END, 0), snapshot.DailySalesRate,
+                    CASE WHEN snapshot.IsQuantityInitialized = 1 THEN snapshot.BalanceUpdatedAt END
              FROM (SELECT DISTINCT ItemID FROM ({scope}) AS candidates) AS scope
              INNER JOIN dbo.Items AS item ON item.ItemID = scope.ItemID
              CROSS JOIN dbo.ShortageRunBranches AS target
@@ -352,19 +353,22 @@ public sealed class ShortageService(InventoryCountService counting)
             while (await reader.ReadAsync(cancellationToken))
             {
                 rows.Add((reader.GetGuid(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetGuid(3),
-                    reader.IsDBNull(4) ? null : reader.GetDecimal(4), reader.IsDBNull(5) ? null : reader.GetDecimal(5)));
+                    reader.IsDBNull(4) ? null : reader.GetDecimal(4), reader.IsDBNull(5) ? null : reader.GetDecimal(5),
+                    reader.IsDBNull(6) ? null : reader.GetDateTime(6)));
             }
         }
 
         // اليدوي: آخر عدّ مكتمل لكل فرع وصنف بدل الرصيد، كما في التطبيق القديم.
         // المهم: آخر جرد مهم مكتمل، بما فيه صفوف الفرع التي تحمل نفس الاسم.
+        // المالك 17 ديسمبر (لورد ليمون): ترحيل أو بيع أو شراء بعد آخر جرد مهم يجعل الرصيد الحالي هو الأحدث، فيُعتمد بدل الجرد.
         var counted = new Dictionary<(Guid, Guid), decimal>();
+        var countedAt = new Dictionary<(Guid, Guid), DateTime?>();
         if (type == InventoryTypes.Important)
         {
             await using var command = new SqlCommand(
                 $"""
-                 SELECT BranchID, ItemID, CountedQuantity FROM (
-                     SELECT chosen.BranchID, line.ItemID, line.CountedQuantity,
+                 SELECT BranchID, ItemID, CountedQuantity, CountedAt FROM (
+                     SELECT chosen.BranchID, line.ItemID, line.CountedQuantity, line.CountedAt,
                             ROW_NUMBER() OVER (PARTITION BY chosen.BranchID, line.ItemID ORDER BY line.CountedAt DESC) AS Position
                      FROM dbo.ShortageRunBranches AS chosen
                      INNER JOIN dbo.Branches AS sibling ON sibling.BranchID IN ({CustomInventoryScope.SameNameBranches("chosen.BranchID")})
@@ -377,7 +381,12 @@ public sealed class ShortageService(InventoryCountService counting)
                 transaction);
             Id(command, "@run", runId);
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken)) counted[(reader.GetGuid(0), reader.GetGuid(1))] = reader.GetDecimal(2);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var key = (reader.GetGuid(0), reader.GetGuid(1));
+                counted[key] = reader.GetDecimal(2);
+                countedAt[key] = reader.IsDBNull(3) ? null : reader.GetDateTime(3);
+            }
         }
         else if (type == InventoryTypes.Manual)
         {
@@ -428,7 +437,11 @@ public sealed class ShortageService(InventoryCountService counting)
             var result = ShortageRules.Calculate(
                 group.Select(row => new ShortageBranchInput(
                     row.BranchId,
-                    counted.TryGetValue((row.BranchId, row.ItemId), out var count) ? count : row.Quantity,
+                    counted.TryGetValue((row.BranchId, row.ItemId), out var count)
+                        ? type == InventoryTypes.Important
+                            ? ShortageRules.ImportantQuantity(count, countedAt.GetValueOrDefault((row.BranchId, row.ItemId)), row.Quantity, row.BalanceAt)
+                            : count
+                        : row.Quantity,
                     row.Rate)),
                 days);
             results.Add(result);
