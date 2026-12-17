@@ -166,6 +166,44 @@ public sealed class DeviceService(BranchDbContext db)
         return device?.Station?.StationNumber ?? 0;
     }
 
+    /// <summary>«إعادة تسمية الجهاز»: هل تحمل محطة فعّالة أخرى في فرع هذا الجهاز (قاعدته المحلية) الاسم نفسه؟</summary>
+    public async Task<bool> LocalNameTakenAsync(HttpRequest request, string name, CancellationToken cancellationToken)
+    {
+        var device = await AuthenticateAsync(request, cancellationToken);
+        if (device is null)
+        {
+            return false;
+        }
+
+        var names = await db.PosStations
+            .Where(station => station.BranchId == device.BranchId && station.IsActive && station.StationId != device.StationId)
+            .Select(station => station.StationName)
+            .ToListAsync(cancellationToken);
+        return names.Any(other => string.Equals(other.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>يحفظ الاسم الجديد لهذا الجهاز ومحطته في القاعدة المحلية (ما يظهر في رأس الشاشات وعلى الفواتير).</summary>
+    public async Task<bool> RenameCurrentLocalAsync(HttpRequest request, string name, CancellationToken cancellationToken)
+    {
+        var device = await AuthenticateAsync(request, cancellationToken);
+        if (device is null)
+        {
+            return false;
+        }
+
+        var now = UtcNowSeconds();
+        device.DeviceName = name;
+        device.UpdatedAt = now;
+        if (device.Station is not null)
+        {
+            device.Station.StationName = name;
+            device.Station.UpdatedAt = now;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<bool> RevokeCurrentAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         var device = await AuthenticateAsync(request, cancellationToken);

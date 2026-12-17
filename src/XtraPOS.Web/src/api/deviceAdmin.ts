@@ -97,3 +97,21 @@ export function kindText(device: AdminDevice): string {
   if (device.kind === "FollowerComputer") return "حاسوب تابع";
   return "حاسوب فرع";
 }
+
+/** «إعادة تسمية الجهاز» في الإعدادات: هل الاسم متاح في فرع هذا الجهاز؟ */
+export interface DeviceNameCheck {
+  name: string;
+  available: boolean;
+  message: string | null;
+}
+
+export const checkCurrentDeviceName = (session: DeviceSession, name: string) =>
+  send<DeviceNameCheck>(session, `/api/device-admin/current/name?name=${encodeURIComponent(name)}`, { method: "GET" }, "تعذر التحقق من الاسم.");
+
+export const renameCurrentDevice = (session: DeviceSession, name: string) =>
+  send<{ name: string }>(session, "/api/device-admin/current/name", { method: "PUT", body: JSON.stringify({ name }) }, "تعذر حفظ الاسم.");
+
+/** نفس تنظيف الخادم: مسافات الأطراف والمسافات المكررة. */
+export function cleanDeviceName(name: string): string {
+  return name.trim().split(/\s+/).filter(Boolean).join(" ");
+}

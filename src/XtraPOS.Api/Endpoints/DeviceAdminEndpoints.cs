@@ -11,17 +11,62 @@ namespace XtraPOS.Api.Endpoints;
 /// PUT  /api/device-admin/{posNumber}/name      إعادة التسمية
 /// POST /api/device-admin/{posNumber}/stop      فصل الجهاز (لا يُفتح عليه)
 /// POST /api/device-admin/{posNumber}/resume    إعادة تشغيله
+/// GET  /api/device-admin/current/name?name=    «إعادة تسمية الجهاز» في الإعدادات: هل الاسم متاح في فرع هذا الجهاز؟
+/// PUT  /api/device-admin/current/name          حفظ الاسم الجديد لهذا الجهاز (المركز ثم القاعدة المحلية)
 /// POST /api/device-admin/link-qr               QR «إضافة موبايل جديد»: يمسحه الموبايل، يختار الفرع، ثم دخول الموظف
 /// </summary>
 public static class DeviceAdminEndpoints
 {
     public const string AdminOnly = "أجهزة الشركة متاحة لمدير النظام فقط.";
+    public const string RenameDenied = "إعادة تسمية الجهاز متاحة للمدير والمشرف فقط.";
 
     public static void MapDeviceAdminEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/device-admin");
         group.MapGet("", (HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
             RunAsync(http, auth, devices, cancellationToken, async current => Results.Ok(await admin.ListAsync(current, cancellationToken))));
+
+        group.MapGet("/current/name", (string? name, HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
+            RunAsync(http, auth, devices, cancellationToken, async current =>
+            {
+                string text;
+                try
+                {
+                    text = DeviceAdminService.NormalizeName(name);
+                }
+                catch (DeviceAdminException exception)
+                {
+                    return Results.Ok(new DeviceNameCheck(name ?? "", false, exception.Message));
+                }
+
+                var taken = await CurrentNameTakenAsync(http, devices, admin, current, text, cancellationToken);
+                return Results.Ok(new DeviceNameCheck(text, !taken, taken ? DeviceAdminService.NameTaken : null));
+            }, CanRenameCurrent, RenameDenied));
+
+        group.MapPut("/current/name", (DeviceRenameRequest? body, HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
+            RunAsync(http, auth, devices, cancellationToken, async current =>
+            {
+                var text = DeviceAdminService.NormalizeName(body?.Name);
+                if (CentralFollowerRoute.Current is not null)
+                {
+                    await admin.RenameCurrentAsync(current, text, cancellationToken);
+                    return Results.Ok(new { name = text });
+                }
+
+                if (await devices.LocalNameTakenAsync(http.Request, text, cancellationToken))
+                {
+                    throw new DeviceAdminException(DeviceAdminService.NameTaken, StatusCodes.Status409Conflict);
+                }
+
+                // المركز أولاً (فحص التكرار في كل أجهزة الفرع): إن تعذر الاتصال لا يتغير شيء محلياً.
+                if (await admin.HasCentralAsync(cancellationToken))
+                {
+                    await admin.RenameCurrentAsync(current, text, cancellationToken);
+                }
+
+                await devices.RenameCurrentLocalAsync(http.Request, text, cancellationToken);
+                return Results.Ok(new { name = text });
+            }, CanRenameCurrent, RenameDenied));
 
         group.MapPut("/{posNumber:int}/name", (int posNumber, DeviceRenameRequest? body, HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
             RunAsync(http, auth, devices, cancellationToken, async _ =>
@@ -72,12 +117,40 @@ public static class DeviceAdminEndpoints
         return await local.LinkQrAsync(cancellationToken);
     }
 
+    /// <summary>جهاز تابع: المركز وحده. حاسوب فرع: قاعدته المحلية، ومعها المركز إن كان مربوطاً.</summary>
+    private static async Task<bool> CurrentNameTakenAsync(HttpContext http, DeviceService devices, DeviceAdminService admin, CurrentPoint current, string name, CancellationToken cancellationToken)
+    {
+        if (CentralFollowerRoute.Current is not null)
+        {
+            return await admin.CurrentNameTakenAsync(current, name, cancellationToken);
+        }
+
+        if (await devices.LocalNameTakenAsync(http.Request, name, cancellationToken))
+        {
+            return true;
+        }
+
+        return await admin.HasCentralAsync(cancellationToken) && await admin.CurrentNameTakenAsync(current, name, cancellationToken);
+    }
+
+    /// <summary>مثل «القيم الأولية»: مدير النظام، أو من يضبط هذا الجهاز أو كل الأجهزة، أو دور المشرف/المدير.</summary>
+    public static bool CanRenameCurrent(CurrentUserResponse user) =>
+        user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)
+        || user.Permissions.Contains(PermissionCodes.DevicesConfigureCurrent, StringComparer.Ordinal)
+        || user.Permissions.Contains(PermissionCodes.DevicesManageAll, StringComparer.Ordinal)
+        || user.Roles.Any(role => role.RoleCode is "Supervisor" or "Admin");
+
+    private static bool IsAdmin(CurrentUserResponse user) =>
+        user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
+
     private static async Task<IResult> RunAsync(
         HttpContext http,
         AuthService auth,
         DeviceService devices,
         CancellationToken cancellationToken,
-        Func<CurrentPoint, Task<IResult>> action)
+        Func<CurrentPoint, Task<IResult>> action,
+        Func<CurrentUserResponse, bool>? allowed = null,
+        string denied = AdminOnly)
     {
         try
         {
@@ -88,9 +161,9 @@ public static class DeviceAdminEndpoints
                 return Results.Unauthorized();
             }
 
-            if (!user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal))
+            if (!(allowed ?? IsAdmin)(user))
             {
-                return Message(AdminOnly, StatusCodes.Status403Forbidden);
+                return Message(denied, StatusCodes.Status403Forbidden);
             }
 
             var posNumber = CentralFollowerRoute.Current?.PosNumber
