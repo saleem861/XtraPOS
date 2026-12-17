@@ -262,9 +262,15 @@ public static class SalesInquiryEndpoints
         var deviceBranchRow = await LocalBranchAsync(connection, actor.Context.BranchId, cancellationToken);
         var deviceBranch = deviceBranchRow.Name;
         var exportCode = useBranch == true ? await SelectedBranchCodeAsync(connection, actor.Context.BusinessId, options, branchName, branchCode, cancellationToken) : "";
+        // فرع آخر يُصدَّر من المركز (كما في العرض)، ومنه يقرأ الجهاز التابع المرتبط بالمركز.
+        SqlConnection? exportCentral = null;
         if (useBranch == true && !SalesInquiryLocal.IsDeviceBranch(deviceBranch, deviceBranchRow.Code, branchName, exportCode))
         {
-            return Results.Json(new { message = "بيانات الفرع المحدد غير متاحة من نقطة البيع الحالية." }, statusCode: StatusCodes.Status400BadRequest);
+            exportCentral = await OpenCentralAsync(http, cancellationToken);
+            if (exportCentral is null)
+            {
+                return Results.Json(new { message = "بيانات الفرع المحدد غير متاحة من نقطة البيع الحالية." }, statusCode: StatusCodes.Status400BadRequest);
+            }
         }
 
         Filter filter;
@@ -272,17 +278,23 @@ public static class SalesInquiryEndpoints
         List<InquiryLine> lines;
         try
         {
-            var shape = await LoadShapeAsync(connection, cancellationToken);
-            filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, false, null, null);
-            (total, _, _) = await SummariesAsync(connection, filter, false, shape, cancellationToken);
-            lines = await LinesAsync(connection, filter, seeEarns, shape, 0, ExportCap, cancellationToken);
+            var source = exportCentral ?? connection;
+            var centralScope = exportCentral is not null;
+            var shape = await LoadShapeAsync(source, cancellationToken);
+            filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, centralScope ? branchName : null, centralScope ? exportCode : null);
+            (total, _, _) = await SummariesAsync(source, filter, false, shape, cancellationToken);
+            lines = await LinesAsync(source, filter, seeEarns, shape, 0, ExportCap, cancellationToken);
         }
         catch (SqlException exception)
         {
             return ReadFailure(http, exception);
         }
+        finally
+        {
+            if (exportCentral is not null) await exportCentral.DisposeAsync();
+        }
         var truncated = total > lines.Count;
-        var branchLabel = deviceBranch ?? "";
+        var branchLabel = exportCentral is not null ? (branchName ?? "") : deviceBranch ?? "";
         var when = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, BusinessZone()).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         var range = useDate == true ? $"{dateFrom} → {dateTo}" : "بدون تاريخ";
         var headers = new List<string> { "رقم الطلبية", "رقم الصنف", "اسم الصنف", "الكمية", "السعر الأصلي", "سعر الزبون", "السعر المنفذ" };
@@ -332,7 +344,7 @@ public static class SalesInquiryEndpoints
             truncated ? "تم الاقتطاع بعد " + ExportCap.ToString(CultureInfo.InvariantCulture) + " سطراً." : "التصدير كامل.",
         };
         var bytes = Workbook(meta, headers, rows);
-        var fileName = SalesInquiryLocal.ExportFileName(branchLabel, deviceBranchRow.Code);
+        var fileName = SalesInquiryLocal.ExportFileName(branchLabel, exportCentral is not null ? exportCode : deviceBranchRow.Code);
         http.Response.Headers["X-Export-Truncated"] = truncated ? "true" : "false";
         http.Response.Headers["X-Export-Total"] = total.ToString(CultureInfo.InvariantCulture);
         http.Response.Headers["X-Export-File-Name"] = Uri.EscapeDataString(fileName);
@@ -874,11 +886,18 @@ public static class SalesInquiryEndpoints
             central.Branches.Length > 0 ? central.Branches : localOptions.Branches);
     }
 
+    /// <summary>
+    /// قاعدة المركز للمراجعة. على الجهاز التابع المرتبط بالمركز (موبايل/حاسوب بلا قاعدة) هي المركز الذي يُوجَّه إليه
+    /// طلبه (ReadSettingsAsync تُرجع null هناك عمداً كي لا يُكتب مرتين)، وإلا ظهر لكل فرع آخر «غير متاحة».
+    /// </summary>
+    private static async Task<SqlEndpointSettings?> CentralSettingsAsync(HttpContext http, CancellationToken cancellationToken) =>
+        await http.RequestServices.GetRequiredService<SyncEndpointStore>().ReadCreditCentralAsync(cancellationToken);
+
     private static async Task<SqlConnection?> OpenCentralAsync(HttpContext http, CancellationToken cancellationToken)
     {
         try
         {
-            var settings = await http.RequestServices.GetRequiredService<SyncEndpointStore>().ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+            var settings = await CentralSettingsAsync(http, cancellationToken);
             if (settings is null) return null;
             var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
             await connection.OpenAsync(cancellationToken);
@@ -894,7 +913,7 @@ public static class SalesInquiryEndpoints
     {
         try
         {
-            var settings = await http.RequestServices.GetRequiredService<SyncEndpointStore>().ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+            var settings = await CentralSettingsAsync(http, cancellationToken);
             if (settings is null) return null;
             await using var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
             await connection.OpenAsync(cancellationToken);
