@@ -1687,14 +1687,6 @@ html.pos-pro-shell .topbar {
     gap: 10px;
   }
 
-  .user-table-wrap {
-    display: none;
-  }
-
-  .user-cards {
-    display: grid;
-    gap: 12px;
-  }
 }
 
 .user-screen {
@@ -1754,6 +1746,19 @@ html.pos-pro-shell .topbar {
 
 .user-cards {
   display: none;
+}
+
+/* على الشاشات الضيقة: بطاقات بدل الجدول. القاعدة هنا بعد .user-cards { display: none }
+   وإلا تغلبها وتختفي القائمة كلها (إدارة المستخدمين على الموبايل، المالك 17 ديسمبر 2026). */
+@media (max-width: 640px) {
+  .user-table-wrap {
+    display: none;
+  }
+
+  .user-cards {
+    display: grid;
+    gap: 12px;
+  }
 }
 
 .user-card {
