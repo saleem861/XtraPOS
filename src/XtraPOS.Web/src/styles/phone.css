@@ -1036,6 +1036,10 @@ html.is-phone .cash-filters-fold .cash-errors-presets,
 html.is-phone .cash-filters-fold .cash-errors-tools { flex: 1 1 100%; margin-inline-start: 0; }
 html.is-phone .cash-filters-fold .cash-errors-presets button,
 html.is-phone .cash-filters-fold .cash-errors-tools button { flex: 1 1 0; justify-content: center; min-height: 44px; padding: 0 8px; white-space: nowrap; }
+/* أخطاء الموظفين: لا شيء في الفلاتر أو البطاقات يدفع الصفحة للعرض الجانبي (كان العنوان والعناوين تُقصّ). */
+html.is-phone .cash-errors-filters > * { min-width: 0; }
+html.is-phone .cash-errors-cards article { min-width: 0; padding: 10px; }
+html.is-phone .cash-errors-cards strong { font-size: 18px; overflow-wrap: anywhere; }
 
 /* نوع الجرد وتقرير الشيفت على الموبايل */
 html.is-phone .count-type-dialog,
