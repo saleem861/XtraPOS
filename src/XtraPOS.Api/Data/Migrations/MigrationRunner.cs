@@ -188,6 +188,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // وجهة النفقة الثابتة «دفع تاجر»: دفعة التاجر النقدية تخرج من الجرار. Same SQL file as central 079.
     public const string SupplierCashPaymentsMigrationId = "081_SupplierCashPayments";
     public const string SupplierCashPaymentsMigrationName = "Supplier cash payments drawer destination";
+    // «صلاحيات» لكل موظف: صلاحية «مشاهدة الأرباح» + جدول ما يخالف الدور لكل موظف. Same SQL file as central 080. Additive.
+    public const string UserPermissionOverridesMigrationId = "082_UserPermissionOverrides";
+    public const string UserPermissionOverridesMigrationName = "Per-employee permissions (view profit)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -522,6 +525,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             SupplierCashPaymentsMigrationId,
             SupplierCashPaymentsMigrationName,
             "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
+        new(
+            UserPermissionOverridesMigrationId,
+            UserPermissionOverridesMigrationName,
+            "XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

@@ -102,8 +102,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     || user.permissions.includes("Items.EditBranchState")
     || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin" || role.roleCode === "Manager");
   const canManageStars = isAdmin || user.permissions.includes("Customers.Manage");
-  // تقرير الربح والخسارة والتكاليف الثابتة: من يرى الأرباح (مدير النظام والمدير والمشرف).
-  const canSeeProfit = isAdmin || user.roles.some((role) => role.roleCode === "Admin" || role.roleCode === "Manager" || role.roleCode === "Supervisor");
+  // تقرير الربح والخسارة والتكاليف الثابتة: من يملك «مشاهدة الأرباح» (افتراضياً المدير والمشرف، وتُغيَّر لكل موظف من «صلاحيات»).
+  const canSeeProfit = isAdmin || user.permissions.includes("Sales.ViewProfit");
   const canManagePurchases = isAdmin || user.permissions.includes("Purchases.Manage");
   const canReversePayment = isAdmin || user.permissions.includes("Purchases.ReversePayment");
   const canManageTransfers = isAdmin || user.permissions.includes("Transfers.Manage");

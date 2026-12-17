@@ -16,6 +16,8 @@ public static class UserEndpoints
         group.MapPut("/{id:guid}/role", RoleAsync);
         group.MapPut("/{id:guid}/branches", BranchesAsync);
         group.MapPost("/{id:guid}/reset-password", ResetAsync);
+        group.MapGet("/{id:guid}/permissions", PermissionsAsync);
+        group.MapPut("/{id:guid}/permissions", SetPermissionAsync);
     }
 
     private static async Task<IResult> ListAsync(
@@ -262,6 +264,67 @@ public static class UserEndpoints
         }
     }
 
+    // «صلاحيات» الموظف: الصلاحيات التي تُفعّل أو تُلغى له وحده (أولها «مشاهدة الأرباح»).
+    private static async Task<IResult> PermissionsAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        PermissionService permissions,
+        UserAdministrationService users,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.UsersView, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        try
+        {
+            var result = await users.GetPermissionsAsync(id, cancellationToken);
+            return result is null ? Results.NotFound(new { message = "المستخدم غير موجود." }) : Results.Ok(result);
+        }
+        catch (UserAdministrationException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> SetPermissionAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        PermissionService permissions,
+        UserAdministrationService users,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.UsersManage, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        PermissionBody? request;
+        try
+        {
+            request = await http.Request.ReadFromJsonAsync<PermissionBody>(cancellationToken);
+        }
+        catch (Exception)
+        {
+            return Results.BadRequest(new { message = "بيانات الصلاحية غير صالحة." });
+        }
+
+        try
+        {
+            await users.SetPermissionAsync(caller.UserId, id, request?.PermissionCode, request?.IsGranted, cancellationToken);
+            return Results.Ok(await users.GetPermissionsAsync(id, cancellationToken));
+        }
+        catch (UserAdministrationException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
     private static async Task<IResult> RunAsync(Func<Task> action, UserAdministrationService users, Guid id, CancellationToken cancellationToken)
     {
         try
@@ -309,6 +372,12 @@ public static class UserEndpoints
     private sealed class RoleBody
     {
         public string? RoleCode { get; set; }
+    }
+
+    private sealed class PermissionBody
+    {
+        public string? PermissionCode { get; set; }
+        public bool? IsGranted { get; set; }
     }
 
     private sealed class BranchBody

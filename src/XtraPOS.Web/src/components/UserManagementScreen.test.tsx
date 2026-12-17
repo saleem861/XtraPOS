@@ -76,3 +76,56 @@ describe("create user dialog", () => {
     expect(dialog.contains(alert)).toBe(true);
   });
 });
+
+describe("employee permissions dialog", () => {
+  it("shows «مشاهدة الأرباح» and toggles it for one employee", async () => {
+    const userId = "22222222-2222-2222-2222-222222222222";
+    const user = {
+      userId,
+      fullName: "كاشير تجربة",
+      employeeNumber: "77",
+      username: "77",
+      roleCode: "User",
+      roleName: "مستخدم",
+      isActive: true,
+      mustChangePassword: false,
+      lastLoginAt: null,
+      branches: [],
+    };
+    let granted = false;
+    const permissions = () => ({
+      userId,
+      fullName: user.fullName,
+      roleName: user.roleName,
+      permissions: [{ permissionCode: "Sales.ViewProfit", permissionName: "مشاهدة الأرباح", granted, roleDefault: false, locked: false }],
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/users/catalog") {
+        return new Response(JSON.stringify({ authority: "Central", canManage: true, canReset: true, roles: [], branches: [] }), { status: 200 });
+      }
+      if (url === `/api/users/${userId}/permissions` && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { permissionCode: string; isGranted: boolean };
+        expect(body.permissionCode).toBe("Sales.ViewProfit");
+        granted = body.isGranted;
+        return new Response(JSON.stringify(permissions()), { status: 200 });
+      }
+      if (url === `/api/users/${userId}/permissions`) {
+        return new Response(JSON.stringify(permissions()), { status: 200 });
+      }
+      return new Response(JSON.stringify({ authority: "Central", count: 1, users: [user] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const session = { deviceId: "d", deviceToken: "t" } as unknown as DeviceSession;
+    render(<UserManagementScreen session={session} onBack={() => undefined} />);
+
+    await userEvent.click((await screen.findAllByRole("button", { name: "صلاحيات" }))[0]);
+    const dialog = screen.getByRole("dialog", { name: "صلاحيات كاشير تجربة" });
+    expect(await screen.findByText("مشاهدة الأرباح")).toBeTruthy();
+    expect(dialog.textContent).toContain("غير مفعّلة");
+
+    await userEvent.click(screen.getByRole("button", { name: "تفعيل" }));
+    expect(await screen.findByRole("button", { name: "إلغاء التفعيل" })).toBeTruthy();
+    expect(dialog.textContent).toContain("مخصص لهذا الموظف");
+    expect(granted).toBe(true);
+  });
+});

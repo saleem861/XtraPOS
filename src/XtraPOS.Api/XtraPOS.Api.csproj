@@ -413,6 +413,9 @@
     <EmbeddedResource Include="Data\Shared\CashDrawerCountType.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashDrawerCountType.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\UserPermissionOverrides.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\SupplierCashPayments.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.SupplierCashPayments.sql</LogicalName>
     </EmbeddedResource>

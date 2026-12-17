@@ -25,6 +25,21 @@ export interface ManagedUser {
   branches: ManagedBranch[];
 }
 
+export interface ManagedPermission {
+  permissionCode: string;
+  permissionName: string;
+  granted: boolean;
+  roleDefault: boolean;
+  locked: boolean;
+}
+
+export interface ManagedUserPermissions {
+  userId: string;
+  fullName: string;
+  roleName: string | null;
+  permissions: ManagedPermission[];
+}
+
 export interface UserAdminCatalog {
   authority: "Central" | "Branch";
   canManage: boolean;
@@ -147,6 +162,18 @@ export function createUserClient(session: DeviceSession) {
         body: JSON.stringify({ branchIds }),
       });
       return readJson<ManagedUser>(response, "تعذر تغيير الفروع.");
+    },
+    async permissions(userId: string) {
+      const response = await fetch(`/api/users/${userId}/permissions`, { headers });
+      return readJson<ManagedUserPermissions>(response, "تعذر تحميل صلاحيات الموظف.");
+    },
+    async setPermission(userId: string, permissionCode: string, isGranted: boolean) {
+      const response = await fetch(`/api/users/${userId}/permissions`, {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ permissionCode, isGranted }),
+      });
+      return readJson<ManagedUserPermissions>(response, "تعذر حفظ الصلاحية.");
     },
     async resetPassword(userId: string, passwordMode: "auto" | "manual", password: string) {
       const response = await fetch(`/api/users/${userId}/reset-password`, {

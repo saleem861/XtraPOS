@@ -15,12 +15,8 @@ public sealed class PermissionService(BranchDbContext db, XtraPOS.Api.CentralHos
     public async Task<IReadOnlyList<string>> GetPermissionCodesAsync(Guid userId, CancellationToken cancellationToken)
     {
         if (centralHost?.HandlesCurrent() == true) return await centralHost.GetPermissionCodesAsync(userId, cancellationToken);
-        return await db.UserRoles
-            .Where(item => item.UserId == userId && item.Role.IsActive)
-            .SelectMany(item => item.Role.RolePermissions)
-            .Where(item => item.Permission.IsActive)
-            .Select(item => item.Permission.PermissionCode)
-            .Distinct()
+        return await db.Database
+            .SqlQueryRaw<string>(EffectivePermissions.Sql, new Microsoft.Data.SqlClient.SqlParameter("@user", userId))
             .ToListAsync(cancellationToken);
     }
 }

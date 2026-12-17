@@ -18,6 +18,7 @@ public static class UserAdminActions
     public const string RoleChanged = "RoleChanged";
     public const string BranchAccessChanged = "BranchAccessChanged";
     public const string PasswordReset = "PasswordReset";
+    public const string PermissionChanged = "PermissionChanged";
 }
 
 public sealed record UserListFilter(string? Search, bool? IsActive, string? RoleCode, Guid? BranchId);
@@ -43,6 +44,11 @@ public sealed record ManagedUserPage(string Authority, int Count, IReadOnlyList<
 public sealed record UserAdminCatalog(string Authority, IReadOnlyList<ManagedRole> Roles, IReadOnlyList<ManagedBranch> Branches);
 
 public sealed record IssuedCredential(Guid UserId, string TemporaryPassword);
+
+/// <summary>سطر في نافذة «صلاحيات» الموظف: Granted هي الحالة الفعلية، RoleDefault ما يعطيه الدور وحده.</summary>
+public sealed record ManagedPermission(string PermissionCode, string PermissionName, bool Granted, bool RoleDefault, bool Locked);
+
+public sealed record ManagedUserPermissions(Guid UserId, string FullName, string? RoleName, IReadOnlyList<ManagedPermission> Permissions);
 
 public sealed class CreateManagedUserRequest
 {
@@ -284,6 +290,138 @@ public sealed class UserAdministrationService(
             cancellationToken);
     }
 
+    public async Task<ManagedUserPermissions?> GetPermissionsAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await GetAsync(userId, cancellationToken);
+        if (user is null)
+        {
+            return null;
+        }
+
+        var central = await LinkedCentralAsync(cancellationToken);
+        await using var connection = new SqlConnection(central?.BuildConnectionString(central.DatabaseName) ?? connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        var roleCodes = new HashSet<string>(StringComparer.Ordinal);
+        await using (var command = Command(
+            connection,
+            null,
+            """
+            SELECT DISTINCT permission.PermissionCode
+            FROM dbo.UserRoles AS userRole
+            JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+            JOIN dbo.RolePermissions AS rolePermission ON rolePermission.RoleID = role.RoleID
+            JOIN dbo.Permissions AS permission ON permission.PermissionID = rolePermission.PermissionID AND permission.IsActive = 1
+            WHERE userRole.UserID = @id;
+            """))
+        {
+            command.Parameters.AddWithValue("@id", userId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                roleCodes.Add(reader.GetString(0));
+            }
+        }
+
+        var overrides = new Dictionary<string, bool>(StringComparer.Ordinal);
+        await using (var command = Command(
+            connection,
+            null,
+            """
+            IF OBJECT_ID(N'dbo.UserPermissionOverrides', N'U') IS NOT NULL
+                SELECT PermissionCode, IsGranted FROM dbo.UserPermissionOverrides WHERE UserID = @id;
+            """))
+        {
+            command.Parameters.AddWithValue("@id", userId);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                overrides[reader.GetString(0)] = reader.GetBoolean(1);
+            }
+        }
+
+        var admin = roleCodes.Contains(PermissionCodes.SystemAdminister);
+        var rows = EffectivePermissions.Toggleable
+            .Select(item =>
+            {
+                var roleDefault = admin || roleCodes.Contains(item.Code);
+                var granted = admin || (overrides.TryGetValue(item.Code, out var value) ? value : roleDefault);
+                return new ManagedPermission(item.Code, item.Name, granted, roleDefault, admin);
+            })
+            .ToArray();
+        return new ManagedUserPermissions(user.UserId, user.FullName, user.RoleName, rows);
+    }
+
+    /// <summary>
+    /// يفعّل صلاحية لموظف أو يلغيها. إن طابق الاختيار ما يعطيه الدور يُحذف الاستثناء، فيتبع الموظف دوره من جديد.
+    /// مدير النظام يملك كل الصلاحيات ولا تُلغى له.
+    /// </summary>
+    public Task SetPermissionAsync(Guid actorUserId, Guid userId, string? permissionCode, bool? isGranted, CancellationToken cancellationToken)
+    {
+        if (!EffectivePermissions.IsToggleable(permissionCode) || isGranted is null)
+        {
+            throw new UserAdministrationException("الصلاحية غير معروفة.");
+        }
+
+        var code = permissionCode!;
+        var granted = isGranted.Value;
+        return WriteAsync(
+            actorUserId,
+            userId,
+            clearLockout: false,
+            async (connection, transaction, branchSchema) =>
+            {
+                await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
+                await RequireUserAsync(connection, transaction, userId, cancellationToken);
+                await using (var ready = Command(connection, transaction, "SELECT CASE WHEN OBJECT_ID(N'dbo.UserPermissionOverrides', N'U') IS NULL THEN 0 ELSE 1 END;"))
+                {
+                    if ((int)(await ready.ExecuteScalarAsync(cancellationToken) ?? 0) != 1)
+                    {
+                        throw new UserAdministrationException("قاعدة المستخدمين لم تُحدَّث بعد لهذه الميزة. حدّث البرنامج ثم أعد المحاولة.", StatusCodes.Status503ServiceUnavailable);
+                    }
+                }
+
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    """
+                    DECLARE @admin bit = CASE WHEN EXISTS (
+                        SELECT 1 FROM dbo.UserRoles AS userRole
+                        JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+                        JOIN dbo.RolePermissions AS rolePermission ON rolePermission.RoleID = role.RoleID
+                        JOIN dbo.Permissions AS permission ON permission.PermissionID = rolePermission.PermissionID AND permission.IsActive = 1
+                        WHERE userRole.UserID = @id AND permission.PermissionCode = N'System.Administer') THEN 1 ELSE 0 END;
+                    DECLARE @roleDefault bit = CASE WHEN EXISTS (
+                        SELECT 1 FROM dbo.UserRoles AS userRole
+                        JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+                        JOIN dbo.RolePermissions AS rolePermission ON rolePermission.RoleID = role.RoleID
+                        JOIN dbo.Permissions AS permission ON permission.PermissionID = rolePermission.PermissionID AND permission.IsActive = 1
+                        WHERE userRole.UserID = @id AND permission.PermissionCode = @code) THEN 1 ELSE 0 END;
+                    IF @admin = 1
+                        SELECT 0;
+                    ELSE
+                    BEGIN
+                        DELETE FROM dbo.UserPermissionOverrides WHERE UserID = @id AND PermissionCode = @code;
+                        IF @roleDefault <> @granted
+                            INSERT INTO dbo.UserPermissionOverrides (UserID, PermissionCode, IsGranted, UpdatedAt, UpdatedByUserID)
+                            VALUES (@id, @code, @granted, SYSUTCDATETIME(), @actor);
+                        SELECT 1;
+                    END
+                    """);
+                command.Parameters.AddWithValue("@id", userId);
+                command.Parameters.AddWithValue("@code", code);
+                command.Parameters.AddWithValue("@granted", granted);
+                command.Parameters.AddWithValue("@actor", actorUserId);
+                if ((int)(await command.ExecuteScalarAsync(cancellationToken) ?? 0) != 1)
+                {
+                    throw new UserAdministrationException("مدير النظام يملك كل الصلاحيات، ولا تُلغى له.");
+                }
+
+                await TouchAsync(connection, transaction, userId, cancellationToken);
+                await AuditAsync(connection, transaction, actorUserId, userId, UserAdminActions.PermissionChanged, cancellationToken);
+            },
+            cancellationToken);
+    }
+
     public async Task<IssuedCredential> ResetPasswordAsync(Guid actorUserId, Guid userId, string? passwordMode, string? password, CancellationToken cancellationToken)
     {
         var temporary = ResolvePassword(passwordMode, password);
@@ -507,6 +645,8 @@ public sealed class UserAdministrationService(
             }
         }
 
+        var overrides = await BranchUserMirror.ReadOverridesAsync(remote, "dbo.", userId, cancellationToken);
+
         await using var branch = new SqlConnection(connections.CreateBranchConnectionString());
         await branch.OpenAsync(cancellationToken);
         var localBranches = new HashSet<Guid>();
@@ -585,6 +725,10 @@ public sealed class UserAdministrationService(
         }
 
         await BranchAccessGrant.ApplyAsync(branch, transaction, cancellationToken);
+        if (overrides is not null)
+        {
+            await BranchUserMirror.ReplaceOverridesAsync(branch, transaction, [userId], overrides, cancellationToken);
+        }
 
         foreach (var audit in audits)
         {

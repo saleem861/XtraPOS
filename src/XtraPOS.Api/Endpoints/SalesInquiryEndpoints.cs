@@ -1126,9 +1126,9 @@ public static class SalesInquiryEndpoints
         return TimeZoneInfo.Utc;
     }
 
+    // «مشاهدة الأرباح» (Sales.ViewProfit): افتراضياً للمدير والمشرف، ويُفعَّل أو يُلغى لكل موظف من «صلاحيات».
     internal static bool CanSeeEarns(CurrentUserResponse user) =>
-        user.Roles.Any(role => role.RoleCode is "Admin" or "Manager" or "Supervisor" || role.RoleName is "مشرف" or "مدير" or "مدير النظام")
-        || user.Permissions.Contains(PermissionCodes.SystemAdminister);
+        EffectivePermissions.CanSeeProfit(user.Permissions);
 
     private static SqlParameter[] Clone(IEnumerable<SqlParameter> parameters) =>
         parameters.Select(parameter => new SqlParameter(parameter.ParameterName, parameter.SqlDbType) { Value = parameter.Value, Size = parameter.Size }).ToArray();
