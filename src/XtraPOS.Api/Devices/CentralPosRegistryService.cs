@@ -7,6 +7,14 @@ namespace XtraPOS.Api.Devices;
 
 public sealed class CentralPosRegistryService(CentralConnectionFileStore centrals, IHostEnvironment environment)
 {
+    /// <summary>
+    /// الأرقام المستعملة: سجل النقاط + نقاط البيع الفعّالة في المركز (حواسيب الفروع، أقل من 100000)، فلا يأخذ جهاز جديد
+    /// رقم حاسوب فرع ليس له سطر في السجل (موبايل المالك أخذ رقم «جرار المخزن الرئيسي» 1، 17 ديسمبر 2026).
+    /// </summary>
+    private const string UsedNumbersSql =
+        "SELECT PosNumber FROM dbo.CentralPosRegistry WITH (UPDLOCK, HOLDLOCK) " +
+        "UNION SELECT StationNumber FROM dbo.POSStations WHERE IsActive = 1 AND StationNumber > 0 AND StationNumber < 100000;";
+
     public async Task<int> SuggestAsync(CancellationToken cancellationToken)
     {
         var used = await ReadNumbersAsync(cancellationToken);
@@ -30,6 +38,7 @@ public sealed class CentralPosRegistryService(CentralConnectionFileStore central
         await connection.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var used = new List<int>();
+        // طلب صريح لرقم من حاسوب فرع (قد يكون رقمه القديم بعد إعادة التهيئة ومحطته باقية بمبيعاتها): السجل وحده كما كان.
         await using (var read = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry WITH (UPDLOCK, HOLDLOCK);", connection, transaction))
         {
             await using var reader = await read.ExecuteReaderAsync(cancellationToken);
@@ -105,7 +114,7 @@ public sealed class CentralPosRegistryService(CentralConnectionFileStore central
         }
 
         var used = new List<int>();
-        await using (var read = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry WITH (UPDLOCK, HOLDLOCK);", connection, transaction))
+        await using (var read = new SqlCommand(UsedNumbersSql, connection, transaction))
         {
             await using var reader = await read.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
@@ -335,9 +344,7 @@ public sealed class CentralPosRegistryService(CentralConnectionFileStore central
 
         await using var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         await connection.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand(
-            "SELECT PosNumber FROM dbo.CentralPosRegistry;",
-            connection);
+        await using var command = new SqlCommand(UsedNumbersSql, connection);
         var used = new List<int>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))

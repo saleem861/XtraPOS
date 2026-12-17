@@ -540,12 +540,9 @@ public sealed class CentralHostIdentity(
         await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         try
         {
-            var used = new List<int>();
-            await using (var read = new SqlCommand("SELECT PosNumber FROM dbo.CentralPosRegistry WITH (UPDLOCK, HOLDLOCK);", central, transaction))
-            await using (var reader = await read.ExecuteReaderAsync(cancellationToken))
-            {
-                while (await reader.ReadAsync(cancellationToken)) used.Add(reader.GetInt32(0));
-            }
+            // مثل الكاونتر: سجل النقاط + نقاط البيع وصناديق الفروع. كان الموبايل يقرأ السجل وحده فأخذ رقم 1
+            // وهو رقم «جرار المخزن الرئيسي» (حاسوب فرع لا سطر له في السجل)، فصارا نقطة واحدة (17 ديسمبر 2026).
+            var used = await UsedPointNumbersAsync(central, transaction, cancellationToken);
 
             if (CentralHostRules.PointNumberProblem(requestedNumber, used) is { } numberProblem)
             {
