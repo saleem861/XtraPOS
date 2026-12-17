@@ -223,6 +223,10 @@ public sealed class CentralMigrationRunner
     public const string SupplierCashPaymentsMigrationId = "079_CentralSupplierCashPayments";
     public const string SupplierCashPaymentsMigrationName = "Supplier cash payments drawer destination";
 
+    // «صلاحيات» لكل موظف: «مشاهدة الأرباح» + UserPermissionOverrides. Same SQL file as branch 082. Additive.
+    public const string UserPermissionOverridesMigrationId = "080_CentralUserPermissionOverrides";
+    public const string UserPermissionOverridesMigrationName = "Per-employee permissions (view profit)";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -305,6 +309,7 @@ public sealed class CentralMigrationRunner
         (BranchLocationMigrationId, BranchLocationMigrationName, "XtraPOS.Api.Data.Central.Migrations.077_CentralBranchLocation.sql"),
         (SupplierPaymentMethodsMigrationId, SupplierPaymentMethodsMigrationName, "XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql"),
         (SupplierCashPaymentsMigrationId, SupplierCashPaymentsMigrationName, "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
+        (UserPermissionOverridesMigrationId, UserPermissionOverridesMigrationName, "XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql"),
     ];
 
     private static readonly string ApplicationVersion =

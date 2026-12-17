@@ -204,16 +204,7 @@ public sealed class CentralHostIdentity(
 
     public static async Task<IReadOnlyList<string>> PermissionsAsync(SqlConnection central, Guid userId, CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand(
-            """
-            SELECT DISTINCT permission.PermissionCode
-            FROM dbo.UserRoles AS userRole
-            JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
-            JOIN dbo.RolePermissions AS rolePermission ON rolePermission.RoleID = role.RoleID
-            JOIN dbo.Permissions AS permission ON permission.PermissionID = rolePermission.PermissionID AND permission.IsActive = 1
-            WHERE userRole.UserID = @user;
-            """,
-            central);
+        await using var command = new SqlCommand(EffectivePermissions.Sql, central);
         command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
         var codes = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

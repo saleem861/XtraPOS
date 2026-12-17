@@ -71,6 +71,7 @@ public static class PermissionCodes
     public const string CashDrawerBudgetApprove = "CashDrawer.BudgetApprove";
     public const string DevicesConfigureCurrent = "Devices.ConfigureCurrent";
     public const string DevicesManageAll = "Devices.ManageAll";
+    public const string SalesViewProfit = "Sales.ViewProfit";
 }
 
 public static class LoginFailureReasons

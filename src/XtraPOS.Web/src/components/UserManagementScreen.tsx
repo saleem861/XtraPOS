@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { createUserClient, type ManagedUser, type UserAdminCatalog, type UserDraft, type UserQuery } from "../api/users";
+import { createUserClient, type ManagedUser, type ManagedUserPermissions, type UserAdminCatalog, type UserDraft, type UserQuery } from "../api/users";
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
@@ -97,6 +97,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
   const [draft, setDraft] = useState<UserDraft>(emptyDraft(null));
   const [secret, setSecret] = useState<Secret | null>(null);
   const [confirmedReset, setConfirmedReset] = useState(false);
+  const [rights, setRights] = useState<{ user: ManagedUser; data: ManagedUserPermissions | null; error: string; saving: string } | null>(null);
 
   async function load(next = applied) {
     setPending(true);
@@ -275,6 +276,32 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
     }
   }
 
+  async function openPermissions(user: ManagedUser) {
+    setRights({ user, data: null, error: "", saving: "" });
+    try {
+      const data = await client.permissions(user.userId);
+      setRights((current) => (current?.user.userId === user.userId ? { ...current, data } : current));
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "تعذر تحميل صلاحيات الموظف.";
+      setRights((current) => (current?.user.userId === user.userId ? { ...current, error: text } : current));
+    }
+  }
+
+  async function togglePermission(code: string, isGranted: boolean) {
+    if (!rights) {
+      return;
+    }
+    const userId = rights.user.userId;
+    setRights({ ...rights, error: "", saving: code });
+    try {
+      const data = await client.setPermission(userId, code, isGranted);
+      setRights((current) => (current?.user.userId === userId ? { ...current, data, saving: "" } : current));
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "تعذر حفظ الصلاحية.";
+      setRights((current) => (current?.user.userId === userId ? { ...current, error: text, saving: "" } : current));
+    }
+  }
+
   function toggleBranch(branchId: string) {
     setDraft((current) => ({
       ...current,
@@ -362,7 +389,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
                   <td>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</td>
                   <td>{user.mustChangePassword ? "نعم" : "لا"}</td>
                   <td>{formatLogin(user.lastLoginAt)}</td>
-                  <td><UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} /></td>
+                  <td><UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} /></td>
                 </tr>
               ))}
             </tbody>
@@ -381,7 +408,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
                 <div><dt>يحتاج تغيير كلمة المرور؟</dt><dd>{user.mustChangePassword ? "نعم" : "لا"}</dd></div>
                 <div><dt>آخر دخول</dt><dd>{formatLogin(user.lastLoginAt)}</dd></div>
               </dl>
-              <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} />
+              <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} />
             </article>
           ))}
         </div>
@@ -409,6 +436,17 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           onReset={() => void submitReset()}
         />
       ) : null}
+      {rights ? (
+        <UserPermissionsDialog
+          user={rights.user}
+          data={rights.data}
+          error={rights.error}
+          saving={rights.saving}
+          canManage={canManage}
+          onToggle={(code, value) => void togglePermission(code, value)}
+          onClose={() => setRights(null)}
+        />
+      ) : null}
       {secret ? <TemporaryPasswordDialog secret={secret} onClose={() => setSecret(null)} /> : null}
     </section>
   );
@@ -421,6 +459,7 @@ function UserActions({
   pending,
   onOpen,
   onActive,
+  onPermissions,
 }: {
   user: ManagedUser;
   canManage: boolean;
@@ -428,6 +467,7 @@ function UserActions({
   pending: boolean;
   onOpen: (user: ManagedUser, panel: "view" | "edit" | "role" | "branches" | "reset") => void;
   onActive: (user: ManagedUser) => void;
+  onPermissions: (user: ManagedUser) => void;
 }) {
   return (
     <div className="action-row">
@@ -441,6 +481,7 @@ function UserActions({
       {canReset ? <button className="nav-button" type="button" onClick={() => onOpen(user, "reset")}>إعادة تعيين كلمة المرور</button> : null}
       {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "branches")}>إدارة الفروع</button> : null}
       {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "role")}>إدارة الدور</button> : null}
+      <button className="nav-button" type="button" onClick={() => onPermissions(user)}>صلاحيات</button>
     </div>
   );
 }
@@ -583,6 +624,70 @@ function UserPanel({
           {panel === "role" ? <button className="primary-button" type="button" disabled={pending} onClick={onRole}>حفظ الدور</button> : null}
           {panel === "branches" ? <button className="primary-button" type="button" disabled={pending} onClick={onBranches}>حفظ الفروع</button> : null}
           {panel === "reset" ? <button className="primary-button" type="button" disabled={pending || !confirmedReset} onClick={onReset}>إعادة التعيين</button> : null}
+          <button className="nav-button" type="button" onClick={onClose}>إغلاق</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// «صلاحيات» الموظف: تفعيل أو إلغاء كل صلاحية له وحده. الافتراضي يأتي من دوره.
+function UserPermissionsDialog({
+  user,
+  data,
+  error,
+  saving,
+  canManage,
+  onToggle,
+  onClose,
+}: {
+  user: ManagedUser;
+  data: ManagedUserPermissions | null;
+  error: string;
+  saving: string;
+  canManage: boolean;
+  onToggle: (permissionCode: string, isGranted: boolean) => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-backdrop" role="presentation">
+      <div className="modal-card user-permissions" role="dialog" aria-modal="true" aria-labelledby="user-permissions-title">
+        <h2 id="user-permissions-title">صلاحيات {user.fullName}</h2>
+        <p>الدور: {user.roleName || "—"}</p>
+        {!data && !error ? <p>جارٍ التحميل…</p> : null}
+        {data ? (
+          <ul className="user-permission-list">
+            {data.permissions.map((permission) => (
+              <li key={permission.permissionCode}>
+                <div>
+                  <strong>{permission.permissionName}</strong>
+                  <small>
+                    {permission.locked
+                      ? "مدير النظام يملك كل الصلاحيات."
+                      : permission.granted === permission.roleDefault
+                        ? "حسب الدور"
+                        : "مخصص لهذا الموظف"}
+                  </small>
+                </div>
+                <span className={permission.granted ? "user-permission-state is-on" : "user-permission-state is-off"}>
+                  {permission.granted ? "مفعّلة" : "غير مفعّلة"}
+                </span>
+                {canManage && !permission.locked ? (
+                  <button
+                    className={permission.granted ? "nav-button" : "primary-button"}
+                    type="button"
+                    disabled={saving !== ""}
+                    onClick={() => onToggle(permission.permissionCode, !permission.granted)}
+                  >
+                    {saving === permission.permissionCode ? "جارٍ الحفظ…" : permission.granted ? "إلغاء التفعيل" : "تفعيل"}
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <div className="action-row">
           <button className="nav-button" type="button" onClick={onClose}>إغلاق</button>
         </div>
       </div>

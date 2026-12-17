@@ -20,6 +20,9 @@ public sealed record MirrorUser(
 
 public sealed record MirrorAccess(Guid UserId, Guid BranchId, bool IsActive);
 
+/// <summary>صلاحية فُعّلت أو أُلغيت لموظف وحده (زر «صلاحيات»).</summary>
+public sealed record MirrorOverride(Guid UserId, string PermissionCode, bool IsGranted);
+
 public sealed record UserMirrorPlan(
     IReadOnlyList<MirrorUser> Insert,
     IReadOnlyList<MirrorUser> Update,
@@ -164,7 +167,13 @@ public static class BranchUserMirror
         }
 
         var plan = Plan(centralUsers, branchUsers, centralAccess, branchAccess, branchIds);
-        if (plan.IsEmpty)
+        var centralOverrides = await ReadOverridesAsync(central, centralPrefix, null, cancellationToken);
+        var branchOverrides = centralOverrides is null ? null : await ReadOverridesAsync(branch, "dbo.", null, cancellationToken);
+        var known = new HashSet<Guid>(branchUsers.Select(user => user.UserId).Concat(plan.Insert.Select(user => user.UserId)));
+        var overrideUsers = centralOverrides is null || branchOverrides is null
+            ? []
+            : OverrideChanges(centralOverrides, branchOverrides, known);
+        if (plan.IsEmpty && overrideUsers.Count == 0)
         {
             return plan;
         }
@@ -223,8 +232,108 @@ public static class BranchUserMirror
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        if (overrideUsers.Count > 0)
+        {
+            await ReplaceOverridesAsync(branch, transaction, overrideUsers, centralOverrides!, cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
         return plan;
+    }
+
+    /// <summary>الموظفون الذين تختلف صلاحياتهم الخاصة بين المركز والفرع (من يعرفهم الفرع فقط).</summary>
+    public static IReadOnlyList<Guid> OverrideChanges(
+        IReadOnlyList<MirrorOverride> central,
+        IReadOnlyList<MirrorOverride> branch,
+        IReadOnlySet<Guid> knownUsers)
+    {
+        static Dictionary<Guid, HashSet<(string, bool)>> Group(IEnumerable<MirrorOverride> rows) =>
+            rows.GroupBy(row => row.UserId).ToDictionary(group => group.Key, group => group.Select(row => (row.PermissionCode, row.IsGranted)).ToHashSet());
+
+        var left = Group(central);
+        var right = Group(branch);
+        return left.Keys.Concat(right.Keys)
+            .Distinct()
+            .Where(knownUsers.Contains)
+            .Where(user =>
+            {
+                var a = left.GetValueOrDefault(user) ?? [];
+                var b = right.GetValueOrDefault(user) ?? [];
+                return !a.SetEquals(b);
+            })
+            .ToArray();
+    }
+
+    /// <summary>null حين لا يوجد الجدول بعد (قاعدة لم تُرحَّل).</summary>
+    public static async Task<List<MirrorOverride>?> ReadOverridesAsync(SqlConnection connection, string prefix, Guid? userId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            $"""
+            IF OBJECT_ID(N'{prefix}UserPermissionOverrides', N'U') IS NULL
+                SELECT CAST(0 AS bit);
+            ELSE
+            BEGIN
+                SELECT CAST(1 AS bit);
+                SELECT UserID, PermissionCode, IsGranted FROM {prefix}UserPermissionOverrides WHERE @user IS NULL OR UserID = @user;
+            END
+            """,
+            connection);
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = (object?)userId ?? DBNull.Value;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken) || !reader.GetBoolean(0))
+        {
+            return null;
+        }
+
+        var rows = new List<MirrorOverride>();
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new MirrorOverride(reader.GetGuid(0), reader.GetString(1), reader.GetBoolean(2)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>يستبدل صلاحيات هؤلاء الموظفين الخاصة على الفرع بنسخة المركز. لا شيء إن لم يُرحَّل الفرع بعد.</summary>
+    public static async Task ReplaceOverridesAsync(
+        SqlConnection branch,
+        SqlTransaction transaction,
+        IReadOnlyCollection<Guid> userIds,
+        IReadOnlyList<MirrorOverride> central,
+        CancellationToken cancellationToken)
+    {
+        foreach (var userId in userIds)
+        {
+            await using (var delete = new SqlCommand(
+                """
+                IF OBJECT_ID(N'dbo.UserPermissionOverrides', N'U') IS NOT NULL
+                    DELETE FROM dbo.UserPermissionOverrides WHERE UserID = @user;
+                """,
+                branch,
+                transaction))
+            {
+                delete.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+                await delete.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            foreach (var row in central.Where(row => row.UserId == userId))
+            {
+                await using var insert = new SqlCommand(
+                    """
+                    IF OBJECT_ID(N'dbo.UserPermissionOverrides', N'U') IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM dbo.Users WHERE UserID = @user)
+                        INSERT INTO dbo.UserPermissionOverrides (UserID, PermissionCode, IsGranted, UpdatedAt)
+                        VALUES (@user, @code, @granted, SYSUTCDATETIME());
+                    """,
+                    branch,
+                    transaction);
+                insert.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = row.UserId;
+                insert.Parameters.Add("@code", SqlDbType.NVarChar, 100).Value = row.PermissionCode;
+                insert.Parameters.Add("@granted", SqlDbType.Bit).Value = row.IsGranted;
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
     }
 
     private static async Task WriteUserAsync(

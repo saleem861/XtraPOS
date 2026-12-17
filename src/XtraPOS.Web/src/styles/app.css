@@ -8514,3 +8514,13 @@ html.is-phone .pos-growth-card { display: none; }
 .drawer-action-card.is-budget { background: linear-gradient(180deg, #f3f0fc, #e6e0f8); border-color: #b9aee6; color: #47358f; }
 .drawer-action-card.is-expense { background: linear-gradient(180deg, #fdf0f0, #f9dede); border-color: #e7a7a7; color: #8f2222; }
 .drawer-action-card .drawer-quick-badge { top: 8px; inset-inline-start: 8px; }
+
+/* «صلاحيات» الموظف في إدارة المستخدمين */
+.user-permission-list { list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 10px; }
+.user-permission-list li { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #d8dee8; border-radius: 10px; background: #f8fafc; }
+.user-permission-list li > div { flex: 1; display: grid; gap: 2px; }
+.user-permission-list small { color: #64748b; }
+.user-permission-state { font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.user-permission-state.is-on { background: #dcfce7; color: #166534; }
+.user-permission-state.is-off { background: #fee2e2; color: #991b1b; }
+html.is-phone .user-permission-list li { flex-wrap: wrap; }
