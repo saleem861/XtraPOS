@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CalendarDays, CheckCheck, CircleCheck, CirclePlus, Eye, FileSpreadsheet, Inbox, PackageCheck, Pencil, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Search, Trash2, X } from "lucide-react";
+import { ArrowLeftRight, CalendarDays, CheckCheck, CircleCheck, CirclePlus, Eye, FileSpreadsheet, Inbox, PackageCheck, Pencil, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { parseAmount } from "../api/purchases";
 import {
@@ -64,6 +64,17 @@ function isoDay(date: Date): string {
 
 function today(): string {
   return isoDay(new Date());
+}
+
+const STATUS_FILTER_TEXT: Record<string, string> = { Draft: "مسودة", InTransit: "بانتظار الاستلام", Received: "مثبتة / مستلمة" };
+/** «2026-12-17» ← «17/12» لسطر ملخّص الفلاتر على الموبايل. */
+function shortDay(value: string): string {
+  const [, month, day] = value.split("-");
+  return day && month ? `${day}/${month}` : "…";
+}
+
+function statusFilterText(status: string): string {
+  return STATUS_FILTER_TEXT[status] ?? status;
 }
 
 function weekAgo(): string {
@@ -1068,6 +1079,8 @@ function TransferBrowser({ client, onOpen, onBack }: {
   const [rows, setRows] = useState<TransferSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // على الموبايل تُطوى الفلاتر خلف زر «فلاتر» ليأخذ جدول التحويلات الارتفاع.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const request = useRef(0);
   const desktopKeyboard = desktopKeyboardAvailable();
   const [keyboardVisible] = useFullKeyboardVisible();
@@ -1097,21 +1110,35 @@ function TransferBrowser({ client, onOpen, onBack }: {
 
   const change = (patch: Partial<TransferFilters>) => { setIncoming(false); setFilters((current) => ({ ...current, ...patch })); };
   const quantity = (rows ?? []).reduce((sum, row) => sum + row.totalQuantity, 0);
+  const isToday = filters.from === today() && filters.to === today();
+  const filtering = !isToday || filters.branchId !== "" || filters.status !== "" || incoming;
+  const summary = [
+    isToday ? "اليوم" : `${shortDay(filters.from)} – ${shortDay(filters.to)}`,
+    filters.branchId ? branches.find((branch) => branch.branchId === filters.branchId)?.branchName ?? "" : "كل الفروع",
+    filters.status ? statusFilterText(filters.status) : "",
+    incoming ? "الواردة إليّ" : "",
+  ].filter(Boolean).join(" · ");
 
   return (
     <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="استعراض التحويلات">
       <ScreenHeader title="استعراض التحويلات" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
-        <form className="purchase-filters" onSubmit={(event) => { event.preventDefault(); void load(filters, incoming); }}>
-          <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <label className="purchase-field">الفرع
+        <form className={filtersOpen ? "purchase-filters ledger-filters transfer-filters is-open" : "purchase-filters ledger-filters transfer-filters"} onSubmit={(event) => { event.preventDefault(); void load(filters, incoming); }}>
+          <div className="ledger-filters-head">
+            <span className="transfer-filters-summary">{summary}</span>
+            <button type="button" className={filtering ? "ledger-filters-toggle is-active" : "ledger-filters-toggle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+              <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
+            </button>
+          </div>
+          <label className="purchase-field ledger-extra">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="purchase-field ledger-extra">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label className="purchase-field ledger-extra">الفرع
             <select value={filters.branchId} onChange={(event) => change({ branchId: event.target.value })}>
               <option value="">كل الفروع</option>
               {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
             </select>
           </label>
-          <label className="purchase-field">الحالة
+          <label className="purchase-field ledger-extra">الحالة
             <select value={filters.status} onChange={(event) => change({ status: event.target.value as TransferFilters["status"] })}>
               <option value="">الكل</option>
               <option value="Draft">مسودة</option>
@@ -1119,7 +1146,7 @@ function TransferBrowser({ client, onOpen, onBack }: {
               <option value="Received">مثبتة / مستلمة</option>
             </select>
           </label>
-          <div className="purchase-filter-tools">
+          <div className="purchase-filter-tools ledger-extra">
             <button type="button" onClick={() => change({ from: today(), to: today() })}><CalendarDays aria-hidden="true" />اليوم</button>
             <button type="button" onClick={() => change({ from: weekAgo(), to: today() })}><CalendarDays aria-hidden="true" />أسبوع</button>
             <button type="button" className={incoming ? "is-active" : undefined} aria-pressed={incoming} onClick={() => setIncoming((value) => !value)}><Inbox aria-hidden="true" />الواردة إليّ</button>

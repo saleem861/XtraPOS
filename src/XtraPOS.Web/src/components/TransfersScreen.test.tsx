@@ -216,8 +216,16 @@ describe("TransfersScreen", () => {
     const user = userEvent.setup();
     render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
     await user.click(screen.getByRole("button", { name: /^استعراض/ }));
+    // على الموبايل الفلاتر مطوية خلف «فلاتر»، وسطر الملخّص يقول ما المعروض.
+    const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
+    expect(toggle.classList.contains("is-active")).toBe(false);
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.closest("form")?.classList.contains("is-open")).toBe(true);
     await user.click(screen.getByRole("button", { name: /الواردة إليّ/ }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("incoming=true"))).toBe(true));
+    expect(toggle.classList.contains("is-active")).toBe(true);
+    expect(screen.getByText("اليوم · كل الفروع · الواردة إليّ")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "اختر" }));
 
     const received = await screen.findByLabelText("المستلمة 100");
