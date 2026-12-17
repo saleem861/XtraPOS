@@ -204,6 +204,30 @@ describe("TransfersScreen", () => {
     expect((save?.body as { toPosNumber: number }).toPosNumber).toBe(5);
   });
 
+  it("filters the review by sending and receiving branch, with «إلى» on this branch by default", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^استعراض/ }));
+    await waitFor(() => expect(calls.some((call) => call.url.startsWith("/api/transfers?"))).toBe(true));
+    const lists = () => calls.filter((call) => call.url.startsWith("/api/transfers?"));
+    // أول تحميل بعد معرفة الفرع: إلى = المستودع (فرع هذا الجهاز)، بلا «من».
+    expect(lists()[0].url).toContain("toBranchId=store");
+    expect(lists()[0].url).not.toContain("fromBranchId");
+    expect((screen.getByLabelText("إلى") as HTMLSelectElement).value).toBe("store");
+    expect(screen.getByRole("button", { name: /فلاتر/ }).classList.contains("is-active")).toBe(false);
+
+    fireEvent.change(screen.getByLabelText("من"), { target: { value: "nablus" } });
+    await waitFor(() => expect(lists().at(-1)?.url).toContain("fromBranchId=nablus"));
+    expect(lists().at(-1)?.url).toContain("toBranchId=store");
+    expect(screen.getByText("اليوم · من فرع نابلس · إلى المستودع")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /فلاتر/ }).classList.contains("is-active")).toBe(true);
+
+    fireEvent.change(screen.getByLabelText("إلى"), { target: { value: "" } });
+    await waitFor(() => expect(lists().at(-1)?.url).not.toContain("toBranchId"));
+  });
+
   it("receives an incoming transfer with the quantity that arrived", async () => {
     const calls: Call[] = [];
     const incoming: TransferSummary = {
@@ -225,7 +249,7 @@ describe("TransfersScreen", () => {
     await user.click(screen.getByRole("button", { name: /الواردة إليّ/ }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("incoming=true"))).toBe(true));
     expect(toggle.classList.contains("is-active")).toBe(true);
-    expect(screen.getByText("اليوم · كل الفروع · الواردة إليّ")).toBeTruthy();
+    expect(screen.getByText("اليوم · إلى المستودع · الواردة إليّ")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "اختر" }));
 
     const received = await screen.findByLabelText("المستلمة 100");

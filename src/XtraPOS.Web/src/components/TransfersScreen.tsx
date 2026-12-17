@@ -1073,9 +1073,11 @@ function TransferBrowser({ client, onOpen, onBack }: {
   onOpen: (transferId: string) => void;
   onBack: () => void;
 }) {
-  const [filters, setFilters] = useState<TransferFilters>({ from: today(), to: today(), branchId: "", status: "" });
+  const [filters, setFilters] = useState<TransferFilters>({ from: today(), to: today(), fromBranchId: "", toBranchId: "", status: "" });
   const [incoming, setIncoming] = useState(false);
   const [branches, setBranches] = useState<TransferBranch[]>([]);
+  const [homeBranchId, setHomeBranchId] = useState("");
+  const [ready, setReady] = useState(false);
   const [rows, setRows] = useState<TransferSummary[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1087,7 +1089,16 @@ function TransferBrowser({ client, onOpen, onBack }: {
   const withKeyboard = desktopKeyboard && keyboardVisible;
 
   useEffect(() => {
-    client.setup().then((setup) => setBranches(distinctBranches(setup.branches, (branch) => branch.branchName, (branch) => branch.isCurrent))).catch(() => setBranches([]));
+    // «إلى» افتراضياً = فرع هذا الجهاز، فلا يُحمَّل الاستعراض قبل معرفته.
+    client.setup()
+      .then((setup) => {
+        setBranches(distinctBranches(setup.branches, (branch) => branch.branchName, (branch) => branch.isCurrent));
+        const current = setup.branches.find((branch) => branch.isCurrent)?.branchId ?? "";
+        setHomeBranchId(current);
+        setFilters((value) => ({ ...value, toBranchId: current }));
+      })
+      .catch(() => setBranches([]))
+      .finally(() => setReady(true));
   }, [client]);
 
   const load = useCallback(async (current: TransferFilters, onlyIncoming: boolean) => {
@@ -1105,16 +1116,19 @@ function TransferBrowser({ client, onOpen, onBack }: {
   }, [client]);
 
   useEffect(() => {
-    void load(filters, incoming);
-  }, [load, filters, incoming]);
+    if (ready) void load(filters, incoming);
+  }, [load, filters, incoming, ready]);
 
   const change = (patch: Partial<TransferFilters>) => { setIncoming(false); setFilters((current) => ({ ...current, ...patch })); };
   const quantity = (rows ?? []).reduce((sum, row) => sum + row.totalQuantity, 0);
   const isToday = filters.from === today() && filters.to === today();
-  const filtering = !isToday || filters.branchId !== "" || filters.status !== "" || incoming;
+  const filtering = !isToday || filters.fromBranchId !== "" || filters.toBranchId !== homeBranchId || filters.status !== "" || incoming;
+  const branchName = (id: string) => branches.find((branch) => branch.branchId === id)?.branchName ?? "";
   const summary = [
     isToday ? "اليوم" : `${shortDay(filters.from)} – ${shortDay(filters.to)}`,
-    filters.branchId ? branches.find((branch) => branch.branchId === filters.branchId)?.branchName ?? "" : "كل الفروع",
+    !filters.fromBranchId && !filters.toBranchId ? "كل الفروع" : "",
+    filters.fromBranchId ? `من ${branchName(filters.fromBranchId)}` : "",
+    filters.toBranchId ? `إلى ${branchName(filters.toBranchId)}` : "",
     filters.status ? statusFilterText(filters.status) : "",
     incoming ? "الواردة إليّ" : "",
   ].filter(Boolean).join(" · ");
@@ -1130,10 +1144,16 @@ function TransferBrowser({ client, onOpen, onBack }: {
               <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
             </button>
           </div>
-          <label className="purchase-field ledger-extra">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label className="purchase-field ledger-extra">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <label className="purchase-field ledger-extra">الفرع
-            <select value={filters.branchId} onChange={(event) => change({ branchId: event.target.value })}>
+          <label className="purchase-field ledger-extra">من تاريخ<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="purchase-field ledger-extra">إلى تاريخ<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label className="purchase-field ledger-extra">من
+            <select value={filters.fromBranchId} onChange={(event) => change({ fromBranchId: event.target.value })}>
+              <option value="">كل الفروع</option>
+              {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
+            </select>
+          </label>
+          <label className="purchase-field ledger-extra">إلى
+            <select value={filters.toBranchId} onChange={(event) => change({ toBranchId: event.target.value })}>
               <option value="">كل الفروع</option>
               {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
             </select>
