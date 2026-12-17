@@ -10,8 +10,17 @@ export interface TransferBranch {
   isCurrent: boolean;
 }
 
+/** نقطة بيع في فرع: نقطة الاستلام التي يختارها المرسِل. */
+export interface TransferPoint {
+  branchId: string;
+  posNumber: number;
+  posName: string;
+}
+
 export interface TransferSetup {
   currentBranchId: string;
+  currentPosNumber: number;
+  points: TransferPoint[];
   requireReceipt: boolean;
   canManageSettings: boolean;
   branches: TransferBranch[];
@@ -36,6 +45,8 @@ export interface TransferHeader {
   fromBranchName: string;
   toBranchId: string;
   toBranchName: string;
+  toPosNumber: number | null;
+  toPosName: string | null;
   status: TransferStatus;
   statusText: string;
   requiresReceipt: boolean;
@@ -100,6 +111,8 @@ export interface TransferSummary {
   receivedByName: string | null;
   notes: string | null;
   waitingBranches: number;
+  toPosNumber?: number | null;
+  toPosName?: string | null;
 }
 
 export interface TransferFilters {
@@ -120,6 +133,7 @@ export interface SaveTransferRequest {
   transferId: string | null;
   fromBranchId: string;
   toBranchId: string;
+  toPosNumber: number | null;
   notes: string;
   lines: { itemId: string; quantity: number }[];
 }
@@ -130,6 +144,7 @@ export interface TransferDraftBackup {
   transferNumber: number | null;
   fromBranchId: string;
   toBranchId: string;
+  toPosNumber?: number | null;
   notes: string;
   lines: TransferDraftLine[];
 }
@@ -151,6 +166,12 @@ export const TRANSFER_STATUS_TEXT: Record<TransferStatus, string> = {
   InTransit: "مرسلة، بانتظار الاستلام",
   Received: "مثبتة",
 };
+
+/** اسم نقطة الاستلام كما يراه المستخدم: «كاونتر 5 (5)». */
+export function pointText(posNumber: number | null | undefined, posName: string | null | undefined): string {
+  if (posNumber == null) return "";
+  return posName?.trim() ? `${posName.trim()} (${posNumber})` : `نقطة ${posNumber}`;
+}
 
 export function statusText(status: TransferStatus, requiresReceipt: boolean): string {
   if (status === "Received") return requiresReceipt ? "مستلمة" : "مثبتة";

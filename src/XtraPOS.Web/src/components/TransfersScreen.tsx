@@ -5,6 +5,7 @@ import {
   createTransferClient,
   differenceText,
   draftLinesFrom,
+  pointText,
   quantityError,
   receiveDifference,
   receivedError,
@@ -17,6 +18,7 @@ import {
   type TransferDraftLine,
   type TransferFilters,
   type TransferItemInfo,
+  type TransferPoint,
   type TransferSummary,
 } from "../api/transfers";
 import { formatDate, formatDateTime, formatTime } from "../dateFormat";
@@ -153,6 +155,10 @@ function focusStep(step: number) {
   if (field instanceof HTMLInputElement) field.select();
 }
 
+function focusPoint() {
+  document.querySelector<HTMLSelectElement>("#transfer-point")?.focus();
+}
+
 function focusLine(key: string, field: "quantity" | "received"): boolean {
   const input = document.querySelector<HTMLInputElement>(`[data-line="${key}"][data-field="${field}"]`);
   if (!input) return false;
@@ -175,10 +181,12 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
   onBack: () => void;
 }) {
   const [branches, setBranches] = useState<TransferBranch[]>([]);
+  const [points, setPoints] = useState<TransferPoint[]>([]);
   const [requireReceipt, setRequireReceipt] = useState(false);
   const [detail, setDetail] = useState<TransferDetail | null>(null);
   const [fromBranch, setFromBranch] = useState("");
   const [toBranch, setToBranch] = useState("");
+  const [toPos, setToPos] = useState("");
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<TransferDraftLine[]>([]);
   const [live, setLive] = useState<Record<string, LiveQuantity>>({});
@@ -221,6 +229,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
   const applyRestore = useCallback((data: TransferDraftBackup) => {
     setFromBranch(data.fromBranchId);
     setToBranch(data.toBranchId);
+    setToPos(data.toPosNumber != null ? String(data.toPosNumber) : "");
     setNotes(data.notes);
     setLines(data.lines);
     setDirty(true);
@@ -233,6 +242,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     setDetail(loaded);
     setFromBranch(loaded.transfer.fromBranchId);
     setToBranch(loaded.transfer.toBranchId);
+    setToPos(loaded.transfer.toPosNumber != null ? String(loaded.transfer.toPosNumber) : "");
     setNotes(loaded.transfer.notes ?? "");
     setLines(draftLinesFrom(loaded));
     setLive(Object.fromEntries(loaded.lines.map((line) => [line.itemId, { from: line.fromQuantity, to: line.toQuantity }])));
@@ -247,6 +257,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
         if (!alive) return;
         setBranches(distinctBranches(setup.branches, (branch) => branch.branchName, (branch) => branch.isCurrent));
         setRequireReceipt(setup.requireReceipt);
+        setPoints(setup.points ?? []);
         if (loaded) fill(loaded);
         else setFromBranch(setup.currentBranchId);
         if (restore && (!loaded || loaded.transfer.status === "Draft")) applyRestore(restore);
@@ -279,6 +290,12 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
   const total = totalQuantity(lines);
   const firstError = lines.map((line) => quantityError(line)).find(Boolean) ?? "";
   const branchName = (id: string) => branches.find((branch) => branch.branchId === id)?.branchName ?? "";
+  // نقطة الاستلام: تلزم حين يكون تأكيد الاستلام مفعّلاً، ولا يستلم التحويل غيرها (قرار المالك 17 ديسمبر 2026).
+  const receiptOn = header && status !== "Draft" ? header.requiresReceipt : requireReceipt;
+  const toPoints = points.filter((point) => point.branchId === toBranch);
+  const toPosNumber = toPos ? Number(toPos) : null;
+  const chosenPoint = toPoints.find((point) => point.posNumber === toPosNumber);
+  const toPointName = chosenPoint ? pointText(chosenPoint.posNumber, chosenPoint.posName) : pointText(header?.toPosNumber, header?.toPosName);
 
   function touch() {
     setDirty(true);
@@ -291,6 +308,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     return {
       fromBranchId: fromBranch,
       toBranchId: toBranch,
+      toPosNumber,
       notes,
       lines: lines.map((line) => ({ itemId: line.itemId, quantity: parseAmount(line.quantity) ?? 0 })),
     };
@@ -304,10 +322,11 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
       transferNumber: header?.transferNumber ?? null,
       fromBranchId: fromBranch,
       toBranchId: toBranch,
+      toPosNumber,
       notes,
       lines,
     });
-  }, [dirty, editable, loading, header, fromBranch, toBranch, notes, lines]);
+  }, [dirty, editable, loading, header, fromBranch, toBranch, toPosNumber, notes, lines]);
 
   // الحفظ التلقائي على الخادم بعد توقف الكتابة لحظات: في الخلفية، بلا شاشة انتظار. لا يحجز رقماً لتحويل بلا أصناف.
   const canAutosave = dirty && editable && !loading && !!fromBranch && !!toBranch && fromBranch !== toBranch && lines.length > 0 && !firstError;
@@ -465,6 +484,16 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     }
   }
 
+  function openSend() {
+    setError("");
+    if (requireReceipt && !toPos) {
+      setError("اختر نقطة الاستلام في الفرع المستلِم: لا يستلم التحويل إلا هي.");
+      focusPoint();
+      return;
+    }
+    setConfirm("send");
+  }
+
   async function sendTransfer() {
     setConfirm(null);
     const saved = dirty || !detail ? await save(true) : detail;
@@ -600,7 +629,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !header || !editable || header.everSent, run: () => setConfirm("delete") },
     { key: "save", label: "حفظ", icon: Save, disabled: !editable, run: () => void save() },
     editable
-      ? { key: "send", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: () => setConfirm("send") }
+      ? { key: "send", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: openSend }
       : { key: "unsend", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", run: () => setConfirm("unsend") },
     { key: "receive", label: "تأكيد الاستلام", icon: PackageCheck, tone: "is-success", disabled: !receiving, run: () => setConfirm("receive") },
     { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument("a4", false)) },
@@ -628,11 +657,20 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
                 </select>
               </label>
               <label className="purchase-field">إلى
-                <select data-step={2} value={toBranch} disabled={!editable} aria-label="الفرع المستلِم" onKeyDown={onEnterKey} onChange={(event) => { setToBranch(event.target.value); touch(); }}>
+                <select data-step={2} value={toBranch} disabled={!editable} aria-label="الفرع المستلِم" onKeyDown={onEnterKey} onChange={(event) => { setToBranch(event.target.value); setToPos(""); touch(); }}>
                   <option value="">اختر الفرع</option>
                   {branches.filter((branch) => branch.branchId !== fromBranch).map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الفرع)" : ""}</option>)}
                 </select>
               </label>
+              {receiptOn || toPos ? (
+                <label className="purchase-field">نقطة الاستلام
+                  <select id="transfer-point" value={toPos} disabled={!editable || !toBranch} aria-label="نقطة الاستلام" onChange={(event) => { setToPos(event.target.value); touch(); }}>
+                    <option value="">{toBranch ? "اختر النقطة" : "اختر الفرع أولاً"}</option>
+                    {toPoints.map((point) => <option key={point.posNumber} value={String(point.posNumber)}>{pointText(point.posNumber, point.posName)}</option>)}
+                    {toPos && !chosenPoint ? <option value={toPos}>{toPointName || `نقطة ${toPos}`}</option> : null}
+                  </select>
+                </label>
+              ) : null}
               <label className="purchase-field">الوقت
                 <input value={header ? formatDateTime(header.sentAt ?? header.createdAt) : formatDateTime(new Date())} readOnly aria-readonly="true" tabIndex={-1} />
               </label>
@@ -650,13 +688,14 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
                 {editable ? <Pencil aria-hidden="true" /> : <CheckCheck aria-hidden="true" />}
                 <strong>{statusText(header.status, header.requiresReceipt)}</strong>
                 {header.sentAt ? <span>ثبّته {header.sentByName ?? "—"} في {formatDateTime(header.sentAt)}</span> : null}
+                {header.status === "InTransit" && header.toPosNumber != null ? <span>{header.canReceive ? "هذه النقطة هي نقطة الاستلام." : `يُستلم من نقطة ${pointText(header.toPosNumber, header.toPosName)} فقط.`}</span> : null}
                 {header.requiresReceipt && header.receivedAt ? <span>استلمه {header.receivedByName ?? "—"} في {formatDateTime(header.receivedAt)}</span> : null}
                 {header.hasDifference ? <span className="purchase-warning">يوجد فرق بين المرسَل والمستلَم</span> : null}
                 {header.pendingPostings > 0 ? <span>بعض الكميات لم تصل قاعدة الفرع بعد، وتصلها في أول مزامنة.</span> : null}
                 {header.failedMessage ? <span className="purchase-warning">تعذر التطبيق في أحد الفرعين: {header.failedMessage}</span> : null}
               </div>
             ) : requireReceipt ? (
-              <p className="purchase-hint">تأكيد الاستلام مفعّل: تُخصم الكميات من المرسِل عند التثبيت، وتُضاف للمستلِم عند تأكيده الاستلام.</p>
+              <p className="purchase-hint">تأكيد الاستلام مفعّل: تُخصم الكميات من المرسِل عند التثبيت، وتُضاف للمستلِم حين تؤكد نقطة الاستلام المختارة وحدها الاستلام.</p>
             ) : null}
 
             {editable ? (
@@ -836,7 +875,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
           count={lines.length}
           total={total}
           fromName={branchName(fromBranch) || header?.fromBranchName || "المرسِل"}
-          toName={branchName(toBranch) || header?.toBranchName || "المستلِم"}
+          toName={(branchName(toBranch) || header?.toBranchName || "المستلِم") + (toPointName ? ` — ${toPointName}` : "")}
           requireReceipt={header?.status === "Draft" || !header ? requireReceipt : header.requiresReceipt}
           received={header?.status === "Received"}
           onCancel={() => setConfirm(null)}
@@ -976,7 +1015,7 @@ function TransferBrowser({ client, onOpen, onBack }: {
           </div>
         </form>
 
-        {incoming ? <p className="purchase-hint">التحويلات المرسلة إلى هذا الفرع وتنتظر تأكيد الاستلام.</p> : null}
+        {incoming ? <p className="purchase-hint">التحويلات المرسلة إلى هذه النقطة وتنتظر تأكيد الاستلام.</p> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {loading && !rows ? <Waiting label="جاري تحميل التحويلات…" /> : null}
         {loading && rows ? <Waiting variant="overlay" label="جاري التحديث…" /> : null}
@@ -1005,7 +1044,7 @@ function TransferBrowser({ client, onOpen, onBack }: {
                       <td>{formatDate(row.sentAt ?? row.createdAt)}</td>
                       <td>{formatTime(row.sentAt ?? row.createdAt)}</td>
                       <td>{row.fromBranchName}</td>
-                      <td>{row.toBranchName}</td>
+                      <td>{row.toBranchName}{row.toPosNumber != null ? ` — ${pointText(row.toPosNumber, row.toPosName)}` : ""}</td>
                       <td>{row.sentByName ?? row.createdByName ?? "—"}</td>
                       <td>{row.lineCount}</td>
                       <td>{qty(row.totalQuantity)}</td>
