@@ -147,6 +147,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 branchName = point.BranchName,
                 stationNumber = point.StationNumber,
                 stationName = point.StationName,
+                sharedWith = point.SharedWith,
                 canSend = point.CanSend == true,
                 canReceive = point.CanReceive == true,
                 current = point.BranchId == actor.BranchId && point.StationNumber == myNumber,
@@ -228,8 +229,16 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 {
                     var number = reader.GetInt32(0);
                     var branchId = reader.GetGuid(2);
-                    if (points.Any(point => point.BranchId == branchId && point.StationNumber == number))
+                    var same = points.FindIndex(point => point.BranchId == branchId && point.StationNumber == number);
+                    if (same >= 0)
                     {
+                        // جهاز آخر يحمل رقم النقطة نفسه (موبايل المالك 1 مع جرار المخزن 1): نقطة واحدة للتحويل، ويظهر الاسمان.
+                        var other = reader.GetString(1);
+                        if (!string.Equals(other, points[same].StationName, StringComparison.Ordinal))
+                        {
+                            points[same] = points[same] with { SharedWith = other };
+                        }
+
                         continue;
                     }
 
@@ -1502,7 +1511,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         Guid BranchId,
         string BranchName,
         bool? CanSend = null,
-        bool? CanReceive = null);
+        bool? CanReceive = null,
+        string? SharedWith = null);
 
     private sealed record NewTransfer(
         Guid TransferId,

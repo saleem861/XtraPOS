@@ -16,3 +16,4 @@
 .money-point-name small { color: var(--muted, #5b6b7b); }
 .money-point-switches { display: flex; gap: 16px; }
 .money-point-switches .check-line { margin: 0; }
+.money-point-name small.money-point-shared { color: #8a4b00; }

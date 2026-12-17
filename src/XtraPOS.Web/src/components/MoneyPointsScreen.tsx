@@ -83,6 +83,7 @@ export function MoneyPointsScreen({ session, context, onBack }: { session: Devic
                 <span className="money-point-name">
                   <strong>{point.stationName}</strong>
                   <small>{point.branchName} · نقطة {point.stationNumber}{point.current ? " · هذا الجهاز" : ""}</small>
+                  {point.sharedWith ? <small className="money-point-shared">ومعها «{point.sharedWith}» بالرقم نفسه: المفتاحان لهما معاً</small> : null}
                 </span>
                 <span className="money-point-switches">
                   <label className="check-line">
