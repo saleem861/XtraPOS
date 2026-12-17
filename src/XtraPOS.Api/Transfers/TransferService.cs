@@ -170,7 +170,9 @@ public sealed class TransferService(
         Guid? branchId,
         string? status,
         bool incoming,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? fromBranchId = null,
+        Guid? toBranchId = null)
     {
         if (!string.IsNullOrEmpty(status) && !TransferStatuses.IsKnown(status))
         {
@@ -206,6 +208,19 @@ public sealed class TransferService(
             {
                 filters.Add("(transfer.FromBranchID = @branch OR transfer.ToBranchID = @branch)");
                 Id(command, "@branch", branch);
+            }
+
+            // «من» و«إلى» في الاستعراض: الفرع المرسِل والفرع المستلِم كلٌّ على حدة.
+            if (fromBranchId is Guid sender && sender != Guid.Empty)
+            {
+                filters.Add("transfer.FromBranchID = @fromBranch");
+                Id(command, "@fromBranch", sender);
+            }
+
+            if (toBranchId is Guid receiver && receiver != Guid.Empty)
+            {
+                filters.Add("transfer.ToBranchID = @toBranch");
+                Id(command, "@toBranch", receiver);
             }
 
             if (!string.IsNullOrEmpty(status))

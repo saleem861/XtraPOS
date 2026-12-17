@@ -118,7 +118,10 @@ export interface TransferSummary {
 export interface TransferFilters {
   from: string;
   to: string;
-  branchId: string;
+  /** الفرع المرسِل («من فرع»)، فارغ = كل الفروع. */
+  fromBranchId: string;
+  /** الفرع المستلِم («إلى فرع»)، فارغ = كل الفروع. */
+  toBranchId: string;
   status: "" | TransferStatus;
 }
 
@@ -278,7 +281,8 @@ export function createTransferClient(session: DeviceSession) {
       else {
         if (filters.from) params.set("from", filters.from);
         if (filters.to) params.set("to", filters.to);
-        if (filters.branchId) params.set("branchId", filters.branchId);
+        if (filters.fromBranchId) params.set("fromBranchId", filters.fromBranchId);
+        if (filters.toBranchId) params.set("toBranchId", filters.toBranchId);
         if (filters.status) params.set("status", filters.status);
       }
       return get<{ transfers: TransferSummary[] }>(`/api/transfers?${params}`, "تعذر تحميل التحويلات.");

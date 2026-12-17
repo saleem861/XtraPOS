@@ -19,8 +19,8 @@ public static class TransferEndpoints
 
         group.MapGet("/setup", (HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
             Run(http, auth, permissions, token, (actor, access) => service.SetupAsync(actor, access.CanManageSettings, token)));
-        group.MapGet("", (DateOnly? from, DateOnly? to, Guid? branchId, string? status, bool? incoming, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
-            Run(http, auth, permissions, token, (actor, _) => service.ListAsync(actor, from, to, branchId, status, incoming == true, token)));
+        group.MapGet("", (DateOnly? from, DateOnly? to, Guid? branchId, Guid? fromBranchId, Guid? toBranchId, string? status, bool? incoming, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, (actor, _) => service.ListAsync(actor, from, to, branchId, status, incoming == true, token, fromBranchId, toBranchId)));
         group.MapGet("/{transferId:guid}", (Guid transferId, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
             Run(http, auth, permissions, token, (actor, access) => service.GetAsync(actor, transferId, access.IsAdmin, token)));
         group.MapPost("", (TransferService.SaveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
