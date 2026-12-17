@@ -185,6 +185,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // نوع جرد الجرار (استلام شيفت / إنهاء شيفت / دوري). Same SQL file as central 075.
     public const string CashDrawerCountTypeMigrationId = "080_CashDrawerCountType";
     public const string CashDrawerCountTypeMigrationName = "Cash drawer count type";
+    // وجهة النفقة الثابتة «دفع تاجر»: دفعة التاجر النقدية تخرج من الجرار. Same SQL file as central 078.
+    public const string SupplierCashPaymentsMigrationId = "081_SupplierCashPayments";
+    public const string SupplierCashPaymentsMigrationName = "Supplier cash payments drawer destination";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -515,6 +518,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CashDrawerCountTypeMigrationId,
             CashDrawerCountTypeMigrationName,
             "XtraPOS.Api.Data.Shared.CashDrawerCountType.sql"),
+        new(
+            SupplierCashPaymentsMigrationId,
+            SupplierCashPaymentsMigrationName,
+            "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

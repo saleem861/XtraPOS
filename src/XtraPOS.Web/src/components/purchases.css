@@ -412,3 +412,42 @@
 /* رصيد التاجر: زر «فلاتر» يظهر على الموبايل فقط (انظر phone.css)، وعلى الحاسوب الحقول كما هي. */
 .ledger-filters-head { display: contents; }
 .ledger-filters-toggle { display: none; }
+
+/* دفع التجار: نقدي / شيك / شيك خارجي (طلب المالك 17 ديسمبر 2026). */
+.supplier-payments .supplier-method-options { display: inline-flex; gap: 0; border: 1px solid #8fb3dc; border-radius: 10px; overflow: hidden; }
+.supplier-payments .supplier-method-options button { min-width: 78px; height: 36px; padding: 0 12px; border: 0; border-inline-start: 1px solid #c9dbef; background: #fff; color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }
+.supplier-payments .supplier-method-options button:first-child { border-inline-start: 0; }
+.supplier-payments .supplier-method-options button.is-active { background: #0b6bcb; color: #fff; }
+.supplier-payments .supplier-transfer-button,
+.cheque-image-button,
+.ledger-row-button { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid #8fb3dc; border-radius: 8px; background: #e6f0fb; color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.supplier-payments .supplier-transfer-button svg,
+.cheque-image-button svg,
+.ledger-row-button svg { width: 18px; height: 18px; }
+.cheque-image-button:disabled { opacity: 0.55; cursor: default; }
+.supplier-payments .supplier-transfer-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 10px; border: 1px solid #86cfa3; border-radius: 8px; background: #ecfdf3; color: #05603a; font-weight: 700; }
+.supplier-payments .supplier-transfer-chip button,
+.supplier-payments .supplier-image-row > button:not(.cheque-image-button) { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; cursor: pointer; }
+.supplier-payments .supplier-books { display: block; margin-top: 4px; color: #475467; font-size: 12px; }
+.supplier-payments .link-button { padding: 0; border: 0; background: none; color: #0b6bcb; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.supplier-payments .supplier-image-row { display: flex; align-items: center; gap: 8px; }
+.supplier-payments .supplier-image-thumb { width: 54px; height: 36px; object-fit: cover; border: 1px solid #d0d5dd; border-radius: 6px; }
+.supplier-payments select:disabled,
+.supplier-payments input:disabled,
+.supplier-payments .supplier-bank-add:disabled { opacity: 0.5; background: #f2f4f7; cursor: not-allowed; }
+.supplier-transfer-list { display: grid; gap: 8px; max-height: 50vh; overflow: auto; }
+.supplier-transfer-list button { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid #c9dbef; border-radius: 10px; background: #f8fbff; text-align: start; font: inherit; cursor: pointer; }
+.supplier-transfer-list button:hover { border-color: #0b6bcb; background: #e6f0fb; }
+.supplier-transfer-list strong { font-size: 18px; color: #05603a; }
+.supplier-transfer-list small { color: #667085; }
+
+/* رصيد التاجر: «عرض القيد» و«إضافة صورة» لكل سطر. */
+.ledger-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.ledger-row-actions .ledger-row-button,
+.ledger-row-actions .cheque-image-button { height: 30px; padding: 0 8px; font-size: 13px; }
+.ledger-entry-dialog { max-height: 90vh; overflow: auto; }
+.ledger-entry-details { display: grid; gap: 4px; margin: 0 0 10px; }
+.ledger-entry-details > div { display: grid; grid-template-columns: 130px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid #eaecf0; }
+.ledger-entry-details dt { color: #475467; font-weight: 700; }
+.ledger-entry-details dd { margin: 0; }
+.cheque-image-view img { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto 10px; border: 1px solid #d0d5dd; border-radius: 8px; }

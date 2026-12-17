@@ -5,6 +5,9 @@ namespace XtraPOS.Api.Purchases;
 public sealed class PurchaseException(string message, int statusCode = StatusCodes.Status400BadRequest) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
+
+    /// <summary>رمز تقرؤه الواجهة لتتصرف (مثلاً cheque-book-missing يفتح نافذة إدخال الدفتر).</summary>
+    public string? Code { get; init; }
 }
 
 public static class PurchaseStatuses

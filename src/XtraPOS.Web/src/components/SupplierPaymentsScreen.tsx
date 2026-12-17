@@ -1,18 +1,27 @@
-import { CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet } from "lucide-react";
+import { ArrowLeftRight, CircleCheck, CirclePlus, RefreshCw, RotateCcw, Scale, Undo2, Wallet, X } from "lucide-react";
 import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { SUPPLIER_PAYMENT_METHOD_TEXT, exactSupplier, parseAmount, round4 } from "../api/purchases";
 import {
   allocateOldestFirst,
   allocationError,
+  BOOK_MISSING,
+  chequeInBooks,
   createSupplierPaymentClient,
   nextChequeNumber,
   nextMonth,
+  PAYMENT_METHOD_CHOICES,
+  readDefaultMethod,
+  saveDefaultMethod,
   SETTLEMENT_TEXT,
+  SupplierPaymentError,
   type Bank,
+  type PaymentMethodChoice,
   type SupplierPayment,
   type SupplierStatement,
 } from "../api/supplierPayments";
+import type { CashTransferView } from "./CashTransferDialogs";
+import { ChequeImageButton, type PreparedImage } from "./ChequeImage";
 import { formatDate, formatDateTime } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
@@ -46,16 +55,28 @@ function newRequestId(): string {
 const AMOUNT_STEP = 6;
 
 function focusStep(step: number) {
-  const field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  // الخانات المعطَّلة (كل ما يخص الشيك في الدفع النقدي) تُتخطّى.
+  let field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  while (field?.disabled && step < AMOUNT_STEP) {
+    step += 1;
+    field = document.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-step="${step}"]`);
+  }
   if (!field) return;
   field.focus();
   if (field instanceof HTMLInputElement && field.type !== "date") field.select();
 }
 
-type Dialog = null | "pay" | "bank" | { reverse: SupplierPayment };
+type Dialog = null | "pay" | "bank" | "book" | "transfer" | { reverse: SupplierPayment };
+
+function parseNumber(text: string): number | null {
+  const clean = text.replace(/\s+/g, "").replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
+  return /^\d{1,15}$/.test(clean) ? Number(clean) : null;
+}
 
 /**
- * «دفع التجار»: دفعة بشيك لتاجر وتوزيعها على فواتيره (الأقدم أولاً، وقابلة للتعديل)، وإلغاء الدفعة بقيد عكسي.
+ * «دفع التجار»: نقدي (من الجرار الحالي، ومعه «حوالة من نقطة») أو شيك (من دفاتر البنك) أو شيك خارجي.
+ * آخر طريقة اختيرت تبقى الافتراضية على الجهاز.
+ * دفعة لتاجر وتوزيعها على فواتيره (الأقدم أولاً، وقابلة للتعديل)، وإلغاء الدفعة بقيد عكسي.
  * الدفعات تُسجَّل على المركز وحده؛ إن لم يكن متاحاً لا يُحفظ شيء.
  */
 export function SupplierPaymentsScreen({ session, suppliers, canReverse, initialSupplier = "", onBack, onOpenBalance }: {
@@ -73,6 +94,14 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
   const [banks, setBanks] = useState<Bank[]>([]);
   const [bankId, setBankId] = useState("");
   const [cheque, setCheque] = useState("");
+  const [method, setMethodState] = useState<PaymentMethodChoice>(readDefaultMethod);
+  const [externalBank, setExternalBank] = useState("");
+  const [source, setSource] = useState("");
+  const [transfer, setTransfer] = useState<CashTransferView | null>(null);
+  const [incoming, setIncoming] = useState<CashTransferView[] | null>(null);
+  const [image, setImage] = useState<PreparedImage | null>(null);
+  const [bookFirst, setBookFirst] = useState("");
+  const [bookLast, setBookLast] = useState("");
   const [dueDate, setDueDate] = useState(today());
   const [receiver, setReceiver] = useState("");
   const [amount, setAmount] = useState("");
@@ -103,6 +132,8 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
   const selectedCount = Object.keys(alloc).length;
   const selectedRemaining = round4(invoices.filter((invoice) => alloc[invoice.invoiceId] !== undefined).reduce((sum, invoice) => sum + invoice.remaining, 0));
   const bank = banks.find((item) => item.bankId === bankId) ?? null;
+  const cash = method === "Cash";
+  const external = method === "ExternalCheque";
 
   const touch = useCallback(() => {
     requestId.current = null;
@@ -111,13 +142,15 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
 
   const bankIdRef = useRef("");
   bankIdRef.current = bankId;
+  const methodRef = useRef(method);
+  methodRef.current = method;
 
   const applyStatement = useCallback((data: SupplierStatement, keepForm: boolean) => {
     setStatement(data);
     setBanks(data.banks);
     const chosen = data.banks.find((item) => item.bankId === bankIdRef.current) ?? data.banks[0] ?? null;
     setBankId(chosen?.bankId ?? "");
-    if (!keepForm) setCheque(chosen?.nextChequeNumber ?? "");
+    if (!keepForm && methodRef.current === "Cheque") setCheque(chosen?.nextChequeNumber ?? "");
   }, []);
 
   async function load(name: string) {
@@ -160,6 +193,42 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
     }).catch(() => undefined);
     return () => { alive = false; };
   }, [client]);
+
+  function chooseMethod(next: PaymentMethodChoice) {
+    setMethodState(next);
+    saveDefaultMethod(next);
+    if (next !== "Cash") setTransfer(null);
+    if (next === "Cash") setImage(null);
+    if (next === "Cheque") setCheque(bank?.nextChequeNumber ?? "");
+    if (next === "ExternalCheque") setCheque("");
+    setError("");
+    touch();
+  }
+
+  async function openTransfers() {
+    setError("");
+    setIncoming(null);
+    setDialog("transfer");
+    try {
+      setIncoming(await client.incomingTransfers());
+    } catch (cause) {
+      setIncoming([]);
+      setError(message(cause, "تعذر تحميل الحوالات الواردة."));
+    }
+  }
+
+  function chooseTransfer(item: CashTransferView) {
+    setTransfer(item);
+    setDialog(null);
+    // المبلغ = مبلغ الحوالة، ويُوزَّع على الفواتير كالعادة (قابل للتعديل).
+    editAmount(String(item.amount));
+  }
+
+  function openBookDialog(first: string) {
+    setBookFirst(first);
+    setBookLast("");
+    setDialog("book");
+  }
 
   function chooseBank(id: string) {
     setBankId(id);
@@ -217,9 +286,20 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
     setError("");
     setInfo("");
     if (!statement) { setError("اختر التاجر أولاً."); focusStep(1); return; }
-    if (!bankId) { setError("اختر البنك أو أضفه بزر +."); focusStep(2); return; }
-    if (!cheque.trim()) { setError("اكتب رقم الشيك."); focusStep(3); return; }
-    if (!dueDate) { setError("اختر تاريخ الشيك."); focusStep(4); return; }
+    if (method === "Cheque") {
+      if (!bankId) { setError("اختر البنك أو أضفه بزر +."); focusStep(2); return; }
+      if (!cheque.trim()) { setError("اكتب رقم الشيك."); focusStep(3); return; }
+      if (!chequeInBooks(cheque, bank?.books)) {
+        setError(`الشيك رقم ${cheque.trim()} ليس من دفتر مسجَّل لبنك ${bank?.name ?? ""}. أدخل هذا الدفتر أولاً.`);
+        openBookDialog(parseNumber(cheque) !== null ? cheque.trim() : "");
+        return;
+      }
+    }
+    if (external) {
+      if (!externalBank.trim()) { setError("اكتب اسم بنك الشيك الخارجي."); focusStep(2); return; }
+      if (!cheque.trim()) { setError("اكتب رقم الشيك."); focusStep(3); return; }
+    }
+    if (!cash && !dueDate) { setError("اختر تاريخ الشيك."); focusStep(4); return; }
     if (amountNumber <= 0) { setError("اكتب مبلغ الدفعة."); focusStep(AMOUNT_STEP); return; }
     for (const invoice of invoices) {
       const text = alloc[invoice.invoiceId];
@@ -243,10 +323,14 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
       const result = await client.pay({
         clientRequestId: id,
         supplierName: statement.supplierName,
-        bankId,
-        chequeNumber: cheque.trim(),
+        method,
+        bankId: method === "Cheque" ? bankId : undefined,
+        chequeNumber: cash ? undefined : cheque.trim(),
+        externalBankName: external ? externalBank.trim() : undefined,
+        chequeSource: external ? source.trim() : undefined,
+        cashTransferId: cash && transfer ? transfer.transferId : undefined,
         paymentDate: today(),
-        dueDate,
+        dueDate: cash ? undefined : dueDate,
         amount: amountNumber,
         receiverName: receiver.trim(),
         allowOnAccount: onAccount > 0,
@@ -255,12 +339,34 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
       requestId.current = null;
       setAlloc({});
       setAmount("");
-      // الشيك التالي: الرقم +1 وتاريخه بعد شهر.
-      setCheque(nextChequeNumber(used));
-      setDueDate(nextMonth(dueDate));
-      setInfo(`تم تسجيل الدفعة${result.replay ? " (كانت محفوظة مسبقاً)" : ""}. رصيد التاجر الآن ${money(result.balance)}.`);
-      applyStatement(await client.statement(statement.supplierName), true);
+      let imageNote = "";
+      if (image && !cash) {
+        try {
+          await client.uploadImage(result.paymentId, { contentType: image.contentType, data: image.data });
+        } catch (cause) {
+          imageNote = ` لم تُحفظ الصورة (${message(cause, "خطأ")})، أضفها من «رصيد التاجر».`;
+        }
+      }
+      setImage(null);
+      setTransfer(null);
+      const where = cash ? " وخُصمت من الجرار" : "";
+      setInfo(`تم تسجيل الدفعة${where}${result.replay ? " (كانت محفوظة مسبقاً)" : ""}. رصيد التاجر الآن ${money(result.balance)}.${imageNote}`);
+      if (!cash) {
+        // الشيك التالي: بعد آخر ورقة مسجَّلة (من الخادم حسب الدفاتر) وتاريخه بعد شهر.
+        setDueDate(nextMonth(dueDate));
+        if (external) setCheque("");
+      }
+      const next = nextChequeNumber(used);
+      const inBook = method === "Cheque" && chequeInBooks(next, bank?.books);
+      if (inBook) setCheque(next);
+      // الرقم التالي خارج الدفتر: يقترح الخادم أول ورقة في الدفتر التالي (أو لا شيء فيُطلب دفتر).
+      applyStatement(await client.statement(statement.supplierName), method !== "Cheque" || inBook);
     } catch (cause) {
+      if (cause instanceof SupplierPaymentError && cause.code === BOOK_MISSING) {
+        setError(cause.message);
+        openBookDialog(parseNumber(used) !== null ? used.trim() : "");
+        return;
+      }
       setError(message(cause, "تعذر تسجيل الدفعة."));
     } finally {
       setBusy("");
@@ -270,19 +376,49 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
   async function addBank() {
     const name = bankName.trim();
     if (!name) { setError("اكتب اسم البنك."); return; }
+    const first = parseNumber(bookFirst);
+    const last = parseNumber(bookLast);
+    if (first === null || first <= 0) { setError("اكتب رقم أول شيك متوفر في الدفتر."); return; }
+    if (last === null || last < first) { setError("اكتب رقم آخر شيك في الدفتر (لا يقل عن الأول)."); return; }
     setBusy("bank");
     setError("");
     try {
-      const result = await client.addBank(name);
+      const result = await client.addBank(name, first, last);
       setBanks(result.banks);
       setBankId(result.bankId);
       const added = result.banks.find((item) => item.bankId === result.bankId);
       setCheque(added?.nextChequeNumber ?? "");
       setBankName("");
+      setBookFirst("");
+      setBookLast("");
       setDialog(null);
       touch();
     } catch (cause) {
       setError(message(cause, "تعذر إضافة البنك."));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function addBook() {
+    if (!bankId) { setError("اختر البنك أولاً."); return; }
+    const first = parseNumber(bookFirst);
+    const last = parseNumber(bookLast);
+    if (first === null || first <= 0) { setError("اكتب رقم أول شيك في الدفتر."); return; }
+    if (last === null || last < first) { setError("اكتب رقم آخر شيك في الدفتر (لا يقل عن الأول)."); return; }
+    setBusy("book");
+    setError("");
+    try {
+      const result = await client.addBook(bankId, first, last);
+      setBanks(result.banks);
+      const keep = cheque.trim();
+      const updated = result.banks.find((item) => item.bankId === bankId);
+      // الرقم المكتوب يبقى إن صار داخل الدفتر، وإلا الرقم المقترح.
+      setCheque(keep && chequeInBooks(keep, updated?.books) ? keep : updated?.nextChequeNumber ?? keep);
+      setDialog(null);
+      setInfo("أُدخل دفتر الشيكات. اضغط «دفع» للمتابعة.");
+    } catch (cause) {
+      setError(message(cause, "تعذر إدخال دفتر الشيكات."));
     } finally {
       setBusy("");
     }
@@ -296,7 +432,8 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
       const result = await client.reverse(payment.paymentId, reason.trim(), today());
       setDialog(null);
       setReason("");
-      setInfo(`أُلغيت الدفعة. رصيد التاجر الآن ${money(result.balance)}.`);
+      const back = payment.method === "Cash" ? " وعاد مبلغها للجرار" : "";
+      setInfo(result.drawerWarning ?? `أُلغيت الدفعة${back}. رصيد التاجر الآن ${money(result.balance)}.`);
       if (statement) applyStatement(await client.statement(statement.supplierName), true);
     } catch (cause) {
       setError(message(cause, "تعذر إلغاء الدفعة."));
@@ -352,24 +489,89 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                 onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }}
                 onEnter={() => focusStep(2)}
               />
-              <div className="purchase-field supplier-bank">
-                <label htmlFor="payment-bank">البنك</label>
-                <div className="supplier-bank-row">
-                  <select id="payment-bank" data-step={2} value={bankId} onKeyDown={onEnterKey} onChange={(event) => chooseBank(event.target.value)}>
-                    {banks.length === 0 ? <option value="">لا توجد بنوك. أضف بنكاً بزر +</option> : null}
-                    {distinctBy(banks, (item) => item.name).map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
-                  </select>
-                  <button type="button" className="supplier-bank-add" aria-label="إضافة بنك" title="إضافة بنك" onClick={() => { setError(""); setDialog("bank"); }}>
-                    <CirclePlus aria-hidden="true" />
-                  </button>
+              <div className="purchase-field supplier-method" role="radiogroup" aria-label="طريقة الدفع">
+                <span>طريقة الدفع</span>
+                <div className="supplier-method-options">
+                  {PAYMENT_METHOD_CHOICES.map((choice) => (
+                    <button
+                      key={choice.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={method === choice.value}
+                      className={method === choice.value ? "is-active" : undefined}
+                      onClick={() => chooseMethod(choice.value)}
+                    >
+                      {choice.label}
+                    </button>
+                  ))}
                 </div>
               </div>
+              {cash ? (
+                <div className="purchase-field supplier-transfer">
+                  <span>من الجرار الحالي</span>
+                  {transfer ? (
+                    <div className="supplier-transfer-chip">
+                      <span>حوالة {transfer.reference} من {transfer.fromBranch} — نقطة {transfer.fromStation}: {money(transfer.amount)}</span>
+                      <button type="button" aria-label="إلغاء اختيار الحوالة" onClick={() => { setTransfer(null); touch(); }}><X aria-hidden="true" /></button>
+                    </div>
+                  ) : (
+                    <button type="button" className="supplier-transfer-button" onClick={() => void openTransfers()}>
+                      <ArrowLeftRight aria-hidden="true" />حوالة من نقطة
+                    </button>
+                  )}
+                </div>
+              ) : null}
+              {external ? (
+                <label className="purchase-field">بنك الشيك
+                  <input data-step={2} value={externalBank} maxLength={100} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setExternalBank(event.target.value); touch(); }} />
+                </label>
+              ) : (
+                <div className="purchase-field supplier-bank">
+                  <label htmlFor="payment-bank">البنك</label>
+                  <div className="supplier-bank-row">
+                    <select id="payment-bank" data-step={2} value={bankId} disabled={cash} onKeyDown={onEnterKey} onChange={(event) => chooseBank(event.target.value)}>
+                      {banks.length === 0 ? <option value="">لا توجد بنوك. أضف بنكاً بزر +</option> : null}
+                      {distinctBy(banks, (item) => item.name).map((item) => <option key={item.bankId} value={item.bankId}>{item.name}</option>)}
+                    </select>
+                    <button type="button" className="supplier-bank-add" aria-label="إضافة بنك" title="إضافة بنك" disabled={cash} onClick={() => { setError(""); setBookFirst(""); setBookLast(""); setDialog("bank"); }}>
+                      <CirclePlus aria-hidden="true" />
+                    </button>
+                  </div>
+                  {!cash && bank ? (
+                    <small className="supplier-books">
+                      {(bank.books ?? []).length === 0
+                        ? "لا دفتر مسجَّل لهذا البنك."
+                        : `الدفاتر: ${(bank.books ?? []).map((book) => `${book.firstNumber}–${book.lastNumber}`).join("، ")}`}
+                      {" "}<button type="button" className="link-button" onClick={() => openBookDialog("")}>إدخال دفتر</button>
+                    </small>
+                  ) : null}
+                </div>
+              )}
               <label className="purchase-field">رقم الشيك
-                <input data-step={3} value={cheque} maxLength={30} inputMode="text" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setCheque(event.target.value); touch(); }} />
+                <input data-step={3} value={cash ? "" : cheque} disabled={cash} maxLength={30} inputMode="text" onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setCheque(event.target.value); touch(); }} />
               </label>
-              <label className="purchase-field">تاريخ الشيك
-                <DateInput data-step={4} value={dueDate} onKeyDown={onEnterKey} onChange={(event) => { setDueDate(event.target.value); touch(); }} />
+              <label className="purchase-field">تاريخ الاستحقاق
+                <DateInput data-step={4} value={dueDate} disabled={cash} onKeyDown={onEnterKey} onChange={(event) => { setDueDate(event.target.value); touch(); }} />
               </label>
+              {external ? (
+                <label className="purchase-field">مصدر الشيك
+                  <input value={source} maxLength={200} placeholder="مثلاً اسم الزبون" onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setSource(event.target.value); touch(); }} />
+                </label>
+              ) : null}
+              {!cash ? (
+                <div className="purchase-field supplier-image">
+                  <span>صورة الشيك (اختيارية)</span>
+                  <div className="supplier-image-row">
+                    <ChequeImageButton label={image ? "تغيير الصورة" : undefined} onPicked={setImage} onError={setError} />
+                    {image ? (
+                      <>
+                        <img className="supplier-image-thumb" src={image.preview} alt="معاينة صورة الشيك" />
+                        <button type="button" aria-label="إزالة الصورة" onClick={() => setImage(null)}><X aria-hidden="true" /></button>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
               <label className="purchase-field">اسم المستلم (اختياري)
                 <input data-step={5} value={receiver} maxLength={200} onKeyDown={onEnterKey} onFocus={(event) => event.currentTarget.select()} onChange={(event) => { setReceiver(event.target.value); touch(); }} />
               </label>
@@ -468,9 +670,9 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                       <thead>
                         <tr>
                           <th>التاريخ والوقت</th>
-                          <th>البنك</th>
+                          <th>الطريقة / البنك</th>
                           <th>رقم الشيك</th>
-                          <th>تاريخ الشيك</th>
+                          <th>الاستحقاق</th>
                           <th>المبلغ</th>
                           <th>الفواتير</th>
                           <th>الحالة</th>
@@ -482,7 +684,11 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                         {statement.payments.map((payment) => (
                           <tr key={payment.paymentId} className={payment.status === "Reversed" ? "is-reversed" : undefined}>
                             <td>{formatDateTime(payment.createdAt)}</td>
-                            <td>{payment.method && payment.method !== "Cheque" ? SUPPLIER_PAYMENT_METHOD_TEXT[payment.method] ?? payment.method : payment.bankName ?? "—"}</td>
+                            <td>
+                              {payment.method && payment.method !== "Cheque" ? SUPPLIER_PAYMENT_METHOD_TEXT[payment.method] ?? payment.method : payment.bankName ?? "—"}
+                              {payment.method === "ExternalCheque" && payment.bankName ? ` · ${payment.bankName}` : ""}
+                              {payment.chequeSource ? <small className="ledger-payment-detail">المصدر: {payment.chequeSource}</small> : null}
+                            </td>
                             <td>{payment.chequeNumber ?? "—"}</td>
                             <td>{payment.dueDate ? formatDate(payment.dueDate) : "—"}</td>
                             <td className={payment.status === "Reversed" ? undefined : "is-negative"}>{money(payment.amount)}</td>
@@ -537,7 +743,13 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
             <h3>تأكيد الدفع</h3>
             <p>
               دفع <strong>{money(amountNumber)}</strong> للتاجر {statement.supplierName}
-              {" "}بشيك رقم {cheque.trim()} على {bank?.name ?? "—"} بتاريخ {formatDate(dueDate)}.
+              {cash
+                ? (transfer
+                  ? <> نقداً: تُستلم حوالة {transfer.reference} ({money(transfer.amount)}) إلى الجرار ثم يخرج المبلغ من الجرار الحالي.</>
+                  : " نقداً من الجرار الحالي.")
+                : external
+                  ? <> بشيك خارجي رقم {cheque.trim()} على {externalBank.trim()} بتاريخ {formatDate(dueDate)}{source.trim() ? ` (المصدر: ${source.trim()})` : ""}.</>
+                  : <> بشيك رقم {cheque.trim()} على {bank?.name ?? "—"} بتاريخ {formatDate(dueDate)}.</>}
             </p>
             <p>موزَّع على {Object.values(allocNumbers).filter((value) => value > 0).length} فاتورة بمجموع {money(allocTotal)}.</p>
             {onAccount > 0 ? <p className="form-error" role="alert">سيُسجَّل {money(onAccount)} على حساب التاجر بلا فاتورة.</p> : null}
@@ -562,10 +774,62 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                 onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addBank(); } }}
               />
             </label>
+            <label className="purchase-field">رقم أول شيك متوفر
+              <input value={bookFirst} inputMode="numeric" maxLength={15} onChange={(event) => setBookFirst(event.target.value)} />
+            </label>
+            <label className="purchase-field">رقم آخر شيك في الدفتر
+              <input value={bookLast} inputMode="numeric" maxLength={15} onChange={(event) => setBookLast(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addBank(); } }} />
+            </label>
             {error ? <p className="form-error" role="alert">{error}</p> : null}
             <div className="purchase-dialog-actions">
               <button type="button" className="primary-button" onClick={() => void addBank()}>حفظ</button>
               <button type="button" onClick={() => { setDialog(null); setBankName(""); }}>رجوع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {dialog === "book" ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label="إدخال دفتر شيكات" data-own-enter="">
+            <h3>إدخال دفتر شيكات — {bank?.name ?? ""}</h3>
+            {(bank?.books ?? []).length > 0 ? <p>الدفاتر المسجّلة: {(bank?.books ?? []).map((book) => `${book.firstNumber}–${book.lastNumber}`).join("، ")}</p> : <p>لا يوجد دفتر مسجَّل لهذا البنك بعد.</p>}
+            <label className="purchase-field">رقم أول شيك
+              <input autoFocus value={bookFirst} inputMode="numeric" maxLength={15} onChange={(event) => setBookFirst(event.target.value)} />
+            </label>
+            <label className="purchase-field">رقم آخر شيك
+              <input value={bookLast} inputMode="numeric" maxLength={15} onChange={(event) => setBookLast(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void addBook(); } }} />
+            </label>
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            <div className="purchase-dialog-actions">
+              <button type="button" className="primary-button" onClick={() => void addBook()}>حفظ الدفتر</button>
+              <button type="button" onClick={() => setDialog(null)}>رجوع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {dialog === "transfer" ? (
+        <div className="purchase-dialog-backdrop" role="presentation">
+          <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label="حوالة من نقطة">
+            <h3>الحوالات الواردة لهذه النقطة</h3>
+            {incoming === null ? <p>جاري التحميل…</p> : incoming.length === 0 ? <p className="purchase-empty">لا توجد حوالات واردة بانتظار الاستلام.</p> : (
+              <div className="supplier-transfer-list">
+                {incoming.map((item) => (
+                  <button key={item.transferId} type="button" onClick={() => chooseTransfer(item)}>
+                    <strong>{money(item.amount)}</strong>
+                    <span>{item.reference} · من {item.fromBranch} — نقطة {item.fromStation} · {item.sentBy}</span>
+                    <small>{formatDateTime(item.sentAt)}{item.note ? ` · ${item.note}` : ""}</small>
+                  </button>
+                ))}
+              </div>
+            )}
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            <p className="purchase-hint">عند الدفع تُستلم الحوالة إلى الجرار ثم يخرج المبلغ للتاجر.</p>
+            <div className="purchase-dialog-actions">
+              <button type="button" onClick={() => setDialog(null)}>رجوع</button>
             </div>
           </div>
         </div>
@@ -576,7 +840,9 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
           <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label="إلغاء الدفعة" data-own-enter="">
             <h3>إلغاء الدفعة</h3>
             <p>
-              إلغاء شيك رقم {dialog.reverse.chequeNumber ?? "—"} بمبلغ {money(dialog.reverse.amount)}. تعود فواتيره إلى متبقيها، ويُسجَّل قيد عكسي باسمك ولا تُحذف الدفعة.
+              {dialog.reverse.method === "Cash"
+                ? <>إلغاء دفعة نقدية بمبلغ {money(dialog.reverse.amount)}. يعود المبلغ إلى الجرار الذي خرجت منه، وتعود فواتيرها إلى متبقيها، ويُسجَّل قيد عكسي باسمك ولا تُحذف الدفعة.</>
+                : <>إلغاء شيك رقم {dialog.reverse.chequeNumber ?? "—"} بمبلغ {money(dialog.reverse.amount)}. تعود فواتيره إلى متبقيها، ويُسجَّل قيد عكسي باسمك ولا تُحذف الدفعة.</>}
             </p>
             <label className="purchase-field">سبب الإلغاء
               <input autoFocus value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} />

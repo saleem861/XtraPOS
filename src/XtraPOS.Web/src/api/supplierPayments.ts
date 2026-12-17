@@ -1,3 +1,4 @@
+import type { CashTransferView } from "../components/CashTransferDialogs";
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 import { parseAmount, round4 } from "./purchases";
@@ -21,12 +22,69 @@ export interface StatementInvoice {
   status: InvoiceSettlement;
 }
 
+export interface ChequeBook {
+  firstNumber: number;
+  lastNumber: number;
+}
+
 export interface Bank {
   bankId: string;
   name: string;
   lastChequeNumber?: string;
   nextChequeNumber?: string;
+  /** دفاتر الشيكات المسجّلة للبنك (من رقم إلى رقم). */
+  books?: ChequeBook[];
 }
+
+/** طريقة دفع التاجر في الشاشة. */
+export type PaymentMethodChoice = "Cash" | "Cheque" | "ExternalCheque";
+
+export const PAYMENT_METHOD_CHOICES: { value: PaymentMethodChoice; label: string }[] = [
+  { value: "Cash", label: "نقدي" },
+  { value: "Cheque", label: "شيك" },
+  { value: "ExternalCheque", label: "شيك خارجي" },
+];
+
+const METHOD_KEY = "xtrapos.supplierPayment.method";
+
+/** آخر طريقة اختيرت على هذا الجهاز تبقى الافتراضية (طلب المالك). */
+export function readDefaultMethod(): PaymentMethodChoice {
+  try {
+    const saved = window.localStorage.getItem(METHOD_KEY);
+    if (saved === "Cash" || saved === "Cheque" || saved === "ExternalCheque") return saved;
+  } catch {
+    // التخزين غير متاح.
+  }
+  return "Cheque";
+}
+
+export function saveDefaultMethod(method: PaymentMethodChoice): void {
+  try {
+    window.localStorage.setItem(METHOD_KEY, method);
+  } catch {
+    // التخزين غير متاح.
+  }
+}
+
+/** هل الرقم داخل أحد دفاتر البنك؟ الرقم أرقام فقط (عربية أو لاتينية). */
+export function chequeInBooks(cheque: string, books: ChequeBook[] | undefined): boolean {
+  const text = cheque.replace(/\s+/g, "").replace(/[٠-٩]/g, (digit) => String(digit.charCodeAt(0) - 0x0660));
+  if (!/^\d{1,15}$/.test(text)) return false;
+  const value = Number(text);
+  return (books ?? []).some((book) => value >= book.firstNumber && value <= book.lastNumber);
+}
+
+/** خطأ من الخادم مع رمزه (مثلاً cheque-book-missing). */
+export class SupplierPaymentError extends SetupClientError {
+  readonly code?: string;
+
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export const BOOK_MISSING = "cheque-book-missing";
 
 export interface PaymentAllocationLine {
   invoiceId: string;
@@ -48,8 +106,11 @@ export interface SupplierPayment {
   reversedByName?: string;
   reversedAt?: string;
   reverseReason?: string;
-  /** Cheque، أو Cash / Prepaid لدفعات النظام القديم. */
+  /** Cheque / Cash / ExternalCheque، وPrepaid لدفعات النظام القديم. */
   method?: string;
+  /** مصدر الشيك الخارجي. */
+  chequeSource?: string;
+  hasImage?: boolean;
   allocations: PaymentAllocationLine[];
 }
 
@@ -65,10 +126,15 @@ export interface SupplierStatement {
 export interface PayRequest {
   clientRequestId: string;
   supplierName: string;
-  bankId: string;
-  chequeNumber: string;
+  method: PaymentMethodChoice;
+  bankId?: string;
+  chequeNumber?: string;
+  externalBankName?: string;
+  chequeSource?: string;
+  /** نقدي: «حوالة من نقطة» تُستلم ثم تُدفع للتاجر. */
+  cashTransferId?: string;
   paymentDate: string;
-  dueDate: string;
+  dueDate?: string;
   amount: number;
   receiverName: string;
   allowOnAccount: boolean;
@@ -78,6 +144,7 @@ export interface PayRequest {
 export interface PayResult {
   paymentId: string;
   replay: boolean;
+  method?: string;
   amount: number;
   chequeNumber?: string;
   balance: number;
@@ -147,13 +214,15 @@ async function readJson<T>(response: Response, fallback: string): Promise<T> {
   if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
   if (!response.ok) {
     let message = fallback;
+    let code: string | undefined;
     try {
-      const body = (await response.json()) as { message?: string };
+      const body = (await response.json()) as { message?: string; code?: string };
       if (body.message?.trim()) message = body.message;
+      code = body.code;
     } catch {
       message = response.status === 403 ? "ليست لديك صلاحية لهذه العملية." : fallback;
     }
-    throw new SetupClientError(message);
+    throw new SupplierPaymentError(message, code);
   }
   return (await response.json()) as T;
 }
@@ -168,10 +237,32 @@ export function createSupplierPaymentClient(session: DeviceSession) {
     statement: (supplier: string) =>
       get<SupplierStatement>(`/api/purchases/payments/statement?supplier=${encodeURIComponent(supplier)}`, "تعذر تحميل كشف التاجر."),
     banks: () => get<{ banks: Bank[] }>("/api/purchases/payments/banks", "تعذر تحميل البنوك."),
-    addBank: (name: string) => post<{ bankId: string; banks: Bank[] }>("/api/purchases/payments/banks", { name }, "تعذر إضافة البنك."),
+    addBank: (name: string, firstNumber?: number, lastNumber?: number) =>
+      post<{ bankId: string; banks: Bank[] }>("/api/purchases/payments/banks", { name, firstNumber, lastNumber }, "تعذر إضافة البنك."),
+    addBook: (bankId: string, firstNumber: number, lastNumber: number) =>
+      post<{ bankId: string; banks: Bank[] }>(
+        `/api/purchases/payments/banks/${encodeURIComponent(bankId)}/books`,
+        { firstNumber, lastNumber },
+        "تعذر إدخال دفتر الشيكات.",
+      ),
     pay: (request: PayRequest) => post<PayResult>("/api/purchases/payments", request, "تعذر تسجيل الدفعة."),
+    /** التحويلات الواردة لهذه النقطة (لـ«حوالة من نقطة»). */
+    incomingTransfers: async () =>
+      (await get<{ incoming?: CashTransferView[] }>("/api/cash-transfers", "تعذر تحميل الحوالات الواردة.")).incoming ?? [],
+    uploadImage: (paymentId: string, image: { contentType: string; data: string }) =>
+      post<{ paymentId: string; hasImage: boolean }>(
+        `/api/purchases/payments/${encodeURIComponent(paymentId)}/image`,
+        image,
+        "تعذر حفظ الصورة.",
+      ),
+    /** صورة الدفعة كرابط blob للعرض. */
+    imageUrl: async (paymentId: string) => {
+      const response = await fetch(`/api/purchases/payments/${encodeURIComponent(paymentId)}/image`, { headers });
+      if (!response.ok) await readJson(response, "لا توجد صورة لهذه الدفعة.");
+      return URL.createObjectURL(await response.blob());
+    },
     reverse: (paymentId: string, reason: string, date: string) =>
-      post<{ paymentId: string; status: string; balance: number }>(
+      post<{ paymentId: string; status: string; balance: number; drawerWarning?: string | null }>(
         `/api/purchases/payments/${encodeURIComponent(paymentId)}/reverse`,
         { reason, date },
         "تعذر إلغاء الدفعة.",

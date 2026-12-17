@@ -8,9 +8,29 @@ public static class SupplierPaymentStatuses
     public const string Reversed = "Reversed";
 }
 
+/// <summary>طريقة دفع التاجر: شيك من دفاتر الشركة، أو نقداً من الجرار الحالي، أو شيك خارجي (مثلاً شيك زبون يُجيَّر للتاجر). Prepaid من النظام القديم فقط.</summary>
 public static class SupplierPaymentMethods
 {
     public const string Cheque = "Cheque";
+    public const string Cash = "Cash";
+    public const string ExternalCheque = "ExternalCheque";
+    public const string Prepaid = "Prepaid";
+
+    /// <summary>الطريقة من الطلب. الفارغ = شيك (الأجهزة القديمة). غير المعروف يُرفض.</summary>
+    public static string Normalize(string? value)
+    {
+        var text = (value ?? "").Trim();
+        if (text.Length == 0 || text.Equals(Cheque, StringComparison.OrdinalIgnoreCase)) return Cheque;
+        if (text.Equals(Cash, StringComparison.OrdinalIgnoreCase)) return Cash;
+        if (text.Equals(ExternalCheque, StringComparison.OrdinalIgnoreCase)) return ExternalCheque;
+        throw new PurchaseException("طريقة الدفع غير معروفة. اختر نقدي أو شيك أو شيك خارجي.");
+    }
+}
+
+/// <summary>دفتر شيكات لبنك: من رقم إلى رقم.</summary>
+public sealed record ChequeBookRange(long FirstNumber, long LastNumber)
+{
+    public bool Contains(long number) => number >= FirstNumber && number <= LastNumber;
 }
 
 /// <summary>أنواع قيود دفتر التاجر. الفاتورة وإلغاؤها في المرحلة 1، والباقي في المرحلة 2.</summary>
@@ -43,12 +63,17 @@ public sealed record InvoiceBalance(Guid InvoiceId, decimal Total, decimal Alloc
 /// <summary>الدفعة بعد التحقق: القيم منظَّفة ومقرَّبة، وما بقي بلا فاتورة يُحسب «على الحساب».</summary>
 public sealed record ValidatedPayment(
     decimal Amount,
-    string ChequeNumber,
+    string? ChequeNumber,
     DateOnly PaymentDate,
-    DateOnly DueDate,
+    DateOnly? DueDate,
     string? ReceiverName,
     IReadOnlyList<PaymentAllocationInput> Allocations,
-    decimal OnAccount);
+    decimal OnAccount)
+{
+    public string Method { get; init; } = SupplierPaymentMethods.Cheque;
+    public string? ExternalBankName { get; init; }
+    public string? ChequeSource { get; init; }
+}
 
 /// <summary>
 /// قواعد دفع التجار بلا قاعدة بيانات، لتُختبر وحدها.
@@ -62,6 +87,10 @@ public static class SupplierPaymentRules
     public const int MaxReceiverLength = 200;
     public const int MaxReasonLength = 500;
     public const int MaxAllocations = 200;
+    public const int MaxSourceLength = 200;
+    public const int MaxBookSize = 10_000;
+    public const long MaxChequeValue = 999_999_999_999_999L;
+    public const int MaxImageBytes = 3 * 1024 * 1024;
 
     private static readonly DateOnly EarliestDate = new(2000, 1, 1);
     private static readonly DateOnly LatestDate = new(2100, 12, 31);
@@ -135,21 +164,57 @@ public static class SupplierPaymentRules
         string? receiverName,
         IReadOnlyList<PaymentAllocationInput>? allocations,
         bool allowOnAccount,
-        DateOnly today)
+        DateOnly today) =>
+        Validate(SupplierPaymentMethods.Cheque, amount, chequeNumber, paymentDate, dueDate, receiverName, allocations, allowOnAccount, today);
+
+    /// <summary>
+    /// نقدي: بلا بنك ولا رقم شيك ولا تاريخ استحقاق (كل ما يخص الشيكات يُهمل).
+    /// شيك: رقم الشيك وتاريخه، والبنك ودفتره يُتحقق منهما على المركز.
+    /// شيك خارجي: اسم البنك ورقم الشيك نص حر بلا دفاتر، ومصدر الشيك اختياري.
+    /// </summary>
+    public static ValidatedPayment Validate(
+        string method,
+        decimal? amount,
+        string? chequeNumber,
+        DateOnly? paymentDate,
+        DateOnly? dueDate,
+        string? receiverName,
+        IReadOnlyList<PaymentAllocationInput>? allocations,
+        bool allowOnAccount,
+        DateOnly today,
+        string? externalBankName = null,
+        string? chequeSource = null)
     {
+        var cash = method == SupplierPaymentMethods.Cash;
         if (amount is not decimal rawAmount || rawAmount <= 0m) throw new PurchaseException("مبلغ الدفعة يجب أن يكون أكبر من صفر.");
         var total = PurchaseRules.Round4(rawAmount);
         if (total <= 0m) throw new PurchaseException("مبلغ الدفعة يجب أن يكون أكبر من صفر.");
         if (total > MaxAmount) throw new PurchaseException("مبلغ الدفعة كبير جداً.");
 
-        var cheque = CleanChequeNumber(chequeNumber);
-        if (cheque.Length == 0) throw new PurchaseException("اكتب رقم الشيك.");
-        if (cheque.Length > MaxChequeNumberLength) throw new PurchaseException("رقم الشيك طويل جداً.");
+        string? cheque = null;
+        if (!cash)
+        {
+            cheque = CleanChequeNumber(chequeNumber);
+            if (cheque.Length == 0) throw new PurchaseException("اكتب رقم الشيك.");
+            if (cheque.Length > MaxChequeNumberLength) throw new PurchaseException("رقم الشيك طويل جداً.");
+        }
 
         var paid = paymentDate ?? today;
-        var due = dueDate ?? paid;
+        DateOnly? due = cash ? null : dueDate ?? paid;
         if (paid < EarliestDate || paid > LatestDate) throw new PurchaseException("تاريخ الدفعة غير صالح.");
-        if (due < EarliestDate || due > LatestDate) throw new PurchaseException("تاريخ الشيك غير صالح.");
+        if (due is DateOnly dueValue && (dueValue < EarliestDate || dueValue > LatestDate)) throw new PurchaseException("تاريخ الشيك غير صالح.");
+
+        string? externalBank = null;
+        string? source = null;
+        if (method == SupplierPaymentMethods.ExternalCheque)
+        {
+            externalBank = PurchaseRules.CleanName(externalBankName);
+            if (externalBank.Length == 0) throw new PurchaseException("اكتب اسم بنك الشيك الخارجي.");
+            if (externalBank.Length > MaxBankNameLength) throw new PurchaseException("اسم البنك طويل جداً.");
+            source = PurchaseRules.CleanName(chequeSource);
+            if (source.Length > MaxSourceLength) throw new PurchaseException("مصدر الشيك طويل جداً.");
+            if (source.Length == 0) source = null;
+        }
 
         var receiver = PurchaseRules.CleanName(receiverName);
         if (receiver.Length > MaxReceiverLength) throw new PurchaseException("اسم المستلم طويل جداً.");
@@ -176,7 +241,58 @@ public static class SupplierPaymentRules
             throw new PurchaseException($"بقي {onAccount:0.####} بلا فاتورة، وسيُسجَّل على حساب التاجر. أكّد ذلك أو وزّعه على فواتير.", StatusCodes.Status409Conflict);
         }
 
-        return new ValidatedPayment(total, cheque, paid, due, receiver.Length == 0 ? null : receiver, normalized, onAccount);
+        return new ValidatedPayment(total, cheque, paid, due, receiver.Length == 0 ? null : receiver, normalized, onAccount)
+        {
+            Method = method,
+            ExternalBankName = externalBank,
+            ChequeSource = source,
+        };
+    }
+
+    /// <summary>رقم شيك الشركة كعدد ليُقارن بدفاتر البنك. ليس أرقاماً فقط = لا يمكن أن يكون من دفتر.</summary>
+    public static long? ChequeValue(string? chequeNumber)
+    {
+        var text = CleanChequeNumber(chequeNumber);
+        if (text.Length == 0 || text.Length > 15 || !text.All(char.IsAsciiDigit)) return null;
+        var value = long.Parse(text, System.Globalization.CultureInfo.InvariantCulture);
+        return value > 0 ? value : null;
+    }
+
+    /// <summary>دفتر جديد: من رقم إلى رقم، أرقام موجبة، والأخير لا يسبق الأول، ولا يتجاوز الدفتر 10,000 ورقة، ولا يتداخل مع دفتر آخر للبنك.</summary>
+    public static ChequeBookRange ValidateBook(long? firstNumber, long? lastNumber, IReadOnlyList<ChequeBookRange> existing)
+    {
+        if (firstNumber is not long first || first <= 0 || first > MaxChequeValue) throw new PurchaseException("اكتب رقم أول شيك في الدفتر.");
+        if (lastNumber is not long last || last <= 0 || last > MaxChequeValue) throw new PurchaseException("اكتب رقم آخر شيك في الدفتر.");
+        if (last < first) throw new PurchaseException("رقم آخر شيك يجب ألا يكون أصغر من رقم أول شيك.");
+        if (last - first + 1 > MaxBookSize) throw new PurchaseException("الدفتر كبير جداً. تحقق من رقمَي أول وآخر شيك.");
+        foreach (var book in existing)
+        {
+            if (first <= book.LastNumber && last >= book.FirstNumber)
+            {
+                throw new PurchaseException($"هذه الأرقام تتداخل مع دفتر مسجَّل لهذا البنك ({book.FirstNumber}–{book.LastNumber}).", StatusCodes.Status409Conflict);
+            }
+        }
+
+        return new ChequeBookRange(first, last);
+    }
+
+    /// <summary>
+    /// الرقم المقترح للشيك التالي: بعد آخر ورقة سُجِّلت للبنك إن كان داخل دفتر، وإلا أول ورقة في الدفتر التالي.
+    /// بلا دفاتر: يزيد آخر رقم كما كان. الأصفار الأولى تُحفظ بطول آخر رقم.
+    /// </summary>
+    public static string? SuggestCheque(string? lastUsed, IReadOnlyList<ChequeBookRange> books)
+    {
+        var next = NextChequeNumber(lastUsed);
+        if (books.Count == 0) return next;
+        var ordered = books.OrderBy(book => book.FirstNumber).ToList();
+        if (ChequeValue(next) is long value)
+        {
+            if (ordered.Any(book => book.Contains(value))) return next;
+            var following = ordered.FirstOrDefault(book => book.FirstNumber > value);
+            return following is null ? null : following.FirstNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        return ordered[0].FirstNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>كل فاتورة في التوزيع يجب أن تكون لهذا التاجر ولا يتجاوز ما يُخصَّص لها متبقيها.</summary>
