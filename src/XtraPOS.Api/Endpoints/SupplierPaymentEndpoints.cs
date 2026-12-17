@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.HttpResults;
 using XtraPOS.Api.Inventory;
 using XtraPOS.Api.Purchases;
 using XtraPOS.Api.Security;
@@ -22,6 +23,21 @@ public static class SupplierPaymentEndpoints
             Run(http, auth, permissions, PurchaseEndpoints.Manage, token, actor => service.BanksAsync(actor, token)));
         group.MapPost("/banks", (SupplierPaymentService.BankRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
             Run(http, auth, permissions, PurchaseEndpoints.Manage, token, actor => service.AddBankAsync(actor, body ?? new(), token)));
+        group.MapPost("/banks/{bankId:guid}/books", (Guid bankId, SupplierPaymentService.BookRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
+            Run(http, auth, permissions, PurchaseEndpoints.Manage, token, actor => service.AddBookAsync(actor, bankId, body ?? new(), token)));
+        group.MapPost("/{paymentId:guid}/image", (Guid paymentId, SupplierPaymentService.ImageRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
+            Run(http, auth, permissions, PurchaseEndpoints.Manage, token, actor => service.SetImageAsync(actor, paymentId, body ?? new(), token)));
+        group.MapGet("/{paymentId:guid}/image", async (Guid paymentId, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
+        {
+            object? found = null;
+            var result = await Run(http, auth, permissions, PurchaseEndpoints.Manage, token, async actor =>
+            {
+                found = await service.GetImageAsync(actor, paymentId, token);
+                return new { };
+            });
+            if (found is ValueTuple<byte[], string> image) return Results.File(image.Item1, image.Item2);
+            return result is Ok<object> ? Results.Json(new { message = "لا توجد صورة لهذه الدفعة." }, statusCode: StatusCodes.Status404NotFound) : result;
+        });
         group.MapPost("/", (SupplierPaymentService.PayRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
             Run(http, auth, permissions, PurchaseEndpoints.Manage, token, actor => service.PayAsync(actor, body ?? new(), token)));
         group.MapPost("/{paymentId:guid}/reverse", (Guid paymentId, SupplierPaymentService.ReverseRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SupplierPaymentService service, CancellationToken token) =>
@@ -53,7 +69,9 @@ public static class SupplierPaymentEndpoints
         }
         catch (PurchaseException exception)
         {
-            return Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode);
+            return exception.Code is null
+                ? Results.Json(new { message = exception.Message }, statusCode: exception.StatusCode)
+                : Results.Json(new { message = exception.Message, code = exception.Code }, statusCode: exception.StatusCode);
         }
         catch (InventoryException exception)
         {

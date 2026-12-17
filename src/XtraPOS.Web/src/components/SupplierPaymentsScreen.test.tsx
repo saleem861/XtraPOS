@@ -16,7 +16,7 @@ const session = {
   registeredAt: "2026-01-01", businessName: "المتجر", branchName: "المخزن", branchType: "Warehouse", stationName: "كاونتر 1", stationNumber: 1,
 } as DeviceSession;
 
-const bankOne = { bankId: "k1", name: "بنك فلسطين", lastChequeNumber: "1001", nextChequeNumber: "1002" };
+const bankOne = { bankId: "k1", name: "بنك فلسطين", lastChequeNumber: "1001", nextChequeNumber: "1002", books: [{ firstNumber: 1000, lastNumber: 1050 }] };
 
 function statement(extra: Partial<SupplierStatement> = {}): SupplierStatement {
   return {
@@ -52,6 +52,10 @@ function stub(calls: Call[], data: SupplierStatement = statement(), options: { f
       }
       return reply({ paymentId: "p1", replay: false, amount: 150, chequeNumber: "1002", balance: 0 });
     }
+    if (url === "/api/cash-transfers") {
+      return reply({ incoming: [{ transferId: "t1", reference: "TR-7", kind: "Transfer", direction: "in", amount: 120, note: null, fromBranch: "المخزن", fromStation: 2, fromStationName: "", toBranch: "", toStation: 1, toStationName: "", sentBy: "سليم", sentAt: "2026-12-17T08:00:00Z", status: "Pending", statusText: "", receivedBy: null, receivedAt: null, rejectReason: null, relayed: true, canReject: true }], recent: [] });
+    }
+    if (url.endsWith("/books")) return reply({ bankId: "k1", banks: [{ ...bankOne, books: [{ firstNumber: 1000, lastNumber: 1050 }, { firstNumber: 2000, lastNumber: 2049 }] }] });
     if (url.endsWith("/reverse")) return reply({ paymentId: "p1", status: "Reversed", balance: 150 });
     return reply({});
   }));
@@ -97,6 +101,7 @@ describe("SupplierPaymentsScreen", () => {
     const pay = calls.find((call) => call.url === "/api/purchases/payments" && call.method === "POST");
     expect(pay?.body).toMatchObject({
       supplierName: "مؤسسة الأمل",
+      method: "Cheque",
       bankId: "k1",
       chequeNumber: "1002",
       amount: 150,
@@ -107,7 +112,7 @@ describe("SupplierPaymentsScreen", () => {
 
     expect(await screen.findByText(/تم تسجيل الدفعة/)).toBeTruthy();
     expect((screen.getByLabelText("رقم الشيك") as HTMLInputElement).value).toBe("1003");
-    expect((screen.getByLabelText("تاريخ الشيك") as HTMLInputElement).value).toBe(nextMonth(today()));
+    expect((screen.getByLabelText("تاريخ الاستحقاق") as HTMLInputElement).value).toBe(nextMonth(today()));
     expect(amountField().value).toBe("");
     expect(allocField("a")).toBeNull();
   });
@@ -174,6 +179,80 @@ describe("SupplierPaymentsScreen", () => {
     expect(first?.body?.clientRequestId).toBe(second?.body?.clientRequestId);
   });
 
+  it("cash disables the cheque fields, remembers the choice and pays from a point transfer", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    window.localStorage.removeItem("xtrapos.supplierPayment.method");
+    const user = userEvent.setup();
+    const { unmount } = renderScreen();
+    await pickSupplier();
+    await user.click(screen.getByRole("radio", { name: "نقدي" }));
+    expect((screen.getByLabelText("رقم الشيك") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("تاريخ الاستحقاق") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("البنك") as HTMLSelectElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /رفع صورة|تصوير الشيك/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "حوالة من نقطة" }));
+    const list = await screen.findByRole("dialog", { name: "حوالة من نقطة" });
+    await user.click(await within(list).findByText("120.00"));
+    expect(amountField().value).toBe("120");
+    await user.click(screen.getByRole("button", { name: "دفع" }));
+    const dialog = screen.getByRole("dialog", { name: "تأكيد الدفع" });
+    expect(dialog.textContent).toContain("TR-7");
+    await user.click(within(dialog).getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/payments" && call.method === "POST")).toBe(true));
+    const body = calls.find((call) => call.url === "/api/purchases/payments" && call.method === "POST")?.body;
+    expect(body).toMatchObject({ method: "Cash", cashTransferId: "t1", amount: 120 });
+    expect(body?.bankId).toBeUndefined();
+    expect(body?.chequeNumber).toBeUndefined();
+    expect(await screen.findByText(/خُصمت من الجرار/)).toBeTruthy();
+
+    unmount();
+    renderScreen();
+    expect((screen.getByRole("radio", { name: "نقدي" }) as HTMLElement).getAttribute("aria-checked")).toBe("true");
+    window.localStorage.removeItem("xtrapos.supplierPayment.method");
+  });
+
+  it("opens the cheque book window for a cheque outside the registered books", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    renderScreen();
+    await pickSupplier();
+    fireEvent.change(screen.getByLabelText("رقم الشيك"), { target: { value: "2005" } });
+    fireEvent.change(amountField(), { target: { value: "100" } });
+    await user.click(screen.getByRole("button", { name: "دفع" }));
+    const book = await screen.findByRole("dialog", { name: "إدخال دفتر شيكات" });
+    expect((within(book).getByLabelText("رقم أول شيك") as HTMLInputElement).value).toBe("2005");
+    fireEvent.change(within(book).getByLabelText("رقم أول شيك"), { target: { value: "2000" } });
+    fireEvent.change(within(book).getByLabelText("رقم آخر شيك"), { target: { value: "2049" } });
+    await user.click(within(book).getByRole("button", { name: "حفظ الدفتر" }));
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/purchases/payments/banks/k1/books")?.body).toEqual({ firstNumber: 2000, lastNumber: 2049 }));
+    expect((screen.getByLabelText("رقم الشيك") as HTMLInputElement).value).toBe("2005");
+    expect(calls.some((call) => call.url === "/api/purchases/payments" && call.method === "POST")).toBe(false);
+  });
+
+  it("external cheque has a free bank and a cheque source", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    renderScreen();
+    await pickSupplier();
+    await user.click(screen.getByRole("radio", { name: "شيك خارجي" }));
+    fireEvent.change(screen.getByLabelText("بنك الشيك"), { target: { value: "بنك الأردن" } });
+    fireEvent.change(screen.getByLabelText("رقم الشيك"), { target: { value: "A-77" } });
+    fireEvent.change(screen.getByLabelText("مصدر الشيك"), { target: { value: "زبون أحمد" } });
+    fireEvent.change(amountField(), { target: { value: "100" } });
+    expect(screen.getByRole("button", { name: "رفع صورة" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "دفع" }));
+    await user.click(within(screen.getByRole("dialog", { name: "تأكيد الدفع" })).getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/payments" && call.method === "POST")).toBe(true));
+    expect(calls.find((call) => call.url === "/api/purchases/payments" && call.method === "POST")?.body).toMatchObject({
+      method: "ExternalCheque", externalBankName: "بنك الأردن", chequeNumber: "A-77", chequeSource: "زبون أحمد",
+    });
+    window.localStorage.removeItem("xtrapos.supplierPayment.method");
+  });
+
   it("adds a bank from the plus button and selects it", async () => {
     const calls: Call[] = [];
     stub(calls);
@@ -183,8 +262,13 @@ describe("SupplierPaymentsScreen", () => {
     const dialog = screen.getByRole("dialog", { name: "إضافة بنك" });
     await user.type(within(dialog).getByLabelText("اسم البنك"), "بنك القدس");
     await user.click(within(dialog).getByRole("button", { name: "حفظ" }));
+    // أول وآخر شيك متوفر مطلوبان مع البنك الجديد.
+    expect(within(dialog).getByRole("alert").textContent).toContain("أول شيك");
+    await user.type(within(dialog).getByLabelText("رقم أول شيك متوفر"), "500");
+    await user.type(within(dialog).getByLabelText("رقم آخر شيك في الدفتر"), "549");
+    await user.click(within(dialog).getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/payments/banks" && call.method === "POST")).toBe(true));
-    expect(calls.find((call) => call.url === "/api/purchases/payments/banks" && call.method === "POST")?.body).toEqual({ name: "بنك القدس" });
+    expect(calls.find((call) => call.url === "/api/purchases/payments/banks" && call.method === "POST")?.body).toEqual({ name: "بنك القدس", firstNumber: 500, lastNumber: 549 });
     await waitFor(() => expect((screen.getByLabelText("البنك") as HTMLSelectElement).value).toBe("k2"));
   });
 

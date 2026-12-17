@@ -104,7 +104,14 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
     /// «عكس النفقة»: قيد إضافي بقيمة سالبة. يُكتب على قاعدة هذا الجهاز إن كانت النفقة فيها (فيُرحَّل للمركز كالعادة)،
     /// وإلا على المركز مُرحَّلاً، ويسحبه فرع النفقة في المزامنة التالية فيرتفع المتوقع في جراره.
     /// </summary>
-    public async Task<object> ReverseAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, CancellationToken cancellationToken)
+    public Task<object> ReverseAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, CancellationToken cancellationToken) =>
+        ReverseCoreAsync(actor, manageAll, expenseId, reason, supplierPayment: false, cancellationToken);
+
+    /// <summary>من إلغاء دفعة تاجر نقدية: يعكس صف «دفع تاجر» في الجرار (لا يُعكس من شاشة النفقات وحدها).</summary>
+    public Task<object> ReverseSupplierPaymentAsync(PosDeviceContext actor, Guid expenseId, string? reason, CancellationToken cancellationToken) =>
+        ReverseCoreAsync(actor, manageAll: true, expenseId, reason, supplierPayment: true, cancellationToken);
+
+    private async Task<object> ReverseCoreAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, bool supplierPayment, CancellationToken cancellationToken)
     {
         if (expenseId == Guid.Empty)
         {
@@ -133,6 +140,11 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
             if (!manageAll && !await SameBranchAsync(target, actor.BranchId, (Guid)original["BranchID"]!, cancellationToken))
             {
                 throw new CashExpenseException("المشرف يعكس نفقات فرعه فقط.", StatusCodes.Status403Forbidden);
+            }
+
+            if (!supplierPayment && original["DestinationID"] is Guid destination && destination == CashExpenseService.SupplierPaymentDestinationId)
+            {
+                throw new CashExpenseException("هذه دفعة نقدية لتاجر. ألغِها من شاشة «دفع التجار» فيعود المبلغ للجرار.", StatusCodes.Status409Conflict);
             }
 
             if (original["ReversalOfExpenseID"] is Guid)

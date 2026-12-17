@@ -1029,3 +1029,8 @@ html.is-phone .drawer-action-card strong { font-size: 19px; }
 
 /* إشارة «مبلغ وارد» على الهاتف: أصغر، الأيقونة والمبلغ فقط. */
 html.is-phone .incoming-cash { height: 32px; padding: 0 8px; gap: 4px; font-size: 12px; }
+
+/* دفع التجار ورصيد التاجر على الهاتف: أزرار الطريقة تملأ العرض، وتفاصيل القيد سطر تحت سطر. */
+html.is-phone .supplier-payments .supplier-method-options { display: flex; width: 100%; }
+html.is-phone .supplier-payments .supplier-method-options button { flex: 1 1 0; min-width: 0; }
+html.is-phone .ledger-entry-details > div { grid-template-columns: 1fr; gap: 0; }

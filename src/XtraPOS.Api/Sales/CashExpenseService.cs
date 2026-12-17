@@ -22,6 +22,10 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     public const int MaxNameLength = 100;
     public const int MaxNoteLength = 300;
 
+    /// <summary>وجهة ثابتة «دفع تاجر» (غير فعّالة في شاشة النفقات): دفعة التاجر النقدية تخرج بها من الجرار. انظر SupplierCashPayments.sql.</summary>
+    public static readonly Guid SupplierPaymentDestinationId = new("5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10");
+    public const string SupplierPaymentDestinationName = "دفع تاجر";
+
     public async Task<object> ScreenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
         await using var local = await OpenLocalAsync(cancellationToken);
@@ -48,6 +52,11 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         await RequireReadyAsync(local, cancellationToken);
         var existing = (await ReadDestinationsAsync(local, cancellationToken))
             .FirstOrDefault(row => string.Equals(row.Name, clean, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null && existing.DestinationId == SupplierPaymentDestinationId)
+        {
+            throw new CashExpenseException("«دفع تاجر» تُسجَّل من شاشة دفع التجار وليست وجهة نفقة.", StatusCodes.Status400BadRequest);
+        }
+
         if (existing is not null)
         {
             if (!existing.IsActive)

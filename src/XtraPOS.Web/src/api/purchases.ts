@@ -143,6 +143,7 @@ export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
 export const SUPPLIER_PAYMENT_METHOD_TEXT: Record<string, string> = {
   Cheque: "شيك",
   Cash: "نقداً",
+  ExternalCheque: "شيك خارجي",
   Prepaid: "مسبق من الدرج",
 };
 
@@ -190,6 +191,16 @@ export interface LedgerPayment {
   reverseReason: string | null;
   /** تفاصيل دفعة النظام القديم (الفواتير المغطاة، النقطة، التدقيق). */
   notes?: string | null;
+  /** مصدر الشيك الخارجي. */
+  chequeSource?: string | null;
+  /** للدفعة صورة (شيك مصوَّر). */
+  hasImage?: boolean;
+  amount?: number;
+  paymentDate?: string;
+  createdByName?: string | null;
+  createdAt?: string;
+  reversedByName?: string | null;
+  reversedAt?: string | null;
   invoices: LedgerPaymentInvoice[];
 }
 
@@ -390,14 +401,21 @@ export type PurchaseClient = ReturnType<typeof createPurchaseClient>;
 /** فلاتر عرض «رصيد التاجر». تُطبَّق على القيود المحمّلة؛ الرصيد يبقى رصيد الدفتر كاملاً. */
 export type LedgerKind = "" | "invoices" | "payments" | "opening";
 
+/** طريقة الدفعة في الفلتر: نقدي (ومعه «مسبق من الدرج» القديم)، شيكات، شيكات خارجية. */
+export type LedgerMethod = "" | "Cash" | "Cheque" | "ExternalCheque";
+
 export interface LedgerFilters {
   from: string;
   to: string;
   kind: LedgerKind;
   invoice: string;
+  /** يحصر العرض بالدفعات (وإلغائها) بهذه الطريقة. */
+  method?: LedgerMethod;
+  /** رقم الشيك: فارغ = كل الشيكات، وإلا الشيك نفسه. */
+  cheque?: string;
 }
 
-export const EMPTY_LEDGER_FILTERS: LedgerFilters = { from: "", to: "", kind: "", invoice: "" };
+export const EMPTY_LEDGER_FILTERS: LedgerFilters = { from: "", to: "", kind: "", invoice: "", method: "", cheque: "" };
 
 const LEDGER_KIND_TYPES: Record<Exclude<LedgerKind, "">, LedgerEntryType[]> = {
   invoices: ["Invoice", "InvoiceReversal"],
@@ -406,7 +424,7 @@ const LEDGER_KIND_TYPES: Record<Exclude<LedgerKind, "">, LedgerEntryType[]> = {
 };
 
 export function ledgerFiltersActive(filters: LedgerFilters): boolean {
-  return Boolean(filters.from || filters.to || filters.kind || filters.invoice.trim());
+  return Boolean(filters.from || filters.to || filters.kind || filters.invoice.trim() || filters.method || (filters.cheque ?? "").trim());
 }
 
 function latinNumber(text: string): string {
@@ -423,12 +441,23 @@ function invoiceMatches(invoice: string, ours: number | null, theirs: string | n
  */
 export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): LedgerEntry[] {
   const invoice = latinNumber(filters.invoice);
+  const cheque = latinNumber(filters.cheque ?? "").replace(/\s+/g, "");
   const types = filters.kind ? LEDGER_KIND_TYPES[filters.kind] : null;
   return entries.filter((entry) => {
     const day = entry.entryDate.slice(0, 10);
     if (filters.from && day < filters.from) return false;
     if (filters.to && day > filters.to) return false;
     if (types && !types.includes(entry.entryType)) return false;
+    if (filters.method) {
+      const method = entry.payment?.method;
+      if (!method) return false;
+      const matches = filters.method === "Cash" ? method === "Cash" || method === "Prepaid" : method === filters.method;
+      if (!matches) return false;
+    }
+    if (cheque) {
+      const number = latinNumber(entry.payment?.chequeNumber ?? "").replace(/\s+/g, "");
+      if (!number || number !== cheque) return false;
+    }
     if (invoice) {
       const own = invoiceMatches(invoice, entry.invoiceNumber, entry.supplierInvoiceNumber);
       const covered = entry.payment?.invoices.some((line) => invoiceMatches(invoice, line.invoiceNumber, line.supplierInvoiceNumber)) ?? false;

@@ -93,6 +93,19 @@ describe("supplier balance filters", () => {
     expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, to: "2026-12-04" }))).toBe("abcd");
   });
 
+  it("filters payments by method and an optional cheque number", () => {
+    const pay = (id: string, method: string, cheque: string | null) => entry({
+      entryId: id, entryType: "Payment", amount: -10,
+      payment: { paymentId: id, method, bankName: null, chequeNumber: cheque, dueDate: null, receiverName: null, status: "Active", reverseReason: null, invoices: [] },
+    });
+    const list = [...entries, pay("x", "Cash", null), pay("y", "Cheque", "1002"), pay("z", "Cheque", "1003"), pay("w", "ExternalCheque", "A-7"), pay("v", "Prepaid", null)];
+    expect(ids(filterLedger(list, { ...EMPTY_LEDGER_FILTERS, method: "Cash" }))).toBe("xv");
+    expect(ids(filterLedger(list, { ...EMPTY_LEDGER_FILTERS, method: "Cheque" }))).toBe("yz");
+    expect(ids(filterLedger(list, { ...EMPTY_LEDGER_FILTERS, method: "Cheque", cheque: "١٠٠٣" }))).toBe("z");
+    expect(ids(filterLedger(list, { ...EMPTY_LEDGER_FILTERS, method: "ExternalCheque" }))).toBe("w");
+    expect(ledgerFiltersActive({ ...EMPTY_LEDGER_FILTERS, method: "Cash" })).toBe(true);
+  });
+
   it("filters by entry kind", () => {
     expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "invoices" }))).toBe("ac");
     expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "payments" }))).toBe("b");

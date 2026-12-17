@@ -1070,6 +1070,14 @@ public sealed class PurchaseService(
         decimal balance = 0;
         string? name = null;
         var hasNotes = await LedgerNotesExistAsync(central, cancellationToken);
+        bool hasMethods;
+        await using (var check = new SqlCommand(
+            "SELECT CASE WHEN COL_LENGTH(N'dbo.SupplierPayments', N'ChequeSource') IS NOT NULL AND OBJECT_ID(N'dbo.SupplierPaymentImages', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
+            central))
+        {
+            hasMethods = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
         await using (var command = new SqlCommand(
             $"""
             SELECT ledger.EntryID, ledger.EntryType, ledger.Amount, ledger.InvoiceID, ledger.InvoiceNumber, ledger.SupplierInvoiceNumber,
@@ -1190,12 +1198,24 @@ public sealed class PurchaseService(
 
         var payments = new Dictionary<Guid, object>();
         var hasNotes = await LedgerNotesExistAsync(central, cancellationToken);
+        bool hasMethods;
+        await using (var check = new SqlCommand(
+            "SELECT CASE WHEN COL_LENGTH(N'dbo.SupplierPayments', N'ChequeSource') IS NOT NULL AND OBJECT_ID(N'dbo.SupplierPaymentImages', N'U') IS NOT NULL THEN 1 ELSE 0 END;",
+            central))
+        {
+            hasMethods = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
         await using (var command = new SqlCommand(
             $"""
-            SELECT pay.PaymentID, pay.Method, bank.BankName, pay.ChequeNumber, pay.DueDate, pay.ReceiverName, pay.Status, pay.ReverseReason,
-                   {(hasNotes ? "pay.Notes" : "CAST(NULL AS nvarchar(1000))")}
+            SELECT pay.PaymentID, pay.Method, {(hasMethods ? "COALESCE(bank.BankName, pay.ExternalBankName)" : "bank.BankName")},
+                   pay.ChequeNumber, pay.DueDate, pay.ReceiverName, pay.Status, pay.ReverseReason,
+                   {(hasNotes ? "pay.Notes" : "CAST(NULL AS nvarchar(1000))")},
+                   {(hasMethods ? "pay.ChequeSource, CASE WHEN img.PaymentID IS NULL THEN 0 ELSE 1 END" : "CAST(NULL AS nvarchar(200)), 0")},
+                   pay.Amount, pay.PaymentDate, pay.CreatedByName, pay.CreatedAt, pay.ReversedByName, pay.ReversedAt
             FROM dbo.SupplierPayments AS pay
             LEFT JOIN dbo.Banks AS bank ON bank.BankID = pay.BankID
+            {(hasMethods ? "LEFT JOIN dbo.SupplierPaymentImages AS img ON img.PaymentID = pay.PaymentID" : "")}
             WHERE pay.BusinessID = @business AND pay.SupplierKey = @key;
             """,
             central))
@@ -1217,6 +1237,14 @@ public sealed class PurchaseService(
                     status = reader.GetString(6),
                     reverseReason = NullableString(reader, 7),
                     notes = NullableString(reader, 8),
+                    chequeSource = NullableString(reader, 9),
+                    hasImage = Convert.ToInt32(reader.GetValue(10)) == 1,
+                    amount = reader.GetDecimal(11),
+                    paymentDate = DateOnly.FromDateTime(reader.GetDateTime(12)),
+                    createdByName = NullableString(reader, 13),
+                    createdAt = DateTime.SpecifyKind(reader.GetDateTime(14), DateTimeKind.Utc),
+                    reversedByName = NullableString(reader, 15),
+                    reversedAt = reader.IsDBNull(16) ? (DateTime?)null : DateTime.SpecifyKind(reader.GetDateTime(16), DateTimeKind.Utc),
                     invoices = lines.GetValueOrDefault(paymentId) ?? [],
                 };
             }

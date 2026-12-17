@@ -214,6 +214,87 @@ public sealed class SupplierPaymentRulesTests
         Assert.DoesNotContain("DELETE FROM", sql);
     }
 
+    [Fact]
+    public void Method_defaults_to_cheque_and_rejects_unknown()
+    {
+        Assert.Equal(SupplierPaymentMethods.Cheque, SupplierPaymentMethods.Normalize(null));
+        Assert.Equal(SupplierPaymentMethods.Cash, SupplierPaymentMethods.Normalize("cash"));
+        Assert.Equal(SupplierPaymentMethods.ExternalCheque, SupplierPaymentMethods.Normalize("ExternalCheque"));
+        Assert.Throws<PurchaseException>(() => SupplierPaymentMethods.Normalize("Prepaid"));
+    }
+
+    [Fact]
+    public void Cash_payment_ignores_everything_about_cheques()
+    {
+        var payment = SupplierPaymentRules.Validate(SupplierPaymentMethods.Cash, 100m, null, null, new DateOnly(2026, 12, 20), null, [new(InvoiceA, 100m)], false, Today);
+        Assert.Equal(SupplierPaymentMethods.Cash, payment.Method);
+        Assert.Null(payment.ChequeNumber);
+        Assert.Null(payment.DueDate);
+    }
+
+    [Fact]
+    public void External_cheque_needs_a_bank_name_but_no_book()
+    {
+        Assert.Throws<PurchaseException>(() =>
+            SupplierPaymentRules.Validate(SupplierPaymentMethods.ExternalCheque, 100m, "A-77", null, null, null, [new(InvoiceA, 100m)], false, Today));
+        var payment = SupplierPaymentRules.Validate(
+            SupplierPaymentMethods.ExternalCheque, 100m, "A-77", null, null, null, [new(InvoiceA, 100m)], false, Today, " بنك  فلسطين ", " زبون أحمد ");
+        Assert.Equal("بنك فلسطين", payment.ExternalBankName);
+        Assert.Equal("زبون أحمد", payment.ChequeSource);
+        Assert.Equal("A-77", payment.ChequeNumber);
+    }
+
+    [Fact]
+    public void Cheque_value_is_digits_only()
+    {
+        Assert.Equal(1005L, SupplierPaymentRules.ChequeValue("٠١٠٠٥"));
+        Assert.Null(SupplierPaymentRules.ChequeValue("A-77"));
+        Assert.Null(SupplierPaymentRules.ChequeValue(""));
+    }
+
+    [Fact]
+    public void Book_must_be_ordered_and_not_overlap()
+    {
+        var existing = new List<ChequeBookRange> { new(100, 150) };
+        Assert.Throws<PurchaseException>(() => SupplierPaymentRules.ValidateBook(200, 199, existing));
+        Assert.Throws<PurchaseException>(() => SupplierPaymentRules.ValidateBook(140, 190, existing));
+        Assert.Throws<PurchaseException>(() => SupplierPaymentRules.ValidateBook(null, 10, existing));
+        Assert.Throws<PurchaseException>(() => SupplierPaymentRules.ValidateBook(1, 20_000, existing));
+        Assert.Equal(new ChequeBookRange(151, 200), SupplierPaymentRules.ValidateBook(151, 200, existing));
+    }
+
+    [Theory]
+    [InlineData("0120", "0121")]
+    [InlineData("150", "300")]
+    [InlineData(null, "100")]
+    [InlineData("350", null)]
+    public void Suggested_cheque_follows_the_last_sheet_inside_the_books(string? last, string? expected)
+    {
+        var books = new List<ChequeBookRange> { new(300, 349), new(100, 150) };
+        Assert.Equal(expected, SupplierPaymentRules.SuggestCheque(last, books));
+    }
+
+    [Fact]
+    public void Supplier_payment_methods_migrations_are_registered()
+    {
+        Assert.Equal("078_CentralSupplierPaymentMethods", CentralMigrationRunner.SupplierPaymentMethodsMigrationId);
+        Assert.Equal("079_CentralSupplierCashPayments", CentralMigrationRunner.SupplierCashPaymentsMigrationId);
+        Assert.Equal("081_SupplierCashPayments", MigrationRunner.SupplierCashPaymentsMigrationId);
+        var methods = Resource("XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql");
+        Assert.Contains("ExternalCheque", methods);
+        Assert.Contains("dbo.ChequeBooks", methods);
+        var cash = Resource("XtraPOS.Api.Data.Shared.SupplierCashPayments.sql");
+        Assert.Contains(XtraPOS.Api.Sales.CashExpenseService.SupplierPaymentDestinationId.ToString().ToUpperInvariant(), cash);
+    }
+
+    private static string Resource(string resource)
+    {
+        using var stream = typeof(SupplierPaymentRules).Assembly.GetManifestResourceStream(resource);
+        Assert.NotNull(stream);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
     private static string ReadResource(Type anchor, string migrationId, string resource)
     {
         Assert.Equal(migrationId, Path.GetFileNameWithoutExtension(resource).Split('.').Last());

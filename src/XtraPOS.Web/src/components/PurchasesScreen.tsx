@@ -13,6 +13,7 @@ import {
   priceWarning,
   round4,
   STATUS_TEXT,
+  SUPPLIER_PAYMENT_METHOD_TEXT,
   toDraftLines,
   type DraftLine,
   type InvoiceFilters,
@@ -30,10 +31,13 @@ import {
   ledgerFiltersActive,
   type LedgerFilters,
   type LedgerKind,
+  type LedgerEntry,
   type LedgerEntryType,
+  type LedgerMethod,
   type LedgerPayment,
 } from "../api/purchases";
 import { createItemClient } from "../api/items";
+import { createSupplierPaymentClient, type SupplierPaymentClient } from "../api/supplierPayments";
 import { createItemCreateClient } from "../api/itemCreate";
 import { formatDate, formatDateTime } from "../dateFormat";
 import { openPrintHtml } from "../inventory/followUpPrint";
@@ -60,6 +64,7 @@ import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
 import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
+import { ChequeImageButton, PaymentImage } from "./ChequeImage";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
@@ -169,6 +174,7 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
     return (
       <SupplierBalanceView
         client={client}
+        session={session}
         suppliers={suppliers}
         initial={view.supplier}
         onOpen={(invoiceId, supplier) => setView({ kind: "edit", invoiceId, back: { kind: "balance", supplier } })}
@@ -1162,7 +1168,8 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
 /** سطر تفاصيل الدفعة تحت بيانها: البنك، الاستحقاق، الفواتير المغطاة بمبالغها، المستلم، والإلغاء. */
 function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): string {
   const parts: string[] = [];
-  if (payment.method === "Cheque" && payment.bankName) parts.push(payment.bankName);
+  if ((payment.method === "Cheque" || payment.method === "ExternalCheque") && payment.bankName) parts.push(payment.bankName);
+  if (payment.chequeSource) parts.push(`المصدر: ${payment.chequeSource}`);
   if (payment.dueDate) parts.push(`يستحق ${formatDate(payment.dueDate)}`);
   parts.push(payment.invoices.length === 0
     ? "على الحساب"
@@ -1174,8 +1181,64 @@ function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): stri
   return parts.join(" · ");
 }
 
-function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
+/** «عرض القيد»: كل تفاصيل السطر، وللدفعة طريقتها وبنكها ورقم الشيك واستحقاقه ومصدره وصورته. */
+function LedgerEntryDialog({ entry, client, imageVersion, busy, onImage, onError, onOpenInvoice, onClose }: {
+  entry: LedgerEntry;
+  client: SupplierPaymentClient;
+  imageVersion: number;
+  busy: boolean;
+  onImage: (image: { contentType: string; data: string }) => void;
+  onError: (message: string) => void;
+  onOpenInvoice?: () => void;
+  onClose: () => void;
+}) {
+  const payment = entry.payment;
+  const rows: [string, string][] = [
+    ["البيان", `${ledgerEntryText(entry.entryType, payment?.method)} ${payment?.chequeNumber ?? entry.invoiceNumber ?? ""}`.trim()],
+    ["التاريخ", `${formatDate(entry.entryDate)} ${timeOf(entry.createdAt)}`],
+    ["المبلغ", money(entry.amount)],
+    ["الرصيد بعده", money(entry.balance)],
+    ["الفرع", entry.branchName ?? "—"],
+    ["بواسطة", entry.createdByName ?? "—"],
+  ];
+  if (entry.supplierInvoiceNumber) rows.push(["فاتورة التاجر", entry.supplierInvoiceNumber]);
+  if (payment) {
+    rows.push(["طريقة الدفع", SUPPLIER_PAYMENT_METHOD_TEXT[payment.method] ?? payment.method]);
+    if (payment.bankName) rows.push(["البنك", payment.bankName]);
+    if (payment.chequeNumber) rows.push(["رقم الشيك", payment.chequeNumber]);
+    if (payment.dueDate) rows.push(["تاريخ الاستحقاق", formatDate(payment.dueDate)]);
+    if (payment.chequeSource) rows.push(["مصدر الشيك", payment.chequeSource]);
+    if (payment.receiverName) rows.push(["المستلم", payment.receiverName]);
+    rows.push(["الفواتير", payment.invoices.length === 0 ? "على الحساب" : payment.invoices.map((line) => `${line.invoiceNumber ?? "؟"} (${money(line.amount)})`).join("، ")]);
+    rows.push(["الحالة", payment.status === "Reversed" ? `ملغاة${payment.reversedByName ? ` — ${payment.reversedByName}` : ""}${payment.reverseReason ? ` (${payment.reverseReason})` : ""}` : "نشطة"]);
+    if (payment.notes) rows.push(["ملاحظات", payment.notes]);
+  } else if (entry.notes) {
+    rows.push(["ملاحظات", entry.notes]);
+  }
+  const canImage = !!payment && payment.method !== "Cash" && payment.method !== "Prepaid";
+  return (
+    <div className="purchase-dialog-backdrop" role="presentation">
+      <div className="purchase-dialog ledger-entry-dialog" role="dialog" aria-modal="true" aria-label="عرض القيد">
+        <h3>عرض القيد</h3>
+        <dl className="ledger-entry-details">
+          {rows.map(([label, value]) => (
+            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+          ))}
+        </dl>
+        {payment?.hasImage ? <PaymentImage client={client} paymentId={payment.paymentId} version={imageVersion} /> : canImage ? <p className="purchase-hint">لا توجد صورة لهذه الدفعة.</p> : null}
+        <div className="purchase-dialog-actions">
+          {canImage ? <ChequeImageButton label={payment?.hasImage ? "تعديل الصورة" : "إضافة صورة"} disabled={busy} onPicked={onImage} onError={onError} /> : null}
+          {onOpenInvoice ? <button type="button" onClick={onOpenInvoice}>فتح الفاتورة</button> : null}
+          <button type="button" onClick={onClose}>إغلاق</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBack }: {
   client: PurchaseClient;
+  session: DeviceSession;
   suppliers: string[];
   initial: string;
   onOpen: (invoiceId: string, supplier: string) => void;
@@ -1188,6 +1251,12 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
   const [filters, setFilters] = useState<LedgerFilters>(EMPTY_LEDGER_FILTERS);
   // على الموبايل تُطوى الفلاتر (التاريخ والنوع والرقم) خلف زر «فلاتر» ليأخذ الدفتر الارتفاع.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const payments = useMemo<SupplierPaymentClient>(() => createSupplierPaymentClient(session), [session]);
+  // «عرض القيد»: تفاصيل السطر وصورة الشيك. imageVersion يعيد تحميل الصورة بعد تعديلها.
+  const [shownEntry, setShownEntry] = useState<LedgerEntry | null>(null);
+  const [imageVersion, setImageVersion] = useState(0);
+  const [imageBusy, setImageBusy] = useState("");
+  const [notice, setNotice] = useState("");
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const [keyboardVisible] = useFullKeyboardVisible();
   const withKeyboard = desktopKeyboard && keyboardVisible;
@@ -1198,11 +1267,33 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  async function saveImage(entry: LedgerEntry, image: { contentType: string; data: string }) {
+    const payment = entry.payment;
+    if (!payment) return;
+    setImageBusy(payment.paymentId);
+    setError("");
+    setNotice("");
+    try {
+      await payments.uploadImage(payment.paymentId, image);
+      setImageVersion((value) => value + 1);
+      setNotice("حُفظت صورة الدفعة.");
+      const mark = (item: LedgerEntry): LedgerEntry =>
+        item.payment?.paymentId === payment.paymentId ? { ...item, payment: { ...item.payment, hasImage: true } } : item;
+      setData((current) => (current ? { ...current, entries: current.entries.map(mark) } : current));
+      setShownEntry((current) => (current ? mark(current) : current));
+    } catch (cause) {
+      setError(message(cause, "تعذر حفظ الصورة."));
+    } finally {
+      setImageBusy("");
+    }
+  }
+
   async function load(name: string) {
     const chosen = exactSupplier(suppliers, name) ?? name.trim();
     if (!chosen) { setError("اختر التاجر."); return; }
     setLoading(true);
     setError("");
+    setNotice("");
     try {
       setData(await client.balance(chosen));
     } catch (cause) {
@@ -1239,6 +1330,22 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
               <option value="opening">رصيد افتتاحي</option>
             </select>
           </label>
+          <label className="purchase-field ledger-extra">طريقة الدفع
+            <select value={filters.method ?? ""} onChange={(event) => {
+              const method = event.target.value as LedgerMethod;
+              change({ method, cheque: method === "Cash" ? "" : filters.cheque });
+            }}>
+              <option value="">الكل</option>
+              <option value="Cash">نقدي</option>
+              <option value="Cheque">شيكات</option>
+              <option value="ExternalCheque">شيكات خارجية</option>
+            </select>
+          </label>
+          {filters.method === "Cheque" || filters.method === "ExternalCheque" ? (
+            <label className="purchase-field ledger-extra">رقم الشيك
+              <input value={filters.cheque ?? ""} inputMode="numeric" placeholder="فارغ = كل الشيكات" onChange={(event) => change({ cheque: event.target.value })} />
+            </label>
+          ) : null}
           <label className="purchase-field ledger-extra">رقم الفاتورة
             <input value={filters.invoice} inputMode="numeric" placeholder="رقمنا أو رقم التاجر" onChange={(event) => change({ invoice: event.target.value })} />
           </label>
@@ -1249,6 +1356,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
         </form>
         {suppliers.length === 0 ? <p className="purchase-empty">لا يوجد تجار بعد. يظهر التاجر هنا بعد أول فاتورة له.</p> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
+        {notice ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{notice}</p> : null}
         {loading ? <Waiting variant={data ? "overlay" : "block"} label="جاري تحميل الرصيد…" /> : null}
         {data ? (
           <>
@@ -1270,6 +1378,7 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                       <th>بواسطة</th>
                       <th>المبلغ</th>
                       <th>الرصيد</th>
+                      <th aria-label="إجراءات" />
                     </tr>
                   </thead>
                   <tbody>
@@ -1286,12 +1395,37 @@ function SupplierBalanceView({ client, suppliers, initial, onOpen, onBack }: {
                         <td>{entry.createdByName ?? "—"}</td>
                         <td className={entry.amount < 0 ? "is-negative" : undefined}>{money(entry.amount)}</td>
                         <td>{money(entry.balance)}</td>
+                        <td className="ledger-row-actions" onClick={(event) => event.stopPropagation()}>
+                          <button type="button" className="ledger-row-button" onClick={() => setShownEntry(entry)}>
+                            <Eye aria-hidden="true" />عرض القيد
+                          </button>
+                          {entry.payment && entry.payment.method !== "Cash" && entry.payment.method !== "Prepaid" ? (
+                            <ChequeImageButton
+                              label={entry.payment.hasImage ? "تعديل الصورة" : "إضافة صورة"}
+                              disabled={imageBusy === entry.payment.paymentId}
+                              onPicked={(image) => void saveImage(entry, image)}
+                              onError={setError}
+                            />
+                          ) : null}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
             </div>
+            {shownEntry ? (
+              <LedgerEntryDialog
+                entry={shownEntry}
+                client={payments}
+                imageVersion={imageVersion}
+                busy={!!shownEntry.payment && imageBusy === shownEntry.payment.paymentId}
+                onImage={(image) => void saveImage(shownEntry, image)}
+                onError={setError}
+                onOpenInvoice={shownEntry.invoiceId ? () => { const id = shownEntry.invoiceId!; setShownEntry(null); onOpen(id, data.supplierName); } : undefined}
+                onClose={() => setShownEntry(null)}
+              />
+            ) : null}
             <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر. فلتر رقم الفاتورة يُظهر الفاتورة والدفعات التي غطّتها.</p>
           </>
         ) : null}

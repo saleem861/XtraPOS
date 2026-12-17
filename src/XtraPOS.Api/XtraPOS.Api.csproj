@@ -413,6 +413,9 @@
     <EmbeddedResource Include="Data\Shared\CashDrawerCountType.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashDrawerCountType.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\SupplierCashPayments.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.SupplierCashPayments.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\CashBudgetReversals.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashBudgetReversals.sql</LogicalName>
     </EmbeddedResource>
@@ -442,6 +445,9 @@
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\077_CentralBranchLocation.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.077_CentralBranchLocation.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\078_CentralSupplierPaymentMethods.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.078_CentralSupplierPaymentMethods.sql</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\065_CentralLegacySalesArchive.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql</LogicalName>
