@@ -9,6 +9,7 @@ namespace XtraPOS.Api.Endpoints;
 /// «أجهزة الشركة» في شاشة الترخيص، لمدير النظام فقط (طلب المالك 16 ديسمبر 2026).
 /// GET  /api/device-admin                       الأجهزة مع آخر موظف وأكثرهم عملاً
 /// PUT  /api/device-admin/{posNumber}/name      إعادة التسمية
+/// PUT  /api/device-admin/station/{branchId}/{number}/name  إعادة تسمية كاونتر فرع رئيسي (خارج سجل النقاط)
 /// POST /api/device-admin/{posNumber}/stop      فصل الجهاز (لا يُفتح عليه)
 /// POST /api/device-admin/{posNumber}/resume    إعادة تشغيله
 /// GET  /api/device-admin/current/name?name=    «إعادة تسمية الجهاز» في الإعدادات: هل الاسم متاح في فرع هذا الجهاز؟
@@ -72,6 +73,13 @@ public static class DeviceAdminEndpoints
             RunAsync(http, auth, devices, cancellationToken, async _ =>
             {
                 await admin.RenameAsync(posNumber, body?.Name, cancellationToken);
+                return Results.Ok(new { renamed = true });
+            }));
+
+        group.MapPut("/station/{branchId:guid}/{number:int}/name", (Guid branchId, int number, DeviceRenameRequest? body, HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
+            RunAsync(http, auth, devices, cancellationToken, async _ =>
+            {
+                await admin.RenameStationAsync(branchId, number, body?.Name, cancellationToken);
                 return Results.Ok(new { renamed = true });
             }));
 

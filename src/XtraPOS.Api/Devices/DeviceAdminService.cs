@@ -109,7 +109,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
         var result = rows
             .Select(row => WithActivity(row, Merge(
                 row.DeviceId is Guid id ? byDevice.GetValueOrDefault(id) : null,
-                byStation.GetValueOrDefault((row.BranchId, row.PosNumber)))))
+                StationActivity(row) ? byStation.GetValueOrDefault((row.BranchId, row.PosNumber)) : null)))
             .OrderByDescending(row => row.IsCurrent)
             .ThenBy(row => row.BranchName ?? "", StringComparer.CurrentCulture)
             .ThenBy(row => row.PosNumber)
@@ -125,6 +125,46 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
         var point = await ReadPointAsync(central, transaction, posNumber, cancellationToken)
             ?? throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
         await RenamePointAsync(central, transaction, posNumber, point, text, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// «أجهزة الشركة»: إعادة تسمية كاونتر فرع رئيسي (محطة على المركز خارج سجل النقاط، رقمها لكل فرع)
+    /// من أي جهاز للمدير (طلب المالك 17 ديسمبر 2026). يتغير في المركز فيظهر عند كل النقاط؛ شاشة الحاسوب نفسه تبقى باسمها المحلي.
+    /// </summary>
+    public async Task RenameStationAsync(Guid branchId, int number, string? name, CancellationToken cancellationToken)
+    {
+        var text = NormalizeName(name);
+        if (number <= 0 || number >= CentralFollowerRoute.StationNumberBase) throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+        await using var central = await OpenAsync(cancellationToken);
+        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
+        if (!await TableExistsAsync(central, "dbo.POSStations", cancellationToken, transaction))
+        {
+            throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+        }
+
+        if (await NameTakenAsync(central, transaction, branchId, new NameExclusion(null, number, number), text, cancellationToken))
+        {
+            throw new DeviceAdminException(NameTaken, StatusCodes.Status409Conflict);
+        }
+
+        var hasDevices = await TableExistsAsync(central, "dbo.Devices", cancellationToken, transaction);
+        await using var update = new SqlCommand(
+            $"""
+            {(hasDevices ? "UPDATE device SET DeviceName = @name FROM dbo.Devices AS device JOIN dbo.POSStations AS station ON station.StationID = device.StationID WHERE station.BranchID = @branch AND station.StationNumber = @number;" : "")}
+            UPDATE dbo.POSStations SET StationName = @name WHERE BranchID = @branch AND StationNumber = @number AND IsActive = 1;
+            SELECT @@ROWCOUNT;
+            """,
+            central,
+            transaction);
+        update.Parameters.Add("@name", SqlDbType.NVarChar, MaxName).Value = text;
+        update.Parameters.Add("@number", SqlDbType.Int).Value = number;
+        update.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        if (Convert.ToInt32(await update.ExecuteScalarAsync(cancellationToken)) == 0)
+        {
+            throw new DeviceAdminException(UnknownPoint, StatusCodes.Status404NotFound);
+        }
+
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -330,6 +370,12 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
     /// كاونترات الفروع الرئيسية (حاسوب بقاعدة فرع) التي لا رقم لها في سجل النقاط: تظهر من محطات المركز
     /// بفواتيرها، للعرض فقط (رقم المحطة لكل فرع وقد يتكرر مع رقم نقطة في السجل).
     /// </summary>
+    /// <summary>نقطة في السجل محطتها برقمها نفسه (حاسوب فرع بقاعدة خاصة)، لا 100000 + رقمها (موبايل أو تابع).</summary>
+    public static bool OwnsMainStation(DeviceAdminRow row) => row.Kind == "Computer";
+
+    /// <summary>فواتير محطة الفرع (الفرع + رقم المحطة) تخص الحواسيب فقط؛ الموبايل والتابع يُحسب عمله بمعرّف جهازه.</summary>
+    public static bool StationActivity(DeviceAdminRow row) => row.Kind == "Computer";
+
     private static async Task<IReadOnlyList<DeviceAdminRow>> MainStationsAsync(
         SqlConnection central,
         IReadOnlyList<DeviceAdminRow> registered,
@@ -337,7 +383,10 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
         CancellationToken cancellationToken)
     {
         if (!await TableExistsAsync(central, "dbo.POSStations", cancellationToken)) return [];
-        var known = registered.Select(row => (row.BranchId, row.PosNumber)).ToHashSet();
+        // الموبايل والجهاز التابع محطتهما 100000 + الرقم، فلا يحجبان كاونتراً رئيسياً بالرقم نفسه في فرعهما
+        // (المخزن: «موبايل الدكتور» نقطة 1 وحاسوب المخزن الرئيسي محطة 1 — كان الحاسوب يختفي من القائمة، 17 ديسمبر 2026).
+        var known = registered.Where(OwnsMainStation).Select(row => (row.BranchId, row.PosNumber)).ToHashSet();
+        var registeredDevices = registered.Where(row => row.DeviceId is not null).Select(row => row.DeviceId!.Value).ToHashSet();
         var rows = new List<DeviceAdminRow>();
         // جهاز الكاونتر على المركز (لجلسات الجرد التي تمت عليه).
         var device = await TableExistsAsync(central, "dbo.Devices", cancellationToken)
@@ -360,7 +409,9 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
         {
             var number = reader.GetInt32(0);
             var branchId = reader.GetGuid(2);
+            Guid? stationDevice = reader.IsDBNull(4) ? null : reader.GetGuid(4);
             if (!known.Add((branchId, number))) continue;
+            if (stationDevice is Guid bound && registeredDevices.Contains(bound)) continue;
             rows.Add(new DeviceAdminRow(
                 number,
                 reader.GetString(1),
@@ -369,12 +420,12 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
                 "Computer",
                 null,
                 false,
-                current.Matches(number, branchId, null),
+                current.Matches(number, branchId, stationDevice),
                 null,
                 null,
                 null,
                 Managed: false,
-                DeviceId: reader.IsDBNull(4) ? null : reader.GetGuid(4)));
+                DeviceId: stationDevice));
         }
 
         return rows;
@@ -564,6 +615,9 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
 /// <summary>الجهاز الذي يعمل عليه المدير الآن: لا يظهر زر إيقافه.</summary>
 public sealed record CurrentPoint(Guid? DeviceId, Guid BranchId, int PosNumber)
 {
+    /// <summary>بمعرّف الجهاز حين يُعرف الطرفان (رقم كاونتر الفرع قد يساوي رقم موبايل في نفس الفرع)، وإلا بالفرع والرقم.</summary>
     public bool Matches(int posNumber, Guid branchId, Guid? deviceId) =>
-        (DeviceId is Guid id && deviceId == id) || (PosNumber > 0 && posNumber == PosNumber && branchId == BranchId);
+        DeviceId is Guid id && deviceId is Guid other
+            ? id == other
+            : PosNumber > 0 && posNumber == PosNumber && branchId == BranchId;
 }

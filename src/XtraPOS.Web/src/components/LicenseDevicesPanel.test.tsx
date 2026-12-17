@@ -65,6 +65,7 @@ describe("LicenseDevicesPanel", () => {
         return reply(200, { stopped: true });
       }
       if (url === "/api/device-admin/5/name") return reply(200, { renamed: true });
+      if (url === "/api/device-admin/station/br2/1/name") return reply(200, { renamed: true });
       return reply(200, devices(stopped));
     }));
     const user = userEvent.setup();
@@ -75,12 +76,18 @@ describe("LicenseDevicesPanel", () => {
     expect(within(phone).getByText("عبد الله ريان")).toBeTruthy();
     expect(within(phone).getByText("سامي")).toBeTruthy();
     expect(phone.textContent).toContain("42 عملية");
-    // كاونتر الفرع الرئيسي خارج سجل النقاط: يظهر بعمله، بلا تسمية ولا فصل.
+    // كاونتر الفرع الرئيسي خارج سجل النقاط: يظهر بعمله، يُسمّى من هنا (بالفرع والرقم) ولا يُفصل.
     const counter = screen.getByTestId("station-br2-1");
     expect(counter.textContent).toContain("محمد زياد");
     expect(counter.textContent).toContain("356 عملية");
     expect(within(counter).queryByText("فصل")).toBeNull();
-    expect(within(counter).queryByText("إعادة تسمية")).toBeNull();
+    await user.click(within(counter).getByText("إعادة تسمية"));
+    const counterInput = within(screen.getByTestId("station-br2-1")).getByLabelText("الاسم الجديد");
+    await user.clear(counterInput);
+    await user.type(counterInput, "جرار الفرع الثاني");
+    await user.click(within(screen.getByTestId("station-br2-1")).getByText("حفظ"));
+    expect(await screen.findByText("تم حفظ الاسم الجديد.")).toBeTruthy();
+    expect(calls).toContain('PUT /api/device-admin/station/br2/1/name {"name":"جرار الفرع الثاني"}');
     // الجهاز الحالي لا يُفصل من نفسه.
     expect(within(screen.getByTestId("device-1")).queryByText("فصل")).toBeNull();
 
