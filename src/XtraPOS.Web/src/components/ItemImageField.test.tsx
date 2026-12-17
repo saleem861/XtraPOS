@@ -15,3 +15,23 @@ describe("ItemImageField", () => {
     expect(file.hasAttribute("capture")).toBe(false);
   });
 });
+describe("ItemPhoto", () => {
+  it("shows a remove button on an existing photo only when removal is allowed", async () => {
+    const { ItemPhoto } = await import("./ItemImageField");
+    const { fireEvent } = await import("@testing-library/react");
+    const created: string[] = [];
+    const original = URL.createObjectURL;
+    URL.createObjectURL = () => { created.push("blob:x"); return "blob:x"; };
+    URL.revokeObjectURL = () => undefined;
+    let removed = 0;
+    const load = () => Promise.resolve(new Blob(["x"], { type: "image/jpeg" }));
+    render(<ItemPhoto load={load} itemId="a" size="full" alt="صورة الصنف" className="p" onRemove={() => { removed += 1; }} />);
+    fireEvent.click(await screen.findByRole("button", { name: "حذف صورة الصنف" }));
+    expect(removed).toBe(1);
+    cleanup();
+    render(<ItemPhoto load={load} itemId="a" size="full" alt="صورة الصنف" className="p" />);
+    await screen.findByAltText("صورة الصنف");
+    expect(screen.queryByRole("button", { name: "حذف صورة الصنف" })).toBeNull();
+    URL.createObjectURL = original;
+  });
+});

@@ -182,4 +182,5 @@ export interface ItemCatalogClient {
   saveBranchState(itemId: string, body: { unitCost?: number | null; isAvailable: boolean; isActive: boolean }): Promise<void>;
   loadImage?(itemId: string, size: "thumb" | "full"): Promise<Blob>;
   saveImage?(itemId: string, body: { contentType: string; fullImage: string; thumbImage: string; fullWidth: number; fullHeight: number }): Promise<void>;
+  deleteImage?(itemId: string): Promise<void>;
 }

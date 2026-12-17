@@ -29,6 +29,7 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
   const [tab, setTab] = useState<DetailTab>("profile");
   const [photoVersion, setPhotoVersion] = useState(0);
   const [imageNote, setImageNote] = useState("");
+  const [imageFieldKey, setImageFieldKey] = useState(0);
   const [detail, setDetail] = useState<ItemDetail | null>(null);
   const [prices, setPrices] = useState<ItemPrice[] | null>(null);
   const [units, setUnits] = useState<ItemUnits | null>(null);
@@ -84,9 +85,27 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
       {detail ? (
         <section className="item-hero" aria-label="ملخص الصنف">
           <div className="item-hero-id">
-            <ItemPhoto key={photoVersion} load={client.loadImage} itemId={itemId} size="full" alt="صورة الصنف" className="item-hero-photo" />
+            <ItemPhoto
+              key={photoVersion}
+              load={client.loadImage}
+              itemId={itemId}
+              size="full"
+              alt="صورة الصنف"
+              className="item-hero-photo"
+              onRemove={form?.canEditMaster && !form.masterReadOnly && client.deleteImage ? () => {
+                if (!window.confirm("حذف صورة هذا الصنف؟")) return;
+                setImageNote("");
+                void client.deleteImage!(itemId)
+                  .then(() => {
+                    setPhotoVersion((current) => current + 1);
+                    setImageNote("حُذفت الصورة.");
+                  })
+                  .catch((failure: unknown) => setImageNote(failure instanceof Error ? failure.message : "تعذر حذف الصورة."));
+              } : undefined}
+            />
             {form?.canEditMaster && !form.masterReadOnly && client.saveImage ? (
               <ItemImageField
+                key={imageFieldKey}
                 onChange={(prepared) => {
                   if (!prepared || !client.saveImage) return;
                   setImageNote("");
@@ -94,6 +113,8 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
                     .then((body) => client.saveImage!(itemId, body))
                     .then(() => {
                       setPhotoVersion((current) => current + 1);
+                      // الصورة المحفوظة تظهر في الأعلى؛ تُفرَّغ المعاينة حتى لا تبقى صورتان.
+                      setImageFieldKey((current) => current + 1);
                       setImageNote("حُفظت الصورة.");
                     })
                     .catch((failure: unknown) => setImageNote(failure instanceof Error ? failure.message : "تعذر رفع الصورة."));

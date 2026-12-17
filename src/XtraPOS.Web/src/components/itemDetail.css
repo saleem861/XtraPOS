@@ -350,3 +350,36 @@
   .item-detail .edit-grid,
   .item-detail .details { grid-template-columns: minmax(0, 1fr); }
 }
+
+.item-photo-frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+
+.item-photo-remove {
+  position: absolute;
+  top: -8px;
+  inset-inline-end: -8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #f1c4c4;
+  border-radius: 50%;
+  background: #fff;
+  color: #b42318;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18);
+  cursor: pointer;
+}
+
+.item-photo-remove svg {
+  width: 16px;
+  height: 16px;
+}
+
+.item-photo-remove:hover {
+  background: #fdecec;
+}

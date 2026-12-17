@@ -19,6 +19,7 @@ public static class ItemEndpoints
         group.MapPut("/{id:guid}/full", UpdateFullAsync);
         group.MapGet("/{id:guid}/image", ImageAsync);
         group.MapPut("/{id:guid}/image", SaveImageAsync);
+        group.MapDelete("/{id:guid}/image", DeleteImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
         group.MapGet("/stock-branches", StockBranchesAsync);
         group.MapPut("/{id:guid}/active", SetActiveAsync);
@@ -357,7 +358,8 @@ public static class ItemEndpoints
         }
 
         http.Response.Headers.ETag = tag;
-        http.Response.Headers.CacheControl = "private, max-age=86400";
+        // no-cache: المتصفح يعيد التحقق بالبصمة في كل مرة (304 سريع)، فلا تظهر الصورة القديمة بعد تغييرها أو حذفها.
+        http.Response.Headers.CacheControl = "private, no-cache";
         return Results.File(image.Bytes, image.ContentType);
     }
 
@@ -378,6 +380,26 @@ public static class ItemEndpoints
         return await ExecuteAsync(async () =>
         {
             await edits.SaveImageAsync(access.Caller!, id, payload ?? new ItemImagePayload("", "", "", 0, 0), cancellationToken);
+            return Results.NoContent();
+        });
+    }
+
+    private static async Task<IResult> DeleteImageAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        ItemEditService edits,
+        CancellationToken cancellationToken)
+    {
+        var access = await RequireCreateAsync(http, auth, [PermissionCodes.ItemsCreate, PermissionCodes.ItemsEditMaster], cancellationToken);
+        if (access.Result is not null)
+        {
+            return access.Result;
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            await edits.DeleteImageAsync(access.Caller!, id, cancellationToken);
             return Results.NoContent();
         });
     }

@@ -580,6 +580,18 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setInfo("لُصقت الخصائص. راجع رقم الصنف والصفحة ثم احفظ.");
   }
 
+  async function removeImage(id: string) {
+    if (!items?.deleteImage || !window.confirm("حذف صورة هذا الصنف؟")) return;
+    setError("");
+    try {
+      await items.deleteImage(id);
+      setPhotoVersion((current) => current + 1);
+      setInfo("حُذفت صورة الصنف.");
+    } catch (failure) {
+      setError(message(failure, "تعذر حذف الصورة."));
+    }
+  }
+
   async function save() {
     if (!setup || busy) return;
     const problem = validateItemForm(form, setup, name);
@@ -804,8 +816,16 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
                     </div>
                   </div>
                 </div>
-                {editing && itemId ? (
-                  <ItemPhoto key={photoVersion} load={catalog?.loadImage} itemId={itemId} size="thumb" alt="صورة الصنف" className="item-create-photo" />
+                {editing && itemId && !image ? (
+                  <ItemPhoto
+                    key={photoVersion}
+                    load={items?.loadImage}
+                    itemId={itemId}
+                    size="thumb"
+                    alt="صورة الصنف"
+                    className="item-create-photo"
+                    onRemove={items?.deleteImage ? () => void removeImage(itemId) : undefined}
+                  />
                 ) : null}
                 <ItemImageField key={imageKey} onChange={setImage} />
               </section>

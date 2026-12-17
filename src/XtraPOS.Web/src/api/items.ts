@@ -109,10 +109,25 @@ export function createItemClient(session: DeviceSession): ItemCatalogClient {
       await send(`/api/items/${itemId}/branch-state`, "PUT", body, "تعذر حفظ بيانات الفرع.");
     },
     async loadImage(itemId, size) {
-      const response = await fetch(`/api/items/${itemId}/image?size=${size}`, { credentials: "include", headers });
+      // cache: "no-cache" يعيد التحقق دائماً، فتظهر الصورة الجديدة فور حفظها لا القديمة من ذاكرة المتصفح.
+      const response = await fetch(`/api/items/${itemId}/image?size=${size}`, { credentials: "include", headers, cache: "no-cache" });
       if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
       if (!response.ok) throw new SetupClientError("تعذر تحميل الصورة.");
       return response.blob();
+    },
+    async deleteImage(itemId) {
+      const response = await fetch(`/api/items/${itemId}/image`, { method: "DELETE", credentials: "include", headers });
+      if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
+      if (!response.ok) {
+        let message = "تعذر حذف الصورة.";
+        try {
+          const payload = (await response.json()) as { message?: string };
+          if (payload.message?.trim()) message = payload.message;
+        } catch {
+          message = "تعذر حذف الصورة.";
+        }
+        throw new SetupClientError(message);
+      }
     },
     async saveImage(itemId, body) {
       const response = await fetch(`/api/items/${itemId}/image`, {
