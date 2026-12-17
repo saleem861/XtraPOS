@@ -1014,6 +1014,29 @@ html.is-phone .cash-errors-filters label { flex: 1 1 100%; justify-content: spac
 html.is-phone .cash-errors-filters input,
 html.is-phone .cash-errors-filters select { flex: 1 1 auto; min-width: 0; }
 
+/* الميزانيات (التدقيق والمراجعة): الفلاتر مطوية خلف «فلاتر» مع سطر ملخّص، والتاريخان جنباً إلى جنب
+   وكل عنوان فوق حقله (طلب المالك 17 ديسمبر 2026). */
+html.is-phone .cash-filters-fold { padding: 8px 10px; }
+html.is-phone .cash-filters-fold .cash-filters-head { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; }
+html.is-phone .cash-filters-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: #14365c;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html.is-phone .cash-filters-fold.is-open .ledger-filters-toggle { border-color: var(--xp-primary); background: #eef5ff; }
+html.is-phone .cash-filters-fold:not(.is-open) > :not(.cash-filters-head) { display: none; }
+html.is-phone .cash-errors-filters label.cash-filters-date { flex: 1 1 40%; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 4px; min-width: 0; }
+html.is-phone .cash-filters-date .date-input { width: 100%; min-width: 0; }
+html.is-phone .cash-filters-date .date-input input { width: 100%; min-width: 0; }
+html.is-phone .cash-filters-fold .cash-errors-presets,
+html.is-phone .cash-filters-fold .cash-errors-tools { flex: 1 1 100%; margin-inline-start: 0; }
+html.is-phone .cash-filters-fold .cash-errors-presets button,
+html.is-phone .cash-filters-fold .cash-errors-tools button { flex: 1 1 0; justify-content: center; min-height: 44px; padding: 0 8px; white-space: nowrap; }
+
 /* نوع الجرد وتقرير الشيفت على الموبايل */
 html.is-phone .count-type-dialog,
 html.is-phone .shift-report-dialog { width: 100%; padding: 12px; }
