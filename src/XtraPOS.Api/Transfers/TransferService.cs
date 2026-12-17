@@ -841,6 +841,47 @@ public sealed class TransferService(
         };
     }
 
+    /// <summary>
+    /// الكمية الحالية لدى فرع (المستلِم عادةً) لأصناف معينة، بوحدة كل صنف.
+    /// استعلام واحد صغير على أرصدة المركز؛ الشاشة تطلبه بالخلفية بعد إدخال الصنف.
+    /// </summary>
+    public async Task<object> QuantitiesAsync(PosDeviceContext actor, Guid? branchId, string? itemIds, CancellationToken cancellationToken)
+    {
+        var ids = (itemIds ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(value => Guid.TryParse(value, out var id) ? id : Guid.Empty)
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .Take(500)
+            .ToList();
+        var quantities = new Dictionary<string, decimal?>();
+        if (ids.Count == 0 || branchId is not Guid branch || branch == Guid.Empty) return new { quantities };
+        await using var central = await OpenCentralAsync(cancellationToken);
+        var links = await LinksAsync(central, null, cancellationToken);
+        var owners = new Dictionary<Guid, StockOwnerResolution?>();
+        foreach (var id in ids)
+        {
+            try
+            {
+                owners[id] = StockOwnership.Resolve(id, links);
+            }
+            catch (StockOwnershipException)
+            {
+                owners[id] = null;
+            }
+        }
+
+        var snapshot = await SnapshotQuantitiesAsync(central, null, branch, owners.Values.Where(owner => owner is not null).Select(owner => owner!.StockOwnerItemId), cancellationToken);
+        foreach (var (id, owner) in owners)
+        {
+            quantities[id.ToString()] = owner is null
+                ? null
+                : TransferRules.SellableQuantity(snapshot.GetValueOrDefault(owner.StockOwnerItemId), owner.BaseQuantityFactor);
+        }
+
+        return new { quantities };
+    }
+
     // ------------------------------------------------------------------
     // التفاصيل
     // ------------------------------------------------------------------

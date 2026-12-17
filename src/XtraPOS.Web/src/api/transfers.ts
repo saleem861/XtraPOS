@@ -222,7 +222,33 @@ export function differenceText(value: number): string {
   return value < 0 ? `عجز ${Math.abs(value)}` : `زيادة ${value}`;
 }
 
+/** انقطاع الاتصال بالخادم أو المركز (لا رد، أو 5xx): العمل يستمر ويُعاد الطلب لاحقاً. */
+export class TransferOfflineError extends SetupClientError {
+  constructor(message = "لا اتصال بالمركز الآن.") {
+    super(message);
+    this.name = "TransferOfflineError";
+  }
+}
+
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new TransferOfflineError();
+  }
+}
+
 async function readJson<T>(response: Response, fallback: string): Promise<T> {
+  if (response.status >= 500) {
+    let text = "لا اتصال بالمركز الآن.";
+    try {
+      const body = (await response.json()) as { message?: string };
+      if (body.message?.trim()) text = body.message;
+    } catch {
+      // لا شيء.
+    }
+    throw new TransferOfflineError(text);
+  }
   if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
   if (!response.ok) {
     let message = fallback;
@@ -240,9 +266,9 @@ async function readJson<T>(response: Response, fallback: string): Promise<T> {
 export function createTransferClient(session: DeviceSession) {
   const headers = deviceHeaders(session);
   const json = { ...headers, "Content-Type": "application/json" };
-  const get = async <T,>(url: string, fallback: string) => readJson<T>(await fetch(url, { headers }), fallback);
+  const get = async <T,>(url: string, fallback: string) => readJson<T>(await request(url, { headers }), fallback);
   const send = async <T,>(url: string, body: unknown, fallback: string, method = "POST") =>
-    readJson<T>(await fetch(url, { method, headers: json, body: JSON.stringify(body ?? {}) }), fallback);
+    readJson<T>(await request(url, { method, headers: json, body: JSON.stringify(body ?? {}) }), fallback);
   const id = (transferId: string) => encodeURIComponent(transferId);
   return {
     setup: () => get<TransferSetup>("/api/transfers/setup", "تعذر تحميل الفروع."),
@@ -268,6 +294,11 @@ export function createTransferClient(session: DeviceSession) {
       const params = new URLSearchParams({ search });
       if (fromBranchId) params.set("fromBranchId", fromBranchId);
       return get<{ items: TransferItemInfo[] }>(`/api/transfers/items?${params}`, "تعذر البحث عن الصنف.");
+    },
+    /** كمية فرعٍ (المستلِم) الحالية لأصناف معينة، بوحدة كل صنف. يُطلب بالخلفية. */
+    quantities: (branchId: string, itemIds: string[]) => {
+      const params = new URLSearchParams({ branchId, itemIds: itemIds.join(",") });
+      return get<{ quantities: Record<string, number | null> }>(`/api/transfers/quantities?${params}`, "تعذر تحميل كميات المستلِم.");
     },
     settings: () => get<TransferSettings>("/api/transfers/settings", "تعذر تحميل إعداد التحويل."),
     saveSettings: (requireReceipt: boolean) =>

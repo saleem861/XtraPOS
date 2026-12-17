@@ -5,9 +5,11 @@ import type { TransferDetail, TransferItemInfo, TransferSummary } from "../api/t
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { HomeScreen } from "./HomeScreen";
 import { TransfersScreen } from "./TransfersScreen";
+import { resetTransferOutboxForTests } from "../inventory/transferOutbox";
 
 afterEach(() => {
   cleanup();
+  resetTransferOutboxForTests();
   vi.unstubAllGlobals();
   window.localStorage.clear();
 });
@@ -71,6 +73,7 @@ function stub(calls: Call[], options: { list?: TransferSummary[]; get?: Transfer
     const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
     if (url === "/api/transfers/setup") return reply({ ...setup, requireReceipt: options.requireReceipt ?? false });
     if (url.startsWith("/api/transfers/items")) return reply({ items: [sugar] });
+    if (url.startsWith("/api/transfers/quantities")) return reply({ quantities: { i1: url.includes("branchId=nablus") ? 9 : 2 } });
     if (url === "/api/transfers" && method === "POST") return reply(detail("Draft", 5));
     if (url.endsWith("/send")) return reply(detail("Received", 5));
     if (url.endsWith("/receive")) return reply({ ...detail("Received", 5, true), transfer: { ...detail("Received", 5, true).transfer, hasDifference: true } });
@@ -117,6 +120,59 @@ describe("TransfersScreen", () => {
     expect(JSON.stringify(save?.body)).not.toContain("cost");
     expect(calls.some((call) => call.url === "/api/transfers/t1/send" && call.method === "POST")).toBe(true);
     expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
+  });
+
+  it("fills the receiver quantity in the background after the item is entered", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await waitFor(() => expect((screen.getByLabelText("الفرع المرسِل") as HTMLSelectElement).value).toBe("store"));
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    const quantity = await screen.findByLabelText("كمية 100");
+    // الإدخال لا ينتظر الكمية: السطر جاهز والتركيز على كميته.
+    expect(document.activeElement).toBe(quantity);
+    const row = quantity.closest("tr") as HTMLTableRowElement;
+    await waitFor(() => expect(row.cells[4].textContent).toBe("9"));
+    const requests = calls.filter((call) => call.url.startsWith("/api/transfers/quantities"));
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toContain("itemIds=i1");
+  });
+
+  it("without a connection, keeps working: the transfer waits on the device and is sent when the connection returns", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const online = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<unknown>;
+    let offline = false;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (offline && url !== "/api/transfers/setup" && !url.startsWith("/api/transfers/items")) return Promise.reject(new TypeError("Failed to fetch"));
+      return online(url, init);
+    }));
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^تحويل بضاعة/ }));
+    await waitFor(() => expect((screen.getByLabelText("الفرع المرسِل") as HTMLSelectElement).value).toBe("store"));
+    fireEvent.change(screen.getByLabelText("الفرع المستلِم"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("رقم الصنف"), { target: { value: "100" } });
+    fireEvent.keyDown(screen.getByLabelText("رقم الصنف"), { key: "Enter" });
+    fireEvent.change(await screen.findByLabelText("كمية 100"), { target: { value: "5" } });
+
+    offline = true;
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "تثبيت التحويل" })).getByRole("button", { name: "تثبيت" }));
+    expect(await screen.findByText(/سيُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال/)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "بانتظار الاتصال" })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem("xtrapos.transfer.outbox") ?? "[]")).toHaveLength(1);
+
+    offline = false;
+    window.dispatchEvent(new Event("online"));
+    expect(await screen.findByText(/ثُبّت التحويل/)).toBeTruthy();
+    expect(calls.some((call) => call.url === "/api/transfers/t1/send" && call.method === "POST")).toBe(true);
+    expect(window.localStorage.getItem("xtrapos.transfer.outbox")).toBeNull();
   });
 
   it("with receipt confirmation, asks for the receiving point and sends it with the transfer", async () => {
