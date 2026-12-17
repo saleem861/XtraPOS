@@ -20,6 +20,7 @@ public static class CashDrawerEndpoints
         app.MapPost("/api/cash-drawer/reviews/{countId:guid}/decision", DecideAsync);
         app.MapGet("/api/cash-transfers", TransfersAsync);
         app.MapGet("/api/cash-transfers/destinations", DestinationsAsync);
+        app.MapGet("/api/cash-transfers/incoming-count", IncomingCountAsync);
         app.MapPost("/api/cash-transfers", SendTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/accept", AcceptTransferAsync);
         app.MapPost("/api/cash-transfers/{transferId:guid}/reject", RejectTransferAsync);
@@ -126,6 +127,14 @@ public static class CashDrawerEndpoints
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
         if (actor.Result is not null) return actor.Result;
         return await TransferResultAsync(() => transfers.ListAsync(actor.Context!, cancellationToken));
+    }
+
+    /// <summary>إشارة الهيدر: عدد ومجموع المبالغ المعلقة للاستلام في هذه النقطة. قراءة محلية فقط (السحب من المركز يقوم به CashTransferRelayWorker).</summary>
+    private static async Task<IResult> IncomingCountAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        return Results.Ok(await transfers.IncomingCountAsync(actor.Context!, cancellationToken));
     }
 
     private static async Task<IResult> DestinationsAsync(HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)

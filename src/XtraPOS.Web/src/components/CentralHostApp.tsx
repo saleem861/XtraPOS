@@ -34,6 +34,7 @@ import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { HomeScreen } from "./HomeScreen";
+import { IncomingCashBadge } from "./IncomingCashBadge";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
@@ -172,6 +173,7 @@ export function CentralHostApp({
           <span className="topbar-title-fallback">المركز</span>
         </h1>
         <div className="topbar-actions">
+          {view.kind === "home" ? <IncomingCashBadge session={view.session} /> : null}
           {view.kind === "home" && phoneHome ? (
             <button
               className="topbar-pill topbar-home"

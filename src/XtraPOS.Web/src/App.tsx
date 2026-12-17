@@ -1,5 +1,6 @@
 import { Home, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
+import { IncomingCashBadge } from "./components/IncomingCashBadge";
 import { useEffect, useRef, useState } from "react";
 import {
   claimLocalDeviceRegistration,
@@ -655,6 +656,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
           <>
             <span className="topbar-rule" aria-hidden="true" />
             <CentralLinkBadge />
+            {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
             <div className="topbar-actions">
               <button className="topbar-pill" type="button" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" />الرئيسية</button>
               <div id="app-back-slot" />

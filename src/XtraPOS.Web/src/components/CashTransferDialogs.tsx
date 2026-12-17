@@ -292,6 +292,8 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
         setRejecting(null);
         setReason("");
         onChanged();
+        // إشارة «مبلغ وارد» في الهيدر تتحدث فوراً.
+        window.dispatchEvent(new Event("xtrapos-incoming-cash-changed"));
       }
       await load();
     } catch {

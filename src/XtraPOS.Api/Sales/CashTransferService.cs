@@ -66,6 +66,33 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         return new { enabled = true, incoming };
     }
 
+    /// <summary>
+    /// إشارة «مبلغ وارد» في الهيدر (طلب المالك 17 ديسمبر 2026): عدد ومجموع التحويلات المعلقة لهذه النقطة.
+    /// استعلام واحد على القاعدة المحلية بلا اتصال بالمركز، لأنها تُطلب دورياً؛ السحب من المركز يقوم به CashTransferRelayWorker كل 15 ثانية.
+    /// </summary>
+    public async Task<object> IncomingCountAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var local = await OpenLocalAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NULL SELECT 0, CAST(0 AS decimal(18,2)); " +
+            "ELSE SELECT COUNT(*), ISNULL(SUM(t.Amount), 0) FROM dbo.CashTransfers t " +
+            "WHERE t.Status = N'Pending' AND (t.ToStationID = @station OR (t.ToBranchID = @branch AND t.ToStationNumber = " +
+            "(SELECT s.StationNumber FROM dbo.POSStations s WHERE s.StationID = @station)));",
+            local);
+        command.Parameters.AddWithValue("@station", actor.StationId);
+        command.Parameters.AddWithValue("@branch", actor.BranchId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var incoming = 0;
+        var total = 0m;
+        if (await reader.ReadAsync(cancellationToken))
+        {
+            incoming = Convert.ToInt32(reader.GetValue(0), CultureInfo.InvariantCulture);
+            total = Convert.ToDecimal(reader.GetValue(1), CultureInfo.InvariantCulture);
+        }
+
+        return new { incoming, total };
+    }
+
     public async Task<IReadOnlyList<object>> DestinationsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
         await using var central = await OpenCentralAsync(cancellationToken);
