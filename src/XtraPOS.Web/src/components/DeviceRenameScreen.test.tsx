@@ -40,8 +40,9 @@ describe("DeviceRenameScreen", () => {
     render(<DeviceRenameScreen session={session} currentName="موبايل 5" onRenamed={renamed} onBack={() => undefined} />);
 
     const save = screen.getByRole("button", { name: "حفظ" });
-    expect(screen.getByText("هذا هو اسم الجهاز الحالي.")).toBeTruthy();
-    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("هذا هو اسم الجهاز الحالي. «حفظ» يعيد نشره على المركز وكل النقاط.")).toBeTruthy();
+    // الاسم الحالي يُحفظ مرة أخرى (ينشره على المركز إن لم يصل).
+    expect(await screen.findByText("✓ الاسم متاح.", {}, { timeout: 2000 })).toBeTruthy();
 
     const input = screen.getByLabelText("الاسم الجديد");
     await user.clear(input);

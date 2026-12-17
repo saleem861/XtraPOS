@@ -112,4 +112,13 @@ public sealed class DeviceAdminRulesTests
         };
         Assert.Equal(allowed, XtraPOS.Api.Endpoints.DeviceAdminEndpoints.CanRenameCurrent(user));
     }
+
+    [Fact]
+    public void StationRename_NeverTouchesBothTheCounterAndTheFollowerStation()
+    {
+        var withMobile = DeviceAdminService.StationRenameSql(true);
+        Assert.DoesNotContain("IN (@number, @followerNumber)", withMobile);
+        Assert.Contains("THEN @followerNumber ELSE @number END", withMobile);
+        Assert.EndsWith("StationNumber = @number;", DeviceAdminService.StationRenameSql(false));
+    }
 }

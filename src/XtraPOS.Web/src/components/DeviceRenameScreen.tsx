@@ -44,7 +44,7 @@ export function DeviceRenameScreen({
   const unchanged = cleaned.toLowerCase() === cleanDeviceName(savedName).toLowerCase();
 
   useEffect(() => {
-    if (!cleaned || unchanged) {
+    if (!cleaned) {
       setCheck({ state: "idle" });
       return;
     }
@@ -67,7 +67,7 @@ export function DeviceRenameScreen({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [cleaned, unchanged, session]);
+  }, [cleaned, session]);
 
   const canSave = !saving && check.state === "available" && check.name === cleaned;
 
@@ -113,7 +113,7 @@ export function DeviceRenameScreen({
           />
         </label>
         {!cleaned ? <p className="field-error">اكتب اسم الجهاز.</p> : null}
-        {cleaned && unchanged ? <p className="form-notice">هذا هو اسم الجهاز الحالي.</p> : null}
+        {cleaned && unchanged ? <p className="form-notice">هذا هو اسم الجهاز الحالي. «حفظ» يعيد نشره على المركز وكل النقاط.</p> : null}
         {check.state === "checking" ? <p className="form-notice">جارٍ التحقق من توفر الاسم…</p> : null}
         {check.state === "available" ? <p className="form-notice">✓ الاسم متاح.</p> : null}
         {check.state === "taken" || check.state === "error" ? <p className="form-error">{check.message}</p> : null}

@@ -1,6 +1,7 @@
 using System.Data;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Data;
 using XtraPOS.Api.Sync;
 
 namespace XtraPOS.Api.Devices;
@@ -42,7 +43,7 @@ public sealed class DeviceAdminException(string message, int status = StatusCode
 /// وإعادة تسمية الجهاز، وإيقافه («فصل») فلا يُفتح عليه حتى يعيد المدير تشغيله. لا يُحذف شيء.
 /// يعمل من حاسوب الفرع (عبر اتصال المركز المحفوظ) ومن الجهاز التابع (المركز مباشرة).
 /// </summary>
-public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
+public sealed class DeviceAdminService(CentralConnectionFileStore centrals, IServiceScopeFactory? scopes = null)
 {
     public const int ActivityDays = 30;
     public const int MaxName = 100;
@@ -129,7 +130,26 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
 
     /// <summary>هل هذا الجهاز مربوط بالمركز (جهاز تابع، أو حاسوب فرع له اتصال مركز محفوظ)؟</summary>
     public async Task<bool> HasCentralAsync(CancellationToken cancellationToken) =>
-        CentralFollowerRoute.Current is not null || await centrals.ReadAsync(cancellationToken) is not null;
+        CentralFollowerRoute.Current is not null || await CentralSettingsAsync(cancellationToken) is not null;
+
+    /// <summary>
+    /// اتصال المركز على حاسوب الفرع: ملف central-connection.json إن وُجد، وإلا ما يستعمله الترحيل ونقل النقود
+    /// (dbo.SyncEndpoints في قاعدة الفرع). حاسوب المخزن (17 ديسمبر 2026) ليس عنده الملف، فكانت إعادة التسمية تُحفظ محلياً فقط.
+    /// </summary>
+    private async Task<SqlEndpointSettings?> CentralSettingsAsync(CancellationToken cancellationToken)
+    {
+        var saved = await centrals.ReadAsync(cancellationToken);
+        if (saved is not null || scopes is null) return saved;
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<SyncEndpointStore>().ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// «إعادة تسمية الجهاز» من إعدادات الجهاز نفسه (طلب المالك 17 ديسمبر 2026):
@@ -152,9 +172,9 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
         await using var central = await OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
         var point = await ReadPointAsync(central, transaction, current.PosNumber, cancellationToken);
-        if (point is not null && point.BranchId == current.BranchId)
+        if (OwnsPoint(current, point))
         {
-            await RenamePointAsync(central, transaction, current.PosNumber, point, text, cancellationToken);
+            await RenamePointAsync(central, transaction, current.PosNumber, point!, text, cancellationToken, Exclusion(current, point));
         }
         else
         {
@@ -187,13 +207,24 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
 
     /// <summary>ما يُستثنى من فحص التكرار: الجهاز نفسه (رقمه في السجل ومحطتاه، أو محطة الكاونتر الرئيسي وحدها).</summary>
     private static NameExclusion Exclusion(CurrentPoint current, Point? point) =>
-        point is not null && point.BranchId == current.BranchId
-            ? new NameExclusion(current.PosNumber, current.PosNumber, CentralFollowerRoute.StationNumber(current.PosNumber))
-            : new NameExclusion(null, current.PosNumber, current.PosNumber);
+        !OwnsPoint(current, point)
+            ? new NameExclusion(null, current.PosNumber, current.PosNumber)
+            : CentralFollowerRoute.Current is not null
+                ? new NameExclusion(current.PosNumber, CentralFollowerRoute.StationNumber(current.PosNumber), CentralFollowerRoute.StationNumber(current.PosNumber))
+                : new NameExclusion(current.PosNumber, current.PosNumber, current.PosNumber);
 
-    private async Task RenamePointAsync(SqlConnection central, SqlTransaction transaction, int posNumber, Point point, string text, CancellationToken cancellationToken)
+    /// <summary>
+    /// نقطة السجل بهذا الرقم هي هذا الجهاز؟ الجهاز التابع: نعم (رقمه من ربطه). حاسوب الفرع: فقط إن كانت مربوطة بجهازه،
+    /// لأن رقم محطة الكاونتر الرئيسي لكل فرع وقد يساوي رقم موبايل في السجل (17 ديسمبر 2026: تسمية «جرار المخزن»).
+    /// </summary>
+    private static bool OwnsPoint(CurrentPoint current, Point? point) =>
+        point is not null
+        && point.BranchId == current.BranchId
+        && (CentralFollowerRoute.Current is not null || (current.DeviceId is Guid id && point.DeviceId == id));
+
+    private async Task RenamePointAsync(SqlConnection central, SqlTransaction transaction, int posNumber, Point point, string text, CancellationToken cancellationToken, NameExclusion? own = null)
     {
-        var exclusion = new NameExclusion(posNumber, posNumber, CentralFollowerRoute.StationNumber(posNumber));
+        var exclusion = own ?? new NameExclusion(posNumber, posNumber, CentralFollowerRoute.StationNumber(posNumber));
         if (await NameTakenAsync(central, transaction, point.BranchId, exclusion, text, cancellationToken))
         {
             throw new DeviceAdminException(NameTaken, StatusCodes.Status409Conflict);
@@ -208,7 +239,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
             UPDATE dbo.CentralPosRegistry SET PosName = @name WHERE PosNumber = @number;
             {(hasMobile ? "UPDATE dbo.CentralMobileDevices SET DeviceName = @name WHERE PosNumber = @number;" : "")}
             {(hasSettings ? "UPDATE dbo.CentralPosDeviceSettings SET DeviceName = @name WHERE DeviceID = @device;" : "")}
-            {(hasStations ? "UPDATE dbo.POSStations SET StationName = @name WHERE BranchID = @branch AND StationNumber IN (@number, @followerNumber);" : "")}
+            {(hasStations ? StationRenameSql(hasMobile) : "")}
             {(hasDevices ? "UPDATE dbo.Devices SET DeviceName = @name WHERE DeviceID = @device;" : "")}
             """,
             central,
@@ -220,6 +251,18 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
         update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = (object?)point.DeviceId ?? DBNull.Value;
         await update.ExecuteNonQueryAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// محطة النقطة على المركز: الموبايل/التابع محطته 100000 + رقمه فقط؛ حاسوب الفرع المسجل محطته برقمه.
+    /// لا تُمس المحطتان معاً: رقم كاونتر الفرع الرئيسي قد يساوي رقم موبايل في نفس الفرع (المخزن: الكاونتر 1 و«موبايل الدكتور» 1).
+    /// </summary>
+    public static string StationRenameSql(bool hasMobile) => hasMobile
+        ? """
+          UPDATE dbo.POSStations SET StationName = @name
+          WHERE BranchID = @branch
+            AND StationNumber = CASE WHEN EXISTS (SELECT 1 FROM dbo.CentralMobileDevices WHERE PosNumber = @number) THEN @followerNumber ELSE @number END;
+          """
+        : "UPDATE dbo.POSStations SET StationName = @name WHERE BranchID = @branch AND StationNumber = @number;";
 
     /// <summary>
     /// الاسم مستخدم إن حمله جهاز آخر فعّال أو موقوف في نفس الفرع: نقطة في السجل، أو محطة على المركز
@@ -482,7 +525,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals)
         }
         else
         {
-            var settings = await centrals.ReadAsync(cancellationToken)
+            var settings = await CentralSettingsAsync(cancellationToken)
                 ?? throw new DeviceAdminException(NoCentral, StatusCodes.Status409Conflict);
             connectionString = settings.BuildConnectionString(settings.DatabaseName);
         }
