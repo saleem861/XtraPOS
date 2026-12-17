@@ -16,6 +16,8 @@ public static class InventoryEndpoints
     {
         var group = app.MapGroup("/api/inventory");
         group.MapGet("/branches", BranchesAsync);
+        group.MapGet("/branch-locations", BranchLocationsAsync);
+        group.MapPut("/branch-locations/{branchId:guid}", SaveBranchLocationAsync);
         group.MapGet("/configuration", ConfigurationAsync);
         group.MapGet("/sessions/open", OpenAsync);
         group.MapPost("/sessions", StartAsync);
@@ -32,6 +34,31 @@ public static class InventoryEndpoints
         var caller = await CallerAsync(http, auth, permissions, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         return await RunAsync(() => inventory.BranchesAsync(caller.Context!, cancellationToken));
+    }
+
+    /// <summary>«تحديد المواقع»: يقرؤها من يجرد (للتحذير) ومن يضبطها. كل الفروع النشطة مع المخزن.</summary>
+    private static async Task<IResult> BranchLocationsAsync(HttpContext http, AuthService auth, BranchLocationService locations, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null || current.MustChangePassword) return Results.Unauthorized();
+        var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        if (context is null) return Results.Unauthorized();
+        return await RunAsync(() => locations.ListAsync(context, cancellationToken));
+    }
+
+    /// <summary>حفظ موقع فرع: المدير والمشرف (Devices.ConfigureCurrent) ومدير النظام. خط عرض وطول فارغان = حذف الموقع.</summary>
+    private static async Task<IResult> SaveBranchLocationAsync(Guid branchId, LocationBody? body, HttpContext http, AuthService auth, PermissionService permissions, BranchLocationService locations, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null || current.MustChangePassword) return Results.Unauthorized();
+        if (!await permissions.HasPermissionAsync(current.UserId, PermissionCodes.DevicesConfigureCurrent, cancellationToken))
+        {
+            return Results.Json(new { message = "تحديد مواقع الفروع للمدير والمشرف فقط." }, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        if (context is null) return Results.Unauthorized();
+        return await RunAsync(() => locations.SaveAsync(context, branchId, body?.Latitude, body?.Longitude, cancellationToken));
     }
 
     private static async Task<IResult> ConfigurationAsync(Guid? branchId, HttpContext http, AuthService auth, PermissionService permissions, InventoryCountService inventory, CancellationToken cancellationToken)
@@ -141,6 +168,12 @@ public static class InventoryEndpoints
 
         var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         return context is null ? (Results.Unauthorized(), null, false) : (null, context, Has(ReviewPermission));
+    }
+
+    private sealed class LocationBody
+    {
+        public decimal? Latitude { get; set; }
+        public decimal? Longitude { get; set; }
     }
 
     private sealed class StartBody

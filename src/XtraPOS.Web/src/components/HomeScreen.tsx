@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark } from "lucide-react";
+import { ArrowLeftRight, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -29,6 +29,7 @@ import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
+import { BranchLocationsScreen } from "./BranchLocationsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { MembershipRoutingAuditScreen } from "./MembershipRoutingAuditScreen";
 import { MembershipRoutingSettingsScreen } from "./MembershipRoutingSettingsScreen";
@@ -61,6 +62,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showDrawerReview, setShowDrawerReview] = useState(false);
   const [showDeviceSettings, setShowDeviceSettings] = useState(false);
   const [showRename, setShowRename] = useState(false);
+  const [showLocations, setShowLocations] = useState(false);
   // الاسم بعد «إعادة تسمية الجهاز» (يظهر في رأس الإعدادات دون إعادة الدخول).
   const [renamedTo, setRenamedTo] = useState<string | null>(null);
   const [showAudit, setShowAudit] = useState(false);
@@ -124,6 +126,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowDrawerReview(false);
       setShowDeviceSettings(false);
       setShowRename(false);
+      setShowLocations(false);
       setShowAudit(false);
       setShowSales(false);
       setShowErrors(false);
@@ -441,6 +444,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     );
   }
 
+  if (showLocations && canConfigureDevice) {
+    return <BranchLocationsScreen session={session} context={settingsContext} onBack={() => setShowLocations(false)} />;
+  }
+
   if (showSettings) {
     return (
       <section className="card settings-screen">
@@ -499,6 +506,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 <span>
                   <strong>إعادة تسمية الجهاز</strong>
                   <small>{deviceTitle}</small>
+                </span>
+              </button>
+            ) : null}
+            {canConfigureDevice ? (
+              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowLocations(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><MapPin /></span>
+                <span>
+                  <strong>تحديد المواقع</strong>
+                  <small>موقع كل فرع على الخريطة</small>
                 </span>
               </button>
             ) : null}
