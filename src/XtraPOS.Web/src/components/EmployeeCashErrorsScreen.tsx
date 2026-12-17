@@ -1,4 +1,4 @@
-import { CalendarClock, CheckCheck, FileSpreadsheet, HandCoins, Printer, RefreshCw, Scale, StickyNote, Trash2, UserRound, X } from "lucide-react";
+import { CalendarClock, CheckCheck, FileSpreadsheet, HandCoins, Printer, RefreshCw, Scale, SlidersHorizontal, StickyNote, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ACTION_TEXT,
@@ -59,6 +59,17 @@ const emptyFilters = (): CashErrorFilters => ({
   status: "",
 });
 
+/** «2026-12-17» ← «17/12» لسطر ملخّص الفلاتر على الموبايل. */
+function shortDay(value: string) {
+  const [, month, day] = value.split("-");
+  return day && month ? `${day}/${month}` : "…";
+}
+
+const TYPE_TEXT: Record<string, string> = { Shortage: "نقص", Surplus: "زيادة" };
+const FILTER_STATUS_TEXT: Record<string, string> = {
+  Unsettled: "غير مسوّى (مع المؤجل)", Open: "غير مسوّى", Deferred: "مؤجل", Settled: "مسوّى", Offset: "مُقاص", Waived: "معفى",
+};
+
 interface Dialog {
   type: CashErrorActionType;
 }
@@ -67,7 +78,11 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   const client = useMemo(() => createCashErrorClient(session), [session]);
   const desktop = usesDesktopCustomerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
-  const [filters, setFilters] = useState<CashErrorFilters>(emptyFilters);
+  // افتراضياً: أخطاء فرع هذا الجهاز (مثل الميزانيات، طلب المالك 17 ديسمبر 2026).
+  const defaults = useCallback((): CashErrorFilters => ({ ...emptyFilters(), branchId: session.branchId ?? "" }), [session.branchId]);
+  const [filters, setFilters] = useState<CashErrorFilters>(defaults);
+  // على الموبايل تُطوى الفلاتر خلف زر «فلاتر» ليظهر الجدول.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<CashErrorList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -116,11 +131,34 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
       (station) => `${station.stationNumber}|${station.name}`,
     );
   }, [options, filters.branchId, branches, data]);
+  // إن لم يطابق معرّف فرع الجهاز قائمة الفروع، يُطابَق بالاسم مرة واحدة.
+  const branchMatched = useRef(false);
+  useEffect(() => {
+    if (branchMatched.current || !data?.canManageAll || branches.length === 0) return;
+    branchMatched.current = true;
+    if (!filters.branchId || branches.some((branch) => branch.id === filters.branchId)) return;
+    const byName = branches.find((branch) => branch.name === session.branchName);
+    setFilters((current) => ({ ...current, branchId: byName?.id ?? "" }));
+  }, [data, branches, filters.branchId, session.branchName]);
   const numbers = useMemo(() => data?.employeeNumbers ?? {}, [data]);
   const users = useMemo(() => distinctBy(options?.users, (row) => `${row.id}`).filter((row, index, all) => all.findIndex((other) => other.name === row.name) === index), [options]);
   const [numberSearch, setNumberSearch] = useState("");
   const items = data?.items ?? [];
   const net = selectionNet(selected, items);
+  const isThisMonth = filters.from === monthStart() && filters.to === monthEnd();
+  const filtering = !isThisMonth || (!!data?.canManageAll && filters.branchId !== (session.branchId ?? ""))
+    || !!filters.stationId || !!filters.employeeId || !!filters.type || !!filters.status;
+  const branchText = !data?.canManageAll && data
+    ? data.scopedBranchName ?? session.branchName ?? "فرعي"
+    : filters.branchId ? branches.find((branch) => branch.id === filters.branchId)?.name ?? session.branchName ?? "" : "كل الفروع";
+  const summary = [
+    isThisMonth ? "هذا الشهر" : `${shortDay(filters.from)} – ${shortDay(filters.to)}`,
+    branchText,
+    filters.stationId ? `نقطة ${stations.find((station) => station.id === filters.stationId)?.stationNumber ?? ""}` : "",
+    filters.employeeId ? users.find((row) => row.id === filters.employeeId)?.name ?? "" : "",
+    filters.type ? TYPE_TEXT[filters.type] ?? "" : "",
+    filters.status ? FILTER_STATUS_TEXT[filters.status] ?? "" : "",
+  ].filter(Boolean).join(" · ");
   const selectedEmployee = items.find((item) => item.itemId === selected[0]);
 
   function change(patch: Partial<CashErrorFilters>) {
@@ -166,9 +204,15 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard cash-errors" : "new-customer sales-review cash-errors"} dir="rtl" aria-label="أخطاء الموظفين">
       <ScreenHeader title="أخطاء الموظفين" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
-        <div className="cash-errors-filters">
-          <label>من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label>إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+        <div className={filtersOpen ? "cash-errors-filters cash-filters-fold is-open" : "cash-errors-filters cash-filters-fold"}>
+          <div className="cash-filters-head">
+            <span className="cash-filters-summary">{summary}</span>
+            <button type="button" className={filtering ? "ledger-filters-toggle is-active" : "ledger-filters-toggle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+              <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
+            </button>
+          </div>
+          <label className="cash-filters-date">من تاريخ<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="cash-filters-date">إلى تاريخ<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
           <div className="cash-errors-presets">
             <button type="button" onClick={() => change({ from: monthStart(), to: monthEnd() })}>هذا الشهر</button>
             <button type="button" onClick={() => {
@@ -231,7 +275,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
           </label>
           <div className="cash-errors-tools">
             <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
-            <button type="button" className="is-danger" onClick={() => { setSelected([]); setNumberSearch(""); setFilters(emptyFilters()); }}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
+            <button type="button" className="is-danger" onClick={() => { setSelected([]); setNumberSearch(""); setMessage(""); setInfo(""); setFilters(defaults()); }}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
             <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
           </div>
         </div>

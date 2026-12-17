@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CashErrorItem, CashErrorList } from "../api/cashErrors";
@@ -50,6 +50,31 @@ function list(items: CashErrorItem[]): CashErrorList {
 }
 
 describe("EmployeeCashErrorsScreen", () => {
+  it("defaults to this device's branch and folds the filters behind «فلاتر» with a summary", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      urls.push(url);
+      const body = { ...list([item("e1", -10)]), notice: null, canManageAll: true, scopedBranchId: null, scopedBranchName: null } as unknown as CashErrorList;
+      return Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    }));
+    render(<EmployeeCashErrorsScreen session={{ ...session, branchId: "b2" }} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
+    expect(await screen.findByText("هذا الشهر · Sharbel")).toBeTruthy();
+    expect(urls[0]).toContain("branchId=b2");
+    const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
+    expect(toggle.classList.contains("is-active")).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.closest(".cash-filters-fold")?.classList.contains("is-open")).toBe(true);
+    expect(screen.getByLabelText("من تاريخ")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/الفرع/, { selector: "select" }), { target: { value: "" } });
+    expect(await screen.findByText("هذا الشهر · كل الفروع")).toBeTruthy();
+    expect(toggle.classList.contains("is-active")).toBe(true);
+    await waitFor(() => expect(urls.at(-1)).not.toContain("branchId="));
+
+    fireEvent.click(screen.getByRole("button", { name: /إلغاء الفلاتر/ }));
+    expect(await screen.findByText("هذا الشهر · Sharbel")).toBeTruthy();
+  });
+
   it("shows the branch copy with a notice, offsets two errors and reloads", async () => {
     const posted: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
