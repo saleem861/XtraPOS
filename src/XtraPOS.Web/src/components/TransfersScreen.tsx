@@ -11,6 +11,7 @@ import {
   receivedError,
   statusText,
   totalQuantity,
+  TransferOfflineError,
   type TransferBranch,
   type TransferClient,
   type TransferDetail,
@@ -24,6 +25,7 @@ import {
 import { formatDate, formatDateTime, formatTime } from "../dateFormat";
 import { distinctBranches } from "../distinct";
 import { openPrintHtml } from "../inventory/followUpPrint";
+import { queueTransferSend, readTransferOutbox, startTransferOutbox, subscribeTransferOutbox } from "../inventory/transferOutbox";
 import { buildTransferHtml } from "../inventory/transferPrint";
 import {
   AUTOSAVE_RETRY_MS,
@@ -88,6 +90,15 @@ export function TransfersScreen({ session, userName = "", onBack }: { session: D
   useEffect(() => {
     if (view.kind === "menu") setBackup(readDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY));
   }, [view]);
+  // تحويلات ثُبّتت دون اتصال: تُثبَّت في الخلفية عند عودته، ولو خرج المستخدم من الشاشة.
+  const [outboxCount, setOutboxCount] = useState(() => readTransferOutbox().length);
+  useEffect(() => {
+    startTransferOutbox(client);
+    return subscribeTransferOutbox(() => {
+      setOutboxCount(readTransferOutbox().length);
+      setBackup(readDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY));
+    });
+  }, [client]);
 
   if (view.kind === "edit") {
     return (
@@ -124,6 +135,11 @@ export function TransfersScreen({ session, userName = "", onBack }: { session: D
           <button type="button" className="primary-button" onClick={() => setView({ kind: "edit", transferId: backup.data.transferId, back: { kind: "menu" }, nonce: Date.now(), restore: backup.data })}>استعادة</button>
           <button type="button" onClick={() => { clearDraftBackup(TRANSFER_BACKUP_KEY); setBackup(null); }}>تجاهل</button>
         </div>
+      ) : null}
+      {outboxCount > 0 ? (
+        <p className="draft-autosave" role="status" aria-label="تحويلات بانتظار الاتصال">
+          {outboxCount === 1 ? "تحويل واحد" : `${outboxCount} تحويلات`} بانتظار عودة الاتصال: تُثبَّت وتُرحَّل تلقائياً.
+        </p>
       ) : null}
       <div className="home-nav">
         <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() })}>
@@ -208,7 +224,9 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
 
   const header = detail?.transfer ?? null;
   const status = header?.status ?? "Draft";
-  const editable = status === "Draft";
+  // تثبيت بانتظار الاتصال: التحويل مقفل على هذا الجهاز حتى يُثبَّت على المركز.
+  const [pendingSend, setPendingSend] = useState<string | null>(() => (transferId ? readTransferOutbox().find((entry) => entry.transferId === transferId)?.id ?? null : null));
+  const editable = status === "Draft" && !pendingSend;
   const receiving = header?.canReceive === true;
   const showReceived = header?.requiresReceipt === true && status !== "Draft";
 
@@ -228,6 +246,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
 
   // كمية المستلِم قبل التثبيت: تُطلب بالخلفية بعد إدخال الصنف (طلب واحد لكل دفعة أصناف)، فلا تؤخر الإدخال.
   const requestedTo = useRef(new Set<string>());
+  const [toRetry, setToRetry] = useState(0);
   const toBranchRef = useRef("");
   toBranchRef.current = toBranch;
   useEffect(() => {
@@ -255,12 +274,13 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
           });
         })
         .catch(() => {
-          // لا رسالة: العمود يبقى «—»، ويُعاد الطلب عند إدخال صنف آخر.
+          // انقطاع الشبكة: لا رسالة ولا توقف؛ العمود يبقى «—» ويُعاد الطلب بهدوء بعد قليل.
           ids.forEach((itemId) => requestedTo.current.delete(`${branch}:${itemId}`));
+          window.setTimeout(() => { if (mounted.current) setToRetry((value) => value + 1); }, 15000);
         });
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [client, detail, lines, live, toBranch]);
+  }, [client, detail, lines, live, toBranch, toRetry]);
 
   const applyRestore = useCallback((data: TransferDraftBackup) => {
     setFromBranch(data.fromBranchId);
@@ -530,26 +550,76 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     setConfirm("send");
   }
 
+  function sentText(result: TransferDetail) {
+    return result.transfer.status === "InTransit"
+      ? `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName}، وتُضاف إلى ${result.transfer.toBranchName} عند تأكيد الاستلام.`
+      : `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName} وأُضيفت إلى ${result.transfer.toBranchName}.`;
+  }
+
   async function sendTransfer() {
     setConfirm(null);
-    const saved = dirty || !detail ? await save(true) : detail;
-    if (!saved) return;
-    setBusy("send");
     setError("");
+    setInfo("");
+    if (!needBranches()) return;
+    if (firstError) { setError(firstError); return; }
+    const body = request();
+    const backupData: TransferDraftBackup = {
+      transferId: transferIdRef.current,
+      transferNumber: header?.transferNumber ?? null,
+      fromBranchId: fromBranch,
+      toBranchId: toBranch,
+      toPosNumber,
+      notes,
+      lines,
+    };
+    setBusy("send");
     try {
-      const result = await queue(() => client.sendTransfer(saved.transfer.transferId));
+      let saved = detail;
+      if (dirty || !saved) {
+        saved = await queue(() => client.save({ ...body, transferId: transferIdRef.current }));
+        transferIdRef.current = saved.transfer.transferId;
+        fill(saved);
+      }
+      const sentId = saved.transfer.transferId;
+      const result = await queue(() => client.sendTransfer(sentId));
       fill(result);
       clearDraftBackup(TRANSFER_BACKUP_KEY);
       setAutosave({ kind: "idle" });
-      setInfo(result.transfer.status === "InTransit"
-        ? `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName}، وتُضاف إلى ${result.transfer.toBranchName} عند تأكيد الاستلام.`
-        : `ثُبّت التحويل: خُصمت الكميات من ${result.transfer.fromBranchName} وأُضيفت إلى ${result.transfer.toBranchName}.`);
+      setInfo(sentText(result));
     } catch (cause) {
-      setError(message(cause, "تعذر تثبيت التحويل."));
+      if (cause instanceof TransferOfflineError) {
+        // لا اتصال: لا توقف. يُحفظ على هذا الجهاز ويُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال.
+        const id = queueTransferSend(client, transferIdRef.current, { ...body, transferId: transferIdRef.current }, { ...backupData, transferId: transferIdRef.current });
+        setPendingSend(id);
+        setDirty(false);
+        clearDraftBackup(TRANSFER_BACKUP_KEY);
+        setAutosave({ kind: "idle" });
+        setInfo("لا اتصال بالمركز الآن: حُفظ التحويل على هذا الجهاز، وسيُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال. تابع عملك.");
+      } else {
+        setError(message(cause, "تعذر تثبيت التحويل."));
+      }
     } finally {
       setBusy("");
     }
   }
+
+  useEffect(() => {
+    if (!pendingSend) return;
+    return subscribeTransferOutbox((event) => {
+      if (!mounted.current || event.kind === "changed" || event.id !== pendingSend) return;
+      setPendingSend(null);
+      if (event.kind === "sent") {
+        fill(event.detail);
+        clearDraftBackup(TRANSFER_BACKUP_KEY);
+        setError("");
+        setInfo(sentText(event.detail));
+      } else {
+        setDirty(true);
+        setInfo("");
+        setError(`${event.message} لم يُثبَّت التحويل؛ عدّله أو ثبّته مرة أخرى.`);
+      }
+    });
+  }, [pendingSend, fill]);
 
   async function receive() {
     setConfirm(null);
@@ -664,8 +734,8 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
   const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
     { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !header || !editable || header.everSent, run: () => setConfirm("delete") },
     { key: "save", label: "حفظ", icon: Save, disabled: !editable, run: () => void save() },
-    editable
-      ? { key: "send", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: openSend }
+    editable || pendingSend
+      ? { key: "send", label: pendingSend ? "بانتظار الاتصال" : "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0 || !!pendingSend, run: openSend }
       : { key: "unsend", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", run: () => setConfirm("unsend") },
     { key: "receive", label: "تأكيد الاستلام", icon: PackageCheck, tone: "is-success", disabled: !receiving, run: () => setConfirm("receive") },
     { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument("a4", false)) },
