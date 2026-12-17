@@ -99,6 +99,34 @@ describe("budgets review (التدقيق والمراجعة ← الميزاني
     expect(screen.queryByRole("button", { name: /^عكس ميزانية/ })).toBeNull();
   });
 
+  it("defaults to this device's branch and folds the filters behind «فلاتر» with a summary", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      urls.push(url);
+      const body = list([base]);
+      body.options.lists.branches = [{ id: "b1", name: "الفرع الأول" }, { id: "b2", name: "الفرع الثاني" }] as never;
+      return Promise.resolve({ ok: true, status: 200, json: async () => body });
+    }));
+    render(<CashBudgetsReviewScreen session={{ ...session, branchId: "b1" }} user={user} onBack={() => undefined} />);
+    expect(await screen.findByText("اليوم · الفرع الأول")).toBeTruthy();
+    expect(urls[0]).toContain("branchId=b1");
+    const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
+    expect(toggle.classList.contains("is-active")).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.closest(".cash-filters-fold")?.classList.contains("is-open")).toBe(true);
+    expect(screen.getByLabelText("من تاريخ")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/الفرع/, { selector: "select" }), { target: { value: "" } });
+    expect(await screen.findByText("اليوم · كل الفروع")).toBeTruthy();
+    expect(toggle.classList.contains("is-active")).toBe(true);
+    await waitFor(() => expect(urls.at(-1)).not.toContain("branchId="));
+
+    fireEvent.click(screen.getByRole("button", { name: /إلغاء الفلاتر/ }));
+    expect(await screen.findByText("اليوم · الفرع الأول")).toBeTruthy();
+  });
+
   it("hides the reverse button when the user may only view", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => list([base], false) })));

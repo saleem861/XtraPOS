@@ -1,4 +1,4 @@
-import { CheckCheck, FileSpreadsheet, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { CheckCheck, FileSpreadsheet, RefreshCw, RotateCcw, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   canReverseItem,
@@ -29,6 +29,14 @@ function stamp(value: string) {
   return Number.isNaN(date.getTime()) ? value : formatDateTime(date);
 }
 
+/** «2026-12-17» ← «17/12» لسطر ملخّص الفلاتر على الموبايل. */
+function shortDay(value: string) {
+  const [, month, day] = value.split("-");
+  return day && month ? `${day}/${month}` : "…";
+}
+
+const STATUS_TEXT: Record<string, string> = { Active: "فعّالة", Reversed: "معكوسة", Reversal: "قيود العكس" };
+
 function stateClass(item: BudgetReviewItem) {
   if (item.reversalOf) return "is-offset";
   if (item.reversedBy) return "is-waived";
@@ -40,7 +48,11 @@ export function CashBudgetsReviewScreen({ session, user, onBack }: { session: De
   const client = useMemo(() => createBudgetReviewClient(session), [session]);
   const desktop = usesDesktopCustomerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
-  const [filters, setFilters] = useState<BudgetReviewFilters>(() => emptyBudgetFilters());
+  // افتراضياً: الميزانيات الخارجة من فرع هذا الجهاز (طلب المالك 17 ديسمبر 2026).
+  const defaults = useCallback((): BudgetReviewFilters => ({ ...emptyBudgetFilters(), branchId: session.branchId ?? "" }), [session.branchId]);
+  const [filters, setFilters] = useState<BudgetReviewFilters>(defaults);
+  // على الموبايل تُطوى الفلاتر خلف زر «فلاتر» ليظهر الجدول.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<BudgetReviewList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -82,9 +94,34 @@ export function CashBudgetsReviewScreen({ session, user, onBack }: { session: De
       (station) => `${station.stationNumber}|${station.name}`,
     );
   }, [lists, filters.branchId, branches, data]);
+  // إن لم يطابق معرّف فرع الجهاز قائمة الفروع، يُطابَق بالاسم مرة واحدة.
+  const branchMatched = useRef(false);
+  useEffect(() => {
+    if (branchMatched.current || !data?.canManageAll || branches.length === 0) return;
+    branchMatched.current = true;
+    if (!filters.branchId || branches.some((branch) => branch.id === filters.branchId)) return;
+    const byName = branches.find((branch) => branch.name === session.branchName);
+    setFilters((current) => ({ ...current, branchId: byName?.id ?? "" }));
+  }, [data, branches, filters.branchId, session.branchName]);
   const users = useMemo(() => distinctBy(lists?.users, (row) => row.name), [lists]);
   const destinations = useMemo(() => distinctBy(data?.options.destinations, (row) => row.name), [data]);
   const items = data?.items ?? [];
+
+  const isToday = filters.from === today() && filters.to === today();
+  const filtering = !isToday || (!!data?.canManageAll && filters.branchId !== session.branchId)
+    || !!filters.stationId || !!filters.destinationId || !!filters.userId || !!filters.status || !!filters.search.trim();
+  const branchText = !data?.canManageAll && data
+    ? data.scopedBranchName ?? session.branchName ?? "فرعي"
+    : filters.branchId ? branches.find((branch) => branch.id === filters.branchId)?.name ?? session.branchName ?? "" : "كل الفروع";
+  const summary = [
+    isToday ? "اليوم" : `${shortDay(filters.from)} – ${shortDay(filters.to)}`,
+    branchText,
+    filters.stationId ? `نقطة ${stations.find((station) => station.id === filters.stationId)?.stationNumber ?? ""}` : "",
+    filters.destinationId ? destinations.find((row) => row.id === filters.destinationId)?.name ?? "" : "",
+    filters.userId ? users.find((row) => row.id === filters.userId)?.name ?? "" : "",
+    filters.status ? STATUS_TEXT[filters.status] ?? "" : "",
+    filters.search.trim() ? `«${filters.search.trim()}»` : "",
+  ].filter(Boolean).join(" · ");
 
   function change(patch: Partial<BudgetReviewFilters>) {
     setInfo("");
@@ -114,9 +151,15 @@ export function CashBudgetsReviewScreen({ session, user, onBack }: { session: De
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard cash-errors" : "new-customer sales-review cash-errors"} dir="rtl" aria-label="الميزانيات">
       <ScreenHeader title="الميزانيات" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
-        <div className="cash-errors-filters">
-          <label>من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label>إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+        <div className={filtersOpen ? "cash-errors-filters cash-filters-fold is-open" : "cash-errors-filters cash-filters-fold"}>
+          <div className="cash-filters-head">
+            <span className="cash-filters-summary">{summary}</span>
+            <button type="button" className={filtering ? "ledger-filters-toggle is-active" : "ledger-filters-toggle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
+              <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
+            </button>
+          </div>
+          <label className="cash-filters-date">من تاريخ<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="cash-filters-date">إلى تاريخ<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
           <div className="cash-errors-presets">
             <button type="button" onClick={() => shiftDays(0)}>اليوم</button>
             <button type="button" onClick={() => shiftDays(-1)}>أمس</button>
@@ -163,7 +206,7 @@ export function CashBudgetsReviewScreen({ session, user, onBack }: { session: De
           </label>
           <div className="cash-errors-tools">
             <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
-            <button type="button" className="is-danger" onClick={() => setFilters(emptyBudgetFilters())}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
+            <button type="button" className="is-danger" onClick={() => { setInfo(""); setFilters(defaults()); }}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
             <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
           </div>
         </div>
