@@ -660,7 +660,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     if (otherScreenOpen) return;
     if (event.key === "F9") {
       if (cart.lines.length === 0 || checkoutPending) return;
-      startPay();
+      void startPay();
       return;
     }
     if (cart.lines.length === 0) return;
@@ -1626,11 +1626,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     setRouting((value) => value && { ...value, open: false, skipped: true });
   }
 
-  function startPay() {
+  async function startPay() {
     if (routingBlocks) {
-      setRouting((value) => value && { ...value, open: true });
-      setMessage("التحقق إجباري لهذا الزبون: تحقق منه أو اضغط «الزبون رفض».");
-      return;
+      // قرار المالك 17 ديسمبر 2026: البائع ضغط «متابعة البيع» ولم يتم المسح، ثم «إتمام البيع»:
+      // لا يُمنع البيع؛ يُعتبر الزبون رافضاً (تسعير أقل بدرجة) ويُفتح الدفع بالإجمالي الجديد.
+      await refuseRouting();
+      setMessage("لم يتم التحقق، فاعتُبر الزبون رافضاً: التسعير أقل بدرجة.");
     }
     setPaying(true);
     setReceipt(null);
@@ -1914,7 +1915,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         {phone ? (
           <button className="nav-button pos-phone-actions" type="button" aria-expanded={phoneActions} onClick={() => setPhoneActions((open) => !open)}><LayoutGrid className="pos-pro-icon" aria-hidden="true" />إجراءات</button>
         ) : null}
-        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={startPay}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint pos-key-hint-f9" aria-hidden="true">F9</kbd></button>
+        <button className="primary-button pos-commit" type="button" disabled={cart.lines.length === 0 || checkoutPending} aria-keyshortcuts="F9" onClick={() => void startPay()}><ShoppingCart className="pos-pro-icon" aria-hidden="true" />إتمام البيع<kbd className="pos-key-hint pos-key-hint-f9" aria-hidden="true">F9</kbd></button>
       </div>
       </div>
       {phone && phoneActions ? <div className="pos-phone-sheet-backdrop" role="presentation" onClick={() => setPhoneActions(false)} /> : null}

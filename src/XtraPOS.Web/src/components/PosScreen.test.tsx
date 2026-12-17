@@ -753,7 +753,7 @@ describe("POS cashier screen", () => {
     expect(itemCalls).toBe(1);
   });
 
-  it("asks to verify a routed customer, blocks payment, and prices one tier lower after the customer refuses", async () => {
+  it("asks to verify a routed customer and prices one tier lower after the customer refuses", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
     const pricingCalls: string[] = [];
@@ -794,7 +794,7 @@ describe("POS cashier screen", () => {
     await cashier.click(within(dialog).getByRole("button", { name: "متابعة البيع" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull());
     expect(screen.getByText("تحقق إجباري")).toBeTruthy();
-    await cashier.click(screen.getByRole("button", { name: /إتمام البيع/ }));
+    await cashier.click(screen.getByRole("button", { name: "إظهار" }));
     expect(await screen.findByRole("dialog", { name: "توجيه التحقق" })).toBeTruthy();
 
     await cashier.click(screen.getByRole("button", { name: "الزبون رفض" }));
@@ -803,6 +803,53 @@ describe("POS cashier screen", () => {
     expect(await screen.findByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
     await waitFor(() => expect(events.map((event) => event.outcome)).toEqual(["Shown", "Refused"]));
     expect(events[0].ruleName).toBe("كبار الزبائن");
+  });
+
+  it("treats «إتمام البيع» after «متابعة البيع» on a required check as a refusal and opens payment at one tier lower", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const pricingCalls: string[] = [];
+    const events: { outcome: string }[] = [];
+    const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "محل تجاري", priceCode: "Dealer", variableValueDiscountPercent: 30, isActive: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/membership-routing/events")) {
+        events.push(JSON.parse(String(init?.body)));
+        return json({ recorded: true });
+      }
+      if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "Enroll", required: true, ruleName: "تحقق من ال Dealers", hasMembership: false });
+      if (path.includes("/api/pricing/items/")) {
+        pricingCalls.push(path);
+        const itemId = path.split("/api/pricing/items/")[1]?.split("/")[0] ?? "";
+        const lower = path.includes("stepDown=true");
+        return json({ itemId, priceTypeId: lower ? "p2" : "p1", priceTypeCode: lower ? "MajorCustomer" : "Dealer", resolvedPrice: lower ? 18 : 15, basePrice: 20, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/customers/c1/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c1")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const fast = await screen.findByLabelText("رقم الصنف");
+    await cashier.type(fast, "#224{Enter}");
+    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
+    await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("أحمد"));
+    const dialog = await screen.findByRole("dialog", { name: "توجيه التحقق" });
+    await cashier.click(within(dialog).getByRole("button", { name: "متابعة البيع" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull());
+
+    await cashier.click(screen.getByRole("button", { name: /إتمام البيع/ }));
+    expect(await screen.findByRole("dialog", { name: "إتمام البيع" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull();
+    expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true);
+    expect(screen.getByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
+    await waitFor(() => expect(events.map((event) => event.outcome)).toEqual(["Shown", "Refused"]));
   });
 
   it("prices a member one tier lower, without linking, when the scanned account is not theirs", async () => {
