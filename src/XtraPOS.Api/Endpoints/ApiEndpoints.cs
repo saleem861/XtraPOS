@@ -159,6 +159,12 @@ public static class ApiEndpoints
             return "Disconnected";
         }
 
+        if (CentralReachability.IsOffline)
+        {
+            // فحص الخلفية وجده منقطعاً قبل لحظات: لا انتظار 8 ثوانٍ.
+            return "Disconnected";
+        }
+
         try
         {
             var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))

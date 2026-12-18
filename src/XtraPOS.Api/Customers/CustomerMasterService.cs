@@ -94,9 +94,21 @@ public sealed class CustomerMasterService(
     public async Task<CustomerClassificationPage> ListClassificationsAsync(Guid? deviceBusinessId, CancellationToken cancellationToken)
     {
         var central = await LinkedCentralAsync(cancellationToken);
-        var connectionString = central?.BuildConnectionString(central.DatabaseName) ?? connections.CreateBranchConnectionString();
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        SqlConnection connection;
+        try
+        {
+            connection = new SqlConnection(central?.BuildConnectionString(central.DatabaseName) ?? connections.CreateBranchConnectionString());
+            await connection.OpenAsync(cancellationToken);
+        }
+        catch (Exception exception) when (central is not null && exception is SqlException or InvalidOperationException)
+        {
+            // بلا إنترنت: التصنيفات من نسخة الفرع (تصل إليه بالمزامنة) بدل خطأ في شاشة الزبائن.
+            logger.LogInformation(exception, "Central customer classifications were not reachable; using the branch copy.");
+            connection = new SqlConnection(connections.CreateBranchConnectionString());
+            await connection.OpenAsync(cancellationToken);
+        }
+
+        await using var _ = connection;
         var businessId = deviceBusinessId ?? await BusinessIdAsync(connection, null, cancellationToken);
         var rows = new List<CustomerClassificationRecord>();
         await using var command = new SqlCommand(

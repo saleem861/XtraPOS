@@ -147,7 +147,17 @@ public static class CreditHistoryEndpoints
         await using var branch = new Microsoft.Data.SqlClient.SqlConnection(branchConnection);
         await using var central = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
         await branch.OpenAsync(cancellationToken);
-        await central.OpenAsync(cancellationToken);
+        try
+        {
+            if (CentralReachability.IsOffline) throw new InvalidOperationException("Central is offline.");
+            await central.OpenAsync(cancellationToken);
+        }
+        catch (Exception exception) when (exception is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
+        {
+            // بلا إنترنت: المطابقة تنتظر عودة الاتصال (503 برسالة) بدل خطأ 500.
+            return Results.Json(new { stale = true, message = "جهة الائتمان المركزية غير متاحة." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+
         var result = await FinancialInboxSync.PullAsync(central, branch, cancellationToken);
         return Results.Ok(new
         {

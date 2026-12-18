@@ -384,6 +384,7 @@ builder.Services.AddScoped<CreditCollectionService>();
 builder.Services.AddScoped<CreditReversalService>();
 builder.Services.AddScoped<CreditDebtReversalService>();
 builder.Services.AddScoped<CreditHistoryService>();
+builder.Services.AddHostedService<CentralReachabilityMonitor>();
 builder.Services.AddHostedService<CreditOutboxWorker>();
 builder.Services.AddScoped<PosDeviceSettingsService>();
 builder.Services.AddHostedService<PosDeviceSettingsSyncWorker>();
@@ -1251,6 +1252,26 @@ if (centralHostMode is null) try
 catch (Exception exception)
 {
     app.Logger.LogWarning(exception, "Account access repair will retry.");
+}
+
+if (!app.Environment.IsHostedSite() && centralHostMode is null)
+{
+    // جهاز الفرع بلا إنترنت (قرار المالك 18 ديسمبر 2026): أمر يحتاج المركز ولم يعالج الانقطاع بنفسه
+    // كان يعيد 500 بلا نص. الآن يصل للواجهة سبب واضح (503)، والبيع وباقي العمل المحلي مستمر.
+    app.Use(async (context, next) =>
+    {
+        try
+        {
+            await next();
+        }
+        catch (Exception exception) when (!context.Response.HasStarted && CentralOfflineAnswer.Matches(exception))
+        {
+            app.Logger.LogInformation(exception, "Central was not reachable for {Path}.", context.Request.Path);
+            context.Response.Clear();
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            await context.Response.WriteAsJsonAsync(new { code = CentralOfflineAnswer.Code, message = CentralOfflineAnswer.Message, centralReachable = false });
+        }
+    });
 }
 
 if (app.Environment.IsHostedSite() && centralHostMode is null)

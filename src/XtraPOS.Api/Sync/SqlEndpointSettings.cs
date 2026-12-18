@@ -42,7 +42,8 @@ public sealed record SqlEndpointSettings(
             InitialCatalog = catalog,
             Encrypt = Encrypt,
             TrustServerCertificate = TrustServerCertificate,
-            ConnectTimeout = 8,
+            // المركز المنقطع: مهلة ثانية بدل 8 حتى لا تنتظر شاشات الفرع الشبكة (CentralReachability).
+            ConnectTimeout = string.Equals(DatabaseRole, Data.DatabaseRole.Central, StringComparison.Ordinal) ? CentralReachability.ConnectTimeout(8) : 8,
             ApplicationName = "XtraPOS.Api",
             IntegratedSecurity = string.Equals(AuthenticationType, Integrated, StringComparison.Ordinal),
         };

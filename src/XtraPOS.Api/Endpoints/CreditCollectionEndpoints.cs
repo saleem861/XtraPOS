@@ -36,10 +36,9 @@ public static class CreditCollectionEndpoints
     {
         var actor = await ActorAsync(http, auth, permissions, PermissionCodes.CreditView, cancellationToken);
         if (actor.Error is not null) return actor.Error;
-        var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
-        if (settings is null) return Results.Json(new { centralReachable = false }, statusCode: StatusCodes.Status503ServiceUnavailable);
-        await using var central = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
-        await central.OpenAsync(cancellationToken);
+        var opened = await OpenCentralAsync(centralStore, cancellationToken);
+        if (opened is null) return Results.Json(new { centralReachable = false }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        await using var central = opened;
         var rows = new List<object>();
         await using var command = new Microsoft.Data.SqlClient.SqlCommand(
             """
@@ -171,10 +170,19 @@ public static class CreditCollectionEndpoints
     private static async Task<Microsoft.Data.SqlClient.SqlConnection?> OpenCentralAsync(SyncEndpointStore centralStore, CancellationToken cancellationToken)
     {
         var settings = await centralStore.ReadCreditCentralAsync(cancellationToken);
-        if (settings is null) return null;
+        if (settings is null || CentralReachability.IsOffline) return null;
         var connection = new Microsoft.Data.SqlClient.SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
-        await connection.OpenAsync(cancellationToken);
-        return connection;
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch (Exception exception) when (exception is Microsoft.Data.SqlClient.SqlException or InvalidOperationException)
+        {
+            // بلا إنترنت: «المركز غير متاح» (503) بدل خطأ 500؛ التحصيل نفسه يُحفظ محلياً ويُرحَّل لاحقاً.
+            await connection.DisposeAsync();
+            return null;
+        }
     }
 
     private static bool CollectionsEnabled(IConfiguration configuration, IHostEnvironment environment) =>
