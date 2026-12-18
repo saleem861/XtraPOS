@@ -13,7 +13,11 @@ interface CustomersMenuScreenProps {
   session: DeviceSession;
   user: CurrentUser;
   onBack: () => void;
+  /** فتح بطاقة داخلية مباشرة (من «اختصارات» الرئيسية). */
+  initialView?: CustomersMenuView;
 }
+
+export type CustomersMenuView = "menu" | "add" | "browse" | "debts" | "purchases";
 
 const cards = [
   {
@@ -42,8 +46,8 @@ const cards = [
   },
 ] as const;
 
-export function CustomersMenuScreen({ session, user, onBack }: CustomersMenuScreenProps) {
-  const [view, setView] = useState<"menu" | "add" | "browse" | "debts" | "purchases">("menu");
+export function CustomersMenuScreen({ session, user, onBack, initialView = "menu" }: CustomersMenuScreenProps) {
+  const [view, setView] = useState<CustomersMenuView>(initialView);
   const [notice, setNotice] = useState("");
   const [debtSearch, setDebtSearch] = useState(false);
   const [debtCustomer, setDebtCustomer] = useState<CustomerListItem | null>(null);
