@@ -16,6 +16,13 @@ export interface DisplayLine {
   quantity: string;
   unitPrice: string;
   lineTotal: string;
+  // Customer's own special price (سعر استثنائي) applied to this line.
+  special?: boolean;
+}
+
+// A line sold at the customer's special price, not changed by hand at the till.
+export function isSpecialPriceLine(line: CartDraft["lines"][number]) {
+  return line.lineType === "Fixed" && line.priceSource === "CustomerItemSpecial" && line.priceOverrideMode === "None";
 }
 
 export type CustomerDisplayState =
@@ -93,7 +100,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       branch,
       customerName: input.customerName,
       lines: lines.map((line) => line.lineType === "Fixed"
-        ? { id: line.cartLineId, name: line.itemName, quantity: line.quantity, unitPrice: money(line.unitPrice), lineTotal: money(line.lineTotal) }
+        ? { id: line.cartLineId, name: line.itemName, quantity: line.quantity, unitPrice: money(line.unitPrice), lineTotal: money(line.lineTotal), special: isSpecialPriceLine(line) }
         : { id: line.cartLineId, name: line.referenceItemName, quantity: line.quantity, unitPrice: money(line.unitPrice), lineTotal: money(line.lineTotal) }),
       lastLineId: lines[lines.length - 1].cartLineId,
       pieces,
