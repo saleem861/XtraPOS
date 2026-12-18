@@ -15,6 +15,12 @@ public sealed record MembershipCardDesignView(MembershipCardDesign Design, strin
 
 public sealed record MembershipWalletIssued(MembershipWalletCardFace Face, string Ticket, string? GoogleUrl, bool Apple, bool Delivered, string Kind);
 
+/// <summary>ما يُرسل للمتصفح ليطلب البصمة: التحدي، رقم البطاقة (معرّف المستخدم عند التسجيل)، والحالة المشفّرة التي يعيدها مع الرد.</summary>
+public sealed record MembershipPasskeyChallenge(string Challenge, string RpId, string State, string? UserId, string? UserName, string? Title);
+
+/// <summary>بطاقة فُتحت بالبصمة: وجهها، جلسة قصيرة لتجديد الرمز، وأول رمز متغير.</summary>
+public sealed record MembershipPasskeyOpened(MembershipWalletCardFace Face, string Ticket, string Session, string Code, string? Otp, int Seconds, MembershipWalletIssued? Issued);
+
 /// <summary>
 /// «بطاقة العضوية في المحفظة»: إصدار البطاقة على الموقع العام (الصفحة التي يفتحها هاتف الزبون)، تسليمها لشاشة
 /// البيع عبر الوسيط نفسه الذي يحمل حسابات Google، ومسح باركودها عند نقطة البيع.
@@ -25,8 +31,12 @@ public sealed class MembershipWalletService(
     MembershipRelay relay,
     IOptions<MembershipOptions> options,
     IDataProtectionProvider protection,
-    SqlConnectionFactory connections)
+    SqlConnectionFactory connections,
+    MembershipPasskeyStore passkeys)
 {
+    // المسار المباشر (الموقع يملك القاعدة): بيع وزبون أُنشئت لهما بطاقة من رمز النقطة، فلا تُنشأ ثانية.
+    private static readonly ConcurrentDictionary<string, long> UsedSaleCustomers = new();
+
     public const string DesignMigrationMissing = "قاعدة البيانات لم تُحدَّث بعد لتصميم بطاقة العضوية.";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly ConcurrentDictionary<Guid, (MembershipCardDesign? Design, long ReadAt)> DesignCache = new();
@@ -186,7 +196,33 @@ public sealed class MembershipWalletService(
             if (business is Guid counterBusiness)
             {
                 var shop = await ShopNameAsync(connection, counterBusiness, cancellationToken);
-                return new MembershipWalletContext("Counter", shop, await DesignForPublishAsync(counterBusiness, cancellationToken), null, null, null);
+                var design = await DesignForPublishAsync(counterBusiness, cancellationToken);
+                // الزبون المُدخل الآن في البيع عند هذه النقطة (شاشة البيع تحدّث السطر كل ثانية).
+                Guid? saleCustomer = null;
+                Guid? sale = null;
+                await using (var watched = new SqlCommand(
+                    """
+                    SELECT CustomerID, SaleContextID FROM dbo.MembershipCounterCodes
+                    WHERE PublicToken = @token AND CustomerID IS NOT NULL AND UpdatedAt > DATEADD(second, -30, SYSUTCDATETIME());
+                    """, connection))
+                {
+                    watched.Parameters.AddWithValue("@token", token);
+                    await using var reader = await watched.ExecuteReaderAsync(cancellationToken);
+                    if (await reader.ReadAsync(cancellationToken))
+                    {
+                        saleCustomer = reader.GetGuid(0);
+                        sale = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+                    }
+                }
+                if (saleCustomer is null) return new MembershipWalletContext("Counter", shop, design, null, null, null) { BusinessId = counterBusiness };
+                var known = await CustomerAsync(connection, saleCustomer.Value, cancellationToken);
+                if (known.Name is null) return new MembershipWalletContext("Counter", shop, design, null, null, null) { BusinessId = counterBusiness };
+                var used = UsedSaleCustomers.ContainsKey(SaleKey(token, sale, saleCustomer.Value));
+                return new MembershipWalletContext(used ? "Used" : "Counter", shop, design, known.Name, known.Phone, known.Tier)
+                {
+                    SaleKey = SaleKey(token, sale, saleCustomer.Value),
+                    BusinessId = counterBusiness,
+                };
             }
 
             Guid? customer = null;
@@ -202,7 +238,7 @@ public sealed class MembershipWalletService(
                 expired = reader.GetString(2) != "Pending" || DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc) <= DateTime.UtcNow;
             }
             var face = await CustomerFaceAsync(business.Value, customer, cancellationToken);
-            return new MembershipWalletContext(expired ? "Expired" : "Enrollment", face.ShopName, await DesignForPublishAsync(business.Value, cancellationToken), face.Name, face.Phone, face.Tier);
+            return new MembershipWalletContext(expired ? "Expired" : "Enrollment", face.ShopName, await DesignForPublishAsync(business.Value, cancellationToken), face.Name, face.Phone, face.Tier) { BusinessId = business };
         }
         catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
         {
@@ -214,16 +250,17 @@ public sealed class MembershipWalletService(
     /// ينشئ البطاقة (أو يعيد بطاقة الهاتف المحفوظة في ticket) ويسلّمها: لرمز النقطة تصل شاشة البيع كحساب ممسوح،
     /// ولرمز التسجيل (شاشة إضافة/تعديل زبون) تصل البائع كحساب مثبت يُربط بالزبون عند الحفظ.
     /// </summary>
-    public async Task<MembershipWalletIssued> IssueAsync(string token, string? name, string? phone, string? ticket, string? origin, CancellationToken cancellationToken)
+    public async Task<MembershipWalletIssued> IssueAsync(string token, string? name, string? phone, string? ticket, string? origin, CancellationToken cancellationToken, string? fixedNumber = null)
     {
         var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         if (context.Kind == "Expired") throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+        if (context.Kind == "Used") throw new MembershipException("MEMBERSHIP_CARD_USED");
         var saved = MembershipWalletTicket.Unprotect(protection, ticket);
         var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name
             ?? throw new MembershipException("MEMBERSHIP_CARD_NAME");
         var cardPhone = MembershipWalletCard.CleanPhone(context.CustomerPhone) ?? MembershipWalletCard.CleanPhone(phone) ?? saved?.Phone;
         if (!string.IsNullOrWhiteSpace(phone) && MembershipWalletCard.CleanPhone(phone) is null) throw new MembershipException("MEMBERSHIP_CARD_PHONE");
-        var number = saved?.Number ?? MembershipWalletCard.NewNumber();
+        var number = fixedNumber ?? saved?.Number ?? MembershipWalletCard.NewNumber();
         var face = MembershipWalletCardFace.From(number, cardName, cardPhone, context.ShopName, context.Card, context.Tier ?? saved?.Tier);
         var display = MembershipWalletCard.Display(number, cardName, cardPhone);
         relay.SaveCard(new MembershipWalletCardInfo(number, cardName, cardPhone), DateTime.UtcNow);
@@ -249,6 +286,15 @@ public sealed class MembershipWalletService(
                 catch (Exception exception) when (exception is MembershipException or SqlException)
                 {
                     delivered = false;
+                }
+            }
+            if (delivered && context.CustomerName is not null)
+            {
+                relay.MarkCounterCustomerUsed(token);
+                if (context.SaleKey is string saleKey)
+                {
+                    if (UsedSaleCustomers.Count > 2000) UsedSaleCustomers.Clear();
+                    UsedSaleCustomers[saleKey] = Environment.TickCount64;
                 }
             }
         }
@@ -323,6 +369,123 @@ public sealed class MembershipWalletService(
         }
     }
 
+    private static string SaleKey(string token, Guid? sale, Guid customer) => $"{token}|{sale:N}|{customer:N}";
+
+    // ---------------------------------------------------------------- البصمة والرمز المتغير
+
+    private const string CreatePurpose = "create";
+    private const string OpenPurpose = "get";
+    private const string SessionPurpose = "session";
+    private static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(15);
+
+    /// <summary>تحدي تسجيل البصمة لبطاقة تُنشأ من هذا الرمز. يرمي الأخطاء نفسها التي يرميها الإنشاء (رمز منتهٍ، اسم ناقص).</summary>
+    public async Task<MembershipPasskeyChallenge> PasskeyCreateOptionsAsync(string token, string? name, string? ticket, string origin, CancellationToken cancellationToken)
+    {
+        var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
+        if (context.Kind == "Expired") throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+        if (context.Kind == "Used") throw new MembershipException("MEMBERSHIP_CARD_USED");
+        var saved = MembershipWalletTicket.Unprotect(protection, ticket);
+        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name
+            ?? throw new MembershipException("MEMBERSHIP_CARD_NAME");
+        // بطاقة هذا الهاتف المحفوظة تبقى برقمها ما لم يكن لها مفتاح بصمة سابق (فلا يتبدل صاحبها بمسح جديد).
+        var number = saved is not null && !passkeys.HasPasskey(saved.Number) ? saved.Number : MembershipWalletCard.NewNumber();
+        var challenge = RandomNumberGenerator.GetBytes(32);
+        var encoded = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(challenge);
+        var state = MembershipPasskeyStates.Protect(protection, new MembershipPasskeyState(CreatePurpose, encoded, number, token), ChallengeLifetime);
+        var face = MembershipWalletCardFace.From(number, cardName, null, context.ShopName, context.Card, context.Tier);
+        return new MembershipPasskeyChallenge(
+            encoded,
+            MembershipPasskey.RpId(origin),
+            state,
+            Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Text.Encoding.ASCII.GetBytes(number)),
+            cardName,
+            face.Title);
+    }
+
+    /// <summary>الزبون لمس البصمة: يُتحقق من الرد، تُنشأ البطاقة وتُسلَّم للبائع، ويُحفظ مفتاحها.</summary>
+    public async Task<MembershipPasskeyOpened> PasskeyRegisterAsync(
+        string token, string? state, string? name, string? phone, byte[]? clientDataJson, byte[]? attestationObject, string origin, CancellationToken cancellationToken)
+    {
+        var known = MembershipPasskeyStates.Unprotect(protection, state, CreatePurpose);
+        if (known?.Number is null || known.Token != token) throw new MembershipException("MEMBERSHIP_PASSKEY_EXPIRED");
+        var registered = MembershipPasskey.VerifyRegistration(
+                clientDataJson, attestationObject, Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(known.Challenge), origin)
+            ?? throw new MembershipException("MEMBERSHIP_PASSKEY_INVALID");
+        var context = await ContextAsync(token, cancellationToken);
+        var issued = await IssueAsync(token, name, phone, null, origin, cancellationToken, known.Number);
+        var now = DateTime.UtcNow;
+        passkeys.Save(registered, issued.Face, now, context?.BusinessId, context?.Tier);
+        return Opened(issued.Face, now, issued, context?.BusinessId);
+    }
+
+    /// <summary>تحدي فتح البطاقة من الأيقونة المثبتة: بلا رمز ولا اسم، الهاتف يختار مفتاحه بنفسه.</summary>
+    public MembershipPasskeyChallenge PasskeyOpenOptions(string origin)
+    {
+        var encoded = Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        var state = MembershipPasskeyStates.Protect(protection, new MembershipPasskeyState(OpenPurpose, encoded, null, null), ChallengeLifetime);
+        return new MembershipPasskeyChallenge(encoded, MembershipPasskey.RpId(origin), state, null, null, null);
+    }
+
+    public async Task<MembershipPasskeyOpened> PasskeyOpenAsync(string? state, string? credentialId, byte[]? clientDataJson, byte[]? authenticatorData, byte[]? signature, string origin, CancellationToken cancellationToken)
+    {
+        var known = MembershipPasskeyStates.Unprotect(protection, state, OpenPurpose) ?? throw new MembershipException("MEMBERSHIP_PASSKEY_EXPIRED");
+        var passkey = passkeys.Find(credentialId) ?? throw new MembershipException("MEMBERSHIP_PASSKEY_UNKNOWN");
+        var count = MembershipPasskey.VerifyAssertion(
+                clientDataJson, authenticatorData, signature, passkey.PublicKey, Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(known.Challenge), origin)
+            ?? throw new MembershipException("MEMBERSHIP_PASSKEY_INVALID");
+        var now = DateTime.UtcNow;
+        passkeys.Used(passkey.CredentialId, count, now);
+        return Opened(await CurrentFaceAsync(passkey, cancellationToken), now, null, passkey.BusinessId);
+    }
+
+    /// <summary>البطاقة بآخر «تصميم بطاقة العضوية» للشركة: تغيير التصميم يظهر على كل بطاقة عند فتحها التالي.</summary>
+    private async Task<MembershipWalletCardFace> CurrentFaceAsync(MembershipPasskeyStore.Passkey passkey, CancellationToken cancellationToken)
+    {
+        if (passkey.BusinessId is not Guid business) return passkey.Face;
+        var relayed = relay.ReadDesign(business);
+        var design = relayed?.Card;
+        var shop = relayed?.ShopName;
+        if (design is null)
+        {
+            try
+            {
+                var view = await ReadDesignAsync(business, cancellationToken);
+                if (!view.Stored) return passkey.Face;
+                design = view.Design;
+                shop = view.ShopName;
+            }
+            catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+            {
+                return passkey.Face;
+            }
+        }
+        return MembershipWalletCardFace.From(passkey.Face.Number, passkey.Face.Name, passkey.Face.Phone, shop, design, passkey.Tier);
+    }
+
+    /// <summary>الصفحة المفتوحة تجدد الرمز كل دقيقة بجلستها القصيرة، بلا بصمة ثانية.</summary>
+    public (string Code, string? Otp, int Seconds)? PasskeyNewCode(string? session)
+    {
+        var known = MembershipPasskeyStates.Unprotect(protection, session, SessionPurpose);
+        if (known?.Number is null) return null;
+        var code = passkeys.NewCode(known.Number, DateTime.UtcNow, Guid.TryParse(known.Token, out var business) ? business : null);
+        return (code.Code, code.Short, (int)MembershipLiveCode.Lifetime.TotalSeconds);
+    }
+
+    private MembershipPasskeyOpened Opened(MembershipWalletCardFace face, DateTime utcNow, MembershipWalletIssued? issued, Guid? businessId)
+    {
+        var code = passkeys.NewCode(face.Number, utcNow, businessId);
+        return new MembershipPasskeyOpened(
+            face,
+            MembershipWalletTicket.Protect(protection, face),
+            // الجلسة تحمل الشركة (في خانة Token) ليبقى للرمز المجدَّد رقمه القصير.
+            MembershipPasskeyStates.Protect(protection, new MembershipPasskeyState(SessionPurpose, "", face.Number, businessId?.ToString("N")), SessionLifetime),
+            code.Code,
+            code.Short,
+            (int)MembershipLiveCode.Lifetime.TotalSeconds,
+            issued);
+    }
+
     public MembershipWalletCardFace? ReadTicket(string? ticket) => MembershipWalletTicket.Unprotect(protection, ticket);
 
     public byte[]? ApplePass(MembershipWalletCardFace face)
@@ -348,9 +511,32 @@ public sealed class MembershipWalletService(
     /// عند هذه النقطة كحساب غير مسجّل، فيربطها البائع بزبون أو يضيف زبوناً جديداً بالأزرار المعتادة.
     /// </summary>
     public async Task<(string Status, Guid? CustomerId, string? Account)> ScanAsync(
-        Guid businessId, Guid branchId, Guid counterId, string? scanned, Func<string, Task<MembershipWalletCardInfo?>>? lookup, CancellationToken cancellationToken)
+        Guid businessId, Guid branchId, Guid counterId, string? scanned, Func<string, Task<MembershipWalletCardInfo?>>? lookup, CancellationToken cancellationToken,
+        Func<string, Task<MembershipWalletCardInfo?>>? redeem = null, bool otp = false)
     {
         var number = MembershipWalletCard.Normalize(scanned);
+        MembershipWalletCardInfo? redeemed = null;
+        // «إدخال OTP»: الخانات الأربع الظاهرة تحت الرمز، يكتبها البائع الذي لا يملك قارئاً يقرأ من الشاشة.
+        var brief = otp ? new string((scanned ?? "").Where(char.IsDigit).Select(item => (char)('0' + char.GetNumericValue(item))).ToArray()) : null;
+        if (otp && brief is not { Length: 4 }) return ("Invalid", null, null);
+        if (number is null && (brief ?? MembershipLiveCode.Normalize(scanned)) is string live)
+        {
+            // الرمز المتغير من بطاقة فُتحت بالبصمة: يُستبدل برقم البطاقة عند الموقع العام، ولمرة واحدة.
+            number = brief is null ? passkeys.Redeem(live, DateTime.UtcNow) : passkeys.RedeemShort(live, businessId, DateTime.UtcNow);
+            if (number is null && redeem is not null)
+            {
+                try
+                {
+                    redeemed = await redeem(live);
+                    number = MembershipWalletCard.Normalize(redeemed?.Number);
+                }
+                catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException)
+                {
+                    number = null;
+                }
+            }
+            if (number is null) return ("Expired", null, null);
+        }
         if (number is null) return ("Invalid", null, null);
         await using (var connection = await membership.OpenCentralAsync(cancellationToken))
         {
@@ -366,7 +552,7 @@ public sealed class MembershipWalletService(
             if (await find.ExecuteScalarAsync(cancellationToken) is Guid customer) return ("Verified", customer, null);
         }
 
-        var info = relay.ReadCard(number);
+        var info = redeemed ?? relay.ReadCard(number);
         if (info is null && lookup is not null)
         {
             try

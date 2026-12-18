@@ -8,6 +8,8 @@ export interface CardDesign {
   address: string | null;
   background: string | null;
   showTier: boolean;
+  /** لون البطاقة حسب تصنيف الزبون (ذهبي، فضي، برونزي…)؛ لغيرهم لون الخلفية. */
+  colorByTier?: boolean;
   defaultTierText: string | null;
 }
 

@@ -1,0 +1,19 @@
+{
+  "id": "/membership/card",
+  "name": "بطاقة العضوية",
+  "short_name": "عضويتي",
+  "description": "بطاقة عضويتك: افتحها بالبصمة وأظهر الرمز للبائع",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "/membership/card",
+  "scope": "/membership/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef4fb",
+  "theme_color": "#0c2340",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

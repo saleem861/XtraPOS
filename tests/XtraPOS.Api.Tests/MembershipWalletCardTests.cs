@@ -15,7 +15,7 @@ public class MembershipWalletCardTests
 {
     private static readonly MembershipWalletCardFace Face = MembershipWalletCardFace.From(
         "9944000000000000", "أحمد خليل", "0599123456", "محل التجربة",
-        new MembershipCardDesign { Title = "عالم المدخن", Address = "الخليل - شارع السلام", Background = "#0a7d4f" }, "ذهبي");
+        new MembershipCardDesign { Title = "عالم المدخن", Address = "الخليل - شارع السلام", Background = "#0a7d4f", ColorByTier = false }, "ذهبي");
 
     [Fact]
     public void CardNumberIsSixteenDigitsWithTheCustomerPrefixAndACheckDigit()
@@ -68,7 +68,7 @@ public class MembershipWalletCardTests
         Assert.Equal(MembershipCardDesign.DefaultBackground, plain.Background);
         Assert.Equal("عضو", plain.Tier);
 
-        var hidden = MembershipWalletCardFace.From("9944000000000000", "سعاد", null, "محل", new MembershipCardDesign { ShowTier = false, Background = "red" }, "ذهبي");
+        var hidden = MembershipWalletCardFace.From("9944000000000000", "سعاد", null, "محل", new MembershipCardDesign { ShowTier = false, Background = "red", ColorByTier = false }, "ذهبي");
         Assert.Null(hidden.Tier);
         Assert.Equal(MembershipCardDesign.DefaultBackground, hidden.Background);
     }
@@ -81,7 +81,7 @@ public class MembershipWalletCardTests
         Assert.Equal("0599123456", MembershipWalletCard.CleanPhone("0599-123 456"));
         Assert.Equal("+970599123456", MembershipWalletCard.CleanPhone("+970 599 123456"));
         Assert.Null(MembershipWalletCard.CleanPhone("12"));
-        Assert.Equal("بطاقة محفظة · أحمد · 0599123456 · …0000", MembershipWalletCard.Display("9944000000000000", "أحمد", "0599123456"));
+        Assert.Equal("بطاقة عضوية · أحمد · 0599123456 · …0000", MembershipWalletCard.Display("9944000000000000", "أحمد", "0599123456"));
     }
 
     [Fact]

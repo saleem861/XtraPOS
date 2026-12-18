@@ -71,6 +71,9 @@ public sealed class SharedCounterPublish
     public string? ShopName { get; set; }
     public string? BranchName { get; set; }
     public MembershipCardDesign? Card { get; set; }
+    public MembershipCounterCustomer? Customer { get; set; }
+    /// <summary>الشركة صاحبة الرمز: الموقع يحفظ آخر تصميم لبطاقتها، فيظهر على كل بطاقة عند فتحها.</summary>
+    public Guid? BusinessId { get; set; }
 }
 
 /// <summary>اسم المحل (الشركة) والفرع كما يظهران للزبون بعد مسح رمز التحقق.</summary>
@@ -97,7 +100,18 @@ public sealed record MembershipShop(string ShopName, string? BranchName)
 public sealed record SharedCounterView(string Status, string? Provider, string? Subject, string? Email, string? Display);
 
 /// <summary>ما تعرفه صفحة «بطاقة المحفظة» عن الرمز الممسوح: المحل، التصميم، والزبون إن كان الرمز لزبون محدد.</summary>
-public sealed record MembershipWalletContext(string Kind, string? ShopName, MembershipCardDesign? Card, string? CustomerName, string? CustomerPhone, string? Tier);
+public sealed record MembershipWalletContext(string Kind, string? ShopName, MembershipCardDesign? Card, string? CustomerName, string? CustomerPhone, string? Tier)
+{
+    /// <summary>المسار المباشر فقط: مفتاح البيع والزبون لمنع بطاقة ثانية من الرمز نفسه.</summary>
+    public string? SaleKey { get; init; }
+    public Guid? BusinessId { get; init; }
+}
+
+/// <summary>
+/// الزبون المُدخل الآن في البيع عند النقطة، ليظهر اسمه وتصنيفه على بطاقته حين يمسح رمز شاشة الزبون.
+/// Key يميّز البيع والزبون: الرمز يعمل لهذا الزبون مرة واحدة، ثم يحتاج إدخالاً جديداً من البائع. Name فارغ = لا زبون.
+/// </summary>
+public sealed record MembershipCounterCustomer(string Key, string? Name, string? Phone, string? Tier);
 
 /// <summary>بطاقة أُنشئت على الموقع العام ولم تُربط بزبون بعد: اسم صاحبها وجواله ليراهما البائع عند أول مسح.</summary>
 public sealed record MembershipWalletCardInfo(string Number, string? Name, string? Phone);

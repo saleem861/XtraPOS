@@ -19,6 +19,12 @@ public static class MembershipWalletEndpoints
         app.MapGet("/api/membership/card/{token}", ContextAsync);
         app.MapPost("/api/membership/card/{token}", IssueAsync);
         app.MapGet("/api/membership/card-pass/apple", ApplePass);
+        app.MapPost("/api/membership/card/{token}/passkey/options", PasskeyCreateOptionsAsync);
+        app.MapPost("/api/membership/card/{token}/passkey", PasskeyRegisterAsync);
+        app.MapPost("/api/membership/my-card/options", PasskeyOpenOptions);
+        app.MapPost("/api/membership/my-card/open", PasskeyOpen);
+        app.MapPost("/api/membership/my-card/code", PasskeyCode);
+        app.MapGet("/api/membership/card-app.webmanifest", CardApp);
         app.MapPost("/api/pos/membership-counter/card", ScanAsync);
         app.MapGet("/api/customers/membership-card-design", ReadDesignAsync);
         app.MapPut("/api/customers/membership-card-design", SaveDesignAsync);
@@ -74,6 +80,160 @@ public static class MembershipWalletEndpoints
         }
     }
 
+    // ---------------------------------------------------------------- البصمة والرمز المتغير
+
+    /// <summary>الموقع كما يراه المتصفح (WebAuthn يربط المفتاح به). null إن جاء الطلب من موقع آخر أو تجاوز الحد.</summary>
+    private static string? OwnOrigin(HttpContext http, out IResult? failure)
+    {
+        var own = $"{http.Request.Scheme}://{http.Request.Host}";
+        var origin = http.Request.Headers.Origin.ToString();
+        if (!string.IsNullOrWhiteSpace(origin) && !string.Equals(origin, own, StringComparison.OrdinalIgnoreCase))
+        {
+            failure = Results.Json(new { code = "MEMBERSHIP_CSRF" }, statusCode: StatusCodes.Status400BadRequest);
+            return null;
+        }
+        if (!Allow(http.Connection.RemoteIpAddress?.ToString() ?? "", DateTime.UtcNow))
+        {
+            failure = Results.Json(new { code = "MEMBERSHIP_CARD_BUSY", message = Arabic("MEMBERSHIP_CARD_BUSY") }, statusCode: StatusCodes.Status429TooManyRequests);
+            return null;
+        }
+        failure = null;
+        return own;
+    }
+
+    private static IResult Failure(MembershipException exception) =>
+        Results.Json(new { code = exception.Code, message = Arabic(exception.Code) }, statusCode: StatusCodes.Status409Conflict);
+
+    private static byte[]? Bytes(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 8000) return null;
+        try
+        {
+            return Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(value);
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
+    }
+
+    private static object OpenedBody(MembershipPasskeyOpened opened) => new
+    {
+        kind = opened.Issued?.Kind,
+        delivered = opened.Issued?.Delivered,
+        ticket = opened.Ticket,
+        session = opened.Session,
+        code = opened.Code,
+        otp = opened.Otp,
+        seconds = opened.Seconds,
+        passkey = true,
+        card = Face(opened.Face),
+    };
+
+    private static async Task<IResult> PasskeyCreateOptionsAsync(string token, IssueBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            var challenge = await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken);
+            return Results.Ok(new
+            {
+                state = challenge.State,
+                publicKey = new
+                {
+                    challenge = challenge.Challenge,
+                    rp = new { id = challenge.RpId, name = challenge.Title },
+                    user = new { id = challenge.UserId, name = challenge.UserName, displayName = challenge.UserName },
+                    pubKeyCredParams = new[] { new { type = "public-key", alg = -7 } },
+                    authenticatorSelection = new { authenticatorAttachment = "platform", residentKey = "required", requireResidentKey = true, userVerification = "required" },
+                    attestation = "none",
+                    timeout = 120000,
+                },
+            });
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static async Task<IResult> PasskeyRegisterAsync(string token, PasskeyBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            var opened = await wallet.PasskeyRegisterAsync(token, body?.State, body?.Name, body?.Phone, Bytes(body?.ClientDataJson), Bytes(body?.AttestationObject), own, cancellationToken);
+            return Results.Ok(OpenedBody(opened));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static IResult PasskeyOpenOptions(HttpContext http, MembershipWalletService wallet)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        var challenge = wallet.PasskeyOpenOptions(own);
+        return Results.Ok(new
+        {
+            state = challenge.State,
+            publicKey = new { challenge = challenge.Challenge, rpId = challenge.RpId, userVerification = "required", timeout = 120000 },
+        });
+    }
+
+    private static async Task<IResult> PasskeyOpen(PasskeyBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            return Results.Ok(OpenedBody(await wallet.PasskeyOpenAsync(body?.State, body?.Id, Bytes(body?.ClientDataJson), Bytes(body?.AuthenticatorData), Bytes(body?.Signature), own, cancellationToken)));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static IResult PasskeyCode(PasskeyBody? body, HttpContext http, MembershipWalletService wallet)
+    {
+        if (OwnOrigin(http, out var failure) is null) return failure!;
+        var code = wallet.PasskeyNewCode(body?.Session);
+        return code is null
+            ? Results.Json(new { code = "MEMBERSHIP_PASSKEY_EXPIRED", message = Arabic("MEMBERSHIP_PASSKEY_EXPIRED") }, statusCode: StatusCodes.Status401Unauthorized)
+            : Results.Ok(new { code = code.Value.Code, otp = code.Value.Otp, seconds = code.Value.Seconds });
+    }
+
+    /// <summary>
+    /// «تثبيت العضوية على الشاشة الرئيسية»: أيقونة باسم الشركة (عنوان البطاقة من «تصميم بطاقة العضوية») تفتح
+    /// صفحة «بطاقتي» ملء الشاشة. الاسم واللون يأتيان من الصفحة نفسها، فلا حالة على الخادم.
+    /// </summary>
+    private static IResult CardApp(string? name, string? color)
+    {
+        var title = MembershipShop.Clean(name) is string clean ? (clean.Length <= 40 ? clean : clean[..40]) : "بطاقة العضوية";
+        var theme = MembershipCardDesign.Color(color) ?? MembershipCardDesign.DefaultBackground;
+        return Results.Json(new
+        {
+            id = "/membership/card",
+            name = title,
+            short_name = title,
+            lang = "ar",
+            dir = "rtl",
+            start_url = "/membership/card",
+            scope = "/membership/",
+            display = "standalone",
+            orientation = "portrait",
+            background_color = "#eef4fb",
+            theme_color = theme,
+            icons = new object[]
+            {
+                new { src = "/icons/icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-512.png", sizes = "512x512", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-maskable-512.png", sizes = "512x512", type = "image/png", purpose = "maskable" },
+            },
+        }, contentType: "application/manifest+json");
+    }
+
     private static IResult ApplePass(string? ticket, MembershipWalletService wallet)
     {
         var face = wallet.ReadTicket(ticket);
@@ -99,7 +259,14 @@ public static class MembershipWalletEndpoints
                 device.StationId,
                 body?.Code,
                 agent is null ? null : number => agent.ReadWalletCardAsync(number, cancellationToken),
-                cancellationToken);
+                cancellationToken,
+                agent is null ? null : code => agent.RedeemWalletCodeAsync(code, device.BusinessId, cancellationToken),
+                body?.Otp == true);
+            if (result.Status == "Expired")
+            {
+                return Results.Json(new { message = "انتهى هذا الرمز أو استُعمل. اطلب من الزبون فتح بطاقته من جديد." }, statusCode: StatusCodes.Status409Conflict);
+            }
+            if (result.Status == "Invalid" && body?.Otp == true) return Results.Json(new { message = "اكتب الخانات الأربع الظاهرة تحت رمز الزبون." }, statusCode: StatusCodes.Status400BadRequest);
             if (result.Status == "Invalid") return Results.Json(new { message = "هذا ليس رقم بطاقة عضوية." }, statusCode: StatusCodes.Status400BadRequest);
             return Results.Ok(new { status = result.Status, customerId = result.CustomerId, account = result.Account });
         }
@@ -203,6 +370,10 @@ public static class MembershipWalletEndpoints
         "MEMBERSHIP_CARD_NAME" => "اكتب اسمك (حرفان على الأقل).",
         "MEMBERSHIP_CARD_PHONE" => "رقم الجوال غير صحيح.",
         "MEMBERSHIP_CARD_BUSY" => "محاولات كثيرة. حاول بعد قليل.",
+        "MEMBERSHIP_CARD_USED" => "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد.",
+        "MEMBERSHIP_PASSKEY_EXPIRED" => "انتهت المهلة. حاول مرة أخرى.",
+        "MEMBERSHIP_PASSKEY_INVALID" => "لم يكتمل التحقق بالبصمة. حاول مرة أخرى.",
+        "MEMBERSHIP_PASSKEY_UNKNOWN" => "لا توجد بطاقة لهذه البصمة. اطلب من البائع رمز العضوية.",
         _ => "تعذر إنشاء البطاقة الآن. حاول بعد قليل.",
     };
 
@@ -213,8 +384,23 @@ public static class MembershipWalletEndpoints
         public string? Ticket { get; set; }
     }
 
+    private sealed class PasskeyBody
+    {
+        public string? State { get; set; }
+        public string? Session { get; set; }
+        public string? Name { get; set; }
+        public string? Phone { get; set; }
+        public string? Id { get; set; }
+        [System.Text.Json.Serialization.JsonPropertyName("clientDataJSON")]
+        public string? ClientDataJson { get; set; }
+        public string? AttestationObject { get; set; }
+        public string? AuthenticatorData { get; set; }
+        public string? Signature { get; set; }
+    }
+
     private sealed class ScanBody
     {
         public string? Code { get; set; }
+        public bool? Otp { get; set; }
     }
 }

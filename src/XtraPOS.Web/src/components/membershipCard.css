@@ -37,3 +37,17 @@
 .mcp-wallet svg { width: 26px; height: 26px; flex: none; }
 .mcp-hint { margin: 0; font-size: 15px; line-height: 1.6; color: #3b5470; }
 .mp-button:disabled { opacity: 0.5; }
+
+/* «العضوية بالبصمة»: الرمز المتغير (صالح دقيقة ولمسح واحد) وزر التثبيت على الشاشة الرئيسية. */
+.mc-live { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.mc-live img { width: min(62vw, 230px); height: auto; aspect-ratio: 1; display: block; image-rendering: pixelated; }
+.mc-live .mc-barcode { height: 84px; }
+.mc-live-bar { width: 100%; height: 6px; border-radius: 999px; background: #dfe7f0; overflow: hidden; }
+.mc-live-bar span { display: block; height: 100%; background: #12a36d; transition: width 1s linear; }
+.mc-live-note { font-size: 13px; color: #3b5470; }
+.mc-live-switch { border: 0; background: none; padding: 4px 8px; font: inherit; font-size: 13px; color: #0b3f6b; text-decoration: underline; }
+.mcp-install { min-height: 52px; width: 100%; border: 1.5px solid #0b3f6b; border-radius: 999px; background: #fff; color: #0b3f6b; font: inherit; font-size: 16px; font-weight: 700; }
+.mcp-steps { margin: 0; padding: 12px 14px; border-radius: 14px; background: #eef4fb; font-size: 15px; line-height: 1.7; color: #14365c; text-align: start; }
+.mc-live-otp { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mc-live-otp small { font-size: 13px; color: #3b5470; }
+.mc-live-otp strong { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: 2px; font-variant-numeric: tabular-nums; color: #14181f; }

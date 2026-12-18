@@ -2,6 +2,8 @@
 // لا يوجد باركود صنف بهذه الصيغة، فإذا مُسحت البطاقة في خانة رقم الصنف تُعامل كزبون لا كصنف.
 // المطابق في الخادم: MembershipWalletCard.cs.
 export const walletCardPrefix = "9944";
+// الرمز المتغير من بطاقة فُتحت بالبصمة (صالح دقيقة ولمسح واحد): الصيغة نفسها ببادئة 9945. المطابق: MembershipLiveCode.
+export const walletLiveCodePrefix = "9945";
 export const walletCardLength = 16;
 
 const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
@@ -22,7 +24,7 @@ function checkDigit(payload: string) {
   return String((10 - (sum % 10)) % 10);
 }
 
-/** رقم البطاقة من نص ممسوح أو مكتوب (فراغات وأرقام عربية مقبولة)، أو "" إن لم يكن بطاقة. */
+/** رقم البطاقة أو رمزها المتغير من نص ممسوح أو مكتوب (فراغات وأرقام عربية مقبولة)، أو "" إن لم يكن بطاقة. */
 export function walletCardNumber(scanned: string | null | undefined) {
   let digits = "";
   for (const item of (scanned ?? "").trim()) {
@@ -34,7 +36,7 @@ export function walletCardNumber(scanned: string | null | undefined) {
     else if (persian >= 0) digits += String(persian);
     else return "";
   }
-  if (digits.length !== walletCardLength || !digits.startsWith(walletCardPrefix)) return "";
+  if (digits.length !== walletCardLength || !(digits.startsWith(walletCardPrefix) || digits.startsWith(walletLiveCodePrefix))) return "";
   return checkDigit(digits.slice(0, -1)) === digits.slice(-1) ? digits : "";
 }
 
@@ -99,7 +101,7 @@ export function readableOn(background: string) {
 /** الاسم والجوال من وصف بطاقة غير مربوطة («بطاقة محفظة · الاسم · الجوال · …1234») لتعبئة شاشة زبون جديد. */
 export function walletAccountParts(account: string | null | undefined) {
   const parts = (account ?? "").split(" · ").map((part) => part.trim());
-  if (parts[0] !== "بطاقة محفظة" || parts.length < 3) return null;
+  if ((parts[0] !== "بطاقة عضوية" && parts[0] !== "بطاقة محفظة") || parts.length < 3) return null;
   const middle = parts.slice(1, -1);
   const phone = middle.length > 1 && /^\+?\d{7,15}$/.test(middle[middle.length - 1]) ? middle[middle.length - 1] : "";
   const name = (phone ? middle.slice(0, -1) : middle).join(" · ");

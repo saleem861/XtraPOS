@@ -20,11 +20,11 @@ public static partial class MembershipWalletCard
     public const int Length = 16;
     public const int MaxName = 60;
 
-    public static string NewNumber()
+    public static string NewNumber(string prefix = Prefix)
     {
         Span<char> digits = stackalloc char[Length];
-        Prefix.AsSpan().CopyTo(digits);
-        for (var index = Prefix.Length; index < Length - 1; index++)
+        prefix.AsSpan().CopyTo(digits);
+        for (var index = prefix.Length; index < Length - 1; index++)
         {
             digits[index] = (char)('0' + RandomNumberGenerator.GetInt32(10));
         }
@@ -32,9 +32,9 @@ public static partial class MembershipWalletCard
         return new string(digits);
     }
 
-    public static bool IsNumber(string? value)
+    public static bool IsNumber(string? value, string prefix = Prefix)
     {
-        if (value is not { Length: Length } || !value.StartsWith(Prefix, StringComparison.Ordinal)) return false;
+        if (value is not { Length: Length } || !value.StartsWith(prefix, StringComparison.Ordinal)) return false;
         foreach (var item in value)
         {
             if (item is < '0' or > '9') return false;
@@ -43,7 +43,7 @@ public static partial class MembershipWalletCard
     }
 
     /// <summary>ما يكتبه قارئ الباركود قد يحمل فراغات أو أرقاماً عربية؛ يعيد الرقم الصحيح أو null.</summary>
-    public static string? Normalize(string? scanned)
+    public static string? Normalize(string? scanned, string prefix = Prefix)
     {
         if (string.IsNullOrWhiteSpace(scanned)) return null;
         Span<char> digits = stackalloc char[Length];
@@ -62,7 +62,7 @@ public static partial class MembershipWalletCard
             digits[count++] = digit;
         }
         var number = new string(digits[..count]);
-        return IsNumber(number) ? number : null;
+        return IsNumber(number, prefix) ? number : null;
     }
 
     private static char CheckDigit(ReadOnlySpan<char> payload)
@@ -107,7 +107,7 @@ public static partial class MembershipWalletCard
     /// <summary>ما يراه البائع عن بطاقة لم تُربط بزبون بعد، وما يُحفظ وصفاً لها عند الربط.</summary>
     public static string Display(string number, string? name, string? phone)
     {
-        var parts = new List<string> { "بطاقة محفظة" };
+        var parts = new List<string> { "بطاقة عضوية" };
         if (!string.IsNullOrWhiteSpace(name)) parts.Add(name.Trim());
         if (!string.IsNullOrWhiteSpace(phone)) parts.Add(phone.Trim());
         parts.Add("…" + (number.Length > 4 ? number[^4..] : number));
@@ -133,6 +133,8 @@ public sealed partial record MembershipCardDesign
     public string? Address { get; init; }
     public string? Background { get; init; }
     public bool ShowTier { get; init; } = true;
+    /// <summary>لون البطاقة حسب تصنيف الزبون (ذهبي، فضي، برونزي…). لمن لا تصنيف مميزاً له يبقى لون الخلفية.</summary>
+    public bool ColorByTier { get; init; } = true;
     /// <summary>التصنيف المكتوب لمن لم يُعرف تصنيفه بعد (زبون جديد مسح رمز الشاشة).</summary>
     public string? DefaultTierText { get; init; }
 
@@ -143,7 +145,20 @@ public sealed partial record MembershipCardDesign
         Address = Text(wanted?.Address, 120),
         Background = Color(wanted?.Background),
         ShowTier = wanted?.ShowTier ?? true,
+        ColorByTier = wanted?.ColorByTier ?? true,
         DefaultTierText = Text(wanted?.DefaultTierText, 30),
+    };
+
+    /// <summary>لون التصنيف من اسم التسعيرة (الأسماء ثابتة من PriceTypeNames.sql). null للسعر العادي وغير المعروف.</summary>
+    public static string? TierColor(string? tier) => (tier ?? "").Trim() switch
+    {
+        "ذهبي" => "#9A7400",
+        "فضي" => "#5F6B7A",
+        "برونزي" => "#8A5A2E",
+        "المميز" => "#7A1F3D",
+        "الجملة" => "#3D2F73",
+        "مستهلك" => "#0F5E5E",
+        _ => null,
     };
 
     public static string? Color(string? value)
@@ -185,7 +200,7 @@ public sealed record MembershipWalletCardFace(
             clean.Title ?? MembershipShop.Clean(shopName) ?? "بطاقة عضوية",
             clean.Subtitle ?? MembershipCardDesign.DefaultSubtitle,
             clean.Address,
-            clean.Background ?? MembershipCardDesign.DefaultBackground,
+            (clean.ColorByTier ? MembershipCardDesign.TierColor(tier) : null) ?? clean.Background ?? MembershipCardDesign.DefaultBackground,
             shownTier);
     }
 }

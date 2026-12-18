@@ -7,7 +7,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./membershipCardDesign.css";
 
-const empty: CardDesign = { title: null, subtitle: null, address: null, background: null, showTier: true, defaultTierText: null };
+const empty: CardDesign = { title: null, subtitle: null, address: null, background: null, showTier: true, colorByTier: true, defaultTierText: null };
 
 /**
  * «تصميم بطاقة العضوية» (الإعدادات، المدير والمشرف): عنوان البطاقة (اسم الشركة)، السطر الثاني، العنوان،
@@ -63,7 +63,7 @@ export function MembershipCardDesignScreen({ session, onBack }: { session: Devic
         <form className="card-design-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <div className="card-design-fields">
             <p className="card-design-hint">
-              هذه البطاقة التي تظهر للزبون في محفظة هاتفه (Google Wallet أو Apple Wallet) بعد مسح رمز «بطاقة عضوية» على شاشة الزبون.
+              هذه البطاقة التي تظهر للزبون على هاتفه بعد مسح رمز «بطاقة عضوية» على شاشة الزبون، ويثبّتها على شاشته الرئيسية ويفتحها بالبصمة.
               ما تتركه فارغاً يأخذ القيمة الافتراضية.
             </p>
             <label>
@@ -94,7 +94,14 @@ export function MembershipCardDesignScreen({ session, onBack }: { session: Devic
               <input type="checkbox" checked={design.showTier} onChange={(event) => change({ showTier: event.target.checked })} />
               <span>
                 <strong>إظهار تصنيف الزبون على البطاقة</strong>
-                <small>يظهر نوع الزبون (مثل ذهبي أو فضي) حين تُنشأ البطاقة لزبون مسجل من شاشة تعديل الزبون.</small>
+                <small>يظهر نوع الزبون (مثل ذهبي أو فضي) حين تُنشأ البطاقة لزبون مسجل.</small>
+              </span>
+            </label>
+            <label className="card-design-check">
+              <input type="checkbox" checked={design.colorByTier !== false} onChange={(event) => change({ colorByTier: event.target.checked })} />
+              <span>
+                <strong>لون البطاقة حسب تصنيف الزبون</strong>
+                <small>ذهبي وفضي وبرونزي والمميز والجملة ومستهلك لكل منها لونه. السعر العادي ومن لا تصنيف له يأخذ لون الخلفية أعلاه.</small>
               </span>
             </label>
             {design.showTier ? (
