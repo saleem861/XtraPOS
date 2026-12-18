@@ -1,0 +1,29 @@
+/* «تصميم بطاقة العضوية» (18 ديسمبر 2026): الحقول يميناً والمعاينة الحيّة يساراً؛ على الهاتف عمود واحد والمعاينة أولاً. */
+.settings-screen.card-design { width: min(1100px, 100%); }
+.card-design-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 400px); gap: 24px; align-items: start; }
+.card-design-fields { display: grid; gap: 14px; min-width: 0; }
+.card-design-fields > label { display: grid; gap: 6px; font-weight: 700; }
+.card-design-fields > label > input { min-height: 48px; padding: 0 12px; border: 1px solid var(--xp-border, #c9d7e8); border-radius: 10px; font: inherit; font-size: 17px; background: #fff; min-width: 0; }
+.card-design-hint { margin: 0; color: var(--muted, #5c6d7c); font-size: 15px; line-height: 1.6; }
+.card-design-colors { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; min-width: 0; }
+.card-design-colors legend { padding: 0; font-weight: 700; }
+.card-design-colors > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.card-design-colors button { width: 44px; height: 44px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #9fb2c7; cursor: pointer; padding: 0; }
+.card-design-colors button.is-on { box-shadow: 0 0 0 3px #0b3f6b; }
+.card-design-custom { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.card-design-custom input { width: 52px; height: 44px; padding: 2px; border: 1px solid #9fb2c7; border-radius: 10px; background: #fff; cursor: pointer; }
+.card-design-check { display: flex !important; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--xp-border, #c9d7e8); border-radius: 12px; background: #fff; cursor: pointer; }
+.card-design-check input { width: 24px; height: 24px; margin-top: 2px; flex: none; }
+.card-design-check span { display: grid; gap: 4px; }
+.card-design-check small { font-weight: 400; color: #3d556e; font-size: 14px; line-height: 1.6; }
+.card-design-actions { display: flex; justify-content: space-between; gap: 12px; }
+.card-design-actions button { min-width: 160px; min-height: 52px; }
+.card-design-preview { position: sticky; top: 12px; display: grid; gap: 12px; justify-items: center; padding: 18px; border: 1px dashed #9fb2c7; border-radius: 18px; background: #f4f8fc; }
+.card-design-preview > strong { justify-self: start; }
+
+@media (max-width: 860px) {
+  .card-design-form { grid-template-columns: minmax(0, 1fr); }
+  .card-design-preview { position: static; order: -1; padding: 14px; }
+  .card-design-actions { flex-direction: column-reverse; }
+  .card-design-actions button { width: 100%; min-width: 0; }
+}

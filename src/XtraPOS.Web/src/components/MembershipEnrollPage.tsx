@@ -22,6 +22,10 @@ export function MembershipEnrollPage({ pathname }: { pathname: string }) {
     <MembershipPhoneShell tone="welcome" title="انضم إلى عضوية المحل">
       <p className="mp-text">اختر حسابك لربطه بعضويتك. في زيارتك القادمة يكفي أن تمسح الرمز عند البائع.</p>
       <MembershipProviderButtons googleHref={google} appleHref={appleStart} />
+      {/* «بطاقة المحفظة» (18 ديسمبر 2026): بديل بلا حساب، بطاقة بباركود في Google Wallet أو Apple Wallet. */}
+      <div className="mp-actions">
+        <a className="mp-button" href={`/membership/card/${encodeURIComponent(token)}`}>أو أضف بطاقة العضوية إلى محفظة هاتفك</a>
+      </div>
     </MembershipPhoneShell>
   );
 }

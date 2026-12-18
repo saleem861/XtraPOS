@@ -35,6 +35,7 @@ import { MoneyPointsScreen } from "./MoneyPointsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { MembershipRoutingAuditScreen } from "./MembershipRoutingAuditScreen";
 import { MembershipRoutingSettingsScreen } from "./MembershipRoutingSettingsScreen";
+import { MembershipCardDesignScreen } from "./MembershipCardDesignScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
 import { PurchasesScreen } from "./PurchasesScreen";
@@ -82,6 +83,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showFixedCosts, setShowFixedCosts] = useState(false);
   const [showStars, setShowStars] = useState(false);
   const [showRouting, setShowRouting] = useState(false);
+  const [showCardDesign, setShowCardDesign] = useState(false);
   const [showQuickItems, setShowQuickItems] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [showPurchases, setShowPurchases] = useState(false);
@@ -175,6 +177,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canManageStars ? [
       { id: "settings.stars", group: SETTINGS, title: "نجوم الزبائن", icon: Star, open: () => setShowStars(true) },
       { id: "settings.routing", group: SETTINGS, title: "توجيه التحقق", icon: UserCheck, open: () => setShowRouting(true) },
+      { id: "settings.cardDesign", group: SETTINGS, title: "تصميم بطاقة العضوية", icon: WalletCards, open: () => setShowCardDesign(true) },
     ] : []),
     ...(isAdmin ? [{ id: "settings.operationLog", group: SETTINGS, title: "سجل الترحيل", icon: ScrollText, open: () => setShowOperationLog(true) }] : []),
     ...(isAdmin && !session.follower ? [{ id: "settings.central", group: SETTINGS, title: "الربط المركزي", icon: Link2, open: () => setShowCentral(true) }] : []),
@@ -209,6 +212,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowDrawerMoves(false);
       setShowStars(false);
       setShowRouting(false);
+      setShowCardDesign(false);
       setShowQuickItems(false);
       setShowLicense(false);
       setShowPurchases(false);
@@ -488,6 +492,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     );
   }
 
+  if (showCardDesign && canManageStars) {
+    return <MembershipCardDesignScreen session={session} onBack={() => setShowCardDesign(false)} />;
+  }
+
   if (showRouting && canManageStars) {
     return <MembershipRoutingSettingsScreen session={session} onBack={() => setShowRouting(false)} />;
   }
@@ -634,6 +642,12 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowRouting(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><UserCheck /></span>
                 <span><strong>توجيه التحقق</strong></span>
+              </button>
+            ) : null}
+            {canManageStars ? (
+              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowCardDesign(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><WalletCards /></span>
+                <span><strong>تصميم بطاقة العضوية</strong></span>
               </button>
             ) : null}
             {isAdmin ? (

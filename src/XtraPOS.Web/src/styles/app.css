@@ -8861,3 +8861,42 @@ html.is-phone .user-permission-list li { flex-wrap: wrap; }
     transition-duration: 0.01s;
   }
 }
+
+/* «سعر استثنائي» في سطر السلة: شارة كبيرة مظللة تتلون، على سطرها الخاص حتى لا تتداخل مع اسم الصنف. */
+@keyframes pos-special-glow {
+  0%   { background: #fff1c2; border-color: #f59e0b; color: #92400e; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+  50%  { background: #ffd9e0; border-color: #e11d48; color: #9f1239; box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.18); }
+  100% { background: #fff1c2; border-color: #f59e0b; color: #92400e; box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+}
+
+.pos-special-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  align-self: start;
+  max-width: 100%;
+  margin-block: 4px 2px;
+  margin-inline-start: 6px;
+  padding: 3px 12px;
+  border: 2px solid #f59e0b;
+  border-radius: 999px;
+  background: #fff1c2;
+  color: #92400e;
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: nowrap;
+  vertical-align: middle;
+  animation: pos-special-glow 1.6s ease-in-out infinite;
+}
+
+.pos-special-badge::before {
+  content: "★";
+  margin-inline-end: 6px;
+}
+
+html.is-phone .pos-special-badge { margin-inline-start: 0; font-size: 15px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pos-special-badge { animation: none; }
+}

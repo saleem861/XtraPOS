@@ -1,0 +1,399 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Options;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Sync;
+
+namespace XtraPOS.Api.Membership;
+
+public sealed record MembershipCardDesignView(MembershipCardDesign Design, string ShopName, DateTime? UpdatedAtUtc, string? UpdatedByName, bool Stored);
+
+public sealed record MembershipWalletIssued(MembershipWalletCardFace Face, string Ticket, string? GoogleUrl, bool Apple, bool Delivered, string Kind);
+
+/// <summary>
+/// «بطاقة العضوية في المحفظة»: إصدار البطاقة على الموقع العام (الصفحة التي يفتحها هاتف الزبون)، تسليمها لشاشة
+/// البيع عبر الوسيط نفسه الذي يحمل حسابات Google، ومسح باركودها عند نقطة البيع.
+/// البطاقة في نظام العضوية «حساب» مزوّده Wallet ومعرّفه رقم البطاقة، فتسري عليها قواعد الربط والتحقق نفسها.
+/// </summary>
+public sealed class MembershipWalletService(
+    MembershipService membership,
+    MembershipRelay relay,
+    IOptions<MembershipOptions> options,
+    IDataProtectionProvider protection,
+    SqlConnectionFactory connections)
+{
+    public const string DesignMigrationMissing = "قاعدة البيانات لم تُحدَّث بعد لتصميم بطاقة العضوية.";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly ConcurrentDictionary<Guid, (MembershipCardDesign? Design, long ReadAt)> DesignCache = new();
+
+    public bool GoogleReady =>
+        !string.IsNullOrWhiteSpace(options.Value.WalletGoogleIssuerId) && File.Exists(options.Value.WalletGoogleKeyFile ?? "");
+
+    public bool AppleReady =>
+        !string.IsNullOrWhiteSpace(options.Value.WalletApplePassTypeId)
+        && !string.IsNullOrWhiteSpace(options.Value.WalletAppleTeamId)
+        && File.Exists(options.Value.WalletAppleCertificateFile ?? "");
+
+    // ---------------------------------------------------------------- التصميم (الإعدادات)
+
+    public async Task<MembershipCardDesignView> ReadDesignAsync(Guid businessId, CancellationToken cancellationToken)
+    {
+        await using var connection = await membership.OpenCentralAsync(cancellationToken);
+        var shop = await ShopNameAsync(connection, businessId, cancellationToken) ?? "";
+        if (!await TableExistsAsync(connection, cancellationToken)) return new MembershipCardDesignView(MembershipCardDesign.Clean(null), shop, null, null, false);
+        await using var command = new SqlCommand(
+            "SELECT DesignJson, UpdatedAt, UpdatedByName FROM dbo.MembershipCardDesigns WHERE BusinessID = @business;", connection);
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return new MembershipCardDesignView(MembershipCardDesign.Clean(null), shop, null, null, false);
+        return new MembershipCardDesignView(
+            Parse(reader.GetString(0)),
+            shop,
+            DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
+            reader.IsDBNull(2) ? null : reader.GetString(2),
+            true);
+    }
+
+    public async Task<MembershipCardDesignView> SaveDesignAsync(Guid businessId, MembershipCardDesign? wanted, string? userName, CancellationToken cancellationToken)
+    {
+        var design = MembershipCardDesign.Clean(wanted);
+        await using (var connection = await membership.OpenCentralAsync(cancellationToken))
+        {
+            if (!await TableExistsAsync(connection, cancellationToken)) throw new MembershipException("MEMBERSHIP_CARD_DESIGN_MIGRATION");
+            await using var command = new SqlCommand(
+                """
+                UPDATE dbo.MembershipCardDesigns
+                SET DesignJson = @json, UpdatedAt = SYSUTCDATETIME(), UpdatedByName = @by
+                WHERE BusinessID = @business;
+                IF @@ROWCOUNT = 0
+                    INSERT INTO dbo.MembershipCardDesigns (BusinessID, DesignJson, UpdatedAt, UpdatedByName)
+                    VALUES (@business, @json, SYSUTCDATETIME(), @by);
+                """, connection);
+            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            command.Parameters.Add("@json", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(design, Json);
+            command.Parameters.Add("@by", SqlDbType.NVarChar, 200).Value = (object?)userName ?? DBNull.Value;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        DesignCache.TryRemove(businessId, out _);
+        return await ReadDesignAsync(businessId, cancellationToken);
+    }
+
+    /// <summary>التصميم ليُنشر مع رمز النقطة أو رمز التسجيل. يُحفظ دقيقة في الذاكرة ولا يرمي أبداً.</summary>
+    public async Task<MembershipCardDesign?> DesignForPublishAsync(Guid businessId, CancellationToken cancellationToken)
+    {
+        var now = Environment.TickCount64;
+        if (DesignCache.TryGetValue(businessId, out var cached) && now - cached.ReadAt < 60_000) return cached.Design;
+        MembershipCardDesign? design = null;
+        try
+        {
+            var view = await ReadDesignAsync(businessId, cancellationToken);
+            design = view.Stored ? view.Design : null;
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+        {
+            design = null;
+        }
+        DesignCache[businessId] = (design, now);
+        return design;
+    }
+
+    /// <summary>اسم الزبون وجواله وتصنيفه (اسم تسعيرته) ليُكتب على بطاقته. لا يرمي أبداً.</summary>
+    public async Task<(string? Name, string? Phone, string? Tier, string? ShopName)> CustomerFaceAsync(Guid businessId, Guid? customerId, CancellationToken cancellationToken)
+    {
+        foreach (var central in new[] { true, false })
+        {
+            try
+            {
+                await using var connection = central ? await membership.OpenCentralAsync(cancellationToken) : new SqlConnection(connections.CreateBranchConnectionString());
+                if (!central) await connection.OpenAsync(cancellationToken);
+                var shop = await ShopNameAsync(connection, businessId, cancellationToken);
+                if (customerId is not Guid id || id == Guid.Empty) return (null, null, null, shop);
+                var found = await CustomerAsync(connection, id, cancellationToken);
+                if (found.Name is not null) return (found.Name, found.Phone, found.Tier, shop);
+            }
+            catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+            {
+            }
+        }
+        return (null, null, null, null);
+    }
+
+    private static async Task<(string? Name, string? Phone, string? Tier)> CustomerAsync(SqlConnection connection, Guid customerId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT customer.Name, customer.Phone, price.PriceName
+            FROM dbo.Customers AS customer
+            LEFT JOIN dbo.PriceTypes AS price ON price.PriceTypeID = customer.PriceTypeID
+            WHERE customer.CustomerID = @id;
+            """, connection);
+        command.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = customerId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return (null, null, null);
+        return (reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2));
+    }
+
+    private static async Task<string?> ShopNameAsync(SqlConnection connection, Guid businessId, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            "SELECT BusinessName, BusinessDisplayName FROM dbo.Businesses WHERE BusinessID = @business;", connection);
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        return MembershipShop.From(reader.IsDBNull(0) ? null : reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), null)?.ShopName;
+    }
+
+    private static async Task<bool> TableExistsAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.MembershipCardDesigns', N'U') IS NULL THEN 0 ELSE 1 END;", connection);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
+    }
+
+    private static MembershipCardDesign Parse(string json)
+    {
+        try
+        {
+            return MembershipCardDesign.Clean(JsonSerializer.Deserialize<MembershipCardDesign>(json, Json));
+        }
+        catch (JsonException)
+        {
+            return MembershipCardDesign.Clean(null);
+        }
+    }
+
+    // ---------------------------------------------------------------- صفحة الهاتف (الموقع العام)
+
+    /// <summary>ما يعرفه الموقع عن الرمز الممسوح: من الوسيط إن نشره فرع، وإلا من قاعدة الموقع نفسها.</summary>
+    public async Task<MembershipWalletContext?> ContextAsync(string token, CancellationToken cancellationToken)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token)) return null;
+        var relayed = relay.ReadWalletContext(token, DateTime.UtcNow);
+        if (relayed is not null) return relayed;
+        try
+        {
+            await using var connection = await membership.OpenCentralAsync(cancellationToken);
+            Guid? business = null;
+            await using (var counter = new SqlCommand("SELECT BusinessID FROM dbo.MembershipCounterCodes WHERE PublicToken = @token;", connection))
+            {
+                counter.Parameters.AddWithValue("@token", token);
+                if (await counter.ExecuteScalarAsync(cancellationToken) is Guid id) business = id;
+            }
+            if (business is Guid counterBusiness)
+            {
+                var shop = await ShopNameAsync(connection, counterBusiness, cancellationToken);
+                return new MembershipWalletContext("Counter", shop, await DesignForPublishAsync(counterBusiness, cancellationToken), null, null, null);
+            }
+
+            Guid? customer = null;
+            var expired = false;
+            await using (var enrollment = new SqlCommand(
+                "SELECT BusinessID, CustomerID, Status, ExpiresAt FROM dbo.MembershipEnrollmentRequests WHERE TokenHash = @hash;", connection))
+            {
+                enrollment.Parameters.Add("@hash", SqlDbType.Binary, 32).Value = MembershipTokens.Hash(token);
+                await using var reader = await enrollment.ExecuteReaderAsync(cancellationToken);
+                if (!await reader.ReadAsync(cancellationToken)) return null;
+                business = reader.GetGuid(0);
+                customer = reader.IsDBNull(1) ? null : reader.GetGuid(1);
+                expired = reader.GetString(2) != "Pending" || DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc) <= DateTime.UtcNow;
+            }
+            var face = await CustomerFaceAsync(business.Value, customer, cancellationToken);
+            return new MembershipWalletContext(expired ? "Expired" : "Enrollment", face.ShopName, await DesignForPublishAsync(business.Value, cancellationToken), face.Name, face.Phone, face.Tier);
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// ينشئ البطاقة (أو يعيد بطاقة الهاتف المحفوظة في ticket) ويسلّمها: لرمز النقطة تصل شاشة البيع كحساب ممسوح،
+    /// ولرمز التسجيل (شاشة إضافة/تعديل زبون) تصل البائع كحساب مثبت يُربط بالزبون عند الحفظ.
+    /// </summary>
+    public async Task<MembershipWalletIssued> IssueAsync(string token, string? name, string? phone, string? ticket, string? origin, CancellationToken cancellationToken)
+    {
+        var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
+        if (context.Kind == "Expired") throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+        var saved = MembershipWalletTicket.Unprotect(protection, ticket);
+        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name
+            ?? throw new MembershipException("MEMBERSHIP_CARD_NAME");
+        var cardPhone = MembershipWalletCard.CleanPhone(context.CustomerPhone) ?? MembershipWalletCard.CleanPhone(phone) ?? saved?.Phone;
+        if (!string.IsNullOrWhiteSpace(phone) && MembershipWalletCard.CleanPhone(phone) is null) throw new MembershipException("MEMBERSHIP_CARD_PHONE");
+        var number = saved?.Number ?? MembershipWalletCard.NewNumber();
+        var face = MembershipWalletCardFace.From(number, cardName, cardPhone, context.ShopName, context.Card, context.Tier ?? saved?.Tier);
+        var display = MembershipWalletCard.Display(number, cardName, cardPhone);
+        relay.SaveCard(new MembershipWalletCardInfo(number, cardName, cardPhone), DateTime.UtcNow);
+
+        var delivered = false;
+        if (context.Kind == "Counter")
+        {
+            if (relay.ReadCounter(token, DateTime.UtcNow) is not null)
+            {
+                delivered = relay.CompleteCounterRemembered(token, MembershipWalletCard.Provider, number, display, display, DateTime.UtcNow);
+            }
+            else
+            {
+                try
+                {
+                    var status = await membership.CounterStatusAsync(token, cancellationToken);
+                    if (status.Status == "Pending")
+                    {
+                        await membership.ApplyRemoteCounterAsync(token, new SharedCounterView("Verified", MembershipWalletCard.Provider, number, display, display), cancellationToken);
+                        delivered = true;
+                    }
+                }
+                catch (Exception exception) when (exception is MembershipException or SqlException)
+                {
+                    delivered = false;
+                }
+            }
+        }
+        else
+        {
+            delivered = relay.CompleteEnrollmentCard(token, number, display, DateTime.UtcNow)
+                || await CompleteEnrollmentInSqlAsync(token, number, display, cancellationToken);
+            if (!delivered) throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
+        }
+
+        return new MembershipWalletIssued(face, MembershipWalletTicket.Protect(protection, face), GoogleUrl(face, origin), AppleReady, delivered, context.Kind);
+    }
+
+    /// <summary>المسار المباشر (الموقع يملك القاعدة): مثل ما يفعله دخول Google لرمز التسجيل، بلا جولة دخول.</summary>
+    private async Task<bool> CompleteEnrollmentInSqlAsync(string token, string number, string display, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var connection = await membership.OpenCentralAsync(cancellationToken);
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+            await using (var update = new SqlCommand(
+                """
+                UPDATE dbo.MembershipEnrollmentRequests
+                SET Provider = @provider, ProviderSubject = @subject, ProviderEmail = @display, ProviderAccountDisplay = @display
+                WHERE TokenHash = @hash AND Status = N'Pending' AND ExpiresAt > SYSUTCDATETIME();
+                """, connection, transaction))
+            {
+                update.Parameters.AddWithValue("@provider", MembershipWalletCard.Provider);
+                update.Parameters.AddWithValue("@subject", number);
+                update.Parameters.AddWithValue("@display", display);
+                update.Parameters.Add("@hash", SqlDbType.Binary, 32).Value = MembershipTokens.Hash(token);
+                if (await update.ExecuteNonQueryAsync(cancellationToken) != 1)
+                {
+                    await transaction.RollbackAsync(cancellationToken);
+                    return false;
+                }
+            }
+            await using (var insert = new SqlCommand(
+                """
+                INSERT INTO dbo.MembershipAuthAttempts
+                    (AttemptID, BusinessID, CustomerID, Provider, StateHash, Nonce, PkceVerifier, ProviderSubject, Status, ExpiresAt, CreatedAt, OwnershipVerifiedAt)
+                VALUES
+                    (NEWID(), NULL, NULL, @provider, @state, N'wallet', N'wallet', @subject, N'Authenticated', DATEADD(minute, 15, SYSUTCDATETIME()), SYSUTCDATETIME(), NULL);
+                """, connection, transaction))
+            {
+                insert.Parameters.AddWithValue("@provider", MembershipWalletCard.Provider);
+                insert.Parameters.Add("@state", SqlDbType.Binary, 32).Value = RandomNumberGenerator.GetBytes(32);
+                insert.Parameters.AddWithValue("@subject", number);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException)
+        {
+            return false;
+        }
+    }
+
+    public string? GoogleUrl(MembershipWalletCardFace face, string? origin)
+    {
+        if (!GoogleReady) return null;
+        var account = GoogleWalletPass.ReadServiceAccount(options.Value.WalletGoogleKeyFile);
+        if (account is null) return null;
+        try
+        {
+            return GoogleWalletPass.SaveUrl(options.Value.WalletGoogleIssuerId!.Trim(), account, origin, face, DateTime.UtcNow);
+        }
+        catch (Exception exception) when (exception is CryptographicException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    public MembershipWalletCardFace? ReadTicket(string? ticket) => MembershipWalletTicket.Unprotect(protection, ticket);
+
+    public byte[]? ApplePass(MembershipWalletCardFace face)
+    {
+        if (!AppleReady) return null;
+        var settings = options.Value;
+        try
+        {
+            using var signer = new X509Certificate2(settings.WalletAppleCertificateFile!, settings.WalletAppleCertificatePassword, X509KeyStorageFlags.EphemeralKeySet);
+            using var intermediate = File.Exists(settings.WalletAppleWwdrFile ?? "") ? new X509Certificate2(settings.WalletAppleWwdrFile!) : null;
+            return AppleWalletPass.Build(settings.WalletApplePassTypeId!.Trim(), settings.WalletAppleTeamId!.Trim(), face, signer, intermediate, DateTime.UtcNow);
+        }
+        catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    // ---------------------------------------------------------------- نقطة البيع (قارئ الباركود)
+
+    /// <summary>
+    /// البائع مسح باركود البطاقة بقارئ الباركود. بطاقة مربوطة بزبون = تحقق ناجح له. بطاقة غير مربوطة تُحفظ دقائق
+    /// عند هذه النقطة كحساب غير مسجّل، فيربطها البائع بزبون أو يضيف زبوناً جديداً بالأزرار المعتادة.
+    /// </summary>
+    public async Task<(string Status, Guid? CustomerId, string? Account)> ScanAsync(
+        Guid businessId, Guid branchId, Guid counterId, string? scanned, Func<string, Task<MembershipWalletCardInfo?>>? lookup, CancellationToken cancellationToken)
+    {
+        var number = MembershipWalletCard.Normalize(scanned);
+        if (number is null) return ("Invalid", null, null);
+        await using (var connection = await membership.OpenCentralAsync(cancellationToken))
+        {
+            await using var find = new SqlCommand(
+                """
+                UPDATE dbo.CustomerMembershipIdentities
+                SET LastAuthenticatedAt = SYSUTCDATETIME()
+                OUTPUT inserted.CustomerID
+                WHERE Provider = @provider AND ProviderSubject = @subject AND Status = N'Active';
+                """, connection);
+            find.Parameters.AddWithValue("@provider", MembershipWalletCard.Provider);
+            find.Parameters.AddWithValue("@subject", number);
+            if (await find.ExecuteScalarAsync(cancellationToken) is Guid customer) return ("Verified", customer, null);
+        }
+
+        var info = relay.ReadCard(number);
+        if (info is null && lookup is not null)
+        {
+            try
+            {
+                info = await lookup(number);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException)
+            {
+                info = null;
+            }
+        }
+        var display = MembershipWalletCard.Display(number, info?.Name, info?.Phone);
+        await membership.EnsureCounterTokenAsync(businessId, branchId, counterId, cancellationToken);
+        await using (var connection = await membership.OpenCentralAsync(cancellationToken))
+        {
+            await using var pending = new SqlCommand(
+                """
+                UPDATE dbo.MembershipCounterCodes
+                SET PendingProvider = @provider, PendingSubject = @subject, PendingEmail = @display, PendingAt = SYSUTCDATETIME()
+                WHERE CounterID = @id;
+                """, connection);
+            pending.Parameters.AddWithValue("@provider", MembershipWalletCard.Provider);
+            pending.Parameters.AddWithValue("@subject", number);
+            pending.Parameters.AddWithValue("@display", display);
+            pending.Parameters.AddWithValue("@id", counterId);
+            await pending.ExecuteNonQueryAsync(cancellationToken);
+        }
+        return ("Unlinked", null, display);
+    }
+}

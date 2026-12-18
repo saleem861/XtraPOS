@@ -9,6 +9,7 @@ import { ExceptionalPricesScreen } from "./ExceptionalPricesScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { clearNewCustomerDraft, pendingEnrollmentKey, writeNewCustomerDraft } from "../membership/newCustomerDraft";
 import { CustomerMembershipSection } from "./CustomerMembershipSection";
+import { walletAccountParts } from "../membership/walletCard";
 import { FullKeyboard } from "./FullKeyboard";
 import {
   alternatePalestinianPrefix,
@@ -156,6 +157,12 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     clearNewCustomerDraft();
     setPendingEnrollment("");
     setMembershipDisplay(scannedAccount);
+    // بطاقة محفظة غير مربوطة مُسحت عند البيع: اسم صاحبها وجواله كما كتبهما على هاتفه يُعبَّآن هنا.
+    const card = walletAccountParts(scannedAccount);
+    if (card) {
+      setName((current) => current || card.name);
+      if (card.phone && !card.phone.startsWith("+")) setWhatsAppLocal((current) => current || card.phone);
+    }
   }, [customerId, scannedAccount]);
 
   useEffect(() => {
