@@ -24,7 +24,7 @@ export function MembershipEnrollPage({ pathname }: { pathname: string }) {
       <MembershipProviderButtons googleHref={google} appleHref={appleStart} />
       {/* «بطاقة المحفظة» (18 ديسمبر 2026): بديل بلا حساب، بطاقة بباركود في Google Wallet أو Apple Wallet. */}
       <div className="mp-actions">
-        <a className="mp-button" href={`/membership/card/${encodeURIComponent(token)}`}>أو أضف بطاقة العضوية إلى محفظة هاتفك</a>
+        <a className="mp-button" href={`/membership/card/${encodeURIComponent(token)}`}>أو فعّل بطاقة العضوية بالبصمة</a>
       </div>
     </MembershipPhoneShell>
   );

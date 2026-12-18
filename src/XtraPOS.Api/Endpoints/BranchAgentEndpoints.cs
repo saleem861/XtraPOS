@@ -20,6 +20,7 @@ public static class BranchAgentEndpoints
         app.MapGet("/api/branch-agent/membership/counter/{token}", ReadPublishedCounter);
         app.MapPost("/api/branch-agent/membership/counter/{token}/consume", ConsumePublishedCounter);
         app.MapGet("/api/branch-agent/membership/card/{number}", ReadWalletCard);
+        app.MapPost("/api/branch-agent/membership/card-code/{code}", RedeemWalletCode);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -153,8 +154,18 @@ public static class BranchAgentEndpoints
             return Results.BadRequest(new { message = "رمز الكاونتر غير مكتمل." });
         }
 
-        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card);
+        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card, request.Customer, request.BusinessId);
         return Results.NoContent();
+    }
+
+    /// <summary>البائع مسح الرمز المتغير من هاتف الزبون: الموقع يعيد رقم البطاقة ويلغي الرمز (مسح واحد).</summary>
+    private static IResult RedeemWalletCode(string code, Guid? business, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay, MembershipPasskeyStore passkeys)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        // 4 خانات = «إدخال OTP» (لبطاقات شركة الفرع فقط)، و16 رقماً = الرمز الممسوح.
+        var number = code.Length == 4 ? passkeys.RedeemShort(code, business ?? Guid.Empty, DateTime.UtcNow) : passkeys.Redeem(code, DateTime.UtcNow);
+        if (number is null) return Results.NotFound();
+        return Results.Ok(relay.ReadCard(number) ?? new MembershipWalletCardInfo(number, null, null));
     }
 
     private static IResult ReadWalletCard(string number, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay)

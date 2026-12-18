@@ -477,16 +477,24 @@ public sealed class BranchAgentWorker(
         return await response.Content.ReadFromJsonAsync<MembershipWalletCardInfo>(Json, cancellationToken);
     }
 
+    public async Task<MembershipWalletCardInfo?> RedeemWalletCodeAsync(string code, Guid businessId, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/card-code/" + Uri.EscapeDataString(code) + "?business=" + businessId.ToString("D"), null, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<MembershipWalletCardInfo>(Json, cancellationToken);
+    }
+
     /// <param name="card">تصميم بطاقة المحفظة: يُنشر مع الرمز عند فتح شاشة البيع (بلا انتظار مهلة النشر).</param>
-    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken, MembershipCardDesign? card = null)
+    /// <param name="customer">الزبون المُدخل في البيع تغيّر: يُنشر فوراً ليظهر اسمه على بطاقته.</param>
+    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null)
     {
         var now = DateTime.UtcNow.Ticks;
-        if (card is null && _counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
+        if (card is null && customer is null && _counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
         {
             return true;
         }
 
-        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card }, cancellationToken);
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card, customer, businessId }, cancellationToken);
         if (response is null || !response.IsSuccessStatusCode)
         {
             DiagnosticLog.Write(environment, "membership-counter", "public-publish-failed");

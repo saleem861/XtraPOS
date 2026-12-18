@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { code128Bars, readableOn, spacedCardNumber } from "../membership/walletCard";
 import "./membershipCard.css";
 
@@ -27,7 +28,7 @@ export function CardBarcode({ number }: { number: string }) {
 }
 
 /** شكل البطاقة: على هاتف الزبون بعد إنشائها، وفي معاينة «تصميم بطاقة العضوية» بالإعدادات. */
-export function MembershipCardFace({ card, sampleBarcode = false }: { card: WalletCardFace; sampleBarcode?: boolean }) {
+export function MembershipCardFace({ card, sampleBarcode = false, live }: { card: WalletCardFace; sampleBarcode?: boolean; live?: ReactNode }) {
   const text = readableOn(card.background);
   const number = card.number || (sampleBarcode ? "9944000000000000" : "");
   return (
@@ -44,7 +45,7 @@ export function MembershipCardFace({ card, sampleBarcode = false }: { card: Wall
         <span className="mc-label">العضو</span>
         <strong className="mc-name">{card.name || "اسم الزبون"}</strong>
       </div>
-      {number ? (
+      {live ? <div className="mc-code">{live}</div> : number ? (
         <div className="mc-code">
           <CardBarcode number={number} />
           <span className="mc-number" dir="ltr">{card.spaced || spacedCardNumber(number)}</span>

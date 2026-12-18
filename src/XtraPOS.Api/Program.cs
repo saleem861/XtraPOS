@@ -163,6 +163,7 @@ if (builder.Environment.IsHostedSite() || isBranchAgent)
     });
 }
 builder.Services.AddSingleton<MembershipRelay>();
+builder.Services.AddSingleton<MembershipPasskeyStore>();
 builder.Services.AddScoped<MembershipService>();
 builder.Services.AddScoped<MembershipCodeExchange>();
 builder.Services.AddScoped<IMembershipIdTokenValidator, MembershipIdTokenValidator>();

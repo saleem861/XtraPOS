@@ -13,6 +13,9 @@ describe("wallet membership card", () => {
     expect(walletCardNumber("99440000000000000")).toBe("");
     expect(walletCardNumber("9944abc000000000")).toBe("");
     expect(walletCardNumber("")).toBe("");
+    // الرمز المتغير من بطاقة فُتحت بالبصمة (بادئة 9945) يُعامل كزبون أيضاً.
+    expect(walletCardNumber("9945000000000009")).toBe("9945000000000009");
+    expect(walletCardNumber("9945000000000000")).toBe("");
   });
 
   it("points the customer screen code at the card page of the same counter", () => {

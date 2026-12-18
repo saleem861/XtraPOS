@@ -50,7 +50,7 @@ export function ApplicationRoot({
     return <MyLogPage />;
   }
 
-  if (pathname.startsWith("/membership/card/")) {
+  if (pathname.startsWith("/membership/card/") || pathname === "/membership/card") {
     return <MembershipCardPage pathname={pathname} />;
   }
 

@@ -55,6 +55,7 @@ public sealed class MembershipRelay
             entry.CustomerName = MembershipWalletCard.CleanName(publish.CustomerName);
             entry.CustomerPhone = MembershipWalletCard.CleanPhone(publish.CustomerPhone);
             entry.Tier = MembershipShop.Clean(publish.Tier);
+            if (entry.Card is not null && entry.BusinessId != Guid.Empty) RememberDesign(entry.BusinessId, entry.ShopName, entry.Card);
             Save();
         }
     }
@@ -114,7 +115,7 @@ public sealed class MembershipRelay
         }
     }
 
-    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null, MembershipCardDesign? card = null)
+    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null)
     {
         if (!MembershipLinks.IsEnrollmentToken(token)) throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         lock (_gate)
@@ -135,6 +136,31 @@ public sealed class MembershipRelay
                 entry.BranchName = MembershipShop.Clean(branchName);
             }
             if (card is not null) entry.Card = MembershipCardDesign.Clean(card);
+            if (businessId is Guid business && business != Guid.Empty)
+            {
+                entry.BusinessId = business;
+                if (card is not null) RememberDesign(business, entry.ShopName, entry.Card);
+            }
+            if (customer is not null)
+            {
+                var name = MembershipWalletCard.CleanName(customer.Name);
+                if (name is null)
+                {
+                    entry.CustomerKey = null;
+                    entry.CustomerName = null;
+                    entry.CustomerPhone = null;
+                    entry.Tier = null;
+                    entry.CustomerUsed = false;
+                }
+                else
+                {
+                    if (entry.CustomerKey != customer.Key) entry.CustomerUsed = false;
+                    entry.CustomerKey = customer.Key;
+                    entry.CustomerName = name;
+                    entry.CustomerPhone = MembershipWalletCard.CleanPhone(customer.Phone);
+                    entry.Tier = MembershipShop.Clean(customer.Tier);
+                }
+            }
             Save();
         }
     }
@@ -157,10 +183,15 @@ public sealed class MembershipRelay
         lock (_gate)
         {
             var counter = FindCounter(token);
-            if (counter is not null) return new MembershipWalletContext("Counter", counter.ShopName, counter.Card, null, null, null);
+            if (counter is not null)
+            {
+                // اسم الزبون يُعرض فقط وشاشة البيع مفتوحة الآن على هذا الزبون، ولأول بطاقة فقط.
+                if (counter.CustomerName is null || !Fresh(counter, utcNow)) return new MembershipWalletContext("Counter", counter.ShopName, counter.Card, null, null, null) { BusinessId = counter.BusinessId };
+                return new MembershipWalletContext(counter.CustomerUsed ? "Used" : "Counter", counter.ShopName, counter.Card, counter.CustomerName, counter.CustomerPhone, counter.Tier) { BusinessId = counter.BusinessId };
+            }
             var entry = Find(token);
             if (entry is null) return null;
-            return new MembershipWalletContext(entry.ExpiresAtUtc <= utcNow ? "Expired" : "Enrollment", entry.ShopName, entry.Card, entry.CustomerName, entry.CustomerPhone, entry.Tier);
+            return new MembershipWalletContext(entry.ExpiresAtUtc <= utcNow ? "Expired" : "Enrollment", entry.ShopName, entry.Card, entry.CustomerName, entry.CustomerPhone, entry.Tier) { BusinessId = entry.BusinessId };
         }
     }
 
@@ -187,6 +218,42 @@ public sealed class MembershipRelay
             entry.Verifier = null;
             Save();
             return true;
+        }
+    }
+
+    /// <summary>آخر تصميم نشرته الشركة: تُعاد به كتابة كل بطاقة عند فتحها، فتغيير «تصميم بطاقة العضوية» يصل الجميع.</summary>
+    public (string? ShopName, MembershipCardDesign Card)? ReadDesign(Guid? businessId)
+    {
+        if (businessId is not Guid business || business == Guid.Empty) return null;
+        lock (_gate)
+        {
+            var entry = _document.Designs.FirstOrDefault(item => item.BusinessId == business);
+            return entry?.Card is null ? null : (entry.ShopName, entry.Card);
+        }
+    }
+
+    private void RememberDesign(Guid businessId, string? shopName, MembershipCardDesign? card)
+    {
+        if (card is null) return;
+        var entry = _document.Designs.FirstOrDefault(item => item.BusinessId == businessId);
+        if (entry is null)
+        {
+            entry = new DesignEntry { BusinessId = businessId };
+            _document.Designs.Add(entry);
+        }
+        entry.ShopName = shopName ?? entry.ShopName;
+        entry.Card = card;
+    }
+
+    /// <summary>أُنشئت بطاقة للزبون المُدخل في البيع: الرمز لا ينشئ له بطاقة ثانية حتى يدخله البائع من جديد.</summary>
+    public void MarkCounterCustomerUsed(string token)
+    {
+        lock (_gate)
+        {
+            var entry = FindCounter(token);
+            if (entry?.CustomerName is null) return;
+            entry.CustomerUsed = true;
+            Save();
         }
     }
 
@@ -414,6 +481,14 @@ public sealed class MembershipRelay
         public List<RelayEntry> Entries { get; set; } = [];
         public List<CounterEntry> Counters { get; set; } = [];
         public List<CardEntry> Cards { get; set; } = [];
+        public List<DesignEntry> Designs { get; set; } = [];
+    }
+
+    private sealed class DesignEntry
+    {
+        public Guid BusinessId { get; set; }
+        public string? ShopName { get; set; }
+        public MembershipCardDesign? Card { get; set; }
     }
 
     private sealed class CardEntry
@@ -431,6 +506,12 @@ public sealed class MembershipRelay
         public string? ShopName { get; set; }
         public string? BranchName { get; set; }
         public MembershipCardDesign? Card { get; set; }
+        public Guid? BusinessId { get; set; }
+        public string? CustomerKey { get; set; }
+        public string? CustomerName { get; set; }
+        public string? CustomerPhone { get; set; }
+        public string? Tier { get; set; }
+        public bool CustomerUsed { get; set; }
         public string? ResultStatus { get; set; }
         public string? Provider { get; set; }
         public string? Subject { get; set; }

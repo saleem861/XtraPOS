@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
+import QRCode from "qrcode";
+import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
+import { createPasskey, passkeysSupported, readPasskey } from "../membership/passkey";
+import { spacedCardNumber } from "../membership/walletCard";
 
 /** بطاقة هذا الهاتف (مشفّرة من الخادم): مسح الرمز مرة أخرى يعيد البطاقة نفسها بدل إنشاء بطاقة جديدة. */
 export const walletTicketKey = "vellpos-wallet-card";
@@ -10,27 +13,35 @@ interface Context {
   shopName?: string | null;
   customerName?: string | null;
   hasCard?: boolean;
-  google?: boolean;
-  apple?: boolean;
   card?: WalletCardFace;
   message?: string;
 }
 
 interface Issued {
-  kind?: string;
-  delivered?: boolean;
+  kind?: string | null;
+  delivered?: boolean | null;
   ticket?: string;
-  googleUrl?: string | null;
-  appleUrl?: string | null;
   card?: WalletCardFace;
   message?: string;
+  /** بطاقة فُتحت بالبصمة: جلسة قصيرة تجدد الرمز المتغير، والرمز الحالي وعمره بالثواني. */
+  passkey?: boolean;
+  session?: string;
+  code?: string;
+  /** أربع خانات يكتبها البائع بيده («إدخال OTP») إن لم يكن عنده قارئ يقرأ من الشاشة. */
+  otp?: string | null;
+  seconds?: number;
 }
 
 type View =
   | { kind: "loading" }
   | { kind: "form"; context: Context }
+  | { kind: "open" }
   | { kind: "card"; issued: Issued }
   | { kind: "error"; text: string };
+
+interface InstallPrompt extends Event {
+  prompt: () => Promise<void>;
+}
 
 function readTicket() {
   try {
@@ -40,44 +51,146 @@ function readTicket() {
   }
 }
 
+function saveTicket(ticket: string) {
+  try {
+    localStorage.setItem(walletTicketKey, ticket);
+  } catch {
+    // بلا تخزين (تصفح خاص): البطاقة تظهر الآن وتُضاف إلى المحفظة كالمعتاد.
+  }
+}
+
 function isApplePhone() {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.userAgent.includes("Mac") && navigator.maxTouchPoints > 1);
 }
 
+function isInstalled() {
+  return window.matchMedia?.("(display-mode: standalone)").matches === true || (navigator as { standalone?: boolean }).standalone === true;
+}
+
+async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; status: number; body: T }> {
+  const response = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as T };
+}
+
+/** أيقونة الشاشة الرئيسية تحمل اسم الشركة من تصميم البطاقة. */
+function useCardApp(card: WalletCardFace | undefined) {
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const previous = link?.getAttribute("href") ?? null;
+    const title = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const previousTitle = title?.getAttribute("content") ?? null;
+    const name = card?.title?.trim();
+    link?.setAttribute("href", name
+      ? `/api/membership/card-app.webmanifest?name=${encodeURIComponent(name)}&color=${encodeURIComponent(card?.background ?? "")}`
+      : "/membership-card.webmanifest");
+    title?.setAttribute("content", name || "عضويتي");
+    return () => {
+      if (link && previous) link.setAttribute("href", previous);
+      if (title && previousTitle) title.setAttribute("content", previousTitle);
+    };
+  }, [card?.title, card?.background]);
+}
+
+/** الرمز المتغير: QR (أو باركود لقارئ لا يقرأ QR) مع عدّاد، يتجدد تلقائياً قبل انتهائه. */
+function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void }) {
+  const [code, setCode] = useState(issued.code ?? "");
+  const [otp, setOtp] = useState(issued.otp ?? "");
+  const [left, setLeft] = useState(issued.seconds ?? 60);
+  const [total, setTotal] = useState(issued.seconds ?? 60);
+  const [image, setImage] = useState("");
+  const [bars, setBars] = useState(false);
+  const renewing = useRef(false);
+
+  useEffect(() => {
+    let stop = false;
+    if (!code) return undefined;
+    void QRCode.toDataURL(code, { margin: 1, width: 460, errorCorrectionLevel: "M" }).then((data) => { if (!stop) setImage(data); }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [code]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLeft((value) => {
+        const next = value - 1;
+        // يتجدد قبل 8 ثوانٍ من انتهائه، فلا يمسح البائع رمزاً على وشك الانتهاء.
+        if (next <= 8 && !renewing.current) {
+          renewing.current = true;
+          void post<{ code?: string; otp?: string | null; seconds?: number }>("/api/membership/my-card/code", { session: issued.session })
+            .then((result) => {
+              if (result.ok && result.body.code) {
+                setCode(result.body.code);
+                setOtp(result.body.otp ?? "");
+                setTotal(result.body.seconds ?? 60);
+                setLeft(result.body.seconds ?? 60);
+              } else if (result.status === 401) {
+                onExpired();
+              }
+            })
+            .catch(() => undefined)
+            .finally(() => { renewing.current = false; });
+        }
+        return Math.max(next, 0);
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [issued.session, onExpired]);
+
+  return (
+    <div className="mc-live">
+      {bars ? <CardBarcode number={code} /> : image ? <img src={image} alt="رمز العضوية" /> : null}
+      {bars ? <span className="mc-number" dir="ltr">{spacedCardNumber(code)}</span> : null}
+      {otp ? <span className="mc-live-otp"><small>أو أعطِ البائع هذا الرقم</small><strong dir="ltr" aria-label={`رقم الإدخال ${otp}`}>{otp.split("").join(" ")}</strong></span> : null}
+      <div className="mc-live-bar" aria-hidden="true"><span style={{ width: `${Math.round((left / Math.max(total, 1)) * 100)}%` }} /></div>
+      <span className="mc-live-note">{left > 0 ? `الرمز يتجدد تلقائياً · ${left} ث` : "جارٍ تجديد الرمز…"}</span>
+      <button type="button" className="mc-live-switch" onClick={() => setBars((value) => !value)}>{bars ? "إظهار رمز QR" : "القارئ لا يقرأ QR؟ أظهر باركود"}</button>
+    </div>
+  );
+}
+
 /**
- * «بطاقة العضوية في المحفظة»: صفحة هاتف الزبون بعد مسح رمز «بطاقة عضوية» على شاشة الزبون، أو رمز التسجيل من
- * شاشة إضافة/تعديل زبون. يكتب اسمه (إن لم يكن معروفاً) فتظهر بطاقته بباركود خاص به وزر إضافتها إلى المحفظة.
+ * «بطاقة العضوية»: صفحة هاتف الزبون بعد مسح رمز «بطاقة عضوية» على شاشة الزبون (أو رمز التسجيل من شاشة الزبون)،
+ * وهي نفسها الأيقونة المثبتة على شاشته الرئيسية (بلا رمز في العنوان).
+ * بالبصمة: يفعّل بطاقته بلمسة، ثم في كل زيارة يفتحها بالبصمة فيظهر رمز متغير يمسحه البائع.
+ * بلا بصمة (هاتف قديم أو صفحة غير آمنة): البطاقة بباركود ثابت كما كانت.
  */
 export function MembershipCardPage({ pathname }: { pathname: string }) {
-  const token = pathname.split("/").filter(Boolean).at(-1) ?? "";
+  const parts = pathname.split("/").filter(Boolean);
+  const token = parts.length > 2 ? parts[parts.length - 1] : "";
   const resource = `/api/membership/card/${encodeURIComponent(token)}`;
   const [view, setView] = useState<View>({ kind: "loading" });
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [install, setInstall] = useState<InstallPrompt | null>(null);
+  const [steps, setSteps] = useState(false);
+  const [installed, setInstalled] = useState(() => isInstalled());
   const started = useRef(false);
+  const passkeys = passkeysSupported();
+  useCardApp(view.kind === "card" ? view.issued.card : view.kind === "form" ? view.context.card : undefined);
 
+  function show(issued: Issued) {
+    if (issued.ticket) saveTicket(issued.ticket);
+    setView({ kind: "card", issued });
+    // العنوان بلا رمز: ما يُثبَّت على الشاشة الرئيسية هو صفحة «بطاقتي» لا رمز المحل.
+    if (issued.passkey && token) window.history.replaceState(null, "", "/membership/card");
+  }
+
+  /** بلا بصمة: البطاقة بباركود ثابت. */
   async function issue(body: { name?: string; phone?: string; ticket?: string }) {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch(resource, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const issued = await response.json().catch(() => ({})) as Issued;
-      if (!response.ok || !issued.card || !issued.ticket) {
-        return issued.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
+      const result = await post<Issued>(resource, body);
+      if (!result.ok || !result.body.card || !result.body.ticket) {
+        return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       }
-      try {
-        localStorage.setItem(walletTicketKey, issued.ticket);
-      } catch {
-        // بلا تخزين (تصفح خاص): البطاقة تظهر الآن وتُضاف إلى المحفظة كالمعتاد.
-      }
-      setView({ kind: "card", issued });
+      show(result.body);
       return "";
     } catch {
       return "تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً.";
@@ -86,10 +199,85 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     }
   }
 
+  /** «تفعيل العضوية بالبصمة»: يسجّل مفتاح البصمة وينشئ البطاقة ويسلّمها للبائع. */
+  async function activate(body: { name?: string; phone?: string }) {
+    setBusy(true);
+    setError("");
+    try {
+      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ...body, ticket: readTicket() });
+      if (!options.ok || !options.body.publicKey || !options.body.state) return options.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
+      let created: Awaited<ReturnType<typeof createPasskey>>;
+      try {
+        created = await createPasskey(options.body.publicKey);
+      } catch {
+        created = null;
+      }
+      if (!created) return "لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.";
+      const result = await post<Issued>(`${resource}/passkey`, { ...body, ...created, state: options.body.state });
+      if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
+      show(result.body);
+      return "";
+    } catch {
+      return "تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً.";
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** فتح البطاقة من الأيقونة المثبتة: بصمة صاحبها فقط، ثم يظهر الرمز المتغير. */
+  async function open(quiet = false) {
+    setBusy(true);
+    if (!quiet) setError("");
+    try {
+      const options = await post<{ state?: string; publicKey?: Parameters<typeof readPasskey>[0] }>("/api/membership/my-card/options", {});
+      if (!options.ok || !options.body.publicKey || !options.body.state) throw new Error("options");
+      let read: Awaited<ReturnType<typeof readPasskey>>;
+      try {
+        read = await readPasskey(options.body.publicKey);
+      } catch {
+        read = null;
+      }
+      if (!read) {
+        if (!quiet) setError("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
+        return;
+      }
+      const result = await post<Issued>("/api/membership/my-card/open", { ...read, state: options.body.state });
+      if (!result.ok || !result.body.card) {
+        setError(result.body.message || "تعذر فتح البطاقة الآن. حاول بعد قليل.");
+        return;
+      }
+      show(result.body);
+    } catch {
+      if (!quiet) setError("تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const remember = (event: Event) => {
+      event.preventDefault();
+      setInstall(event as InstallPrompt);
+    };
+    const done = () => setInstalled(true);
+    window.addEventListener("beforeinstallprompt", remember);
+    window.addEventListener("appinstalled", done);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", remember);
+      window.removeEventListener("appinstalled", done);
+    };
+  }, []);
+
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     document.title = "بطاقة العضوية";
+    if (!token) {
+      // الأيقونة المثبتة: تُطلب البصمة فوراً إن سمح المتصفح، وإلا يضغط الزبون الزر.
+      setView({ kind: "open" });
+      if (passkeys) void open(true);
+      return;
+    }
     const ticket = readTicket();
     void (async () => {
       const response = await fetch(`${resource}${ticket ? `?ticket=${encodeURIComponent(ticket)}` : ""}`, { credentials: "same-origin" });
@@ -102,8 +290,12 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         setView({ kind: "error", text: "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً." });
         return;
       }
-      // الاسم معروف (رمز لزبون محدد) أو لهذا الهاتف بطاقة: تظهر البطاقة فوراً بلا أسئلة.
-      if (context.customerName || context.hasCard) {
+      if (context.kind === "Used") {
+        setView({ kind: "error", text: "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد." });
+        return;
+      }
+      // بلا بصمة: الاسم معروف (رمز لزبون محدد) أو لهذا الهاتف بطاقة، فتظهر البطاقة فوراً بلا أسئلة.
+      if (!passkeys && (context.customerName || context.hasCard)) {
         const failure = await issue(context.hasCard ? { ticket } : {});
         if (!failure) return;
         if (context.customerName) {
@@ -113,12 +305,13 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       }
       setView({ kind: "form", context });
     })().catch(() => setView({ kind: "error", text: "تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً." }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resource]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const failure = await issue({ name, phone });
+    const failure = passkeys ? await activate({ name, phone }) : await issue({ name, phone });
     if (failure) setError(failure);
   }
 
@@ -133,22 +326,48 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       </MembershipPhoneShell>
     );
   }
+  if (view.kind === "open") {
+    return (
+      <MembershipPhoneShell tone="welcome" title="بطاقة عضويتي">
+        {passkeys ? (
+          <>
+            <p className="mp-text">المس البصمة لتظهر بطاقتك ورمزها، ثم أظهر الرمز للبائع.</p>
+            {error ? <p className="mcp-error" role="alert">{error}</p> : null}
+            <div className="mp-actions"><button type="button" className="mp-button" disabled={busy} onClick={() => void open()}>{busy ? "جارٍ الفتح…" : "افتح بطاقتي بالبصمة"}</button></div>
+          </>
+        ) : (
+          <p className="mp-text">هذا المتصفح لا يدعم البصمة. امسح رمز العضوية على شاشة المحل لتظهر بطاقتك.</p>
+        )}
+      </MembershipPhoneShell>
+    );
+  }
   if (view.kind === "form") {
     const shop = view.context.shopName?.trim();
+    const known = Boolean(view.context.customerName);
+    const preview = view.context.card;
     return (
-      <MembershipPhoneShell tone="welcome" title="بطاقة عضويتك المجانية" shop={shop ? { name: shop } : null} shopLabel="عضوية">
-        <p className="mp-text">اكتب اسمك لتظهر بطاقتك، ثم أضفها إلى محفظة هاتفك. في زيارتك القادمة يمسحها البائع فيعرفك فوراً.</p>
+      <MembershipPhoneShell tone="welcome" title={known ? "بطاقة عضويتك" : "بطاقة عضويتك المجانية"} shop={!known && shop ? { name: shop } : null} shopLabel="عضوية">
+        {known && preview ? <MembershipCardFace card={preview} /> : null}
+        <p className="mp-text">{passkeys
+          ? (known ? "فعّل بطاقتك بلمسة بصمة واحدة. في زيارتك القادمة تفتحها بالبصمة ويمسح البائع رمزها." : "اكتب اسمك ثم فعّل بطاقتك بلمسة بصمة. في زيارتك القادمة يمسحها البائع فيعرفك فوراً.")
+          : "اكتب اسمك لتظهر بطاقتك. في زيارتك القادمة يمسحها البائع فيعرفك فوراً."}</p>
         <form className="mcp-form" onSubmit={(event) => void submit(event)}>
-          <label>
-            <span>الاسم</span>
-            <input aria-label="الاسم" autoComplete="name" enterKeyHint="next" maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
-          </label>
-          <label>
-            <span>رقم الجوال <small>(اختياري)</small></span>
-            <input aria-label="رقم الجوال" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" enterKeyHint="done" maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} />
-          </label>
+          {known ? null : (
+            <>
+              <label>
+                <span>الاسم</span>
+                <input aria-label="الاسم" autoComplete="name" enterKeyHint="next" maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
+              </label>
+              <label>
+                <span>رقم الجوال <small>(اختياري)</small></span>
+                <input aria-label="رقم الجوال" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" enterKeyHint="done" maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} />
+              </label>
+            </>
+          )}
           {error ? <p className="mcp-error" role="alert">{error}</p> : null}
-          <button type="submit" className="mp-button" disabled={busy || name.trim().length < 2}>{busy ? "جارٍ الإنشاء…" : "أنشئ بطاقتي"}</button>
+          <button type="submit" className="mp-button" disabled={busy || (!known && name.trim().length < 2)}>
+            {busy ? "جارٍ الإنشاء…" : passkeys ? "تفعيل العضوية بالبصمة" : "أنشئ بطاقتي"}
+          </button>
         </form>
       </MembershipPhoneShell>
     );
@@ -157,30 +376,34 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const { issued } = view;
   const card = issued.card!;
   const apple = isApplePhone();
-  const showGoogle = Boolean(issued.googleUrl) && !apple;
-  const showApple = Boolean(issued.appleUrl) && apple;
+  const live = Boolean(issued.passkey && issued.code && issued.session);
   return (
-    <MembershipPhoneShell tone="success" title="بطاقتك جاهزة">
-      <MembershipCardFace card={card} />
-      <div className="mcp-wallets">
-        {showGoogle ? (
-          <a className="mcp-wallet" href={issued.googleUrl!} target="_blank" rel="noreferrer">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3" fill="#4285F4" /><rect x="2" y="9" width="20" height="3" fill="#FBBC05" /><rect x="2" y="12" width="20" height="3" fill="#34A853" /><rect x="2" y="15" width="20" height="4" rx="2" fill="#EA4335" /></svg>
-            <span>إضافة إلى Google Wallet</span>
-          </a>
-        ) : null}
-        {showApple ? (
-          <a className="mcp-wallet" href={issued.appleUrl!}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" fill="#fff" /><rect x="5" y="7" width="14" height="2.5" rx="1" fill="#3aa0f5" /><rect x="5" y="10.5" width="14" height="2.5" rx="1" fill="#f5b800" /><rect x="5" y="14" width="14" height="2.5" rx="1" fill="#34c759" /></svg>
-            <span>إضافة إلى Apple Wallet</span>
-          </a>
-        ) : null}
-      </div>
-      {!showGoogle && !showApple ? <p className="mcp-hint">صوّر الشاشة أو احتفظ بهذه الصفحة، وأظهر الباركود للبائع في زيارتك القادمة.</p> : null}
+    <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
+      <MembershipCardFace card={card} live={live ? <LiveCode issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
+      {live && !installed ? (
+        <>
+          <button
+            type="button"
+            className="mcp-install"
+            onClick={() => {
+              if (install) void install.prompt().catch(() => undefined);
+              else setSteps((value) => !value);
+            }}
+          >
+            تثبيت العضوية على الشاشة الرئيسية
+          </button>
+          {steps && !install ? (
+            <p className="mcp-steps">{apple
+              ? "١. اضغط زر المشاركة أسفل المتصفح (مربع فيه سهم للأعلى). ٢. اختر «إضافة إلى الشاشة الرئيسية». ٣. اضغط «إضافة»."
+              : "١. افتح قائمة المتصفح (⋮). ٢. اختر «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق». ٣. اضغط «تثبيت»."}</p>
+          ) : null}
+        </>
+      ) : null}
+      {!live ? <p className="mcp-hint">صوّر الشاشة أو احتفظ بهذه الصفحة، وأظهر الباركود للبائع في زيارتك القادمة.</p> : null}
       {issued.delivered ? (
         <p className="mcp-hint">{issued.kind === "Enrollment" ? "وصلت بطاقتك للبائع، وهو يربطها بحسابك الآن." : "وصلت بطاقتك للبائع الآن."}</p>
-      ) : showGoogle || showApple ? (
-        <p className="mcp-hint">في زيارتك القادمة أظهر الباركود للبائع ليمسحه.</p>
+      ) : live ? (
+        <p className="mcp-hint">الرمز صالح دقيقة واحدة ولمسح واحد، فصورته لا تنفع أحداً.</p>
       ) : null}
     </MembershipPhoneShell>
   );

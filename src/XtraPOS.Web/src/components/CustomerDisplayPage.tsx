@@ -168,7 +168,7 @@ function Codes({ codes, large = false, compact = false }: { codes: DisplayCodes;
           <img src={card} alt="رمز بطاقة العضوية" />
           <div>
             <strong>بطاقة عضوية مجانية</strong>
-            <span>ليس لديك عضوية؟ امسح الرمز وأضف بطاقتك إلى محفظة هاتفك</span>
+            <span>امسح الرمز وفعّل بطاقة عضويتك بالبصمة</span>
           </div>
         </div>
       ) : null}

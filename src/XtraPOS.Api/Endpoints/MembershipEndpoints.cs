@@ -606,7 +606,7 @@ public static class MembershipEndpoints
         {
             // تصميم «بطاقة المحفظة» يُنشر مع الرمز، فيرسم الموقع العام البطاقة باسم الشركة وألوانها.
             var card = await http.RequestServices.GetRequiredService<MembershipWalletService>().DesignForPublishAsync(device.BusinessId, cancellationToken);
-            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken, card ?? new MembershipCardDesign());
+            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken, card ?? new MembershipCardDesign(), null, device.BusinessId);
         }
         var phoneUrl = PhonePage(http, membership, "/membership/counter/" + counter.Token);
         if (phoneUrl is null)
@@ -621,8 +621,48 @@ public static class MembershipEndpoints
         var device = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         if (device is null || request is null || request.SaleContextId == Guid.Empty) return Results.Unauthorized();
         await membership.WatchCounterAsync(device.StationId, request.SaleContextId, request.CustomerId, cancellationToken);
-        await PublishLiveCounterAsync(http, membership, device.StationId, cancellationToken);
+        if (!await PublishSaleCustomerAsync(http, membership, device, request, cancellationToken))
+        {
+            await PublishLiveCounterAsync(http, membership, device.StationId, cancellationToken);
+        }
         return Results.Ok(new { watching = true });
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, (string Key, long At)> PublishedSaleCustomers = new();
+
+    /// <summary>
+    /// «العضوية بالبصمة»: الزبون المُدخل في البيع يُنشر مع رمز النقطة (عند تغيّره، ثم كل دقيقة)، فإذا مسح رمز
+    /// شاشة الزبون ظهرت بطاقته باسمه وتصنيفه كما في شاشة البيع. يعيد true إن نُشر الآن.
+    /// </summary>
+    private static async Task<bool> PublishSaleCustomerAsync(HttpContext http, MembershipService membership, PosDeviceContext device, CounterWatchRequest request, CancellationToken cancellationToken)
+    {
+        var agent = http.RequestServices.GetService<BranchAgentWorker>();
+        if (agent is null) return false;
+        // Card=false: شاشة البيع لا تسمح الآن ببطاقة باسم هذا الزبون (له عضوية ولم يضغط البائع «إضافة حساب آخر»).
+        var customerId = request.Card != false && request.CustomerId is Guid id && id != Guid.Empty ? id : (Guid?)null;
+        var key = customerId is Guid known ? $"{request.SaleContextId:N}{known:N}" : "";
+        var now = Environment.TickCount64;
+        if (PublishedSaleCustomers.TryGetValue(device.StationId, out var last) && last.Key == key && (key.Length == 0 || now - last.At < 60_000)) return false;
+        try
+        {
+            var token = await membership.ReadCounterTokenAsync(device.StationId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(token)) return false;
+            var face = customerId is null
+                ? default
+                : await http.RequestServices.GetRequiredService<MembershipWalletService>().CustomerFaceAsync(device.BusinessId, customerId, cancellationToken);
+            var published = await agent.PublishCounterAsync(
+                token,
+                await membership.ReadCounterShopAsync(token, cancellationToken),
+                cancellationToken,
+                null,
+                new MembershipCounterCustomer(key, face.Name, face.Phone, face.Tier));
+            if (published) PublishedSaleCustomers[device.StationId] = (key, now);
+            return published;
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException)
+        {
+            return false;
+        }
     }
 
     private static async Task<IResult> CounterResultAsync(HttpContext http, AuthService auth, MembershipService membership, CancellationToken cancellationToken)
@@ -752,6 +792,7 @@ public static class MembershipEndpoints
     {
         public Guid SaleContextId { get; set; }
         public Guid? CustomerId { get; set; }
+        public bool? Card { get; set; }
     }
 
     private sealed class MembershipCreateRequest

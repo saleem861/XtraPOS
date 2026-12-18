@@ -14,6 +14,7 @@ import {
   PackageSearch,
   Percent,
   Printer,
+  KeyRound,
   QrCode,
   Wifi,
   ReceiptText,
@@ -298,6 +299,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [counterQr, setCounterQr] = useState("");
   // «بطاقة المحفظة»: رمز ثانٍ على شاشة الزبون لمن ليس له عضوية (صفحة إنشاء البطاقة لهذه النقطة).
   const [cardQr, setCardQr] = useState("");
+  // «إدخال OTP»: الخانات الأربع الظاهرة تحت رمز بطاقة الزبون، لنقطة بلا قارئ يقرأ من الشاشة.
+  const [otpOpen, setOtpOpen] = useState(false);
+  const [otpError, setOtpError] = useState("");
+  // «إضافة حساب آخر» لزبون له عضوية (ابنه، زوجته…): البائع يضغطها فيعمل رمز البطاقة لهذا الزبون مرة واحدة.
+  const [memberAdd, setMemberAdd] = useState("");
+  const memberAddRef = useRef("");
+  memberAddRef.current = memberAdd;
   const [membershipVerifiedFor, setMembershipVerifiedFor] = useState<string | null>(null);
   const [membershipRestrict, setMembershipRestrict] = useState(false);
   const [membershipMark, setMembershipMark] = useState<"ok" | "bad" | null>(null);
@@ -306,6 +314,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const saleCustomerRef = useRef(saleCustomer);
   const cartIdRef = useRef("");
   const applyCounterResultRef = useRef<(status: string, customerId?: string, account?: string) => void>(() => undefined);
+  const memberMismatchRef = useRef<(customerId: string) => boolean>(() => false);
   // م3: حساب ممسوح غير مسجّل؛ البائع يضيف زبوناً جديداً أو يربطه بزبون موجود.
   const [unlinkedAccount, setUnlinkedAccount] = useState<string | null>(null);
   const [linkConfirm, setLinkConfirm] = useState<CustomerListItem | null>(null);
@@ -731,8 +740,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
    * الزبون). النتيجة تمر بالمسار نفسه الذي يمر به مسح رمز النقطة من الهاتف: بطاقة مربوطة = تحقق ناجح للزبون،
    * وغير مربوطة = «ربط بزبون / زبون جديد» في شريط المجموع.
    */
-  async function scanWalletCard(card: string) {
-    if (lookupBusy.current) return;
+  async function scanWalletCard(card: string, otp = false): Promise<string> {
+    if (lookupBusy.current) return otp ? "انتظر لحظة ثم حاول مرة أخرى." : "";
     lookupBusy.current = true;
     entryValueRef.current = "";
     setEntry("");
@@ -741,17 +750,20 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         method: "POST",
         credentials: "same-origin",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ code: card }),
+        body: JSON.stringify(otp ? { code: card, otp: true } : { code: card }),
       });
       const body = await response.json().catch(() => ({})) as { status?: string; customerId?: string; account?: string; message?: string };
       if (!response.ok || !body.status) {
-        setMessage(body.message || "تعذر قراءة بطاقة العضوية الآن.");
-        return;
+        const failure = body.message || "تعذر قراءة بطاقة العضوية الآن.";
+        if (!otp) setMessage(failure);
+        return failure;
       }
       setMessage("");
       applyCounterResultRef.current(body.status, body.customerId, body.account);
+      return "";
     } catch {
-      setMessage("تعذر قراءة بطاقة العضوية الآن.");
+      if (!otp) setMessage("تعذر قراءة بطاقة العضوية الآن.");
+      return "تعذر قراءة بطاقة العضوية الآن.";
     } finally {
       lookupBusy.current = false;
       if (!suppressEntryFocus.current) focusEntry();
@@ -1392,12 +1404,13 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       setMembershipOpen(false);
       setLinkError("");
       const current = saleCustomerRef.current;
-      if (current && memberMismatch(current.customerId)) {
+      if (current && memberMismatch(current.customerId) && memberAddRef.current !== current.customerId) {
         // للزبون عضوية مسجلة والحساب الممسوح غير مربوط بها: لا يُربط، وينزل التسعير درجة بصمت (قرار المالك 15 ديسمبر 2026).
         void refuseRouting(true);
         return;
       }
       if (current) {
+        setMemberAdd("");
         // قرار المالك 16 ديسمبر 2026: رقم الزبون مُدخل في البيع، فالحساب الممسوح يُربط به مباشرة دون سؤال البائع،
         // ويظهر «نجح التحقق» بجانب رقمه والبيع مستمر (عضوية جديدة أو حساب إضافي له).
         void linkAccount(current.customerId, true).then((linked) => {
@@ -1570,7 +1583,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           method: "POST",
           credentials: "same-origin",
           headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-          body: JSON.stringify({ saleContextId: saleId, customerId: saleCustomerRef.current?.customerId || null }),
+          body: JSON.stringify({
+            saleContextId: saleId,
+            customerId: saleCustomerRef.current?.customerId || null,
+            // اسم الزبون يظهر على بطاقته عند مسح رمز الشاشة: لمن لا عضوية له تلقائياً، ولصاحب العضوية بعد «إضافة حساب آخر».
+            card: Boolean(saleCustomerRef.current) && (!memberMismatchRef.current(saleCustomerRef.current!.customerId) || memberAddRef.current === saleCustomerRef.current!.customerId),
+          }),
         }).catch(() => undefined).finally(() => { watching = false; });
       }
       if (reading) return;
@@ -1655,6 +1673,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const routingBlocks = routingPending && routing.decision.required;
 
   /** طلب التحقق قائم لزبون له عضوية مسجلة (تحقق، لا إضافة). */
+  memberMismatchRef.current = memberMismatch;
   function memberMismatch(customerId: string): boolean {
     const asked = routingRef.current;
     return Boolean(asked && asked.customerId === customerId && asked.decision.action === "Verify" && asked.decision.hasMembership === true);
@@ -1835,11 +1854,18 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           <div className={`membership-dialog routing-dialog${routing.decision.required ? " is-required" : ""}`} role="dialog" aria-modal="true" aria-label="توجيه التحقق">
             <h2>{routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
             <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
-            {counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>}
-            <p>{routing.decision.action === "Enroll"
+            {memberAdd && memberAdd === routing.customerId
+              ? (cardQr ? <img src={cardQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)
+              : (counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>)}
+            <p>{memberAdd && memberAdd === routing.customerId
+              ? "حساب آخر لهذا الزبون (ابنه، زوجته…): يمسح صاحب الهاتف الجديد هذا الرمز ويفعّل بطاقته بالبصمة، فتُربط بهذا الزبون. الرمز يعمل لبطاقة واحدة."
+              : routing.decision.action === "Enroll"
               ? "اطلب من الزبون مسح الرمز بهاتفه وتسجيل الدخول بحسابه، فتُضاف عضويته لهذا الزبون وتختفي هذه الشاشة تلقائياً."
               : "اطلب من الزبون مسح الرمز بهاتفه، فتتم مطابقة عضويته (أو إضافة حسابه الجديد له) وتختفي هذه الشاشة تلقائياً."}</p>
             <div className="routing-dialog-actions">
+              {memberMismatch(routing.customerId)
+                ? <button type="button" className="ghost-button" onClick={() => setMemberAdd((value) => value === routing.customerId ? "" : routing.customerId)}>{memberAdd === routing.customerId ? "رجوع للتحقق" : "إضافة حساب آخر"}</button>
+                : null}
               {routing.decision.required
                 ? <button type="button" className="routing-refuse" onClick={() => void refuseRouting()}>الزبون رفض</button>
                 : <button type="button" className="ghost-button" onClick={skipRouting}>تخطي</button>}
@@ -1981,6 +2007,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">
             <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
+            <button type="button" title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
@@ -2361,6 +2388,28 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           onConfirm={confirmPrice}
           onCancel={() => setPriceEdit(null)}
           onReset={() => { if (cart) void persist(clearPriceOverride(cart, priceEdit.lineId)); setPriceEdit(null); }}
+        />
+      ) : null}
+      {otpOpen ? (
+        <NumericEditModal
+          title="إدخال OTP"
+          ariaLabel="إدخال رقم بطاقة العضوية"
+          inputLabel="الخانات الأربع تحت رمز الزبون"
+          initialValue=""
+          allowDecimal={false}
+          error={otpError}
+          onConfirm={(value) => {
+            const digits = value.trim();
+            if (!/^\d{4}$/.test(digits)) {
+              setOtpError("اكتب الخانات الأربع الظاهرة تحت رمز الزبون.");
+              return;
+            }
+            void scanWalletCard(digits, true).then((failure) => {
+              if (failure) setOtpError(failure);
+              else setOtpOpen(false);
+            });
+          }}
+          onCancel={() => setOtpOpen(false)}
         />
       ) : null}
       {quantityTarget ? (
