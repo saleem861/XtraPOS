@@ -286,14 +286,15 @@ describe("PurchasesScreen", () => {
     await user.click(screen.getByRole("button", { name: /إظهار لوحة المفاتيح/ }));
   });
 
-  it("completes the supplier name from the record while typing", async () => {
+  it("suggests supplier names while typing without filling the text", async () => {
     stub([]);
     const user = userEvent.setup();
     render(<PurchasesScreen session={session} onBack={() => undefined} />);
     await openNew(user);
     const supplier = screen.getByLabelText("التاجر") as HTMLInputElement;
     fireEvent.change(supplier, { target: { value: "شر" } });
-    expect(supplier.value).toBe("شركة النور");
+    expect(supplier.value).toBe("شر");
+    expect(screen.getByRole("option", { name: "شركة النور" })).toBeTruthy();
   });
 
   it("adds an item from the search window with Enter, without leaving a blank screen", async () => {

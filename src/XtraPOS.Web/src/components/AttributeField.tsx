@@ -6,14 +6,16 @@ import { findValue, matchValues, type AttributeValue } from "../api/itemCreate";
 /**
  * خاصية من قائمة مقيّدة: الاقتراحات أثناء الكتابة، والتعبئة تلقائية بأول قيمة تبدأ بما كُتب.
  * Enter يعتمد المقترح المحدد ثم ينتقل للخانة التالية. زر «+» يضيف قيمة جديدة إلى القائمة.
+ * autoFill={false} (التاجر): اقتراحات فقط دون إكمال النص، ولا يُعتمد مقترح إلا إذا اختاره المستخدم.
  */
-export function AttributeField({ label, value, values, required, step, disabled, onChange, onEnter, onAdd }: {
+export function AttributeField({ label, value, values, required, step, disabled, autoFill = true, onChange, onEnter, onAdd }: {
   label: string;
   value: string;
   values: AttributeValue[];
   required?: boolean;
   step: number;
   disabled?: boolean;
+  autoFill?: boolean;
   onChange: (value: string) => void;
   onEnter: () => void;
   onAdd?: (typed: string) => void;
@@ -41,7 +43,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
     setNavigated(false);
     setOpen(true);
     const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
-    const full = adding && next.trim() ? matchValues(values, next, 50).find((item) => item.value.length > next.length && item.value.startsWith(next))?.value : undefined;
+    const full = autoFill && adding && next.trim() ? matchValues(values, next, 50).find((item) => item.value.length > next.length && item.value.startsWith(next))?.value : undefined;
     completion.current = full ? { typed: next, full } : null;
     onChange(full ?? next);
   }
@@ -80,7 +82,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
               event.preventDefault();
               const wasOpen = open;
               setOpen(true);
-              setActive((index) => (wasOpen && (navigated || value.trim()) ? Math.min(matches.length - 1, index + 1) : 0));
+              setActive((index) => (wasOpen && (navigated || (autoFill && value.trim())) ? Math.min(matches.length - 1, index + 1) : 0));
               setNavigated(true);
             }
             else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); setNavigated(true); }
@@ -93,7 +95,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
                 ? highlighted.value
                 : known
                   ? known.value
-                  : value.trim() && highlighted ? highlighted.value : null;
+                  : autoFill && value.trim() && highlighted ? highlighted.value : null;
               if (picked) choose(picked);
               else setOpen(false);
               onEnter();
@@ -123,7 +125,7 @@ export function AttributeField({ label, value, values, required, step, disabled,
                 type="button"
                 role="option"
                 tabIndex={-1}
-                aria-selected={navigated ? index === active : item === known || (value.trim() !== "" && index === active)}
+                aria-selected={navigated ? index === active : item === known || (autoFill && value.trim() !== "" && index === active)}
                 onMouseEnter={() => { setActive(index); setNavigated(true); }}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => { choose(item.value); onEnter(); }}
