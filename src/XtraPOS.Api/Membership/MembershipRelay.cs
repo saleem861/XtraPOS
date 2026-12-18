@@ -50,6 +50,11 @@ public sealed class MembershipRelay
             entry.CustomerId = publish.CustomerId is Guid customer && customer != Guid.Empty ? customer : null;
             entry.CashierUserId = publish.CashierUserId;
             entry.ExpiresAtUtc = expires;
+            entry.ShopName = MembershipShop.Clean(publish.ShopName);
+            entry.Card = publish.Card is null ? null : MembershipCardDesign.Clean(publish.Card);
+            entry.CustomerName = MembershipWalletCard.CleanName(publish.CustomerName);
+            entry.CustomerPhone = MembershipWalletCard.CleanPhone(publish.CustomerPhone);
+            entry.Tier = MembershipShop.Clean(publish.Tier);
             Save();
         }
     }
@@ -109,7 +114,7 @@ public sealed class MembershipRelay
         }
     }
 
-    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null)
+    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null, MembershipCardDesign? card = null)
     {
         if (!MembershipLinks.IsEnrollmentToken(token)) throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         lock (_gate)
@@ -129,6 +134,7 @@ public sealed class MembershipRelay
                 entry.ShopName = shop;
                 entry.BranchName = MembershipShop.Clean(branchName);
             }
+            if (card is not null) entry.Card = MembershipCardDesign.Clean(card);
             Save();
         }
     }
@@ -141,6 +147,67 @@ public sealed class MembershipRelay
         {
             var entry = FindCounter(token);
             return entry?.ShopName is string shop ? new MembershipShop(shop, entry.BranchName) : null;
+        }
+    }
+
+    /// <summary>«بطاقة المحفظة»: ما نشره الفرع مع رمز النقطة أو رمز التسجيل. null إن لم يعرف الوسيط الرمز.</summary>
+    public MembershipWalletContext? ReadWalletContext(string token, DateTime utcNow)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token)) return null;
+        lock (_gate)
+        {
+            var counter = FindCounter(token);
+            if (counter is not null) return new MembershipWalletContext("Counter", counter.ShopName, counter.Card, null, null, null);
+            var entry = Find(token);
+            if (entry is null) return null;
+            return new MembershipWalletContext(entry.ExpiresAtUtc <= utcNow ? "Expired" : "Enrollment", entry.ShopName, entry.Card, entry.CustomerName, entry.CustomerPhone, entry.Tier);
+        }
+    }
+
+    /// <summary>
+    /// رمز التسجيل (شاشة إضافة/تعديل زبون): الزبون اختار بطاقة المحفظة بدل حساب Google، فتُسلَّم البطاقة
+    /// للبائع كحساب مثبت، دون جولة دخول.
+    /// </summary>
+    public bool CompleteEnrollmentCard(string token, string number, string display, DateTime utcNow)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token) || !MembershipWalletCard.IsNumber(number)) return false;
+        lock (_gate)
+        {
+            var entry = Find(token);
+            if (entry is null || entry.ExpiresAtUtc <= utcNow) return false;
+            entry.Provider = MembershipWalletCard.Provider;
+            entry.Subject = number;
+            entry.Email = display;
+            entry.Display = display;
+            entry.AttemptId = Guid.NewGuid();
+            entry.AttemptStatus = "Authenticated";
+            entry.AttemptExpiresAtUtc = utcNow.AddMinutes(15);
+            entry.StateHash = null;
+            entry.Nonce = null;
+            entry.Verifier = null;
+            Save();
+            return true;
+        }
+    }
+
+    public void SaveCard(MembershipWalletCardInfo card, DateTime utcNow)
+    {
+        if (!MembershipWalletCard.IsNumber(card.Number)) return;
+        lock (_gate)
+        {
+            _document.Cards.RemoveAll(item => item.Number == card.Number || item.CreatedAtUtc < utcNow.AddDays(-400));
+            _document.Cards.Add(new CardEntry { Number = card.Number, Name = card.Name, Phone = card.Phone, CreatedAtUtc = utcNow });
+            Save();
+        }
+    }
+
+    public MembershipWalletCardInfo? ReadCard(string? number)
+    {
+        if (!MembershipWalletCard.IsNumber(number)) return null;
+        lock (_gate)
+        {
+            var entry = _document.Cards.FirstOrDefault(item => item.Number == number);
+            return entry is null ? null : new MembershipWalletCardInfo(entry.Number, entry.Name, entry.Phone);
         }
     }
 
@@ -325,6 +392,7 @@ public sealed class MembershipRelay
             var document = JsonSerializer.Deserialize<RelayDocument>(File.ReadAllText(_path), Json) ?? new RelayDocument();
             document.Entries ??= [];
             document.Counters ??= [];
+            document.Cards ??= [];
             return document;
         }
         catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
@@ -345,6 +413,15 @@ public sealed class MembershipRelay
     {
         public List<RelayEntry> Entries { get; set; } = [];
         public List<CounterEntry> Counters { get; set; } = [];
+        public List<CardEntry> Cards { get; set; } = [];
+    }
+
+    private sealed class CardEntry
+    {
+        public string Number { get; set; } = "";
+        public string? Name { get; set; }
+        public string? Phone { get; set; }
+        public DateTime CreatedAtUtc { get; set; }
     }
 
     private sealed class CounterEntry
@@ -353,6 +430,7 @@ public sealed class MembershipRelay
         public DateTime SeenAtUtc { get; set; }
         public string? ShopName { get; set; }
         public string? BranchName { get; set; }
+        public MembershipCardDesign? Card { get; set; }
         public string? ResultStatus { get; set; }
         public string? Provider { get; set; }
         public string? Subject { get; set; }
@@ -374,6 +452,11 @@ public sealed class MembershipRelay
         public Guid CashierUserId { get; set; }
         public string TokenHash { get; set; } = "";
         public DateTime ExpiresAtUtc { get; set; }
+        public string? ShopName { get; set; }
+        public MembershipCardDesign? Card { get; set; }
+        public string? CustomerName { get; set; }
+        public string? CustomerPhone { get; set; }
+        public string? Tier { get; set; }
         public string? Provider { get; set; }
         public string? Subject { get; set; }
         public string? Email { get; set; }

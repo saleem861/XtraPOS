@@ -34,6 +34,18 @@ public sealed class MembershipOptions
     public string? AppleClientId { get; set; }
     public string? AppleClientSecret { get; set; }
     public string? PublicOrigin { get; set; }
+    // «بطاقة العضوية في المحفظة» (على الموقع العام فقط). بلا هذه القيم تبقى البطاقة باركوداً على شاشة الهاتف.
+    /// <summary>رقم المُصدِر من Google Pay &amp; Wallet Console.</summary>
+    public string? WalletGoogleIssuerId { get; set; }
+    /// <summary>مسار ملف مفتاح حساب الخدمة (JSON) المضاف مستخدماً في Wallet Console.</summary>
+    public string? WalletGoogleKeyFile { get; set; }
+    public string? WalletApplePassTypeId { get; set; }
+    public string? WalletAppleTeamId { get; set; }
+    /// <summary>شهادة Pass Type ID مع مفتاحها (.p12).</summary>
+    public string? WalletAppleCertificateFile { get; set; }
+    public string? WalletAppleCertificatePassword { get; set; }
+    /// <summary>شهادة Apple الوسيطة WWDR (.cer أو .pem).</summary>
+    public string? WalletAppleWwdrFile { get; set; }
 }
 
 public sealed record MembershipProviderClaims(

@@ -69,6 +69,7 @@ import { DebtRepaymentScreen } from "./DebtRepaymentScreen";
 import { deviceHeaders } from "../api/client";
 import { membershipPricingCustomer } from "../membership/membershipPricing";
 import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
+import { walletCardNumber, walletCardUrl } from "../membership/walletCard";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
@@ -234,7 +235,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [wifiOpen, setWifiOpen] = useState(false);
   const wifiQrRef = useRef({ qr: "", ssid: "" });
   // رمز التحقق الثابت على شاشة الزبون في كل المراحل، وحالته بعد التحقق.
-  const memberCodeRef = useRef({ qr: "", verified: false });
+  const memberCodeRef = useRef({ qr: "", verified: false, card: "" });
   const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -295,6 +296,8 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [customerIdentity, setCustomerIdentity] = useState("");
   const [membershipOpen, setMembershipOpen] = useState(false);
   const [counterQr, setCounterQr] = useState("");
+  // «بطاقة المحفظة»: رمز ثانٍ على شاشة الزبون لمن ليس له عضوية (صفحة إنشاء البطاقة لهذه النقطة).
+  const [cardQr, setCardQr] = useState("");
   const [membershipVerifiedFor, setMembershipVerifiedFor] = useState<string | null>(null);
   const [membershipRestrict, setMembershipRestrict] = useState(false);
   const [membershipMark, setMembershipMark] = useState<"ok" | "bad" | null>(null);
@@ -723,8 +726,45 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     return true;
   }
 
+  /**
+   * «بطاقة المحفظة»: البائع مسح باركود بطاقة العضوية من هاتف الزبون بقارئ الباركود (في خانة رقم الصنف أو بحث
+   * الزبون). النتيجة تمر بالمسار نفسه الذي يمر به مسح رمز النقطة من الهاتف: بطاقة مربوطة = تحقق ناجح للزبون،
+   * وغير مربوطة = «ربط بزبون / زبون جديد» في شريط المجموع.
+   */
+  async function scanWalletCard(card: string) {
+    if (lookupBusy.current) return;
+    lookupBusy.current = true;
+    entryValueRef.current = "";
+    setEntry("");
+    try {
+      const response = await fetch("/api/pos/membership-counter/card", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+        body: JSON.stringify({ code: card }),
+      });
+      const body = await response.json().catch(() => ({})) as { status?: string; customerId?: string; account?: string; message?: string };
+      if (!response.ok || !body.status) {
+        setMessage(body.message || "تعذر قراءة بطاقة العضوية الآن.");
+        return;
+      }
+      setMessage("");
+      applyCounterResultRef.current(body.status, body.customerId, body.account);
+    } catch {
+      setMessage("تعذر قراءة بطاقة العضوية الآن.");
+    } finally {
+      lookupBusy.current = false;
+      if (!suppressEntryFocus.current) focusEntry();
+    }
+  }
+
   async function submitEntry(text = entryValueRef.current) {
     if (lookupBusy.current || missingItem) return;
+    const card = walletCardNumber(text);
+    if (card) {
+      await scanWalletCard(card);
+      return;
+    }
     const route = interpretFastEntry(text);
     if (route.kind === "empty") {
       focusEntry();
@@ -866,6 +906,14 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     const term = customerQuery.trim();
     setCustomerError("");
     setCustomerMessage("");
+    const card = walletCardNumber(term);
+    if (card) {
+      // باركود بطاقة العضوية مُسح في خانة بحث الزبون: يدخل صاحبها مباشرة.
+      setCustomerQuery("");
+      setCustomerOpen(false);
+      await scanWalletCard(card);
+      return;
+    }
     if (!term) {
       setCustomerResults([]);
       setCustomerDone(true);
@@ -1442,15 +1490,15 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     };
     return () => {
       channel.postMessage({ type: "state", state: { phase: "idle", business: session.businessName, branch: session.branchName, memberQr: "" } });
-      channel.postMessage({ type: "member", qr: "", verified: false });
+      channel.postMessage({ type: "member", qr: "", verified: false, card: "" });
       channel.close();
       displayChannelRef.current = null;
     };
   }, [session.businessName, session.branchName]);
   useEffect(() => {
-    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok" };
+    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok", card: cardQr };
     displayChannelRef.current?.postMessage({ type: "member", ...memberCodeRef.current });
-  }, [counterQr, membershipMark]);
+  }, [counterQr, membershipMark, cardQr]);
   useEffect(() => {
     let stop = false;
     void loadCustomerWifi(session).then((loaded) => { if (!stop) setWifi(loaded); }).catch(() => undefined);
@@ -1495,7 +1543,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         if (body.token === counterTokenRef.current) return;
         counterTokenRef.current = body.token;
         const image = await QRCode.toDataURL(page, { margin: 0, width: 220 });
-        if (!stop) setCounterQr(image);
+        const cardImage = await QRCode.toDataURL(walletCardUrl(page), { margin: 0, width: 220 });
+        if (!stop) {
+          setCounterQr(image);
+          setCardQr(cardImage);
+        }
       }).catch(() => undefined);
     };
     void fetch("/api/membership/config").then(async (response) => {

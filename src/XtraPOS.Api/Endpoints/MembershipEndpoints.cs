@@ -237,6 +237,9 @@ public static class MembershipEndpoints
                 expires = created.ExpiresAtUtc;
                 if (MembershipLinks.IsPhoneReachable(origin))
                 {
+                    // «بطاقة المحفظة»: الموقع العام يرسم بطاقة هذا الزبون باسمه وتصنيفه وتصميم الشركة.
+                    var wallet = http.RequestServices.GetRequiredService<MembershipWalletService>();
+                    var face = await wallet.CustomerFaceAsync(businessId.Value, enrollmentCustomer, cancellationToken);
                     var published = await agent.PublishEnrollmentAsync(new SharedEnrollmentPublish
                     {
                         EnrollmentId = created.EnrollmentId,
@@ -245,6 +248,11 @@ public static class MembershipEndpoints
                         CashierUserId = current.UserId,
                         Token = token,
                         ExpiresAtUtc = expires,
+                        ShopName = face.ShopName,
+                        Card = await wallet.DesignForPublishAsync(businessId.Value, cancellationToken),
+                        CustomerName = MembershipWalletCard.CleanName(request?.CustomerName) ?? face.Name,
+                        CustomerPhone = MembershipWalletCard.CleanPhone(request?.CustomerPhone) ?? face.Phone,
+                        Tier = face.Tier ?? MembershipShop.Clean(request?.Tier),
                     }, cancellationToken);
                     if (!published)
                     {
@@ -596,7 +604,9 @@ public static class MembershipEndpoints
         var agent = http.RequestServices.GetService<BranchAgentWorker>();
         if (agent is not null)
         {
-            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken);
+            // تصميم «بطاقة المحفظة» يُنشر مع الرمز، فيرسم الموقع العام البطاقة باسم الشركة وألوانها.
+            var card = await http.RequestServices.GetRequiredService<MembershipWalletService>().DesignForPublishAsync(device.BusinessId, cancellationToken);
+            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken, card ?? new MembershipCardDesign());
         }
         var phoneUrl = PhonePage(http, membership, "/membership/counter/" + counter.Token);
         if (phoneUrl is null)
@@ -758,6 +768,10 @@ public static class MembershipEndpoints
     private sealed class EnrollmentQrRequest
     {
         public Guid? CustomerId { get; set; }
+        // زبون جديد لم يُحفظ بعد: ما كتبه البائع في الشاشة، ليظهر على بطاقة المحفظة.
+        public string? CustomerName { get; set; }
+        public string? CustomerPhone { get; set; }
+        public string? Tier { get; set; }
     }
 
     private sealed class MembershipProveRequest

@@ -469,15 +469,24 @@ public sealed class BranchAgentWorker(
         return await response.Content.ReadFromJsonAsync<SharedEnrollmentView>(Json, cancellationToken);
     }
 
-    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken)
+    /// <summary>بطاقة محفظة أُنشئت على الموقع العام ولم تُربط بعد: اسم صاحبها وجواله ليراهما البائع عند مسح باركودها.</summary>
+    public async Task<MembershipWalletCardInfo?> ReadWalletCardAsync(string number, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, "api/branch-agent/membership/card/" + Uri.EscapeDataString(number), null, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<MembershipWalletCardInfo>(Json, cancellationToken);
+    }
+
+    /// <param name="card">تصميم بطاقة المحفظة: يُنشر مع الرمز عند فتح شاشة البيع (بلا انتظار مهلة النشر).</param>
+    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken, MembershipCardDesign? card = null)
     {
         var now = DateTime.UtcNow.Ticks;
-        if (_counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
+        if (card is null && _counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
         {
             return true;
         }
 
-        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName }, cancellationToken);
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card }, cancellationToken);
         if (response is null || !response.IsSuccessStatusCode)
         {
             DiagnosticLog.Write(environment, "membership-counter", "public-publish-failed");
