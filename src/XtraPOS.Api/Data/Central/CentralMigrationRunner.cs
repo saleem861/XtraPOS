@@ -231,6 +231,9 @@ public sealed class CentralMigrationRunner
     // New table; existing points seeded ON for both. Additive.
     public const string CashTransferPointsMigrationId = "081_CentralCashTransferPoints";
     public const string CashTransferPointsMigrationName = "Cash transfer points (send/receive switches)";
+    // «بطاقة العضوية في المحفظة»: مزوّد Wallet + جدول تصميم البطاقة. Same SQL file as branch 083. Additive.
+    public const string MembershipWalletCardsMigrationId = "082_CentralMembershipWalletCards";
+    public const string MembershipWalletCardsMigrationName = "Membership wallet cards";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -316,6 +319,7 @@ public sealed class CentralMigrationRunner
         (SupplierCashPaymentsMigrationId, SupplierCashPaymentsMigrationName, "XtraPOS.Api.Data.Shared.SupplierCashPayments.sql"),
         (UserPermissionOverridesMigrationId, UserPermissionOverridesMigrationName, "XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql"),
         (CashTransferPointsMigrationId, CashTransferPointsMigrationName, "XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql"),
+        (MembershipWalletCardsMigrationId, MembershipWalletCardsMigrationName, "XtraPOS.Api.Data.Shared.MembershipWalletCards.sql"),
     ];
 
     private static readonly string ApplicationVersion =

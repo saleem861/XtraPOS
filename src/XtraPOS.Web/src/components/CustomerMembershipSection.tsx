@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { deviceHeaders } from "../api/client";
 import { traceUi } from "../diagnostics/trace";
-import { pendingEnrollmentKey } from "../membership/newCustomerDraft";
+import { pendingEnrollmentKey, readNewCustomerDraft } from "../membership/newCustomerDraft";
 import { phoneMembershipUrl, publicMembershipOrigin } from "../membership/phoneMembershipUrl";
 import { membershipFieldText, savedMembershipIdentity } from "../membership/savedIdentity";
 import type { DeviceSession } from "../types/setup";
@@ -66,6 +66,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
 
   async function startQr() {
     onBeforeEnroll?.();
+    const draft = customerId ? null : readNewCustomerDraft();
     setQrError("");
     setQrImage("");
     setQrToken("");
@@ -73,7 +74,8 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       method: "POST",
       credentials: "same-origin",
       headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-      body: JSON.stringify({ customerId: customerId || null }),
+      // زبون جديد لم يُحفظ بعد: الاسم والجوال المكتوبان في الشاشة يظهران على بطاقة المحفظة التي يضيفها الزبون.
+      body: JSON.stringify({ customerId: customerId || null, customerName: customerId ? null : draft?.name ?? null, customerPhone: customerId ? null : draft?.whatsAppLocal ?? null }),
     });
     const body = await response.json().catch(() => ({})) as { token?: string; message?: string; enrollUrl?: string };
     if (!response.ok || !body.token) {
@@ -200,14 +202,14 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   const shownIdentity = customerId
     ? membershipFieldText((summary?.accounts ?? []).map((account) => account.display), scannedIdentity, summary?.display)
     : scannedIdentity;
-  const enrollLabel = customerId || pendingEnrollment ? "تعديل عضوية Google/Apple" : "تسجيل عضوية Google/Apple";
+  const enrollLabel = customerId || pendingEnrollment ? "تعديل العضوية (حساب أو بطاقة محفظة)" : "تسجيل عضوية (حساب أو بطاقة محفظة)";
   const dialog = qrImage ? (
     <div className="membership-dialog-backdrop" role="presentation">
       <div className="membership-dialog" role="dialog" aria-label="رمز العضوية">
         <h2>امسح رمز العضوية</h2>
         {qrOnDisplay
-          ? <p>الرمز ظاهر على شاشة الزبون. اطلب منه مسحه بهاتفه وتسجيل الدخول بحسابه.</p>
-          : <img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} />}
+          ? <p>الرمز ظاهر على شاشة الزبون. اطلب منه مسحه بهاتفه، ثم يختار حسابه أو يضيف بطاقة العضوية إلى محفظة هاتفه.</p>
+          : <><img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} /><p>يمسحه الزبون بهاتفه، ثم يختار حسابه أو يضيف بطاقة العضوية إلى محفظة هاتفه.</p></>}
         <div>
           <button type="button" onClick={() => void startQr()}>إعادة التوليد</button>
           <button type="button" onClick={() => { setQrImage(""); setQrToken(""); }}>إغلاق</button>
@@ -247,7 +249,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
         <ul className="membership-accounts" aria-label="الحسابات المرتبطة">
           {accounts.map((account) => (
             <li key={account.identityId}>
-              <em className={`membership-provider is-${account.provider.toLowerCase()}`}>{account.provider}</em>
+              <em className={`membership-provider is-${account.provider.toLowerCase()}`}>{account.provider === "Wallet" ? "بطاقة محفظة" : account.provider}</em>
               <span className="membership-account-name" dir="ltr">{account.display}</span>
               <small>رُبط {account.linkedAtUtc ? formatDateTime(account.linkedAtUtc) : "—"} · آخر استعمال {account.lastAuthenticatedAtUtc ? formatDateTime(account.lastAuthenticatedAtUtc) : "—"}</small>
               {canUnlink ? <button type="button" onClick={() => void unlinkAccount(account)}>إلغاء الربط</button> : null}

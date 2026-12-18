@@ -5,6 +5,7 @@ import { MembershipDisplayPage } from "./components/MembershipDisplayPage";
 import { CustomerDisplayPage } from "./components/CustomerDisplayPage";
 import { customerDisplayPath } from "./customerDisplay/customerDisplay";
 import { MembershipEnrollPage } from "./components/MembershipEnrollPage";
+import { MembershipCardPage } from "./components/MembershipCardPage";
 import { MyLogPage } from "./components/MyLogPage";
 import { MembershipReadyPage } from "./components/MembershipReadyPage";
 import { MembershipPhonePage } from "./components/MembershipPhonePage";
@@ -47,6 +48,10 @@ export function ApplicationRoot({
 
   if (pathname === "/myLog") {
     return <MyLogPage />;
+  }
+
+  if (pathname.startsWith("/membership/card/")) {
+    return <MembershipCardPage pathname={pathname} />;
   }
 
   if (pathname.startsWith("/membership/enroll/")) {

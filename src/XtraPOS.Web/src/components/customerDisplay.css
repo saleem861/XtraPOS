@@ -77,6 +77,8 @@
 .cd-code span { font-size: 1.9vh; line-height: 1.35; color: #5c6d7c; }
 .cd-code .cd-code-ssid { font-size: 2.2vh; font-weight: 700; color: #142433; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cd-code.is-wifi strong { color: #0e7c73; }
+.cd-code.is-card strong { color: #8a5a00; }
+.cd-code.is-card { border-color: #e8cf8f; background: #fffaf0; }
 .cd-code.is-verified { border-color: #12a26b; background: #ecfaf3; }
 .cd-code.is-verified strong { color: #0f7a4f; }
 .cd-summary:has(.cd-codes) .cd-due strong { font-size: 10.5vh; }

@@ -16,12 +16,17 @@ export function CustomerDisplayPage() {
   const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
   // رمز التحقق بالعضوية الثابت لنقطة البيع: يبقى ظاهراً في كل المراحل إلا شاشة الشكر.
   const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
+  // «بطاقة المحفظة»: رمز لمن ليس له عضوية، يمسحه فتُضاف بطاقته إلى Google Wallet أو Apple Wallet.
+  const [cardQr, setCardQr] = useState("");
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean }>) => {
-      if (event.data?.type === "member") setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string }>) => {
+      if (event.data?.type === "member") {
+        setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
+        setCardQr(event.data.card ?? "");
+      }
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
       if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
       if (event.data?.type === "ping") channel.postMessage({ type: "hello" });
@@ -97,7 +102,9 @@ export function CustomerDisplayPage() {
     : state;
 
   const memberCode = member ?? (shown.phase === "idle" && shown.memberQr ? { qr: shown.memberQr, verified: false } : null);
-  const codes: DisplayCodes = { member: memberCode, wifi };
+  // بعد نجاح التحقق لا حاجة لعرض البطاقة: الزبون عضو.
+  const card = cardQr && !memberCode?.verified ? cardQr : "";
+  const codes: DisplayCodes = { member: memberCode, wifi, card };
 
   return (
     <div className="cd-root" dir="rtl" lang="ar">
@@ -137,11 +144,14 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
 interface DisplayCodes {
   member: { qr: string; verified: boolean } | null;
   wifi: { qr: string; ssid: string } | null;
+  card?: string;
 }
 
 /** بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط، فلا تغطّيان شيئاً. */
-function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean }) {
-  if (!codes.member && !codes.wifi) return null;
+function Codes({ codes, large = false, compact = false }: { codes: DisplayCodes; large?: boolean; compact?: boolean }) {
+  // العمود الضيق أثناء البيع يتسع لرمزين فقط: بطاقة المحفظة تظهر فيه إن لم يكن رمز الإنترنت ظاهراً.
+  const card = compact && codes.member && codes.wifi ? "" : codes.card;
+  if (!codes.member && !codes.wifi && !card) return null;
   return (
     <div className={large ? "cd-codes is-large" : "cd-codes"}>
       {codes.member ? (
@@ -150,6 +160,15 @@ function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean 
           <div>
             <strong>{codes.member.verified ? "تم التحقق ✓" : "العضوية"}</strong>
             <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز للتحقق من عضويتك"}</span>
+          </div>
+        </div>
+      ) : null}
+      {card ? (
+        <div className="cd-code is-card">
+          <img src={card} alt="رمز بطاقة العضوية" />
+          <div>
+            <strong>بطاقة عضوية مجانية</strong>
+            <span>ليس لديك عضوية؟ امسح الرمز وأضف بطاقتك إلى محفظة هاتفك</span>
           </div>
         </div>
       ) : null}
@@ -212,7 +231,7 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
             {state.discount !== "0.00" ? <div><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
           </dl>
           <div className="cd-due"><span>المطلوب</span><strong>{state.total}</strong><span>شيكل</span></div>
-          <Codes codes={codes} />
+          <Codes codes={codes} compact />
         </aside>
       </main>
     </>

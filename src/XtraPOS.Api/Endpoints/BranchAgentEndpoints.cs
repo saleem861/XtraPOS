@@ -19,6 +19,7 @@ public static class BranchAgentEndpoints
         app.MapPost("/api/branch-agent/membership/counter", PublishCounter);
         app.MapGet("/api/branch-agent/membership/counter/{token}", ReadPublishedCounter);
         app.MapPost("/api/branch-agent/membership/counter/{token}/consume", ConsumePublishedCounter);
+        app.MapGet("/api/branch-agent/membership/card/{number}", ReadWalletCard);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -152,8 +153,15 @@ public static class BranchAgentEndpoints
             return Results.BadRequest(new { message = "رمز الكاونتر غير مكتمل." });
         }
 
-        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName);
+        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card);
         return Results.NoContent();
+    }
+
+    private static IResult ReadWalletCard(string number, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        var card = relay.ReadCard(number);
+        return card is null ? Results.NotFound() : Results.Ok(card);
     }
 
     private static IResult ReadPublishedCounter(string token, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay)
