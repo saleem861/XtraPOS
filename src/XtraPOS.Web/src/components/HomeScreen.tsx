@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
+import { ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -9,7 +9,8 @@ import { clearFollowerDevice, releaseFollowerDevice } from "../api/centralHost";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
-import { CustomersMenuScreen } from "./CustomersMenuScreen";
+import { CustomersMenuScreen, type CustomersMenuView } from "./CustomersMenuScreen";
+import { HOME_GROUP, HomeShortcutsDock, HomeShortcutsSettingsScreen, useHomeShortcutIds, type HomeShortcut } from "./HomeShortcuts";
 import { ScreenHeader } from "./ScreenHeader";
 import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
@@ -58,6 +59,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showUsers, setShowUsers] = useState(false);
   const [showCentral, setShowCentral] = useState(false);
   const [showCustomers, setShowCustomers] = useState(false);
+  const [customersView, setCustomersView] = useState<CustomersMenuView>("menu");
+  const [showUiSettings, setShowUiSettings] = useState(false);
+  const [shortcutIds, setShortcutIds] = useHomeShortcutIds(user.userId);
   const [showOperationLog, setShowOperationLog] = useState(false);
   const [showDenominations, setShowDenominations] = useState(false);
   const [showDrawerReview, setShowDrawerReview] = useState(false);
@@ -112,6 +116,73 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   // «الذكاء الاصطناعي»: للمدير فقط (مدير النظام أو دور «مدير»).
   const isManager = isAdmin || user.roles.some((role) => role.roleCode === "Admin" || role.roleCode === "Manager" || role.roleName === "مدير" || role.roleName === "مدير النظام");
   const canConfigureDevice = isAdmin || user.permissions.includes("Devices.ConfigureCurrent") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
+  // «الإعدادات» (ومعها «تنظيم الواجهة») كما كانت: لمن يملك إعداداً واحداً على الأقل، لا للكاشير.
+  const canOpenSettings = isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
+  const canManageCustomers = isAdmin || user.permissions.includes("Customers.Manage");
+  const canCreateCustomers = canManageCustomers || user.permissions.includes("Customers.Create");
+  const canViewCustomers = canCreateCustomers || user.permissions.includes("Customers.View");
+
+  function openCustomers(view: CustomersMenuView) {
+    setCustomersView(view);
+    setShowCustomers(true);
+  }
+
+  // كل البطاقات التي تظهر لهذا المستخدم (الخارجية في الرئيسية والداخلية في قوائمها)، لـ«تنظيم الواجهة» و«اختصارات».
+  const ITEMS = "الأصناف";
+  const CUSTOMERS = "الزبائن";
+  const AUDIT = "التدقيق والمراجعة";
+  const SETTINGS = "الإعدادات";
+  const allShortcuts: HomeShortcut[] = [
+    ...(onInventory ? [{ id: "home.inventory", group: HOME_GROUP, title: "الجرد", description: "جرد الأصناف والنواقص", icon: ClipboardCheck, open: onInventory }] : []),
+    ...(canViewItems ? [
+      { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => setShowPos(true) },
+      { id: "home.items", group: HOME_GROUP, title: "الأصناف", icon: Package, open: () => setShowItems(true) },
+    ] : []),
+    ...(canReviewDrawer ? [{ id: "home.audit", group: HOME_GROUP, title: "التدقيق والمراجعة", icon: ShieldCheck, open: () => setShowAudit(true) }] : []),
+    ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => setShowPurchases(true) }] : []),
+    ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => setShowTransfers(true) }] : []),
+    { id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") },
+    ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: "الذكاء الاصطناعي", description: "اسأل عن بياناتك أو اطلب تعديلاً", icon: Sparkles, open: () => setShowAi(true) }] : []),
+    ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
+    ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
+    ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
+    ...(canViewItems && canManageQuickItems ? [{ id: "items.quick", group: ITEMS, title: "الأصناف السريعة", description: "أزرار الأصناف في شاشة البيع", icon: Zap, open: () => { setShowItems(true); setShowQuickItems(true); } }] : []),
+    ...(canCreateCustomers ? [{ id: "customers.add", group: CUSTOMERS, title: "إضافة زبون جديد", icon: UserRoundPlus, open: () => openCustomers("add") }] : []),
+    ...(canViewCustomers ? [{ id: "customers.browse", group: CUSTOMERS, title: "استعراض الزبائن", icon: ContactRound, open: () => openCustomers("browse") }] : []),
+    ...(canViewCustomers || user.permissions.includes("POS.Sell") ? [{ id: "customers.purchases", group: CUSTOMERS, title: "مشتريات الزبون", icon: ChartNoAxesCombined, open: () => openCustomers("purchases") }] : []),
+    ...(canViewCustomers ? [{ id: "customers.debts", group: CUSTOMERS, title: "ديون الزبائن", icon: WalletCards, open: () => openCustomers("debts") }] : []),
+    ...(canReviewDrawer ? [
+      { id: "audit.sales", group: AUDIT, title: "المبيعات", description: "مراجعة المبيعات وتصديرها", icon: ReceiptText, open: () => setShowSales(true) },
+      { id: "audit.errors", group: AUDIT, title: "الأخطاء", description: "أخطاء الموظفين بالجرار وتسويتها", icon: TriangleAlert, open: () => setShowErrors(true) },
+      { id: "audit.drawer", group: AUDIT, title: "مراجعة الجرد", description: "عمليات جرار كل الفروع", icon: ClipboardList, open: () => setShowDrawerReview(true) },
+      { id: "audit.expenses", group: AUDIT, title: "النفقات", description: "تدقيق النفقات وعكسها", icon: Wallet, open: () => setShowExpenses(true) },
+      { id: "audit.budgets", group: AUDIT, title: "الميزانيات", description: "تدقيق الميزانيات وعكس الحركة", icon: Landmark, open: () => setShowBudgets(true) },
+      { id: "audit.moves", group: AUDIT, title: "حركات الجرار", description: "التحويلات والنفقات والميزانيات لنقطة", icon: ArrowLeftRight, open: () => setShowDrawerMoves(true) },
+      { id: "audit.routing", group: AUDIT, title: "التحقق", description: "من ظهرت له شاشة التحقق ونتيجتها", icon: UserCheck, open: () => setShowRoutingAudit(true) },
+    ] : []),
+    ...(canReviewDrawer && canSeeProfit ? [
+      { id: "audit.profit", group: AUDIT, title: "تقرير الربح والخسارة", description: "النتيجة وسببها والتوصية", icon: TrendingUp, open: () => setShowProfitLoss(true) },
+      { id: "audit.fixedCosts", group: AUDIT, title: "التكاليف الثابتة", description: "إيجار، اتصالات، ضريبة", icon: Wallet, open: () => setShowFixedCosts(true) },
+    ] : []),
+    ...(canViewUsers ? [{ id: "settings.users", group: SETTINGS, title: "إدارة المستخدمين", icon: Users, open: () => setShowUsers(true) }] : []),
+    ...(canConfigureDrawer ? [{ id: "settings.denominations", group: SETTINGS, title: "فئات النقد", icon: Coins, open: () => setShowDenominations(true) }] : []),
+    ...(canConfigureDevice ? [
+      { id: "settings.initialValues", group: SETTINGS, title: "القيم الأولية", icon: Monitor, open: () => setShowDeviceSettings(true) },
+      { id: "settings.rename", group: SETTINGS, title: "إعادة تسمية الجهاز", icon: PencilLine, open: () => setShowRename(true) },
+      { id: "settings.locations", group: SETTINGS, title: "تحديد المواقع", description: "موقع كل فرع على الخريطة", icon: MapPin, open: () => setShowLocations(true) },
+    ] : []),
+    ...(canConfigureDrawer ? [{ id: "settings.moneyPoints", group: SETTINGS, title: "نقاط إرسال واستقبال المال", icon: HandCoins, open: () => setShowMoneyPoints(true) }] : []),
+    ...(canManageStars ? [
+      { id: "settings.stars", group: SETTINGS, title: "نجوم الزبائن", icon: Star, open: () => setShowStars(true) },
+      { id: "settings.routing", group: SETTINGS, title: "توجيه التحقق", icon: UserCheck, open: () => setShowRouting(true) },
+    ] : []),
+    ...(isAdmin ? [{ id: "settings.operationLog", group: SETTINGS, title: "سجل الترحيل", icon: ScrollText, open: () => setShowOperationLog(true) }] : []),
+    ...(isAdmin && !session.follower ? [{ id: "settings.central", group: SETTINGS, title: "الربط المركزي", icon: Link2, open: () => setShowCentral(true) }] : []),
+    ...(isAdmin ? [{ id: "settings.license", group: SETTINGS, title: "ترخيص VellPOS", icon: KeyRound, open: () => setShowLicense(true) }] : []),
+  ];
+  const activeShortcuts = shortcutIds
+    .map((id) => allShortcuts.find((shortcut) => shortcut.id === id))
+    .filter((shortcut): shortcut is HomeShortcut => Boolean(shortcut));
 
   useEffect(() => {
     const home = () => {
@@ -123,6 +194,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowUsers(false);
       setShowCentral(false);
       setShowCustomers(false);
+      setShowUiSettings(false);
       setShowOperationLog(false);
       setShowDenominations(false);
       setShowDrawerReview(false);
@@ -287,7 +359,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   }
 
   if (showCustomers) {
-    return <CustomersMenuScreen session={session} user={user} onBack={() => setShowCustomers(false)} />;
+    return <CustomersMenuScreen key={customersView} session={session} user={user} initialView={customersView} onBack={() => setShowCustomers(false)} />;
   }
 
   if (showOperationLog) {
@@ -454,6 +526,18 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <MoneyPointsScreen session={session} context={settingsContext} onBack={() => setShowMoneyPoints(false)} />;
   }
 
+  if (showUiSettings) {
+    return (
+      <HomeShortcutsSettingsScreen
+        shortcuts={allShortcuts}
+        selected={shortcutIds}
+        context={settingsContext}
+        onChange={setShortcutIds}
+        onBack={() => setShowUiSettings(false)}
+      />
+    );
+  }
+
   if (showSettings) {
     return (
       <section className="card settings-screen">
@@ -488,6 +572,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </form>
         ) : (
           <div className="home-nav">
+            <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowUiSettings(true)}>
+              <span className="home-nav-icon" aria-hidden="true"><LayoutDashboard /></span>
+              <span>
+                <strong>تنظيم الواجهة</strong>
+                <small>اختيار البطاقات التي تظهر في «اختصارات»</small>
+              </span>
+            </button>
             {canViewUsers ? (
               <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowUsers(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Users /></span>
@@ -577,7 +668,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   }
 
   return (
-    <section className="card home-menu">
+    <section className={`card home-menu${activeShortcuts.length ? " has-shortcuts" : ""}`}>
       <HomeBar />
       <div className="home-hello">
         <span className="home-hello-avatar" aria-hidden="true"><UserRound /></span>
@@ -661,7 +752,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        <button className="home-nav-card" type="button" onClick={() => setShowCustomers(true)}>
+        <button className="home-nav-card" type="button" onClick={() => openCustomers("menu")}>
           <span className="home-nav-icon" aria-hidden="true"><UsersRound /></span>
           <span>
             <strong>الزبائن</strong>
@@ -677,13 +768,14 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        {isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars ? (
+        {canOpenSettings ? (
           <button className="home-nav-card" type="button" onClick={() => setShowSettings((open) => !open)}>
             <span className="home-nav-icon" aria-hidden="true"><Settings /></span>
             <span><strong>الإعدادات</strong></span>
           </button>
         ) : null}
       </div>
+      <HomeShortcutsDock shortcuts={activeShortcuts} />
     </section>
   );
 }

@@ -1,0 +1,55 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CurrentUser, DeviceSession } from "../types/setup";
+import { HomeScreen } from "./HomeScreen";
+
+const session = { deviceId: "d1", deviceToken: "t1" } as unknown as DeviceSession;
+const user: CurrentUser = {
+  userId: "u-shortcuts",
+  username: "admin",
+  displayName: "سليم",
+  roles: [{ roleCode: "Admin", roleName: "مدير النظام" }] as CurrentUser["roles"],
+  permissions: ["System.Administer"],
+  businessName: "شربل",
+  branchName: "الفرع 1",
+  stationName: "كاونتر 1",
+  deviceName: "PC1",
+};
+
+describe("home shortcuts", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}) })));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows no shortcuts bar until a card is chosen in «تنظيم الواجهة», then opens the sheet and the screen", async () => {
+    render(<HomeScreen session={session} user={user} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    expect(screen.queryByRole("button", { name: /اختصارات/ })).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: /الإعدادات/ }));
+    await userEvent.click(screen.getByRole("button", { name: /تنظيم الواجهة/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "المبيعات" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "الأصناف السريعة" }));
+    expect(JSON.parse(localStorage.getItem("xtrapos.homeShortcuts.v1.u-shortcuts") ?? "[]")).toEqual(["items.quick", "audit.sales"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+
+    const bar = screen.getByRole("button", { name: /اختصارات/ });
+    expect(bar.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(bar);
+    expect(bar.getAttribute("aria-expanded")).toBe("true");
+    const sheet = screen.getByRole("dialog", { name: "اختصارات" });
+    expect(within(sheet).getAllByRole("button").map((button) => button.textContent)).toEqual([
+      expect.stringContaining("الأصناف السريعة"),
+      expect.stringContaining("المبيعات"),
+    ]);
+    await userEvent.click(bar);
+    expect(bar.getAttribute("aria-expanded")).toBe("false");
+  });
+});
