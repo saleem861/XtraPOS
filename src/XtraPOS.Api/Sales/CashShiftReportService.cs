@@ -440,6 +440,8 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
 
     private async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
     {
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
         try
         {
             var settings = await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);

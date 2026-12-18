@@ -1452,6 +1452,9 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             return await CentralOpenerForTests(cancellationToken);
         }
 
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
+
         // الجهاز التابع بلا قاعدة: «قاعدته» هي المركز، فالمركز متاح بالاتصال نفسه (للوجهات وسجل النقاط).
         // كل نسخ بين القاعدتين يصبح بلا أثر لأن السطر موجود أصلاً.
         if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is { } follower)
@@ -1473,7 +1476,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
             var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
             {
-                ConnectTimeout = (int)CentralTimeout.TotalSeconds,
+                ConnectTimeout = XtraPOS.Api.Sync.CentralReachability.ConnectTimeout((int)CentralTimeout.TotalSeconds),
             };
             var connection = new SqlConnection(builder.ConnectionString);
             try

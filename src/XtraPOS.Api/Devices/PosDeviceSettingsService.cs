@@ -194,6 +194,11 @@ public sealed class PosDeviceSettingsService(
                 return new CentralSnapshot([], [], null);
             }
 
+            if (CentralReachability.IsOffline)
+            {
+                return new CentralSnapshot([], [], CentralUnreachableNotice);
+            }
+
             var builder = new SqlConnectionStringBuilder(central.BuildConnectionString(central.DatabaseName))
             {
                 ConnectTimeout = (int)CentralReadTimeout.TotalSeconds,

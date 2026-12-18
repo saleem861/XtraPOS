@@ -82,9 +82,25 @@ public sealed class UserAdministrationService(
     public async Task<ManagedUserPage> ListAsync(UserListFilter filter, CancellationToken cancellationToken)
     {
         var central = await LinkedCentralAsync(cancellationToken);
-        var users = central is null
-            ? await ReadUsersAsync(connections.CreateBranchConnectionString(), filter, branchSchema: true, cancellationToken)
-            : await ReadUsersAsync(central.BuildConnectionString(central.DatabaseName), filter, branchSchema: false, cancellationToken);
+        IReadOnlyList<ManagedUser> users;
+        if (central is null)
+        {
+            users = await ReadUsersAsync(connections.CreateBranchConnectionString(), filter, branchSchema: true, cancellationToken);
+        }
+        else
+        {
+            try
+            {
+                users = await ReadUsersAsync(central.BuildConnectionString(central.DatabaseName), filter, branchSchema: false, cancellationToken);
+            }
+            catch (Exception exception) when (exception is SqlException or InvalidOperationException)
+            {
+                // بلا إنترنت: القائمة من نسخة الفرع (تصلها من المركز بكل مزامنة). التعديل يبقى على المركز وحده.
+                logger.LogInformation(exception, "Central users were not reachable; listing the branch copy.");
+                users = await ReadUsersAsync(connections.CreateBranchConnectionString(), filter, branchSchema: true, cancellationToken);
+            }
+        }
+
         if (central is not null)
         {
             var logins = await ReadLastLoginsAsync(cancellationToken);
@@ -103,9 +119,7 @@ public sealed class UserAdministrationService(
     public async Task<UserAdminCatalog> CatalogAsync(CancellationToken cancellationToken)
     {
         var central = await LinkedCentralAsync(cancellationToken);
-        var connectionString = central?.BuildConnectionString(central.DatabaseName) ?? connections.CreateBranchConnectionString();
-        await using var connection = new SqlConnection(connectionString);
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await OpenReadAsync(central, cancellationToken);
         var roles = new List<ManagedRole>();
         await using (var command = new SqlCommand(
             """
@@ -299,8 +313,7 @@ public sealed class UserAdministrationService(
         }
 
         var central = await LinkedCentralAsync(cancellationToken);
-        await using var connection = new SqlConnection(central?.BuildConnectionString(central.DatabaseName) ?? connections.CreateBranchConnectionString());
-        await connection.OpenAsync(cancellationToken);
+        await using var connection = await OpenReadAsync(central, cancellationToken);
         var roleCodes = new HashSet<string>(StringComparer.Ordinal);
         await using (var command = Command(
             connection,
@@ -1178,6 +1191,29 @@ public sealed class UserAdministrationService(
         }
 
         return settings;
+    }
+
+    /// <summary>قراءة من المركز إن وُصل إليه، وإلا من نسخة الفرع (بلا إنترنت تبقى شاشة المستخدمين للعرض).</summary>
+    private async Task<SqlConnection> OpenReadAsync(SqlEndpointSettings? central, CancellationToken cancellationToken)
+    {
+        if (central is not null)
+        {
+            var remote = new SqlConnection(central.BuildConnectionString(central.DatabaseName));
+            try
+            {
+                await remote.OpenAsync(cancellationToken);
+                return remote;
+            }
+            catch (Exception exception) when (exception is SqlException or InvalidOperationException)
+            {
+                await remote.DisposeAsync();
+                logger.LogInformation(exception, "Central users were not reachable; reading the branch copy.");
+            }
+        }
+
+        var branch = new SqlConnection(connections.CreateBranchConnectionString());
+        await branch.OpenAsync(cancellationToken);
+        return branch;
     }
 
     private string HashPassword(Guid userId, string password)

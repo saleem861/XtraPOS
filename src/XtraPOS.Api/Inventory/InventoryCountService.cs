@@ -1752,6 +1752,8 @@ public sealed class InventoryCountService(
 
     internal async Task<SqlConnection?> OpenCentralAsync(CancellationToken cancellationToken)
     {
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(CentralTimeout);
         try
@@ -1762,7 +1764,7 @@ public sealed class InventoryCountService(
             if (settings is null) return null;
             var builder = new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName))
             {
-                ConnectTimeout = (int)CentralTimeout.TotalSeconds,
+                ConnectTimeout = XtraPOS.Api.Sync.CentralReachability.ConnectTimeout((int)CentralTimeout.TotalSeconds),
             };
             var connection = new SqlConnection(builder.ConnectionString);
             try

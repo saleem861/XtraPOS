@@ -1426,6 +1426,17 @@ public sealed class SetupService(
 
     private async Task GrantEveryoneAsync(CancellationToken cancellationToken)
     {
+        // داخل معاملة التثبيت: المنح على اتصال المعاملة نفسه. اتصال جديد كان ينتظر أقفال المعاملة المفتوحة
+        // على Users/Branches حتى انتهاء المهلة، فيفشل تثبيت أي شركة جديدة (فرع مستقل) بعد 30 ثانية.
+        if (db.Database.CurrentTransaction is { } open
+            && db.Database.GetDbConnection() is SqlConnection shared
+            && open.GetDbTransaction() is SqlTransaction sharedTransaction)
+        {
+            await BranchAccessGrant.ApplyAsync(shared, sharedTransaction, cancellationToken);
+            await AccountAccessRepair.ApplyAsync(shared, sharedTransaction, cancellationToken);
+            return;
+        }
+
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         await BranchAccessGrant.ApplyAsync(connection, null, cancellationToken);

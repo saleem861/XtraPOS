@@ -287,6 +287,8 @@ public static class ProfitLossEndpoints
 
     private static async Task<SqlConnection?> OpenCentralAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
         try
         {
             var identity = http.RequestServices.GetService<CentralHostIdentity>();

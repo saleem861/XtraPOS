@@ -895,6 +895,8 @@ public static class SalesInquiryEndpoints
 
     private static async Task<SqlConnection?> OpenCentralAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
         try
         {
             var settings = await CentralSettingsAsync(http, cancellationToken);

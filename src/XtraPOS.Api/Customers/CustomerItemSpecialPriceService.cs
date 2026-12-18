@@ -37,7 +37,7 @@ public sealed class CustomerItemSpecialPriceService(SqlConnectionFactory connect
 {
     public async Task<IReadOnlyList<CustomerItemSpecialPriceRecord>> ListAsync(Guid customerId, CancellationToken cancellationToken)
     {
-        await using var connection = await OpenCentralAsync(cancellationToken);
+        await using var connection = await OpenCentralAsync(cancellationToken, readOnly: true);
         return await ReadListAsync(connection, customerId, cancellationToken);
     }
 
@@ -425,15 +425,32 @@ public sealed class CustomerItemSpecialPriceService(SqlConnectionFactory connect
         return businessId;
     }
 
-    private async Task<SqlConnection> OpenCentralAsync(CancellationToken cancellationToken)
+    private async Task<SqlConnection> OpenCentralAsync(CancellationToken cancellationToken, bool readOnly = false)
     {
         var endpoint = await endpoints.GetAsync(DatabaseRole.Central, cancellationToken);
         var settings = endpoint is not null && string.Equals(endpoint.Status, SqlEndpointSettings.Linked, StringComparison.Ordinal)
             ? await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken)
             : null;
         var connection = new SqlConnection(settings?.BuildConnectionString(settings.DatabaseName) ?? connections.CreateBranchConnectionString());
-        await connection.OpenAsync(cancellationToken);
-        return connection;
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch (Exception exception) when (settings is not null && exception is SqlException or InvalidOperationException)
+        {
+            await connection.DisposeAsync();
+            if (!readOnly)
+            {
+                // الأسعار الخاصة تُحفظ على المركز وحده (ثم تنزل إلى الفروع)، فلا تُحفظ نسخة فرعية تتعارض معه.
+                throw new CustomerMasterException("تعذر الوصول إلى الإدارة المركزية. حفظ الأسعار الخاصة يحتاج الاتصال، والعرض والبيع يعملان من نسخة الفرع.", StatusCodes.Status503ServiceUnavailable);
+            }
+
+            // بلا إنترنت: العرض من نسخة الفرع (هي نفسها التي يسعّر منها البيع).
+            var branch = new SqlConnection(connections.CreateBranchConnectionString());
+            await branch.OpenAsync(cancellationToken);
+            return branch;
+        }
     }
 
     private static string? Trim(string? value)
