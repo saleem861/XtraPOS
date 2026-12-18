@@ -74,7 +74,7 @@ import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
 import { SalesGrowthGauges } from "./SalesGrowthGauges";
 import { readGrowthConfig, type GrowthConfig } from "../api/salesGrowth";
-import { buildDisplayState, customerDisplayChannel, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
+import { buildDisplayState, customerDisplayChannel, isSpecialPriceLine, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { Waiting } from "./Waiting";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
 import { InventoryScreen } from "./InventoryScreen";
@@ -1850,7 +1850,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           <div key={line.cartLineId} className={`pos-line${cart.failedLineIds.includes(line.cartLineId) ? " failed" : ""}${isReturnLine(line) ? " is-return" : ""}`} role="row">
             {line.lineType === "Fixed" ? (
               <>
-                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}{line.priceSource === "CustomerItemSpecial" && line.priceOverrideMode === "None" ? <small>سعر استثنائي</small> : null}</div>
+                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}{isSpecialPriceLine(line) ? <span className="pos-special-badge" role="status">سعر استثنائي</span> : null}</div>
                 <div className="pos-col-type" role="cell">عادي</div>
                 <div className="pos-col-qty" role="cell"><QuantityStepper
                   label={line.itemName}

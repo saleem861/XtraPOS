@@ -87,3 +87,15 @@
 .cd-codes.is-large .cd-code img { width: 22vh; height: 22vh; }
 .cd-codes.is-large .cd-code strong { font-size: 3.4vh; }
 .cd-codes.is-large .cd-code span { font-size: 2.4vh; }
+
+/* «سعر استثنائي» على شاشة الزبون: شارة مظللة تتلون، تحت الاسم وليست فوقه. */
+@keyframes cd-special-glow {
+  0%, 100% { background: #ffe08a; color: #7c2d12; }
+  50% { background: #ff8fa3; color: #4c0519; }
+}
+.cd-special-badge { display: inline-block; align-self: flex-start; max-width: 100%; margin-top: 0.6vh; padding: 0.4vh 1vw; border-radius: 999px; background: #ffe08a; color: #7c2d12; font-style: normal; font-weight: 800; font-size: 2.6vh; line-height: 1.3; white-space: nowrap; animation: cd-special-glow 1.6s ease-in-out infinite; }
+.cd-last .cd-special-badge { font-size: 3vh; }
+.cd-name-cell { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.cd-name-cell .cd-name { max-width: 100%; }
+.cd-name-cell .cd-special-badge { font-size: 2.1vh; margin-top: 0.4vh; }
+@media (prefers-reduced-motion: reduce) { .cd-special-badge { animation: none; } }

@@ -189,7 +189,7 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
         <section className="cd-items">
           {last ? (
             <div className="cd-last" aria-live="polite">
-              <div><span>آخر صنف</span><strong>{last.name}</strong></div>
+              <div><span>آخر صنف</span><strong>{last.name}</strong>{last.special ? <em className="cd-special-badge">سعر استثنائي</em> : null}</div>
               <div className="cd-last-price"><span dir="ltr">{last.quantity} × {last.unitPrice} ₪</span><strong>{last.lineTotal} ₪</strong></div>
             </div>
           ) : null}
@@ -197,7 +197,7 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
             <div className="cd-row cd-head" role="row"><span role="columnheader">الصنف</span><span role="columnheader">الكمية</span><span role="columnheader">السعر</span><span role="columnheader">المجموع</span></div>
             {visible.map((line) => (
               <div key={line.id} className={line.id === state.lastLineId ? "cd-row is-last" : "cd-row"} role="row">
-                <span role="cell" className="cd-name">{line.name}</span>
+                <span role="cell" className="cd-name-cell"><span className="cd-name">{line.name}</span>{line.special ? <em className="cd-special-badge">سعر استثنائي</em> : null}</span>
                 <span role="cell">{line.quantity}</span>
                 <span role="cell" className="cd-muted">{line.unitPrice} ₪</span>
                 <span role="cell" className="cd-strong">{line.lineTotal} ₪</span>

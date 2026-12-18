@@ -1169,6 +1169,21 @@ html.is-phone .purchase-search-dialog .pos-search-card-extra {
 html.is-phone .purchase-search-dialog > .pos-search > .primary-button,
 html.is-phone .purchase-search-dialog .pos-search > .primary-button { flex: 0 0 auto; height: 50px; }
 
+/* شريط العضوية على الموبايل: على سطر كامل تحت المجموع حتى لا تُقص أزرار «إظهار» و«الزبون رفض». */
+html.is-phone .pos-summary:has(.pos-member-bar) { flex-wrap: wrap; row-gap: 8px; }
+html.is-phone .pos-summary > .pos-member-bar {
+  flex: 1 1 100%;
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
+  padding-inline: 10px 6px;
+  margin-inline-start: 0;
+}
+html.is-phone .pos-member-bar-text { font-size: 14px; }
+html.is-phone .pos-member-bar-text > span { white-space: normal; }
+html.is-phone .pos-member-bar-actions { flex-shrink: 0; gap: 6px; }
+html.is-phone .pos-member-bar-actions button { height: 36px; min-height: 36px; padding: 0 12px; font-size: 14px; }
+
 /* ── تعديل زبون: إعدادات الائتمان والأصناف الاستثنائية (كانت العناوين والحقول متداخلة) ── */
 html.is-phone .credit-settings {
   grid-template-columns: repeat(2, minmax(0, 1fr));
