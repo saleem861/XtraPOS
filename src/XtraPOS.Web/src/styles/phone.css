@@ -580,18 +580,19 @@ html.is-phone .pos-search-row .nav-button { height: 48px; min-height: 48px; }
 
 html.is-phone .customer-search-content .customer-search-header { display: none; }
 html.is-phone .customer-search-content .pos-search-table { border: 0; background: transparent; }
-html.is-phone .customer-search-content .pos-search-body { display: grid; gap: 8px; }
+/* البطاقات بارتفاع محتواها: دون ذلك كانت تنضغط إلى سطر واحد فتتراكب الأسطر الثلاثة فوق بعض. */
+html.is-phone .customer-search-content .pos-search-body { display: grid; gap: 8px; grid-auto-rows: max-content; align-content: start; }
 
 html.is-phone .customer-search-content .customer-search-row {
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas:
-    "num name"
-    "phone phone"
-    "type price";
-  gap: 2px 10px;
+    "name name num"
+    "phone type price";
+  align-items: baseline;
+  gap: 4px 10px;
   min-height: 0;
   height: auto;
-  padding: 12px 14px;
+  padding: 10px 14px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: #fff;
@@ -599,9 +600,10 @@ html.is-phone .customer-search-content .customer-search-row {
 }
 
 html.is-phone .customer-search-content .customer-search-row.is-selected { border: 2px solid var(--xp-primary); background: #eef5ff; }
-html.is-phone .customer-search-row > :nth-child(1) { grid-area: num; color: var(--muted); font-size: 14px; }
+html.is-phone .customer-search-content .customer-search-row > .customer-search-cell { padding: 0; }
+html.is-phone .customer-search-row > :nth-child(1) { grid-area: num; color: var(--muted); font-size: 13px; text-align: end; }
 html.is-phone .customer-search-row > :nth-child(2) { grid-area: name; font-size: 17px; font-weight: 800; white-space: normal; }
-html.is-phone .customer-search-row > :nth-child(3) { grid-area: phone; color: var(--muted); font-size: 14px; text-align: start; }
+html.is-phone .customer-search-row > :nth-child(3) { grid-area: phone; color: var(--navy); font-size: 14px; text-align: right; }
 html.is-phone .customer-search-row > :nth-child(4),
 html.is-phone .customer-search-row > :nth-child(5) { color: var(--muted); font-size: 13px; }
 html.is-phone .customer-search-row > :nth-child(4) { grid-area: type; }
