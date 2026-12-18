@@ -724,6 +724,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         required={list.isRequired}
         step={step}
         disabled={busy}
+        autoFill={kind !== "Supplier"}
         onChange={(value) => setAttr(kind, value)}
         onEnter={() => focusStep(step + 1)}
         onAdd={canManageLists ? (typed) => { setError(""); setAdding({ kind, label: list.displayName, text: typed, step }); } : undefined}

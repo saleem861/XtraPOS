@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { distinctBy } from "../distinct";
 import { exactSupplier, matchSuppliers } from "../api/purchases";
 
 /**
- * التاجر: الاقتراحات تظهر أثناء الكتابة، والتعبئة تلقائية: يُكمَل أول اسم يبدأ بما كُتب ويبقى الباقي محدداً.
- * الأسهم تتنقل بين الاقتراحات، وEnter يعتمد المحدد ثم ينتقل للخانة التالية.
+ * التاجر: الاقتراحات تظهر أثناء الكتابة ولا يُكمَل النص تلقائياً (طلب المالك 18/12/2026):
+ * ما يكتبه المستخدم يبقى كما هو، ويختار التاجر من القائمة بالنقر أو بالأسهم ثم Enter.
+ * Enter دون اختيار يُبقي النص المكتوب وينتقل للخانة التالية.
  */
 export function SupplierField({ value, suppliers, disabled, onChange, onEnter, step, label = "التاجر" }: {
   value: string;
@@ -20,31 +21,17 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
   // اختيار مقترح بالأسهم أو بتمرير الماوس: Enter يعتمده حتى لو كانت الخانة فارغة.
   const [navigated, setNavigated] = useState(false);
   const id = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const completion = useRef<{ typed: string; full: string } | null>(null);
   const matches = distinctBy(matchSuppliers(suppliers, value), (name) => name);
   const known = exactSupplier(suppliers, value);
 
-  useEffect(() => {
-    const pending = completion.current;
-    const input = inputRef.current;
-    if (!pending || !input || input.value !== pending.full || document.activeElement !== input) return;
-    input.setSelectionRange(pending.typed.length, pending.full.length);
-  }, [value]);
-
-  function type(next: string, native: Event) {
+  function type(next: string) {
     setActive(0);
     setNavigated(false);
     setOpen(true);
-    const adding = typeof InputEvent !== "undefined" && native instanceof InputEvent ? native.inputType.startsWith("insert") : next.length > value.length;
-    const lower = next.toLocaleLowerCase();
-    const full = adding && next.trim() ? suppliers.find((name) => name.toLocaleLowerCase().startsWith(lower) && name.length > next.length) : undefined;
-    completion.current = full ? { typed: next, full } : null;
-    onChange(full ?? next);
+    onChange(next);
   }
 
   function choose(name: string) {
-    completion.current = null;
     setNavigated(false);
     onChange(name);
     setOpen(false);
@@ -55,7 +42,6 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
-        ref={inputRef}
         data-step={step}
         value={value}
         disabled={disabled}
@@ -66,12 +52,12 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
         placeholder="اكتب أو اختر من السجل"
         onFocus={(event) => { setOpen(true); setNavigated(false); setActive(0); event.currentTarget.select(); }}
         onBlur={() => window.setTimeout(() => setOpen(false), 150)}
-        onChange={(event) => type(event.target.value, event.nativeEvent)}
+        onChange={(event) => type(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
             event.preventDefault();
             setOpen(true);
-            setActive((index) => (navigated || value.trim() ? Math.min(matches.length - 1, index + 1) : 0));
+            setActive((index) => (navigated ? Math.min(matches.length - 1, index + 1) : 0));
             setNavigated(true);
           }
           else if (event.key === "ArrowUp") { event.preventDefault(); setActive((index) => Math.max(0, index - 1)); setNavigated(true); }
@@ -80,7 +66,7 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
             event.preventDefault();
             event.stopPropagation();
             const highlighted = open && matches.length > 0 ? matches[Math.min(active, matches.length - 1)] : undefined;
-            const picked = navigated && highlighted ? highlighted : open && value.trim() && !known && highlighted ? highlighted : null;
+            const picked = navigated && highlighted ? highlighted : known && known !== value ? known : null;
             if (picked) choose(picked);
             else setOpen(false);
             onEnter?.();
@@ -96,7 +82,7 @@ export function SupplierField({ value, suppliers, disabled, onChange, onEnter, s
                 type="button"
                 role="option"
                 tabIndex={-1}
-                aria-selected={navigated ? index === active : name === known || index === active}
+                aria-selected={navigated ? index === active : name === known}
                 onMouseEnter={() => { setActive(index); setNavigated(true); }}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => { choose(name); onEnter?.(); }}
