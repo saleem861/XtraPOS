@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { PurchaseItemInfo } from "../api/purchases";
+import { isPhoneUi } from "../centralHost/mobile";
 
 /** أقل ما تحتاجه النافذة من الصنف. */
 interface SearchItem {
@@ -26,6 +27,11 @@ const ENGLISH_ROWS = [
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
+/** سعر البيع إن كان الصنف يحمله (أصناف الفواتير)، وإلا لا شيء. */
+function priceOf(item: SearchItem): string | null {
+  return "salePrice" in item ? money((item as Partial<PurchaseItemInfo>).salePrice) : null;
+}
+
 function costOf(item: SearchItem): string {
   return "currentCost" in item ? money((item as Partial<PurchaseItemInfo>).currentCost) : "—";
 }
@@ -49,6 +55,8 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
   const [selected, setSelected] = useState(-1);
   const [lang, setLang] = useState<"ar" | "en">("ar");
   const inputRef = useRef<HTMLInputElement>(null);
+  // الهاتف: لوحة النظام بدل لوحة الشاشة، وكل نتيجة بطاقة فيها الرقم والاسم كاملين والسعر.
+  const phone = isPhoneUi();
 
   async function run() {
     const query = text.trim();
@@ -116,13 +124,20 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
           {done ? <p className="pos-search-count">{results.length} نتيجة</p> : null}
           {error ? <p className="status-error">{error}</p> : null}
           <div className="pos-search-table" role="table" aria-label="نتائج البحث">
-            <div className="pos-search-columns" role="row">
+            {phone ? null : <div className="pos-search-columns" role="row">
               <span role="columnheader">رقم الصنف</span>
               <span role="columnheader">اسم الصنف</span>
               <span role="columnheader">{extraTitle}</span>
-            </div>
+            </div>}
             <div className="pos-search-body">
-              {results.map((item, index) => (
+              {results.map((item, index) => phone ? (
+                <button key={item.itemId} type="button" className={`pos-search-card${index === selected ? " is-selected" : ""}`} onClick={() => onPick(item)}>
+                  <span className="pos-search-card-number" dir="ltr">{item.itemNumber}</span>
+                  {priceOf(item) !== null ? <span className="pos-search-card-price">السعر <b dir="ltr">{priceOf(item)}</b></span> : null}
+                  <span className="pos-search-card-name">{item.itemName}</span>
+                  <span className="pos-search-card-extra">{extraTitle}: <b dir="ltr">{extraValue(item)}</b></span>
+                </button>
+              ) : (
                 <button key={item.itemId} type="button" className={index === selected ? "is-selected" : undefined} onClick={() => onPick(item)}>
                   <span role="cell">{item.itemNumber}</span>
                   <span role="cell">{item.itemName}</span>
@@ -132,7 +147,7 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
               {done && !error && results.length === 0 ? <p className="pos-search-empty">لا توجد أصناف مطابقة للبحث</p> : null}
             </div>
           </div>
-          <div className="pos-search-keys">
+          {phone ? null : <div className="pos-search-keys">
             <div className="pos-search-letters">
               {(lang === "ar" ? ARABIC_ROWS : ENGLISH_ROWS).map((row) => (
                 <div key={row.join("")} style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>
@@ -156,7 +171,7 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
               ))}
               <button type="button" className="is-enter" onMouseDown={(event) => event.preventDefault()} onClick={() => void run()}>Enter</button>
             </div>
-          </div>
+          </div>}
           <button className="primary-button" type="button" disabled={selected < 0 || !results[selected]} onClick={() => { const item = results[selected]; if (item) onPick(item); }}>إدخال</button>
         </form>
       </div>
