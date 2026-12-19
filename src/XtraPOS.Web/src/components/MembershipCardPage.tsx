@@ -121,6 +121,25 @@ async function post<T>(url: string, body: unknown, timeout?: number): Promise<{ 
   return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as T };
 }
 
+/**
+ * البصمة لم تكتمل على هاتف حقيقي (19 ديسمبر 2026، Chrome على أندرويد): نقول للزبون السبب المرجّح بدل عبارة عامة،
+ * ونترك اسم الخطأ في سجل الموقع (طلب خفيف بلا بيانات عن الزبون) ليُعرف السبب دون الهاتف.
+ */
+export function passkeyFailure(failure: unknown, step: "create" | "open") {
+  const name = failure instanceof Error ? failure.name : failure === null ? "Empty" : "Unknown";
+  try {
+    void fetch(`/api/membership/config?passkey=${step}-${encodeURIComponent(name)}`, { credentials: "omit" }).catch(() => undefined);
+  } catch {
+    // السجل اختياري.
+  }
+  if (name === "InvalidStateError") return "لهذا الهاتف بطاقة مفعّلة من قبل. اضغط «عندي بطاقة مفعّلة: افتحها بالبصمة».";
+  if (name === "NotSupportedError" || name === "SecurityError") return "هذا المتصفح لا يدعم البصمة هنا. افتح الرمز من متصفح Chrome أو Samsung Internet أو Safari.";
+  if (name === "NotAllowedError" || name === "AbortError") {
+    return "لم تكتمل البصمة. إن لم تظهر لك نافذة البصمة: فعّل قفل الشاشة بالبصمة في إعدادات الهاتف، وعلى أندرويد تأكد أن حساب Google مضاف للهاتف (أو افتح الرمز من متصفح Samsung Internet)، ثم اضغط الزر مرة أخرى.";
+  }
+  return "لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.";
+}
+
 /** أيقونة الشاشة الرئيسية تحمل اسم الشركة من تصميم البطاقة، وصورتها إن رفع المالك أيقونة. */
 function useCardApp(card: WalletCardFace | undefined, business?: string | null, icon?: string | null) {
   useEffect(() => {
@@ -352,12 +371,14 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ...body, ticket: readTicket(), ...(stamp ? { stamp } : {}) });
       if (!options.ok || !options.body.publicKey || !options.body.state) return options.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       let created: Awaited<ReturnType<typeof createPasskey>>;
+      let failure: unknown = null;
       try {
         created = await createPasskey(options.body.publicKey);
-      } catch {
+      } catch (caught) {
         created = null;
+        failure = caught;
       }
-      if (!created) return "لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.";
+      if (!created) return passkeyFailure(failure, "create");
       credential.current = created.id;
       const result = await post<Issued>(`${resource}/passkey`, { ...body, ...created, state: options.body.state });
       if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
@@ -415,13 +436,16 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       }
       if (!options.ok || !options.body.publicKey || !options.body.state) throw new Error("options");
       let read: Awaited<ReturnType<typeof readPasskey>>;
+      let failure: unknown = null;
       try {
         read = await readPasskey(options.body.publicKey);
-      } catch {
+      } catch (caught) {
         read = null;
+        failure = caught;
       }
       if (!read) {
-        if (!quiet) setError("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
+        // الفتح التلقائي عند التحميل يُرفض عادة (يحتاج لمسة)، فلا يُسجَّل ولا تظهر له رسالة.
+        if (!quiet) setError(passkeyFailure(failure, "open"));
         return;
       }
       credential.current = read.id;

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MembershipCardPage, walletTicketKey } from "./MembershipCardPage";
+import { MembershipCardPage, passkeyFailure, walletTicketKey } from "./MembershipCardPage";
 import { offlineCardKey, offlineCode } from "../membership/offlineCard";
 
 // الكاميرا لا تعمل في بيئة الفحص: «مسح الرمز» يسلّم النص الممسوح مباشرة.
@@ -354,5 +354,15 @@ describe("MembershipCardPage", () => {
     render(<MembershipCardPage pathname="/membership/enroll/enroll-token-1" />);
     expect(await screen.findByRole("button", { name: "تفعيل العضوية بالبصمة" })).toBeTruthy();
     expect(get).not.toHaveBeenCalled();
+  });
+
+  it("tells the customer what to fix when the phone refuses the fingerprint, and leaves the reason in the site log", () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
+    vi.stubGlobal("fetch", fetchMock);
+    const refused = Object.assign(new Error("not allowed"), { name: "NotAllowedError" });
+    expect(passkeyFailure(refused, "create")).toMatch(/قفل الشاشة بالبصمة/);
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/membership/config?passkey=create-NotAllowedError");
+    expect(passkeyFailure(Object.assign(new Error("exists"), { name: "InvalidStateError" }), "create")).toMatch(/عندي بطاقة مفعّلة/);
+    expect(passkeyFailure(null, "open")).toBe("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
   });
 });
