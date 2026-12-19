@@ -21,7 +21,9 @@ describe("wallet membership card", () => {
     const signed = "9946" + "030412345" + "12345678901" + "0123456789";
     expect(walletCardNumber(signed)).toBe(signed);
     expect(walletCardNumber(signed.slice(0, 33))).toBe("");
-    expect(walletCardNumber("9947" + signed.slice(4))).toBe("");
+    // رمز ولّده هاتف الزبون بلا إنترنت: بادئة 9947.
+    expect(walletCardNumber("9947" + signed.slice(4))).toBe("9947" + signed.slice(4));
+    expect(walletCardNumber("9948" + signed.slice(4))).toBe("");
   });
 
   it("places the uploaded logo whole inside the square icon", () => {

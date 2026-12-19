@@ -45,6 +45,7 @@
 .mc-live-bar { width: 100%; height: 6px; border-radius: 999px; background: #dfe7f0; overflow: hidden; }
 .mc-live-bar span { display: block; height: 100%; background: #12a36d; transition: width 1s linear; }
 .mc-live-note { font-size: 13px; color: #3b5470; }
+.mc-live-offline { font-size: 13px; font-weight: 700; color: #8a4b00; background: #fff4dc; border-radius: 10px; padding: 6px 10px; text-align: center; }
 .mc-live-switch { border: 0; background: none; padding: 4px 8px; font: inherit; font-size: 13px; color: #0b3f6b; text-decoration: underline; }
 .mcp-install { min-height: 52px; width: 100%; border: 0; border-radius: 999px; background: #0b3f6b; color: #fff; font: inherit; font-size: 17px; font-weight: 700; box-shadow: 0 6px 16px rgb(11 63 107 / 28%); }
 .mcp-steps { margin: 0; padding: 12px 14px; border-radius: 14px; background: #eef4fb; font-size: 15px; line-height: 1.7; color: #14365c; text-align: start; }

@@ -209,7 +209,13 @@ public static class BranchAgentEndpoints
             // الرمز الموقّع: جهاز الفرع تحقق من توقيعه بنفسه، ويسأل هنا فقط حتى لا يُمسح الرمز نفسه عند جهازين.
             var now = DateTime.UtcNow;
             var read = MembershipSignedCode.Read(code, secrets.Find(business));
-            if (read is null || now - read.Value.IssuedAtUtc > MembershipLiveCode.Lifetime + TimeSpan.FromSeconds(15) || read.Value.IssuedAtUtc - now > TimeSpan.FromSeconds(15)) return Results.NotFound();
+            if (read is null)
+            {
+                // رمز ولّده هاتف الزبون بلا إنترنت: وقته من ساعة الهاتف، فتُقبل 5 دقائق في الاتجاهين.
+                read = MembershipSignedCode.ReadOffline(code, secrets.Find(business));
+                if (read is null || (now - read.Value.IssuedAtUtc).Duration() > MembershipSignedCode.OfflineWindow) return Results.NotFound();
+            }
+            else if (now - read.Value.IssuedAtUtc > MembershipLiveCode.Lifetime + TimeSpan.FromSeconds(15) || read.Value.IssuedAtUtc - now > TimeSpan.FromSeconds(15)) return Results.NotFound();
             if (!secrets.Use(code, now)) return Results.NotFound();
             number = read.Value.Number;
         }

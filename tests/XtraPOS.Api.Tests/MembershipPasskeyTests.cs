@@ -271,6 +271,38 @@ public class MembershipPasskeyTests
         Assert.Null(MembershipSignedCode.Create("7290001234567", now, secret));
     }
 
+    // «البطاقة بلا إنترنت» (19 ديسمبر 2026): هاتف الزبون يولّد الرمز بمفتاح بطاقته، وجهاز البيع يتحقق بمفتاح الشركة.
+    [Fact]
+    public void OfflineCodeMadeOnThePhoneIsVerifiedWithTheCompanyKeyAndBelongsToOneCard()
+    {
+        var secret = Enumerable.Range(1, 32).Select(item => (byte)item).ToArray();
+        const string card = "9944123456789015";
+        var now = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
+        var key = MembershipSignedCode.CardKey(secret, card)!;
+
+        // المثال نفسه في MembershipCardPage.test.tsx: الهاتف (offlineCard.ts) والخادم يولّدان الرمز نفسه.
+        Assert.Equal("urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", Convert.ToBase64String(key).TrimEnd('=').Replace('+', '-').Replace('/', '_'));
+        var code = MembershipSignedCode.CreateOffline(card, now, key)!;
+        Assert.Equal("9947030448800123456789018960231408", code);
+
+        var read = MembershipSignedCode.ReadOffline(code, secret);
+        Assert.Equal(card, read?.Number);
+        Assert.Equal(now, read?.IssuedAtUtc);
+        Assert.Equal(code, MembershipSignedCode.Normalize(code));
+        // ليس رمزاً وقّعه الموقع، ولا يُقبل رمز الموقع كأنه من الهاتف.
+        Assert.Null(MembershipSignedCode.Read(code, secret));
+        Assert.Null(MembershipSignedCode.Read(code, key));
+        Assert.Null(MembershipSignedCode.ReadOffline(MembershipSignedCode.Create(card, now, secret), secret));
+        // مفتاح بطاقة أخرى لا يولّد رمزاً لهذه البطاقة، ولا يُقبل مع شركة أخرى، ولا إن تغيّر رقم.
+        var other = MembershipWalletCard.NewNumber();
+        Assert.Null(MembershipSignedCode.ReadOffline(MembershipSignedCode.CreateOffline(card, now, MembershipSignedCode.CardKey(secret, other)), secret));
+        Assert.Null(MembershipSignedCode.ReadOffline(code, RandomNumberGenerator.GetBytes(32)));
+        var tampered = code[..8] + (char)('0' + (code[8] - '0' + 1) % 10) + code[9..];
+        Assert.Null(MembershipSignedCode.ReadOffline(tampered, secret));
+        Assert.Null(MembershipSignedCode.CardKey(secret, "7290001234567"));
+        Assert.Null(MembershipSignedCode.CardKey(null, card));
+    }
+
     [Fact]
     public void CompanyKeySurvivesARestartAndSigningWaitsForOldProgramsToUpdate()
     {

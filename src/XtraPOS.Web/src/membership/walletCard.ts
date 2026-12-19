@@ -8,6 +8,8 @@ export const walletCardLength = 16;
 // الرمز الموقّع (يتحقق منه جهاز الفرع بلا شبكة): 34 رقماً ببادئة 9946. المطابق: MembershipSignedCode.
 export const walletSignedCodePrefix = "9946";
 export const walletSignedCodeLength = 34;
+// الرمز الذي يولّده هاتف الزبون بلا إنترنت (بمفتاح بطاقته): الصيغة نفسها ببادئة 9947. المطابق: MembershipSignedCode.OfflinePrefix.
+export const walletOfflineCodePrefix = "9947";
 
 const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
 const persianDigits = "۰۱۲۳۴۵۶۷۸۹";
@@ -39,7 +41,7 @@ export function walletCardNumber(scanned: string | null | undefined) {
     else if (persian >= 0) digits += String(persian);
     else return "";
   }
-  if (digits.length === walletSignedCodeLength && digits.startsWith(walletSignedCodePrefix)) return digits;
+  if (digits.length === walletSignedCodeLength && (digits.startsWith(walletSignedCodePrefix) || digits.startsWith(walletOfflineCodePrefix))) return digits;
   if (digits.length !== walletCardLength || !(digits.startsWith(walletCardPrefix) || digits.startsWith(walletLiveCodePrefix))) return "";
   return checkDigit(digits.slice(0, -1)) === digits.slice(-1) ? digits : "";
 }
