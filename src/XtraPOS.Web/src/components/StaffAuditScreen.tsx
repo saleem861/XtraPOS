@@ -54,7 +54,7 @@ function todayText() {
 }
 
 /**
- * «التدقيق والمراجعة ← تقييم الموظفين» (دليل التدقيق المالي وتقييم الموظفين، 19 ديسمبر 2026):
+ * «التدقيق والمراجعة ← التدقيق المالي» (دليل التدقيق المالي وتقييم الموظفين، 19 ديسمبر 2026):
  * تقرير الشهر لكل موظف، وبطاقة الموظف (البنود والأوزان والفحوص) وإدخال فحص وسجله واعتماد العلامة.
  */
 export function StaffAuditScreen({ session, user, onBack }: { session: DeviceSession; user: CurrentUser; onBack: () => void }) {
@@ -82,8 +82,8 @@ export function StaffAuditScreen({ session, user, onBack }: { session: DeviceSes
   }
 
   return (
-    <section className="staff-audit" dir="rtl" aria-label="تقييم الموظفين">
-      <ScreenHeader title="تقييم الموظفين" context={user.branchName} onBack={onBack} />
+    <section className="staff-audit" dir="rtl" aria-label="التدقيق المالي">
+      <ScreenHeader title="التدقيق المالي" context={user.branchName} onBack={onBack} />
       <div className="staff-audit-bar">
         <div className="staff-audit-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === "overview"} className={tab === "overview" ? "is-active" : ""} onClick={() => setTab("overview")}>تقرير الشهر</button>
