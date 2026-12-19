@@ -8241,9 +8241,31 @@ html.pos-fit .app:has(.pos-workspace) {
 .cash-transfer-status.is-accepted { background: #e3f6ee; color: #0b645d; }
 .cash-transfer-status.is-rejected { background: #fdecea; color: #b42318; }
 .cash-transfer-footer { border-top: 1px solid #e3ebf3; padding-top: 10px; }
+/* اختيار نقطة الوجهة كبطاقات (19 ديسمبر، مع «إعادة إرسال» للمبلغ المُرجَع). */
+.cash-transfer-dialog.is-send { width: min(760px, 100%); }
+.cash-transfer-field { display: grid; gap: 6px; }
+.cash-transfer-label { font-weight: 700; }
+.cash-transfer-points { display: grid; gap: 10px; max-height: min(46dvh, 420px); overflow: auto; padding: 2px; }
+.cash-transfer-point-group { display: grid; gap: 6px; }
+.cash-transfer-point-group h3 { margin: 0; font-size: 15px; color: #14365c; }
+.cash-transfer-point-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.cash-transfer-point { display: grid; gap: 2px; align-content: center; justify-items: center; min-height: 64px; padding: 6px 8px; border: 2px solid #d5e1ee; border-radius: 14px; background: #fff; font: inherit; color: #14365c; text-align: center; cursor: pointer; }
+.cash-transfer-point strong { font-size: 18px; }
+.cash-transfer-point span { font-size: 14px; color: #34495a; overflow-wrap: anywhere; }
+.cash-transfer-point small { font-size: 12px; font-weight: 700; color: #b42318; }
+.cash-transfer-point.is-rejecter { border-style: dashed; background: #fffafa; }
+.cash-transfer-point.is-selected { border-color: #9a3d0b; background: #fff4ec; color: #9a3d0b; box-shadow: 0 0 0 2px rgb(154 61 11 / 20%); }
+.cash-transfer-point.is-selected span { color: #9a3d0b; }
+.cash-transfer-fixed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 12px; background: #f4f8fc; font-weight: 700; }
+.cash-transfer-resend-button { border-color: #f0b48a; color: #9a3d0b; }
 @media (max-width: 640px) {
   .cash-transfer-card { grid-template-columns: 1fr; }
   .cash-transfer-pair { grid-template-columns: 1fr; }
+  .cash-transfer-point-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cash-transfer-points { max-height: none; overflow: visible; }
+  .cash-transfer-card .cash-transfer-actions > button { flex: 1 1 0; min-width: 0; }
+  .cash-transfer-dialog.is-send .cash-transfer-form > .cash-transfer-actions { position: sticky; bottom: -18px; margin: 0 -18px -18px; padding: 10px 18px; background: #fff; border-top: 1px solid #e3ebf3; }
+  .cash-transfer-dialog.is-send .cash-transfer-form > .cash-transfer-actions > button { flex: 1 1 0; min-width: 0; }
 }
 
 /* Cash drawer: big ordered action buttons, centered totals, manager expected value, expenses screen. */
