@@ -121,10 +121,10 @@ export function isoDate(value: Date): string {
   return `${value.getFullYear()}-${month}-${day}`;
 }
 
-/** الافتراضي في «تقرير الجرد»: آخر 7 أيام حتى اليوم. */
+/** الافتراضي في «تقرير الجرد»: من اليوم إلى اليوم. */
 export function defaultReportRange(today: Date): { from: string; to: string } {
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6);
-  return { from: isoDate(start), to: isoDate(today) };
+  const day = isoDate(today);
+  return { from: day, to: day };
 }
 
 /** عدد صحيح اختياري: الفارغ = null، وغير الصالح = undefined. */
