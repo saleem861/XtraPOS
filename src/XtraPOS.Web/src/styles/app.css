@@ -2779,23 +2779,28 @@ html.pos-pro-shell .topbar {
 }
 
 /* تلميح F3 على «رقم الزبون»: شارة واضحة بجانب الرقم. */
+/* 19 ديسمبر: كانت الشارة فوق النص (absolute) فتغطي «رقم الزبون» في الخانات الضيقة؛ صارت في سطر الرقم بجانبه
+   والعنوان يأخذ عرض الخانة كاملاً فوقها، فلا تداخل. */
 .pos-info.pos-pro > div button.pos-customer-number {
-  position: relative;
-  padding-inline-end: 52px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
 }
 
+.pos-info.pos-pro > div button.pos-customer-number > span { grid-column: 1 / -1; }
+
 .pos-key-hint.pos-key-hint-f3 {
-  position: absolute;
-  inset-inline-end: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
   margin: 0;
-  padding: 4px 9px;
+  padding: 2px 8px;
   border: 0;
   border-radius: 8px;
   background: var(--teal-dark);
   color: #fff;
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 800;
   line-height: 1.2;
   opacity: 1;
