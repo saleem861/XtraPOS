@@ -24,4 +24,18 @@ describe("customer display page", () => {
     expect(screen.getByText("8.00")).toBeTruthy();
     pos.close();
   });
+
+  it("shows the link code with a moving pointer and keeps the internet code", async () => {
+    render(<CustomerDisplayPage />);
+    const pos = new BroadcastChannel(customerDisplayChannel);
+    pos.postMessage({ type: "wifi", qr: "data:image/png;base64,wifi", ssid: "Shop-Guest" });
+    pos.postMessage({ type: "member", qr: "data:image/png;base64,member", card: "data:image/png;base64,card", link: true });
+    const offer = await screen.findByRole("dialog", { name: "ربط العضوية" });
+    expect(offer.querySelector('img[alt="رمز ربط العضوية"]')).toBeTruthy();
+    expect(offer.querySelectorAll(".cd-link-arrow").length).toBe(2);
+    // رمز الإنترنت يبقى ظاهراً فوق عرض الربط.
+    expect(offer.querySelector('img[alt="رمز الاتصال بالإنترنت"]')).toBeTruthy();
+    expect(offer.textContent).toContain("Shop-Guest");
+    pos.close();
+  });
 });

@@ -68,6 +68,18 @@
 .cd-link h2 { color: #c25e00; }
 .cd-link img { image-rendering: pixelated; }
 .cd-member p.cd-link-cheer { font-size: 3vh; font-weight: 700; color: #17324d; }
+/* 19 ديسمبر: علامة متحركة تشير إلى رمز الربط، ورمز الإنترنت يبقى ظاهراً في الزاوية. */
+.cd-link-target { display: flex; align-items: center; gap: 3vw; direction: ltr; }
+.cd-link-target img { animation: cd-link-pulse 1.4s ease-in-out infinite; }
+.cd-link-arrow { font-size: 9vh; line-height: 1; color: #e07a00; }
+.cd-link-arrow.is-left { animation: cd-link-nudge-left 0.9s ease-in-out infinite; }
+.cd-link-arrow.is-right { animation: cd-link-nudge-right 0.9s ease-in-out infinite; }
+.cd-link .cd-link-wifi { position: absolute; left: 2vw; bottom: 3vh; max-width: 30vw; text-align: start; }
+.cd-link .cd-link-wifi img { width: 16vh; height: 16vh; padding: 0; border-radius: 0; animation: none; }
+@keyframes cd-link-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(224 122 0 / 55%); } 50% { box-shadow: 0 0 0 2.4vh rgb(224 122 0 / 0%); } }
+@keyframes cd-link-nudge-left { 0%, 100% { transform: translateX(-1.6vw); } 50% { transform: translateX(0.4vw); } }
+@keyframes cd-link-nudge-right { 0%, 100% { transform: translateX(1.6vw); } 50% { transform: translateX(-0.4vw); } }
+@media (prefers-reduced-motion: reduce) { .cd-link-target img, .cd-link-arrow { animation: none; } }
 
 .cd-fullscreen { position: absolute; left: 50%; top: 2.2vh; transform: translateX(-50%); z-index: 5; min-height: 44px; padding: 0 18px; border: 1px solid #c9d7e8; border-radius: 10px; background: rgb(255 255 255 / 85%); color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }
 
