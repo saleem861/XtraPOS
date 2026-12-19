@@ -126,9 +126,25 @@ export function CustomerDisplayPage() {
       {linkOffer && cardQr && !membership && shown.phase !== "thanks" ? (
         <div className="cd-member cd-link" role="dialog" aria-label="ربط العضوية">
           <h2>اربط عضويتك الآن</h2>
-          <img src={cardQr} alt="رمز ربط العضوية" width={360} height={360} />
+          {/* علامة متحركة تلفت نظر الزبون إلى الرمز: سهمان يتحركان نحوه وإطار ينبض حوله. */}
+          <div className="cd-link-target">
+            <span className="cd-link-arrow is-left" aria-hidden="true">▶</span>
+            <img src={cardQr} alt="رمز ربط العضوية" width={360} height={360} />
+            <span className="cd-link-arrow is-right" aria-hidden="true">◀</span>
+          </div>
           <p>امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة</p>
           <p className="cd-link-cheer">بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار</p>
+          {/* رمز الإنترنت يبقى ظاهراً: الزبون قد يحتاجه ليتصل ثم يمسح رمز الربط. */}
+          {wifi ? (
+            <div className="cd-code is-wifi cd-link-wifi">
+              <img src={wifi.qr} alt="رمز الاتصال بالإنترنت" />
+              <div>
+                <strong>إنترنت مجاني</strong>
+                <span dir="ltr" className="cd-code-ssid">{wifi.ssid}</span>
+                <span>امسح الرمز للاتصال</span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {!fullscreen ? (
