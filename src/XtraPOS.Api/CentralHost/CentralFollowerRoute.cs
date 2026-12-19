@@ -115,6 +115,8 @@ public sealed record CentralFollowerRoute(
             "/api/cash-transfers",
             "/api/cash-expenses",
             "/api/cash-budgets",
+            // «تقييم الموظفين»: الفحوص والاعتماد على المركز أصلاً.
+            "/api/staff-audit",
             // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
             "/api/pos/credit-sales",
             "/api/pos/credit-collections",
