@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ScanWrap } from "./ScanButton";
 import { createCustomerClient } from "../api/customers";
 import { SetupClientError } from "../api/client";
 import type { DeviceSession } from "../types/setup";
@@ -129,7 +130,7 @@ export function CustomerRegistration({ session, onCreated, onClose }: {
           {prices.map((row) => (
             <p key={row.customerItemSpecialPriceId}>{row.itemNumber} {row.itemName} {row.basePrice} / {row.specialPrice} {row.isActive ? "فعال" : "ملغى"}</p>
           ))}
-          <input aria-label="رقم الصنف" placeholder="رقم الصنف" value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} />
+          <ScanWrap onScan={setItemNumber}><input aria-label="رقم الصنف" placeholder="رقم الصنف" value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} /></ScanWrap>
           <input aria-label="السعر الخاص" placeholder="السعر الخاص" value={specialPrice} onChange={(event) => setSpecialPrice(event.target.value)} />
           <button className="nav-button" type="button" onClick={() => void addPrice()}>إضافة سعر خاص</button>
         </>

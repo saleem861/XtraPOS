@@ -32,6 +32,7 @@ import { FullKeyboard } from "./FullKeyboard";
 import { CountQuantityField } from "./CountQuantityField";
 import { Pager, usePaging } from "./Pager";
 import { distinctBy } from "../distinct";
+import { ScanButton } from "./ScanButton";
 import { InventoryReportPanel, ItemProcessingPanel, type BackHandler } from "./InventoryReviewPanels";
 import {
   AuditRequestsPanel,
@@ -1084,7 +1085,11 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
 
   async function lookup(event: FormEvent) {
     event.preventDefault();
-    const code = query.trim();
+    await lookupCode(query.trim());
+  }
+
+  /** بحث بالرقم المكتوب أو المقروء بالكاميرا. */
+  async function lookupCode(code: string) {
     if (!code) return;
     onMessage("");
     try {
@@ -1246,6 +1251,7 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
                 autoComplete="off"
               />
               {query || manual ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); if (manual) setManualItem(null); }}>×</button> : null}
+              <ScanButton onScan={(code) => { setQuery(code); void lookupCode(code); }} />
             </div>
           </form>
 

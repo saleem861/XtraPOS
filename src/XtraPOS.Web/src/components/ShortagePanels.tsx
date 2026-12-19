@@ -51,6 +51,7 @@ import { Pager, usePaging } from "./Pager";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { CountQuantityField } from "./CountQuantityField";
 import { DateInput } from "./DateInput";
+import { ScanButton, ScanWrap } from "./ScanButton";
 
 /** مرجع ثابت لقائمة فارغة. */
 const EMPTY: never[] = [];
@@ -568,9 +569,8 @@ function RunView({ client, runId, summary, canClassify, onMessage, onBusy, onCon
           <span className="ls-search">
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="بحث برقم الصنف أو الاسم أو الباركود" aria-label="بحث" />
             {query ? <button type="button" aria-label="مسح البحث" onClick={() => setQuery("")}>×</button> : null}
+            <ScanButton onScan={setQuery} />
           </span>
-          {/* مسح الباركود بالكاميرا في PR مستقل (مؤجل بقرار المالك). */}
-          <button type="button" className="ls-scan" aria-label="مسح باركود" disabled title="قريباً">كاميرا</button>
         </div>
         <div className="ls-nav" role="tablist">
           {LEGACY_TABS.map((entry) => (
@@ -1157,7 +1157,9 @@ function DeleteFields({ item, onClose, onCommit }: {
     <>
       <p className="shortage-action-muted">هل تريد نقل هذا الصنف إلى قائمة الحذف؟</p>
       <label className="shortage-action-field">الصنف البديل
-        <input value={substitute} maxLength={100} aria-label="الصنف البديل" placeholder="رقم الصنف" onChange={(event) => setSubstitute(event.target.value)} />
+        <ScanWrap onScan={setSubstitute}>
+          <input value={substitute} maxLength={100} aria-label="الصنف البديل" placeholder="رقم الصنف" onChange={(event) => setSubstitute(event.target.value)} />
+        </ScanWrap>
       </label>
       <DialogActions
         accept="حذف"
@@ -1760,7 +1762,9 @@ export function FollowUpPanel({ client, canApprove, onMessage, onBusy, onConfirm
             <label><span>إلى تاريخ</span><DateInput value={to} aria-label="إلى تاريخ" onChange={(event) => changeDates(from, event.target.value)} /></label>
             <button type="button" className="lf-today" onClick={() => changeDates(todayIso(), todayIso())}>اليوم</button>
           </div>
-          <input className="lf-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="بحث برقم الصنف أو الاسم" aria-label="بحث برقم الصنف أو الاسم" />
+          <ScanWrap onScan={setSearch}>
+            <input className="lf-search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="بحث برقم الصنف أو الاسم" aria-label="بحث برقم الصنف أو الاسم" />
+          </ScanWrap>
           <div className="lf-tabs is-sticky" role="tablist">
             {tabs.map(([value, label]) => (
               <button key={value} type="button" role="tab" aria-selected={tab === value} className={tab === value ? "is-active" : undefined} onClick={() => choose(value)}>{label}</button>
@@ -2019,14 +2023,16 @@ function AlternativeBox({ client, row, onAct, onConfirm }: {
   }
   return (
     <div className="lf-alt">
-      <input
-        value={number}
-        inputMode="numeric"
-        placeholder="رقم الصنف البديل"
-        aria-label={`رقم الصنف البديل ${row.itemNumber}`}
-        onChange={(event) => { setNumber(event.target.value); setFound(null); }}
-        onKeyDown={(event) => { if (event.key === "Enter") void check(); }}
-      />
+      <ScanWrap onScan={(code) => { setNumber(code); setFound(null); }} then="enter">
+        <input
+          value={number}
+          inputMode="numeric"
+          placeholder="رقم الصنف البديل"
+          aria-label={`رقم الصنف البديل ${row.itemNumber}`}
+          onChange={(event) => { setNumber(event.target.value); setFound(null); }}
+          onKeyDown={(event) => { if (event.key === "Enter") void check(); }}
+        />
+      </ScanWrap>
       <button type="button" className="lf-button" disabled={checking} onClick={() => void check()}>تحقق</button>
       {found ? <p className="lf-alt-name">{found.itemName || found.itemNumber}</p> : null}
       {note ? <p className="lf-alt-note" role="alert">{note}</p> : null}
@@ -2543,6 +2549,7 @@ export function DefineInventoryPanel({ client, onMessage, onBusy, onConfirm, onR
               <span className="inv-phone-search-field">
                 <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اكتب اسم أو رقم الصنف أو اسم التاجر" aria-label="اكتب اسم أو رقم الصنف أو اسم التاجر" />
                 {query ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); setResults(null); setSearched(""); }}>×</button> : null}
+                <ScanButton onScan={setQuery} then="submit" />
               </span>
               <button type="submit" className="primary-button">بحث</button>
             </form>

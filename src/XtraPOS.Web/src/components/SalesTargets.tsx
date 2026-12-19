@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ScanWrap } from "./ScanButton";
 import { CalendarRange, Clock, Pencil, Search, Target, Trash2, Trophy, UserRound, X } from "lucide-react";
 import {
   addDays,
@@ -249,6 +250,7 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
                 </div>
               ) : (
                 <div className="st-search">
+                  <ScanWrap onScan={setQuery} then="enter">
                   <input
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
@@ -257,6 +259,7 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
                     aria-label="بحث الصنف"
                     enterKeyHint="search"
                   />
+                  </ScanWrap>
                   <button type="button" className="ghost-button" onClick={() => void search()}><Search aria-hidden="true" />بحث</button>
                 </div>
               )}

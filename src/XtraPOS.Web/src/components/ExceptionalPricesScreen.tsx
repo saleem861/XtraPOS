@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ScanWrap } from "./ScanButton";
 import { Save } from "lucide-react";
 import { NumericKeypad } from "./NumericKeypad";
 import type { SpecialPriceRow } from "../api/customers";
@@ -164,6 +165,7 @@ export function ExceptionalPricesScreen({
           <span>اسم الزبون <b>{customerName || "—"}</b></span>
         </div>
         <label className="exceptional-search">البحث عن صنف
+          <ScanWrap onScan={(code) => void search(code)}>
           <input
             id="exceptional-search"
             ref={searchRef}
@@ -178,6 +180,7 @@ export function ExceptionalPricesScreen({
               }
             }}
           />
+          </ScanWrap>
         </label>
         {matches.length > 0 ? (
           <ul className="exceptional-matches">

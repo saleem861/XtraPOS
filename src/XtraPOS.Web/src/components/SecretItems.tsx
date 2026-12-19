@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ScanButton } from "./ScanButton";
 import { createPortal } from "react-dom";
 import { AlertTriangle, X } from "lucide-react";
 import {
@@ -237,6 +238,7 @@ export function SecretItemsPanel({ session, shortageClient, onMessage, onBusy }:
           <span className="secret-search-field">
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="اسم أو رقم الصنف" aria-label="اسم أو رقم الصنف" enterKeyHint="search" />
             {query ? <button type="button" aria-label="مسح البحث" onClick={() => { setQuery(""); setResults(null); }}>×</button> : null}
+            <ScanButton onScan={setQuery} then="submit" />
           </span>
           <button type="submit" className="primary-button">بحث</button>
         </form>

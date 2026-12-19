@@ -2728,23 +2728,6 @@
   cursor: pointer;
 }
 
-.ls-scan {
-  min-width: 72px;
-  min-height: 44px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 12px;
-  background: #1f6feb;
-  color: #fff;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 800;
-}
-
-.ls-scan:disabled {
-  opacity: 0.5;
-}
-
 .ls-nav {
   display: flex;
   justify-content: space-between;

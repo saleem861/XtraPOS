@@ -1,4 +1,5 @@
 import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, SlidersHorizontal, Trash2, Wallet, X } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   balanceBefore,
@@ -872,18 +873,20 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
               <div className="pos-toolbar purchase-toolbar">
                 <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
                   <label htmlFor="purchase-entry">رقم الصنف</label>
-                  <input
-                    id="purchase-entry"
-                    ref={entryRef}
-                    data-step={ENTRY_STEP}
-                    dir="ltr"
-                    autoComplete="off"
-                    aria-label="رقم الصنف"
-                    value={entry}
-                    placeholder="أدخل رقم الصنف..."
-                    onKeyDown={onEnterKey}
-                    onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
-                  />
+                  <ScanWrap onScan={(code) => { setEntry(code); setChoices(null); }} then="submit">
+                    <input
+                      id="purchase-entry"
+                      ref={entryRef}
+                      data-step={ENTRY_STEP}
+                      dir="ltr"
+                      autoComplete="off"
+                      aria-label="رقم الصنف"
+                      value={entry}
+                      placeholder="أدخل رقم الصنف..."
+                      onKeyDown={onEnterKey}
+                      onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
+                    />
+                  </ScanWrap>
                   <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
                 </form>
                 <button className="nav-button" type="button" onClick={() => { if (!supplier.trim()) { setError("اختر التاجر أو اكتب اسمه قبل إدخال الأصناف."); focusStep(1); return; } setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>

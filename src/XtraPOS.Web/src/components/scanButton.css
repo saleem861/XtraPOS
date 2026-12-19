@@ -1,0 +1,207 @@
+/* زر الكاميرا لمسح الباركود (الهاتف فقط) ونافذة الكاميرا. */
+:root .scan-button {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #1d5fa8;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root .scan-button svg {
+  width: 24px;
+  height: 24px;
+}
+
+:root .scan-button:active {
+  background: rgba(29, 95, 168, 0.12);
+}
+
+/* خانة عادية ملفوفة: الزر داخلها عند طرفها الأيسر (نهاية السطر العربي)، والنص لا يمر تحته حتى في خانات ltr. */
+html.is-phone .scan-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+html.is-phone .scan-wrap > input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding-left: 46px;
+}
+
+html.is-phone .scan-wrap > .scan-wrap-button {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
+/* نافذة الكاميرا بملء الشاشة. */
+.code-scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 20000;
+  overflow: hidden;
+  background: #000;
+  color: #fff;
+  direction: rtl;
+}
+
+.code-scanner-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.code-scanner-shade {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* الإطار يطابق المنطقة التي تُقرأ من الصورة (وسطها). */
+.code-scanner-frame {
+  position: relative;
+  width: min(84vw, 420px);
+  height: min(58vw, 290px);
+  border: 3px solid rgba(255, 255, 255, 0.9);
+  border-radius: 18px;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.5);
+}
+
+.code-scanner-frame > span {
+  position: absolute;
+  inset-inline: 10px;
+  top: 50%;
+  height: 2px;
+  background: #ff3b30;
+  box-shadow: 0 0 8px #ff3b30;
+  opacity: 0;
+}
+
+.code-scanner-frame.is-ready > span {
+  opacity: 1;
+  animation: code-scanner-line 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes code-scanner-line {
+  from { top: 12%; }
+  to { top: 88%; }
+}
+
+.code-scanner-top,
+.code-scanner-bottom {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.code-scanner-top {
+  top: 0;
+  justify-content: space-between;
+  padding-top: max(12px, env(safe-area-inset-top));
+  background: linear-gradient(rgba(0, 0, 0, 0.6), transparent);
+}
+
+.code-scanner-top strong {
+  font-size: 17px;
+}
+
+.code-scanner-top button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+
+.code-scanner-top button svg {
+  width: 26px;
+  height: 26px;
+}
+
+.code-scanner-bottom {
+  bottom: 0;
+  flex-direction: column;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.65));
+  text-align: center;
+}
+
+.code-scanner-bottom p {
+  margin: 0;
+  font-size: 15px;
+}
+
+.code-scanner-error {
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(180, 30, 30, 0.85);
+  line-height: 1.6;
+}
+
+.code-scanner-torch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 23px;
+  background: rgba(0, 0, 0, 0.35);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+}
+
+.code-scanner-torch.is-on {
+  background: #ffd54a;
+  border-color: #ffd54a;
+  color: #1a1a1a;
+}
+
+.code-scanner-torch svg {
+  width: 20px;
+  height: 20px;
+}
+
+html.is-phone .scan-wrap {
+  align-self: stretch;
+}
+
+html.is-phone .scan-wrap:has(> .lf-search) {
+  margin-bottom: 10px;
+}
+
+html.is-phone .scan-wrap > .lf-search {
+  margin-bottom: 0;
+}

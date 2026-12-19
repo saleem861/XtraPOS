@@ -1,4 +1,5 @@
 import { ArrowLeftRight, CalendarDays, CheckCheck, CircleCheck, CirclePlus, Eye, FileSpreadsheet, Inbox, PackageCheck, Pencil, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { parseAmount } from "../api/purchases";
 import {
@@ -830,18 +831,20 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
               <div className="pos-toolbar purchase-toolbar">
                 <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
                   <label htmlFor="transfer-entry">رقم الصنف</label>
-                  <input
-                    id="transfer-entry"
-                    ref={entryRef}
-                    data-step={ENTRY_STEP}
-                    dir="ltr"
-                    autoComplete="off"
-                    aria-label="رقم الصنف"
-                    value={entry}
-                    placeholder="أدخل رقم الصنف..."
-                    onKeyDown={onEnterKey}
-                    onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
-                  />
+                  <ScanWrap onScan={(code) => { setEntry(code); setChoices(null); }} then="submit">
+                    <input
+                      id="transfer-entry"
+                      ref={entryRef}
+                      data-step={ENTRY_STEP}
+                      dir="ltr"
+                      autoComplete="off"
+                      aria-label="رقم الصنف"
+                      value={entry}
+                      placeholder="أدخل رقم الصنف..."
+                      onKeyDown={onEnterKey}
+                      onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
+                    />
+                  </ScanWrap>
                   <button className="nav-button" type="submit" disabled={!entry.trim() || busy === "search"}><CirclePlus aria-hidden="true" />إضافة</button>
                 </form>
                 <button className="nav-button" type="button" onClick={() => { if (needBranches()) setSearchOpen(true); }}><Search aria-hidden="true" />بحث عن صنف</button>

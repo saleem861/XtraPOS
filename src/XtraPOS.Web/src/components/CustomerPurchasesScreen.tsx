@@ -1,4 +1,5 @@
 import { ChartNoAxesCombined, Cloud, HardDrive, RefreshCw, Search, Star, TrendingDown, TrendingUp, UserRound } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import type { CustomerListItem } from "../api/customers";
@@ -214,7 +215,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
         </div>
 
         <div className="customer-purchases-filters">
-          <label className="customer-purchases-item">رقم الصنف<input ref={itemInput} value={filters.item} inputMode="search" enterKeyHint="search" placeholder="كل الأصناف" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></label>
+          <label className="customer-purchases-item">رقم الصنف<ScanWrap onScan={(code) => setFilters((current) => ({ ...current, item: code }))}><input ref={itemInput} value={filters.item} inputMode="search" enterKeyHint="search" placeholder="كل الأصناف" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></ScanWrap></label>
           <label className="customer-purchases-date">من<DateInput value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
           <label className="customer-purchases-date">إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
           <div className="customer-purchases-filter-actions">
