@@ -33,9 +33,9 @@ describe("home shortcuts", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /الإعدادات/ }));
     await userEvent.click(screen.getByRole("button", { name: /تنظيم الواجهة/ }));
-    await userEvent.click(screen.getByRole("checkbox", { name: "المبيعات" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "عد الجرار" }));
     await userEvent.click(screen.getByRole("checkbox", { name: "الأصناف السريعة" }));
-    expect(JSON.parse(localStorage.getItem("xtrapos.homeShortcuts.v1.u-shortcuts") ?? "[]")).toEqual(["items.quick", "audit.sales"]);
+    expect(JSON.parse(localStorage.getItem("xtrapos.homeShortcuts.v1.u-shortcuts") ?? "[]")).toEqual(["items.quick", "drawer.count"]);
 
     await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
     await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
@@ -47,9 +47,18 @@ describe("home shortcuts", () => {
     const sheet = screen.getByRole("dialog", { name: "اختصارات" });
     expect(within(sheet).getAllByRole("button").map((button) => button.textContent)).toEqual([
       expect.stringContaining("الأصناف السريعة"),
-      expect.stringContaining("المبيعات"),
+      expect.stringContaining("عد الجرار"),
     ]);
     await userEvent.click(bar);
     expect(bar.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("offers inner actions of the sale, drawer, purchases and transfers screens", async () => {
+    render(<HomeScreen session={session} user={user} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /الإعدادات/ }));
+    await userEvent.click(screen.getByRole("button", { name: /تنظيم الواجهة/ }));
+    for (const name of ["الجرار", "عد الجرار", "إرسال مبلغ", "استقبال مبلغ", "إضافة فاتورة", "دفع التجار", "تحويل بضاعة جديد", "استعراض التحويلات"]) {
+      expect(screen.getByRole("checkbox", { name })).toBeTruthy();
+    }
   });
 });

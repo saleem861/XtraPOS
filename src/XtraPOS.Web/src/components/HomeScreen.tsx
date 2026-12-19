@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
+import { Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -16,7 +16,9 @@ import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { ItemCreateScreen } from "./ItemCreateScreen";
 import { ItemsMenuScreen } from "./ItemsMenuScreen";
-import { PosScreen } from "./PosScreen";
+import { PosScreen, type PosShortcutAction } from "./PosScreen";
+import { drawerActionsFor } from "./DrawerActionsMenu";
+import { canOpenInventory } from "../inventory/inventoryRules";
 import { OperationLogScreen } from "./OperationLogScreen";
 import { UserManagementScreen } from "./UserManagementScreen";
 import { CashDenominationScreen } from "./CashDenominationScreen";
@@ -38,8 +40,8 @@ import { MembershipRoutingSettingsScreen } from "./MembershipRoutingSettingsScre
 import { MembershipCardDesignScreen } from "./MembershipCardDesignScreen";
 import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
-import { PurchasesScreen } from "./PurchasesScreen";
-import { TransfersScreen } from "./TransfersScreen";
+import { PurchasesScreen, type PurchasesStart } from "./PurchasesScreen";
+import { TransfersScreen, type TransfersStart } from "./TransfersScreen";
 
 interface HomeScreenProps {
   session: DeviceSession;
@@ -56,6 +58,11 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showCatalog, setShowCatalog] = useState(false);
   const [showAddItem, setShowAddItem] = useState(false);
   const [showPos, setShowPos] = useState(false);
+  // «اختصارات»: البطاقة الداخلية التي تُفتح مباشرة داخل شاشة البيع/الفواتير/التحويلات.
+  const [posAction, setPosAction] = useState<PosShortcutAction | undefined>(undefined);
+  const [purchasesStart, setPurchasesStart] = useState<PurchasesStart>("menu");
+  const [transfersStart, setTransfersStart] = useState<TransfersStart>("menu");
+  const [openStamp, setOpenStamp] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
   const [showCentral, setShowCentral] = useState(false);
@@ -124,6 +131,24 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const canCreateCustomers = canManageCustomers || user.permissions.includes("Customers.Create");
   const canViewCustomers = canCreateCustomers || user.permissions.includes("Customers.View");
 
+  function openPos(action?: PosShortcutAction) {
+    setPosAction(action);
+    setOpenStamp(Date.now());
+    setShowPos(true);
+  }
+
+  function openPurchases(start: PurchasesStart) {
+    setPurchasesStart(start);
+    setOpenStamp(Date.now());
+    setShowPurchases(true);
+  }
+
+  function openTransfers(start: TransfersStart) {
+    setTransfersStart(start);
+    setOpenStamp(Date.now());
+    setShowTransfers(true);
+  }
+
   function openCustomers(view: CustomersMenuView) {
     setCustomersView(view);
     setShowCustomers(true);
@@ -132,23 +157,51 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   // كل البطاقات التي تظهر لهذا المستخدم (الخارجية في الرئيسية والداخلية في قوائمها)، لـ«تنظيم الواجهة» و«اختصارات».
   const ITEMS = "الأصناف";
   const CUSTOMERS = "الزبائن";
+  const POS = "نقطة البيع";
+  const DRAWER = "الجرار";
+  const PURCHASES = "الفواتير والتجار";
+  const TRANSFERS = "تحويل بضاعة";
+  const drawerActions = drawerActionsFor(user.permissions);
   const AUDIT = "التدقيق والمراجعة";
   const SETTINGS = "الإعدادات";
   const allShortcuts: HomeShortcut[] = [
     ...(onInventory ? [{ id: "home.inventory", group: HOME_GROUP, title: "الجرد", description: "جرد الأصناف والنواقص", icon: ClipboardCheck, open: onInventory }] : []),
     ...(canViewItems ? [
-      { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => setShowPos(true) },
+      { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => openPos() },
       { id: "home.items", group: HOME_GROUP, title: "الأصناف", icon: Package, open: () => setShowItems(true) },
     ] : []),
     ...(canReviewDrawer ? [{ id: "home.audit", group: HOME_GROUP, title: "التدقيق والمراجعة", icon: ShieldCheck, open: () => setShowAudit(true) }] : []),
-    ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => setShowPurchases(true) }] : []),
-    ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => setShowTransfers(true) }] : []),
+    ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => openPurchases("menu") }] : []),
+    ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => openTransfers("menu") }] : []),
     { id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") },
     ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: "الذكاء الاصطناعي", description: "اسأل عن بياناتك أو اطلب تعديلاً", icon: Sparkles, open: () => setShowAi(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
     ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
     ...(canViewItems && canManageQuickItems ? [{ id: "items.quick", group: ITEMS, title: "الأصناف السريعة", description: "أزرار الأصناف في شاشة البيع", icon: Zap, open: () => { setShowItems(true); setShowQuickItems(true); } }] : []),
+    ...(canViewItems ? [
+      { id: "pos.drawer", group: POS, title: "الجرار", description: "بطاقات الجرار: العد والإرسال والاستقبال", icon: Banknote, open: () => openPos("drawer") },
+      { id: "pos.sales", group: POS, title: "المبيعات", description: "مبيعات هذه النقطة", icon: ReceiptText, open: () => openPos("sales") },
+      { id: "pos.held", group: POS, title: "المحفوظات", description: "الطلبات المحفوظة", icon: Archive, open: () => openPos("held") },
+    ] : []),
+    ...(canViewItems && canOpenInventory(user.permissions) ? [{ id: "pos.inventory", group: POS, title: "الجرد", description: "جرد الأصناف والنواقص", icon: PackageSearch, open: () => openPos("inventory") }] : []),
+    ...(canViewItems ? [{ id: "drawer.count", group: DRAWER, title: "عد الجرار", description: "اختيار نوع الجرد وفتح الدرج", icon: Coins, open: () => openPos("count") }] : []),
+    ...(canViewItems && drawerActions.includes("send") ? [
+      { id: "drawer.send", group: DRAWER, title: "إرسال مبلغ", description: "تحويل مبلغ إلى نقطة أخرى", icon: Send, open: () => openPos("send") },
+      { id: "drawer.receive", group: DRAWER, title: "استقبال مبلغ", description: "استلام مبلغ محوَّل إليك", icon: HandCoins, open: () => openPos("receive") },
+    ] : []),
+    ...(canViewItems && drawerActions.includes("budget") ? [{ id: "drawer.budget", group: DRAWER, title: "ميزانية", description: "تسجيل ميزانية من الجرار", icon: Landmark, open: () => openPos("budget") }] : []),
+    ...(canViewItems && drawerActions.includes("expense") ? [{ id: "drawer.expense", group: DRAWER, title: "نفقات", description: "دفع نفقة من الجرار", icon: Wallet, open: () => openPos("expense") }] : []),
+    ...(canManagePurchases ? [
+      { id: "purchases.new", group: PURCHASES, title: "إضافة فاتورة", description: "فاتورة شراء جديدة من تاجر", icon: FilePlus, open: () => openPurchases("new") },
+      { id: "purchases.browse", group: PURCHASES, title: "استعراض الفواتير", icon: FileSearch, open: () => openPurchases("browse") },
+      { id: "purchases.balance", group: PURCHASES, title: "رصيد التاجر", icon: BookOpen, open: () => openPurchases("balance") },
+      { id: "purchases.payments", group: PURCHASES, title: "دفع التجار", icon: CreditCard, open: () => openPurchases("payments") },
+    ] : []),
+    ...(canManageTransfers ? [
+      { id: "transfers.new", group: TRANSFERS, title: "تحويل بضاعة جديد", description: "من فرع إلى فرع أو مستودع", icon: ArrowLeftRight, open: () => openTransfers("new") },
+      { id: "transfers.browse", group: TRANSFERS, title: "استعراض التحويلات", description: "والواردة بانتظار الاستلام", icon: ClipboardList, open: () => openTransfers("browse") },
+    ] : []),
     ...(canCreateCustomers ? [{ id: "customers.add", group: CUSTOMERS, title: "إضافة زبون جديد", icon: UserRoundPlus, open: () => openCustomers("add") }] : []),
     ...(canViewCustomers ? [{ id: "customers.browse", group: CUSTOMERS, title: "استعراض الزبائن", icon: ContactRound, open: () => openCustomers("browse") }] : []),
     ...(canViewCustomers || user.permissions.includes("POS.Sell") ? [{ id: "customers.purchases", group: CUSTOMERS, title: "مشتريات الزبون", icon: ChartNoAxesCombined, open: () => openCustomers("purchases") }] : []),
@@ -303,7 +356,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   }
 
   if (showPos && canViewItems) {
-    return <PosScreen session={session} user={user} onBack={() => setShowPos(false)} onLogout={onLogout} />;
+    return <PosScreen key={`${posAction ?? "pos"}-${openStamp}`} session={session} user={user} initialAction={posAction} onBack={() => setShowPos(false)} onLogout={onLogout} />;
   }
 
   if (showAi && isManager) {
@@ -311,11 +364,11 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   }
 
   if (showPurchases && canManagePurchases) {
-    return <PurchasesScreen session={session} userName={user.displayName} canReversePayment={canReversePayment} onBack={() => setShowPurchases(false)} />;
+    return <PurchasesScreen key={`${purchasesStart}-${openStamp}`} session={session} userName={user.displayName} canReversePayment={canReversePayment} start={purchasesStart} onBack={() => setShowPurchases(false)} />;
   }
 
   if (showTransfers && canManageTransfers) {
-    return <TransfersScreen session={session} userName={user.displayName} onBack={() => setShowTransfers(false)} />;
+    return <TransfersScreen key={`${transfersStart}-${openStamp}`} session={session} userName={user.displayName} start={transfersStart} onBack={() => setShowTransfers(false)} />;
   }
 
   if (showItems && showQuickItems && canManageQuickItems) {
@@ -728,7 +781,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canViewItems ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowPos(true)}>
+          <button className="home-nav-card" type="button" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
             <span><strong>نقطة البيع</strong></span>
           </button>
@@ -749,7 +802,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canManagePurchases ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowPurchases(true)}>
+          <button className="home-nav-card" type="button" onClick={() => openPurchases("menu")}>
             <span className="home-nav-icon" aria-hidden="true"><Truck /></span>
             <span>
               <strong>الفواتير والتجار</strong>
@@ -758,7 +811,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canManageTransfers ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowTransfers(true)}>
+          <button className="home-nav-card" type="button" onClick={() => openTransfers("menu")}>
             <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
             <span>
               <strong>تحويل بضاعة</strong>
