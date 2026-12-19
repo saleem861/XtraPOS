@@ -479,6 +479,26 @@ html.is-phone .pos-sidebar.is-phone-open::before {
   background: #c9d7e8;
 }
 
+html.is-phone .pos-phone-sheet-fold {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 10px;
+  border: 1px solid #c9d7e8;
+  border-radius: 12px;
+  background: #eef4fa;
+  color: #17324d;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+}
+html.is-phone .pos-phone-sheet-fold svg { width: 22px; height: 22px; }
 html.is-phone .pos-sidebar.is-phone-open .pos-pad-card { display: none; }
 html.is-phone .pos-sidebar.is-phone-open .pos-side-card { padding: 0; border: 0; }
 html.is-phone .pos-sidebar.is-phone-open h3 { margin: 0 0 10px; color: #17324d; font-size: 17px; }

@@ -962,12 +962,14 @@ describe("POS cashier screen", () => {
     const fast = await screen.findByLabelText("رقم الصنف");
     // بلا زبون: الزر معطّل.
     expect((screen.getByRole("button", { name: "ربط الحساب" }) as HTMLButtonElement).disabled).toBe(true);
-    await cashier.type(fast, "#224{Enter}");
-    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
+    // الزبون قبل أي صنف (لا فاتورة بعد): الزر يعمل فوراً.
     await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
     await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
     await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
     await cashier.click(await screen.findByText("أحمد"));
+    await waitFor(() => expect((screen.getByRole("button", { name: "ربط الحساب" }) as HTMLButtonElement).disabled).toBe(false));
+    await cashier.type(fast, "#224{Enter}");
+    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
 
     await waitFor(() => expect((screen.getByRole("button", { name: "ربط الحساب" }) as HTMLButtonElement).disabled).toBe(false));
     // اختياري: لا شاشة تظهر من نفسها.
