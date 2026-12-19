@@ -578,8 +578,14 @@ describe("POS cashier screen", () => {
       await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("أحمد"));
     };
 
+    expect((screen.getByRole("button", { name: "مشتريات الزبون السابقة" }) as HTMLButtonElement).disabled).toBe(true);
     await pick();
     expect((screen.getByRole("button", { name: "حذف الزبون" }) as HTMLButtonElement).disabled).toBe(false);
+    // زر «مشتريات الزبون» بين رقم الزبون والحذف يفتح مشتريات الزبون المختار.
+    const history = screen.getByRole("button", { name: "مشتريات الزبون السابقة" });
+    expect((history as HTMLButtonElement).disabled).toBe(false);
+    expect(history.previousElementSibling?.className).toBe("pos-customer-number");
+    expect(history.nextElementSibling?.className).toBe("pos-customer-clear");
     await cashier.click(screen.getByRole("button", { name: "حذف الزبون" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("زبون عادي"));
 

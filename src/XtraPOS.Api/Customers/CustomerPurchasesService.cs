@@ -34,7 +34,38 @@ public sealed class CustomerPurchasesService(
     public async Task<object> PurchasesAsync(PosDeviceContext actor, bool seeTotals, CustomerPurchaseQuery query, CancellationToken cancellationToken)
     {
         var (connection, source, notice) = await OpenReadAsync(cancellationToken);
-        await using var lease = connection;
+        if (source != "central")
+        {
+            await using var lease = connection;
+            return await PurchasesFromAsync(connection, source, notice, actor, seeTotals, query, cancellationToken);
+        }
+
+        // المركز أجاب على الاتصال لكن تعطل الاستعلام (انقطاع أو مهلة): نكمل من قاعدة الفرع بدل الخطأ.
+        try
+        {
+            await using var lease = connection;
+            return await PurchasesFromAsync(connection, source, notice, actor, seeTotals, query, cancellationToken);
+        }
+        catch (Exception exception) when (
+            exception is SqlException or InvalidOperationException or TimeoutException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            logger.LogInformation(exception, "Central customer purchases query failed; using the branch database.");
+        }
+
+        await using var local = await OpenLocalAsync(cancellationToken);
+        return await PurchasesFromAsync(local, "local", CentralUnreachableNotice, actor, seeTotals, query, cancellationToken);
+    }
+
+    private async Task<object> PurchasesFromAsync(
+        SqlConnection connection,
+        string source,
+        string? notice,
+        PosDeviceContext actor,
+        bool seeTotals,
+        CustomerPurchaseQuery query,
+        CancellationToken cancellationToken)
+    {
         var customer = await ReadCustomerAsync(connection, actor.BusinessId, query.CustomerId, cancellationToken);
         if (customer is null && source == "central")
         {

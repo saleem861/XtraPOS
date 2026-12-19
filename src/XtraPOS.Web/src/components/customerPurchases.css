@@ -103,7 +103,78 @@
 .customer-purchases-empty svg { width: 46px; height: 46px; color: #98a2b3; }
 .customer-purchases-order { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px; }
 
+.customer-purchases-who > div { min-width: 0; }
+.customer-purchases-who strong { overflow-wrap: anywhere; }
+.customer-purchases-source {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #e8f1fc;
+  color: #0d63d8;
+  font-size: 13px;
+  font-weight: 700;
+}
+.customer-purchases-source svg { width: 15px; height: 15px; }
+.customer-purchases-source.is-local { background: #fff4e0; color: #92400e; }
+
+.customer-stars.is-loading { justify-content: center; }
+.customer-stars.is-loading .customer-stars-glyphs { display: inline-flex; gap: 4px; color: rgba(255, 255, 255, 0.35); text-shadow: none; animation: customer-stars-pulse 1.2s ease-in-out infinite alternate; }
+.customer-stars.is-loading .customer-stars-glyphs svg { width: 30px; height: 30px; }
+@keyframes customer-stars-pulse { from { opacity: 0.45; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .customer-stars.is-loading .customer-stars-glyphs { animation: none; } }
+
+.customer-purchases-item input { min-width: 170px; font-size: 17px; font-weight: 700; direction: ltr; text-align: right; }
+.customer-purchases-filter-actions { display: inline-flex; gap: 8px; margin-inline-start: auto; }
+
 @media (max-width: 1000px) {
   .customer-purchases-top { grid-template-columns: 1fr; }
+}
+
+/* الموبايل والشاشات الضيقة: الفلاتر في شبكة، وكل فاتورة بطاقة بدل جدول عريض. */
+@media (max-width: 760px) {
+  .customer-purchases-body { padding: 8px; gap: 8px; }
+  .customer-purchases-who, .customer-stars { padding: 12px; }
+  .customer-purchases-who { flex-wrap: wrap; }
+  .customer-purchases-who > div { flex: 1 1 calc(100% - 60px); }
+  .customer-purchases-who > button { flex: 1 1 100%; justify-content: center; }
+  .customer-purchases-who strong { font-size: 18px; }
+  .customer-stars-glyphs { font-size: 28px; }
+
+  .customer-purchases-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px; }
+  .customer-purchases .customer-purchases-filters label { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
+  .customer-purchases-filters input { width: 100%; min-width: 0; height: 44px; }
+  .customer-purchases .customer-purchases-filters label.customer-purchases-item { grid-column: 1 / -1; }
+  .customer-purchases-filter-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+  .customer-purchases-filter-actions button { justify-content: center; height: 44px; }
+
+  .customer-purchases-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .customer-purchases-cards article { padding: 10px 12px; }
+  .customer-purchases-cards strong { font-size: 19px; }
+
+  .customer-purchases-results { min-height: 0; flex: 0 0 auto; }
+  .customer-purchases .customer-purchases-table { flex: 0 0 auto; overflow: visible; border: 0; background: transparent; }
+  .customer-purchases-table thead { display: none; }
+  .customer-purchases-table table, .customer-purchases-table tbody { display: block; }
+  .customer-purchases-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    border: 1px solid #d5e1ee;
+    border-radius: 14px;
+    background: #fff;
+  }
+  .customer-purchases-table td { display: flex; justify-content: space-between; gap: 6px; min-width: 0; padding: 0; border: 0; font-size: 14px; }
+  .customer-purchases-table td::before { content: attr(data-label); color: #6b7f91; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .customer-purchases-table td.cp-date, .customer-purchases-table td.cp-number { font-weight: 700; color: #14365c; }
+  .customer-purchases-table td.cp-total { grid-column: 1 / -1; padding-top: 6px; border-top: 1px dashed #d5e1ee; font-size: 17px; font-weight: 800; }
+  .customer-purchases-table td.cash-errors-amount { direction: rtl; text-align: start; }
+  .customer-purchases-table td.cash-errors-empty { grid-column: 1 / -1; justify-content: center; }
+  .customer-purchases-table td.cash-errors-empty::before { content: none; }
 }
 .customer-stars-settings-glyphs { color: #f5a400; letter-spacing: 2px; font-weight: 400; }
