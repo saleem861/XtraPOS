@@ -36,7 +36,9 @@ import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
 import { BranchLocationsScreen } from "./BranchLocationsScreen";
 import { SalesTargetsReportScreen, SalesTargetsSettingsScreen } from "./SalesTargets";
-import { CustomerComplaintsScreen, OPEN_COMPLAINTS } from "./CustomerFeedback";
+import { ComplaintsBadge, CustomerComplaintsScreen, OPEN_COMPLAINTS } from "./CustomerFeedback";
+import { SecretItemsAlarm } from "./SecretItems";
+import { isPhoneUi } from "../centralHost/mobile";
 import { MoneyPointsScreen } from "./MoneyPointsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { MembershipRoutingAuditScreen } from "./MembershipRoutingAuditScreen";
@@ -825,6 +827,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   return (
     <section className={`card home-menu${activeShortcuts.length ? " has-shortcuts" : ""}`}>
       <HomeBar />
+      {/* الهاتف: إنذار الأصناف السرية وشارة الشكاوى هنا لا في الهيدر (طلب المالك 19 ديسمبر: الهيدر يبقى كما كان). */}
+      {isPhoneUi() ? (
+        <div className="home-phone-alerts">
+          <SecretItemsAlarm session={session} />
+          <ComplaintsBadge session={session} />
+        </div>
+      ) : null}
       <div className="home-hello">
         <span className="home-hello-avatar" aria-hidden="true"><UserRound /></span>
         <span>
