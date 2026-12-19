@@ -240,8 +240,8 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
           <label className={`routing-all-members${allMembers ? " is-on" : ""}`}>
             <input type="checkbox" checked={allMembers} disabled={locked} onChange={(event) => { setMessage(""); setAllMembers(event.target.checked); }} />
             <span>
-              <b>كل من لهم بطاقة عضوية: تحقق إجباري</b>
-              <small>إذا أدخل البائع رقم الزبون يدوياً لا يأخذ خصمه حتى يثبت ببطاقته أنه صاحب العضوية؛ قبل ذلك يُسعَّر أقل بدرجة دون إبلاغه. إن ظهرت بطاقة غير بطاقته يبقى السعر أقل بدرجة.</small>
+              <b>كل من لهم بطاقة عضوية: إشارة «يجب مسح البطاقة»</b>
+              <small>إذا أدخل البائع رقم زبون له بطاقة تظهر له إشارة بوجوب مسح بطاقته. مع «متابعة البيع بالخصم» مفعّلة يتابع البائع البيع بخصم الزبون كاملاً؛ ومع إلغائها لا خصم حتى يثبت الزبون ببطاقته. إن ظهرت بطاقة غير بطاقته يُسعَّر أقل بدرجة.</small>
             </span>
           </label>
           {updated.isDefault ? <p className="routing-hint">لا قواعد محفوظة بعد.</p> : (
