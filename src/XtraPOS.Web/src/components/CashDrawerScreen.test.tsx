@@ -107,7 +107,10 @@ describe("cash drawer recount", () => {
     expect((screen.getByLabelText("مبلغ مؤجل (ورقي)") as HTMLInputElement).value).toBe("37.55");
     expect(screen.getByText("₪ 57.55")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("الجرد صحيح")).toBeTruthy();
+    expect(screen.getByText("مطابق من التأكيد الأول")).toBeTruthy();
+    expect(back).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1), { timeout: 4000 });
     const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
     expect(body.deferredAmount).toBe(37.55);
     expect(body.lines).toEqual([{ denominationId: "coin", quantity: 2 }]);
@@ -134,7 +137,7 @@ describe("cash drawer recount", () => {
     fireEvent.change(screen.getByLabelText("بطاقات"), { target: { value: "120" } });
     expect(screen.getByText("₪ 140.00")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
-    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1), { timeout: 4000 });
     const body = JSON.parse(String(fetchMock.mock.calls[1][1]?.body));
     expect(body.cardAmount).toBe(120);
   });
@@ -216,6 +219,7 @@ describe("cash drawer recount", () => {
     expect(result.textContent).toContain("₪ 10.00");
     expect(result.textContent).toContain("₪ 5.00");
     expect(result.textContent).toContain("نقص");
+    expect(screen.queryByText("الجرد صحيح")).toBeNull();
     expect(back).not.toHaveBeenCalled();
     // الجرد الدوري: لا تقرير شيفت.
     expect(screen.queryByRole("button", { name: "استعراض التقرير" })).toBeNull();
@@ -227,6 +231,34 @@ describe("cash drawer recount", () => {
     expect(urls[2]).toBe("/api/cash-drawer/counts/second/justification");
     expect(bodies[2]).toEqual({ justification: "أعطيت باقي زائد" });
 
+    fireEvent.click(screen.getByRole("button", { name: "إنهاء" }));
+    expect(back).toHaveBeenCalledTimes(1);
+  });
+
+  it("a matched second confirm shows the «الجرد صحيح» mark and stays until «إنهاء»", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/context")) {
+        return Promise.resolve({ ok: true, json: async () => ({ shiftOpen: true, denominations: [denomination] }) });
+      }
+      calls += 1;
+      const reply = calls === 1
+        ? { outcome: "Retry", attempt: 1, status: "Shortage", difference: -6, counted: 4, countId: "first", charged: false, message: sentence }
+        : { outcome: "Saved", attempt: 2, status: "Matched", difference: 0, counted: 10, expected: 10, countId: "second", countType: "Periodic", charged: false, message: "تم الجرد." };
+      return Promise.resolve({ ok: true, json: async () => reply });
+    }));
+    const back = vi.fn();
+    render(<CashDrawerScreen session={session} onBack={back} />);
+    await chooseType();
+    fireEvent.change(await screen.findByLabelText("كمية شيكل"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    await screen.findByText(sentence);
+    fireEvent.change(screen.getByLabelText("كمية شيكل"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
+    expect(await screen.findByRole("status", { name: "الجرد صحيح" })).toBeTruthy();
+    expect(screen.getByText("مطابق في التأكيد الثاني")).toBeTruthy();
+    expect(screen.queryByLabelText("التبرير (اختياري)")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "إنهاء" }));
     expect(back).toHaveBeenCalledTimes(1);
   });
@@ -249,6 +281,7 @@ describe("cash drawer recount", () => {
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     expect(await screen.findByRole("button", { name: "استعراض التقرير" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "طباعة التقرير" })).toBeTruthy();
+    expect(screen.getByRole("status", { name: "الجرد صحيح" })).toBeTruthy();
     expect(bodies[0]).toMatchObject({ countType: "ShiftEnd" });
     expect(back).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "تأكيد العد" })).toBeNull();
