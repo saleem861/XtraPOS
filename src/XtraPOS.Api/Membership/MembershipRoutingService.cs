@@ -48,12 +48,14 @@ public sealed class MembershipRoutingService(
     public async Task<MembershipRoutingDecision> DecideAsync(Guid businessId, Guid customerId, CancellationToken cancellationToken)
     {
         var set = await CachedRulesAsync(businessId, cancellationToken);
-        if (set.Excluded?.Contains(customerId) == true) return MembershipRoutingDecision.None;
+        // حالة العضوية تُذكر دائماً (حتى للمستثنى وبلا قواعد): زر «ربط الحساب» في البيع يعتمد عليها.
+        var hasMembership = await membership.HasActiveIdentityAsync(customerId, cancellationToken);
+        var none = MembershipRoutingDecision.None with { HasMembership = hasMembership };
+        if (set.Excluded?.Contains(customerId) == true) return none;
         var today = MembershipCalendar.Today();
         var active = set.Rules.Where(rule => MembershipRoutingRules.IsActiveOn(rule, today)).ToArray();
-        if (active.Length == 0 && !set.AllMembers) return MembershipRoutingDecision.None;
-        var hasMembership = await membership.HasActiveIdentityAsync(customerId, cancellationToken);
-        if (active.Length == 0) return MembershipRoutingRules.WithAllMembers(MembershipRoutingDecision.None, hasMembership, set.AllMembers);
+        if (active.Length == 0 && !set.AllMembers) return none;
+        if (active.Length == 0) return MembershipRoutingRules.WithAllMembers(none, hasMembership, set.AllMembers);
         IReadOnlyDictionary<int, CustomerRoutingFacts> facts;
         try
         {

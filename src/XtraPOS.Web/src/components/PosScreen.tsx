@@ -35,6 +35,7 @@ import {
   X,
   type LucideIcon,
   LayoutGrid,
+  ChevronDown,
 } from "lucide-react";
 import { isPhoneUi } from "../centralHost/mobile";
 import { InvoicePreview } from "./SaleA4Sheet";
@@ -307,6 +308,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   // شاشة الزبون مع عبارة تشجيع. اختياري: البيع مستمر بخصمه المعتاد سواء ربط أم لا.
   const [linkOffer, setLinkOffer] = useState("");
   const [linkDialog, setLinkDialog] = useState(false);
+  const [earlyMember, setEarlyMember] = useState<{ customerId: string; hasMembership: boolean | null } | null>(null);
   const [memberAdd, setMemberAdd] = useState("");
   const memberAddRef = useRef("");
   memberAddRef.current = memberAdd;
@@ -1677,8 +1679,19 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const routingBlocks = routingPending && routing.decision.required;
 
   // «ربط الحساب» يعمل لزبون مُدخل عُرف أنه بلا عضوية ولم يُربط في هذا البيع.
-  const linkable = Boolean(saleCustomer) && routing?.customerId === saleCustomer?.customerId
-    && routing?.decision.hasMembership === false && membershipVerifiedFor !== saleCustomer?.customerId;
+  // قبل أول صنف لا فاتورة ولا قرار توجيه، فتُسأل حالة العضوية وحدها حتى يعمل الزر فور إدخال الزبون.
+  useEffect(() => {
+    if (!routingCustomerId) { setEarlyMember(null); return; }
+    if (routingCartId || earlyMember?.customerId === routingCustomerId) return;
+    let stop = false;
+    void routingClient.decide(routingCustomerId)
+      .then((decision) => { if (!stop) setEarlyMember({ customerId: routingCustomerId, hasMembership: decision.hasMembership ?? null }); })
+      .catch(() => undefined);
+    return () => { stop = true; };
+  }, [routingClient, routingCustomerId, routingCartId, earlyMember?.customerId]);
+  const knownUnlinked = (routing?.customerId === saleCustomer?.customerId && routing?.decision.hasMembership === false)
+    || (earlyMember?.customerId === saleCustomer?.customerId && earlyMember?.hasMembership === false);
+  const linkable = Boolean(saleCustomer) && knownUnlinked && membershipVerifiedFor !== saleCustomer?.customerId;
   useEffect(() => {
     if (linkOffer && (!linkable || saleCustomer?.customerId !== linkOffer)) {
       setLinkOffer("");
@@ -2031,6 +2044,9 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         onClick={(event) => { if (phone && event.target instanceof Element && event.target.closest(".pos-quick-grid button")) setPhoneActions(false); }}
       >
         <section className="pos-side-card">
+          {phone && phoneActions ? (
+            <button type="button" className="pos-phone-sheet-fold" onClick={() => setPhoneActions(false)}><ChevronDown aria-hidden="true" />طيّ القائمة</button>
+          ) : null}
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">
             <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
