@@ -349,6 +349,62 @@ describe("PurchasesScreen", () => {
     expect(await screen.findByText("تم الحفظ بنجاح.")).toBeTruthy();
   });
 
+  it("a negative quantity opens the item's invoices from the same supplier on Enter and links the return to them", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    const base = vi.fn();
+    stub(calls);
+    const inner = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>);
+    base.mockImplementation(inner.getMockImplementation()!);
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/purchases/returns/sources")) {
+        calls.push({ url, method: "GET", body: null });
+        return Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => ({
+          itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", unitsPerItem: 1,
+          sources: [
+            { invoiceId: "s-new", invoiceNumber: 12, supplierInvoiceNumber: "A-9", invoiceDate: "2026-12-10", legacy: false, quantity: 5, returned: 0, available: 5, unitCost: 4 },
+            { invoiceId: "s-old", invoiceNumber: 9, supplierInvoiceNumber: null, invoiceDate: "2026-11-02", legacy: false, quantity: 10, returned: 2, available: 8, unitCost: 2 },
+          ],
+        }) });
+      }
+      return base(url, init);
+    }));
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+    await user.click(screen.getByLabelText("رقم الصنف"));
+    await user.keyboard("100{Enter}");
+    const quantity = await screen.findByLabelText("كمية 100");
+    await waitFor(() => expect(document.activeElement).toBe(quantity));
+    await user.keyboard("-6{Enter}");
+
+    const dialog = await screen.findByRole("dialog", { name: "فواتير الصنف المرتجع" });
+    const sourcesCall = calls.find((call) => call.url.startsWith("/api/purchases/returns/sources"));
+    expect(sourcesCall?.url).toContain("itemId=i1");
+    expect(decodeURIComponent(sourcesCall!.url.replace(/\+/g, " "))).toContain("supplier=مؤسسة الأمل");
+    // الأحدث أولاً.
+    const boxes = await within(dialog).findAllByRole("checkbox");
+    expect(boxes[0].getAttribute("aria-label")).toBe("فاتورة 12");
+    await user.click(boxes[0]);
+    await user.click(boxes[1]);
+    expect((within(dialog).getByLabelText("كمية الإرجاع من فاتورة 12") as HTMLInputElement).value).toBe("5");
+    expect((within(dialog).getByLabelText("كمية الإرجاع من فاتورة 9") as HTMLInputElement).value).toBe("1");
+    await user.click(within(dialog).getByRole("button", { name: /ربط/ }));
+
+    expect(screen.queryByRole("dialog", { name: "فواتير الصنف المرتجع" })).toBeNull();
+    expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("3.6667");
+    expect(screen.getByText("مرتجع")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "12 (5)" })).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(calls.some((call) => call.url === "/api/purchases/invoices" && call.method === "POST")).toBe(true));
+    const save = calls.find((call) => call.url === "/api/purchases/invoices" && call.method === "POST");
+    expect(save?.body).toMatchObject({
+      lines: [{ itemId: "i1", quantity: -6, unitCost: 3.6667, links: [{ sourceInvoiceId: "s-new", quantity: 5 }, { sourceInvoiceId: "s-old", quantity: 1 }] }],
+    });
+  });
+
   it("refuses a line without a positive quantity before saving", async () => {
     stub([], []);
     const user = userEvent.setup();
@@ -360,7 +416,7 @@ describe("PurchasesScreen", () => {
     await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
     await user.clear(await screen.findByLabelText("كمية 100"));
     await user.click(screen.getByRole("button", { name: "حفظ" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("الكمية يجب أن تكون أكبر من صفر.");
+    expect((await screen.findByRole("alert")).textContent).toBe("أدخل كمية صحيحة.");
   });
 
   it("shows cheque details and covered invoices on payment lines, and the invoice filter keeps its payments", async () => {

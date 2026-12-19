@@ -414,6 +414,9 @@
     <EmbeddedResource Include="Data\Shared\CashDrawerCountType.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashDrawerCountType.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\PurchaseReturns.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.PurchaseReturns.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\MembershipCardIcons.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.MembershipCardIcons.sql</LogicalName>
     </EmbeddedResource>

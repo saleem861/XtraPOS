@@ -76,6 +76,8 @@ public sealed class PurchaseRulesTests
     public void Lines_need_positive_quantity_and_approval_needs_a_cost()
     {
         Assert.Throws<PurchaseException>(() => PurchaseRules.ValidateLine(0m, 5m, "1"));
+        // الكمية السالبة = مرتجع للتاجر.
+        PurchaseRules.ValidateLine(-3m, 5m, "1");
         Assert.Throws<PurchaseException>(() => PurchaseRules.ValidateLine(2m, -1m, "1"));
         PurchaseRules.ValidateLine(2m, 0m, "1");
         Assert.Throws<PurchaseException>(() => PurchaseRules.RequireApprovable([("1", 2m, 0m)]));
@@ -89,5 +91,126 @@ public sealed class PurchaseRulesTests
         Assert.Equal("Credit", PurchasePaymentMethods.Normalize(null));
         Assert.Equal("Cash", PurchasePaymentMethods.Normalize("cash"));
         Assert.Throws<PurchaseException>(() => PurchasePaymentMethods.Normalize("card"));
+    }
+
+    // ------------------------------------------------------------------
+    // مرتجع للتاجر (19 ديسمبر 2026)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public void Return_takes_the_returned_value_out_of_the_moving_average()
+    {
+        // 15 قطعة بتكلفة 2.6667، أُرجعت 6 بسعر 3 → (40.0005 − 18) ÷ 9 = 2.4445.
+        Assert.Equal(2.4445m, PurchaseRules.CompanyCost(15m, 2.6667m, -6m, 3m));
+        // الإرجاع بالتكلفة الحالية نفسها لا يغيّرها.
+        Assert.Equal(5m, PurchaseRules.CompanyCost(100m, 5m, -40m, 5m));
+    }
+
+    [Fact]
+    public void Return_keeps_the_cost_when_nothing_is_left_or_the_result_is_not_positive()
+    {
+        Assert.Equal(4m, PurchaseRules.CompanyCost(6m, 4m, -6m, 10m));
+        Assert.Equal(4m, PurchaseRules.CompanyCost(0m, 4m, -2m, 10m));
+        // سعر إرجاع أعلى بكثير يجعل الناتج سالباً → تبقى التكلفة.
+        Assert.Equal(4m, PurchaseRules.CompanyCost(10m, 4m, -5m, 20m));
+        // بلا تكلفة معروفة: سعر الإرجاع.
+        Assert.Equal(3m, PurchaseRules.CompanyCost(10m, null, -5m, 3m));
+        Assert.Throws<PurchaseException>(() => PurchaseRules.CompanyCost(10m, 4m, 0m, 3m));
+    }
+
+    [Fact]
+    public void Unapproving_a_return_puts_the_value_back_into_the_average()
+    {
+        // بعد المرتجع: 9 قطع بـ 2.4445. عكسه (6 بسعر 3) → (22.0005 + 18) ÷ 15 = 2.6667.
+        Assert.Equal(2.6667m, PurchaseRules.CostAfterUnapproval(2.4445m, 2.6667m, 2.5m, true, 9m, -6m, 3m));
+        // لم تتغير التكلفة بعده: تعود كما كانت.
+        Assert.Equal(2.6667m, PurchaseRules.CostAfterUnapproval(2.4445m, 2.6667m, 2.4445m, false, 9m, -6m, 3m));
+    }
+
+    [Fact]
+    public void Return_totals_are_negative_with_a_positive_average()
+    {
+        var totals = PurchaseRules.OwnerTotals([new(Piece, -24m, -48m), new(Piece, -6m, -15m)]);
+        var total = Assert.Single(totals);
+        Assert.Equal(-30m, total.Quantity);
+        Assert.Equal(2.1m, total.AverageCost);
+    }
+
+    [Fact]
+    public void Return_value_is_split_over_the_invoices_without_losing_a_fils()
+    {
+        Assert.Equal([15m, 3m], PurchaseReturnRules.SplitAmount(18m, [5m, 1m]));
+        var thirds = PurchaseReturnRules.SplitAmount(10m, [1m, 1m, 1m]);
+        Assert.Equal(10m, thirds.Sum());
+        Assert.Equal(3.3333m, thirds[0]);
+        Assert.Equal(3.3334m, thirds[2]);
+    }
+
+    [Fact]
+    public void Return_links_are_merged_and_must_cover_the_whole_quantity_on_approval()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var links = PurchaseReturnRules.Clean([new(a, 2m), new(b, 1m), new(a, 1m)], "1");
+        Assert.Equal(2, links.Count);
+        Assert.Equal(3m, links[0].Quantity);
+        PurchaseReturnRules.RequireNotOver(-5m, links, "1");
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.RequireNotOver(-3m, links, "1"));
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.RequireFullyLinked(-5m, links, "1"));
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.RequireFullyLinked(-1m, [], "1"));
+        PurchaseReturnRules.RequireFullyLinked(-4m, links, "1");
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.Clean([new(a, 0m)], "1"));
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.Clean([new(Guid.Empty, 1m)], "1"));
+    }
+
+    [Fact]
+    public void One_owner_is_bought_or_returned_in_an_invoice_not_both()
+    {
+        PurchaseReturnRules.RequireOneDirectionPerOwner([(Piece, 2m, "1"), (Other, -1m, "2")]);
+        Assert.Throws<PurchaseException>(() => PurchaseReturnRules.RequireOneDirectionPerOwner([(Piece, 12m, "1"), (Piece, -1m, "1-C")]));
+        Assert.Equal(0m, PurchaseReturnRules.Available(5m, 7m));
+    }
+
+    [Fact]
+    public void Ledger_rows_put_each_return_on_its_source_invoice()
+    {
+        var entry = Guid.NewGuid();
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        List<PurchaseReturnCredit> credits = [new(a, 7, "T-7", 3m), new(b, 8, null, 15m)];
+
+        // فاتورة مرتجع كاملة: الإجمالي −18، لا قيد لها، والقيد الأول يأخذ معرّف الرسالة.
+        var pure = PurchaseReturnLedger.Rows(entry, approve: true, -18m, credits);
+        Assert.False(pure.HasOwnRow);
+        Assert.Equal(entry, pure.AnchorId);
+        Assert.Equal(entry, pure.Returns[0].EntryId);
+        Assert.Equal([-3m, -15m], pure.Returns.Select(row => row.Amount));
+        Assert.Equal(-18m, pure.Returns.Sum(row => row.Amount));
+        Assert.Equal(PurchaseReturnLedger.Derive(entry, b), pure.Returns[1].EntryId);
+
+        // فاتورة فيها شراء 100 ومرتجع 18: الإجمالي 82 → قيد الفاتورة 100 وقيدا مرتجع.
+        var mixed = PurchaseReturnLedger.Rows(entry, approve: true, 82m, credits);
+        Assert.True(mixed.HasOwnRow);
+        Assert.Equal(100m, mixed.OwnAmount);
+        Assert.Equal(82m, mixed.OwnAmount + mixed.Returns.Sum(row => row.Amount));
+        Assert.NotEqual(entry, mixed.Returns[0].EntryId);
+
+        // إلغاء التثبيت يعكس كل قيد.
+        var undo = PurchaseReturnLedger.Rows(entry, approve: false, -82m, credits);
+        Assert.Equal(-100m, undo.OwnAmount);
+        Assert.Equal([3m, 15m], undo.Returns.Select(row => row.Amount));
+
+        // بلا مرتجع: كما كان دائماً.
+        var plain = PurchaseReturnLedger.Rows(entry, approve: true, 50m, null);
+        Assert.True(plain.HasOwnRow);
+        Assert.Equal(50m, plain.OwnAmount);
+        Assert.Empty(plain.Returns);
+    }
+
+    [Fact]
+    public void Purchase_return_migrations_have_their_numbers()
+    {
+        Assert.Equal("085_PurchaseReturns", XtraPOS.Api.Data.Migrations.MigrationRunner.PurchaseReturnsMigrationId);
+        Assert.Equal("086_CentralPurchaseReturns", XtraPOS.Api.Data.Central.CentralMigrationRunner.PurchaseReturnsMigrationId);
     }
 }

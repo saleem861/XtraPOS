@@ -16,7 +16,7 @@ namespace XtraPOS.Api.Purchases;
 /// الكمية عبر StockPostingService (Purchase، وتصل المركز تلقائياً)، وتكلفة واحدة للشركة لكل مالك مخزون
 /// محسوبة من كميات كل الفروع على المركز. ثم يُرسل قيد التاجر والتكلفة الجديدة إلى المركز بالترتيب (PurchaseCentralOutbox).
 /// </summary>
-public sealed class PurchaseService(
+public sealed partial class PurchaseService(
     SqlConnectionFactory connections,
     StockPostingService stock,
     InventoryCountService counting)
@@ -31,11 +31,14 @@ public sealed class PurchaseService(
     // فحوص وجود الجداول تُجرى مرة لكل قاعدة: الجداول لا تختفي بعد الترحيل، وكل ذهاب إلى المركز له ثمن.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> ReadySchemas = new(StringComparer.OrdinalIgnoreCase);
 
-    private static async Task<bool> TableReadyAsync(SqlConnection connection, string table, CancellationToken cancellationToken)
+    private static Task<bool> TableReadyAsync(SqlConnection connection, string table, CancellationToken cancellationToken) =>
+        TableReadyAsync(connection, null, table, cancellationToken);
+
+    private static async Task<bool> TableReadyAsync(SqlConnection connection, SqlTransaction? transaction, string table, CancellationToken cancellationToken)
     {
         var key = connection.DataSource + "|" + connection.Database + "|" + table;
         if (ReadySchemas.ContainsKey(key)) return true;
-        await using var check = new SqlCommand("SELECT OBJECT_ID(@table, N'U');", connection);
+        await using var check = new SqlCommand("SELECT OBJECT_ID(@table, N'U');", connection, transaction);
         check.Parameters.Add("@table", SqlDbType.NVarChar, 256).Value = table;
         if (await check.ExecuteScalarAsync(cancellationToken) is null or DBNull) return false;
         ReadySchemas[key] = true;
@@ -61,6 +64,19 @@ public sealed class PurchaseService(
     {
         public Guid? ItemId { get; set; }
         public decimal? Quantity { get; set; }
+        public decimal? UnitCost { get; set; }
+        /// <summary>سطر بكمية سالبة (مرتجع للتاجر): الفواتير التي دخل فيها الصنف والكمية من كل واحدة.</summary>
+        public List<ReturnLinkRequest>? Links { get; set; }
+    }
+
+    public sealed class ReturnLinkRequest
+    {
+        public Guid? SourceInvoiceId { get; set; }
+        public decimal? Quantity { get; set; }
+        /// <summary>للعرض في المسودة فقط؛ التثبيت يقرؤها من الفاتورة الأصلية نفسها.</summary>
+        public int? SourceInvoiceNumber { get; set; }
+        public string? SourceSupplierInvoiceNumber { get; set; }
+        public DateOnly? SourceInvoiceDate { get; set; }
         public decimal? UnitCost { get; set; }
     }
 
@@ -116,7 +132,8 @@ public sealed class PurchaseService(
         DateOnly EntryDate,
         decimal Amount,
         string? CreatedByName,
-        List<CostChange> Costs);
+        List<CostChange> Costs,
+        List<PurchaseReturnCredit>? Returns = null);
 
     // ------------------------------------------------------------------
     // الاستعراض
@@ -134,7 +151,7 @@ public sealed class PurchaseService(
         // محاولة إرسال ما بقي للمركز بهدوء: الاستعراض لا يفشل إن كان المركز غير متاح.
         await TryPublishAsync(cancellationToken);
         var filter = new ListFilter(from, to, PurchaseRules.SupplierKey(supplier), status, (search ?? "").Trim());
-        List<(DateOnly Date, DateTime CreatedAt, object Row)> rows;
+        List<(DateOnly Date, DateTime CreatedAt, ListRow Row)> rows;
         await using (var connection = await OpenLocalAsync(cancellationToken))
         {
             await using (var cleanup = new SqlCommand(
@@ -170,15 +187,67 @@ public sealed class PurchaseService(
             }
         }
 
+        var shown = rows
+            .OrderByDescending(row => row.Date)
+            .ThenByDescending(row => row.CreatedAt)
+            .Take(300)
+            .Select(row => row.Row)
+            .ToList();
+        await using (var local = await OpenLocalAsync(cancellationToken))
+        {
+            var counts = await ReturnCountsAsync(local, shown.Select(row => row.InvoiceId).ToList(), cancellationToken);
+            foreach (var row in shown) row.ReturnCount = counts.GetValueOrDefault(row.InvoiceId);
+        }
+
         return new
         {
-            invoices = rows
-                .OrderByDescending(row => row.Date)
-                .ThenByDescending(row => row.CreatedAt)
-                .Take(300)
-                .Select(row => row.Row)
-                .ToList(),
+            invoices = shown.Select(row => new
+            {
+                invoiceId = row.InvoiceId,
+                invoiceNumber = row.InvoiceNumber,
+                supplierName = row.SupplierName,
+                supplierInvoiceNumber = row.SupplierInvoiceNumber,
+                paymentMethod = row.PaymentMethod,
+                invoiceDate = row.InvoiceDate,
+                status = row.Status,
+                totalCost = row.TotalCost,
+                lineCount = row.LineCount,
+                createdByName = row.CreatedByName,
+                createdAt = row.CreatedAt,
+                approvedByName = row.ApprovedByName,
+                approvedAt = row.ApprovedAt,
+                notes = row.Notes,
+                centralPending = row.CentralPending,
+                centralError = row.CentralError,
+                legacy = row.Legacy,
+                returnLines = row.ReturnLines,
+                returnCount = row.ReturnCount,
+            }).ToList(),
         };
+    }
+
+    /// <summary>سطر في «استعراض الفواتير». ReturnLines: أسطر المرتجع فيها، ReturnCount: مرتجعات مثبّتة مربوطة بها.</summary>
+    private sealed class ListRow
+    {
+        public Guid InvoiceId { get; init; }
+        public int InvoiceNumber { get; init; }
+        public string SupplierName { get; init; } = "";
+        public string? SupplierInvoiceNumber { get; init; }
+        public string PaymentMethod { get; init; } = "";
+        public DateOnly InvoiceDate { get; init; }
+        public string Status { get; init; } = "";
+        public decimal TotalCost { get; init; }
+        public int LineCount { get; init; }
+        public string? CreatedByName { get; init; }
+        public DateTime CreatedAt { get; init; }
+        public string? ApprovedByName { get; init; }
+        public DateTime? ApprovedAt { get; init; }
+        public string? Notes { get; init; }
+        public int CentralPending { get; init; }
+        public string? CentralError { get; init; }
+        public bool Legacy { get; init; }
+        public int ReturnLines { get; init; }
+        public int ReturnCount { get; set; }
     }
 
     private sealed record ListFilter(DateOnly? From, DateOnly? To, string SupplierKey, string? Status, string Text);
@@ -191,7 +260,7 @@ public sealed class PurchaseService(
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
     }
 
-    private static async Task<List<(DateOnly Date, DateTime CreatedAt, object Row)>> ReadListAsync(
+    private static async Task<List<(DateOnly Date, DateTime CreatedAt, ListRow Row)>> ReadListAsync(
         SqlConnection connection,
         PosDeviceContext actor,
         ListFilter filter,
@@ -200,7 +269,7 @@ public sealed class PurchaseService(
     {
         var hasLegacy = legacyBranchOnly || await LegacyColumnAsync(connection, cancellationToken);
         int? number = int.TryParse(ArabicSearchNormalizer.NormalizeDigits(filter.Text), out var parsed) ? parsed : null;
-        var rows = new List<(DateOnly, DateTime, object)>();
+        var rows = new List<(DateOnly, DateTime, ListRow)>();
         await using var command = new SqlCommand(
             $"""
             SELECT TOP (300) invoice.InvoiceID, COALESCE(invoice.DocumentNumber, invoice.InvoiceNumber), invoice.SupplierName, invoice.SupplierInvoiceNumber,
@@ -209,7 +278,8 @@ public sealed class PurchaseService(
                    (SELECT COUNT(*) FROM dbo.PurchaseCentralOutbox AS pending WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL),
                    (SELECT TOP (1) pending.LastError FROM dbo.PurchaseCentralOutbox AS pending
                     WHERE pending.InvoiceID = invoice.InvoiceID AND pending.SentAt IS NULL ORDER BY pending.Sequence),
-                   {(hasLegacy ? "CAST(CASE WHEN invoice.LegacySource IS NULL THEN 0 ELSE 1 END AS bit)" : "CAST(0 AS bit)")}
+                   {(hasLegacy ? "CAST(CASE WHEN invoice.LegacySource IS NULL THEN 0 ELSE 1 END AS bit)" : "CAST(0 AS bit)")},
+                   (SELECT COUNT(*) FROM dbo.PurchaseInvoiceLines AS negative WHERE negative.InvoiceID = invoice.InvoiceID AND negative.Quantity < 0)
             FROM dbo.PurchaseInvoices AS invoice
             WHERE invoice.BusinessID = @business
               {(legacyBranchOnly ? "AND invoice.BranchID = @branch AND invoice.LegacySource IS NOT NULL" : "")}
@@ -240,25 +310,26 @@ public sealed class PurchaseService(
         {
             var invoiceDate = DateOnly.FromDateTime(reader.GetDateTime(5));
             var createdAt = Utc(reader.GetDateTime(10));
-            rows.Add((invoiceDate, createdAt, new
+            rows.Add((invoiceDate, createdAt, new ListRow
             {
-                invoiceId = reader.GetGuid(0),
-                invoiceNumber = reader.GetInt32(1),
-                supplierName = reader.GetString(2),
-                supplierInvoiceNumber = NullableString(reader, 3),
-                paymentMethod = reader.GetString(4),
-                invoiceDate,
-                status = reader.GetString(6),
-                totalCost = reader.GetDecimal(7),
-                lineCount = reader.GetInt32(8),
-                createdByName = NullableString(reader, 9),
-                createdAt,
-                approvedByName = NullableString(reader, 11),
-                approvedAt = reader.IsDBNull(12) ? (DateTime?)null : Utc(reader.GetDateTime(12)),
-                notes = NullableString(reader, 13),
-                centralPending = reader.GetInt32(14),
-                centralError = NullableString(reader, 15),
-                legacy = reader.GetBoolean(16),
+                InvoiceId = reader.GetGuid(0),
+                InvoiceNumber = reader.GetInt32(1),
+                SupplierName = reader.GetString(2),
+                SupplierInvoiceNumber = NullableString(reader, 3),
+                PaymentMethod = reader.GetString(4),
+                InvoiceDate = invoiceDate,
+                Status = reader.GetString(6),
+                TotalCost = reader.GetDecimal(7),
+                LineCount = reader.GetInt32(8),
+                CreatedByName = NullableString(reader, 9),
+                CreatedAt = createdAt,
+                ApprovedByName = NullableString(reader, 11),
+                ApprovedAt = reader.IsDBNull(12) ? null : Utc(reader.GetDateTime(12)),
+                Notes = NullableString(reader, 13),
+                CentralPending = reader.GetInt32(14),
+                CentralError = NullableString(reader, 15),
+                Legacy = reader.GetBoolean(16),
+                ReturnLines = reader.GetInt32(17),
             }));
         }
 
@@ -283,7 +354,8 @@ public sealed class PurchaseService(
             throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
         }
 
-        return await DetailAsync(central, actor, invoiceId, cancellationToken);
+        await using var localLinks = await OpenLocalAsync(cancellationToken);
+        return await DetailAsync(central, actor, invoiceId, cancellationToken, returnsConnection: localLinks);
     }
 
     // ------------------------------------------------------------------
@@ -432,6 +504,8 @@ public sealed class PurchaseService(
             var links = centralLinks ?? await ReadLinksAsync(connection, transaction, cancellationToken);
             var seen = new HashSet<Guid>();
             var prepared = new List<(Guid ItemId, string Number, string Name, decimal Quantity, decimal Cost, decimal Total)>();
+            var returnLinks = new List<(Guid ItemId, ReturnLinkRequest Link, decimal Quantity)>();
+            var directions = new List<(Guid OwnerItemId, decimal Quantity, string ItemNumber)>();
             foreach (var line in lines)
             {
                 var itemId = line.ItemId ?? Guid.Empty;
@@ -446,10 +520,30 @@ public sealed class PurchaseService(
                 }
 
                 PurchaseRules.ValidateLine(line.Quantity, line.UnitCost, item.Number);
-                Resolve(itemId, links, item.Number);
+                var resolution = Resolve(itemId, links, item.Number);
                 var quantity = PurchaseRules.Round4(line.Quantity!.Value);
                 var cost = PurchaseRules.Round4(line.UnitCost!.Value);
                 prepared.Add((itemId, item.Number, item.Name, quantity, cost, PurchaseRules.LineTotal(quantity, cost)));
+                directions.Add((resolution.StockOwnerItemId, quantity, item.Number));
+                if (quantity < 0)
+                {
+                    // المسودة تقبل ربطاً ناقصاً (الحفظ التلقائي قبل اختيار الفواتير)؛ التثبيت يطلبه كاملاً.
+                    var cleaned = PurchaseReturnRules.Clean(
+                        (line.Links ?? []).Select(link => new PurchaseReturnLink(link.SourceInvoiceId ?? Guid.Empty, link.Quantity ?? 0m)),
+                        item.Number);
+                    PurchaseReturnRules.RequireNotOver(quantity, cleaned, item.Number);
+                    foreach (var link in cleaned)
+                    {
+                        var request0 = (line.Links ?? []).First(candidate => candidate.SourceInvoiceId == link.SourceInvoiceId);
+                        returnLinks.Add((itemId, request0, link.Quantity));
+                    }
+                }
+            }
+
+            PurchaseReturnRules.RequireOneDirectionPerOwner(directions);
+            if (directions.Any(line => line.Quantity < 0) && !await TableReadyAsync(connection, transaction, "dbo.PurchaseReturnLinks", cancellationToken))
+            {
+                throw new PurchaseException("قاعدة هذا الجهاز لم تُحدَّث بعد لمرتجع التاجر (الترحيل 085). حدّث التطبيق.", StatusCodes.Status503ServiceUnavailable);
             }
 
             var invoiceId = existing?.InvoiceId ?? Guid.NewGuid();
@@ -533,6 +627,7 @@ public sealed class PurchaseService(
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            await WriteReturnLinksAsync(connection, transaction, invoiceId, returnLinks, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return await DetailAsync(connection, actor, invoiceId, cancellationToken, quick ? ItemDetail.None : ItemDetail.Central);
         }
@@ -615,6 +710,16 @@ public sealed class PurchaseService(
             {
                 throw new PurchaseException($"الصنف {missing.ItemNumber} لم يصل هذا الجهاز بعد من المركز. انتظر المزامنة ثم ثبّت.", StatusCodes.Status409Conflict);
             }
+
+            PurchaseReturnRules.RequireOneDirectionPerOwner(lines.Select(line => (resolutions[line.LineId].StockOwnerItemId, line.Quantity, line.ItemNumber)));
+        }
+
+        // مرتجع للتاجر: كل كمية سالبة مربوطة بفواتيرها الأصلية المثبّتة من نفس التاجر، ولا تتجاوز ما بقي فيها.
+        ReturnPlan? returns = null;
+        if (lines.Any(line => line.Quantity < 0))
+        {
+            await using var local = await OpenLocalAsync(cancellationToken);
+            returns = await PlanReturnsAsync(local, actor, header, lines, resolutions, links, cancellationToken);
         }
 
         // كمية الشركة قبل الفاتورة تُقرأ من المركز. التثبيت لا يُكمل بتكلفة محسوبة من فرع واحد.
@@ -622,6 +727,7 @@ public sealed class PurchaseService(
         Dictionary<Guid, decimal> centralCosts;
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
+            if (returns is not null) await RequireCentralReturnsAsync(central, cancellationToken);
             (companyQuantities, centralCosts) = await CompanyQuantitiesAndCostsAsync(central, actor.BusinessId, owners, cancellationToken);
         }
 
@@ -644,6 +750,8 @@ public sealed class PurchaseService(
             {
                 throw new PurchaseException("تغيّرت الفاتورة على جهاز آخر. أعد فتحها.", StatusCodes.Status409Conflict);
             }
+
+            if (returns is not null) await ConfirmReturnsAsync(session, invoiceId, returns, links, token);
 
             var localCosts = await LocalOwnerCostsAsync(session, actor.BranchId, owners, token);
             var before = new Dictionary<Guid, decimal?>();
@@ -668,16 +776,18 @@ public sealed class PurchaseService(
                 var ownerQuantity = line.Quantity * resolution.BaseQuantityFactor;
                 var ownerCost = PurchaseRules.Round4(line.LineTotal / ownerQuantity);
                 var postedLineId = Guid.NewGuid();
+                // السطر السالب يُخرج الكمية من مخزون الفرع كمرتجع شراء.
+                var postType = ownerQuantity < 0 ? StockSourceTypes.PurchaseReturn : StockSourceTypes.Purchase;
                 if (CentralFollowerRoute.Current is { } follower)
                 {
-                    await PostFollowerStockAsync(session, actor, follower, header, resolution.StockOwnerItemId, postedLineId, StockSourceTypes.Purchase, ownerQuantity, token);
+                    await PostFollowerStockAsync(session, actor, follower, header, resolution.StockOwnerItemId, postedLineId, postType, ownerQuantity, token);
                 }
                 else
                 await stock.PostDeltaAsync(
                     new StockDeltaRequest(
                         actor.BranchId,
                         resolution.StockOwnerItemId,
-                        StockSourceTypes.Purchase,
+                        postType,
                         invoiceId,
                         postedLineId,
                         ownerQuantity,
@@ -749,7 +859,7 @@ public sealed class PurchaseService(
                 await approve.ExecuteNonQueryAsync(token);
             }
 
-            await EnqueueAsync(session, current, "Approve", current.TotalCost, actor.DisplayName, CostChanges(after, links), token);
+            await EnqueueAsync(session, current, "Approve", current.TotalCost, actor.DisplayName, CostChanges(after, links), token, returns?.Credits);
             return 0;
         }, cancellationToken);
 
@@ -787,10 +897,19 @@ public sealed class PurchaseService(
             throw new PurchaseException("بيانات تثبيت الفاتورة ناقصة. لا يمكن إلغاء التثبيت تلقائياً.", StatusCodes.Status409Conflict);
         }
 
+        // فاتورة أصلية عليها مرتجع مثبّت: يُلغى تثبيت المرتجع أولاً، وإلا بقي قيد المرتجع بلا فاتورته.
+        List<PurchaseReturnCredit>? credits = null;
+        await using (var connection = await OpenLocalAsync(cancellationToken))
+        {
+            await RequireNoApprovedReturnsAsync(connection, null, invoiceId, cancellationToken);
+            if (lines.Any(line => line.Quantity < 0)) credits = await StoredCreditsAsync(connection, null, invoiceId, cancellationToken);
+        }
+
         var totals = PurchaseRules.OwnerTotals(lines.Select(line => new PurchaseOwnerLine(line.OwnerItemId!.Value, line.OwnerQuantity!.Value, line.LineTotal)))
             .ToDictionary(total => total.OwnerItemId);
         var owners = totals.Keys.ToList();
         Dictionary<Guid, decimal> companyQuantities;
+        var centralCosts = new Dictionary<Guid, decimal>();
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
             // دفعات التجار (المرحلة 2): الفاتورة الموزَّعة عليها دفعة نشطة لا يُلغى تثبيتها قبل إلغاء الدفعة.
@@ -799,6 +918,12 @@ public sealed class PurchaseService(
             if (paid)
             {
                 throw new PurchaseException("على هذه الفاتورة دفعات نشطة للتاجر. ألغِ الدفعة أولاً ثم ألغِ تثبيت الفاتورة.", StatusCodes.Status409Conflict);
+            }
+
+            // النقطة التابعة للمركز: لا رصيد للصنف في BranchStockBalances غالباً، فالتكلفة الحالية من تكلفة الشركة على المركز.
+            if (CentralFollowerRoute.Current is not null)
+            {
+                (_, centralCosts) = await CompanyQuantitiesAndCostsAsync(central, actor.BusinessId, owners, cancellationToken);
             }
         }
 
@@ -819,6 +944,7 @@ public sealed class PurchaseService(
             {
                 var line = lines.First(candidate => candidate.OwnerItemId == total.OwnerItemId);
                 var currentCost = localCosts.GetValueOrDefault(total.OwnerItemId);
+                if (currentCost is not > 0m && centralCosts.TryGetValue(total.OwnerItemId, out var companyCost)) currentCost = companyCost;
                 var next = PurchaseRules.CostAfterUnapproval(
                     currentCost,
                     line.CostBefore,
@@ -833,20 +959,23 @@ public sealed class PurchaseService(
                 }
             }
 
+            await RequireNoApprovedReturnsAsync(session.Connection, session.Transaction, invoiceId, token);
             var reversals = new List<object>(lines.Count);
             foreach (var line in lines)
             {
                 var reversalLineId = Guid.NewGuid();
+                // عكس سطر الشراء يُخرج الكمية (مرتجع شراء)، وعكس سطر المرتجع يعيدها إلى المخزون (شراء).
+                var reverseType = line.OwnerQuantity!.Value < 0 ? StockSourceTypes.Purchase : StockSourceTypes.PurchaseReturn;
                 if (CentralFollowerRoute.Current is { } follower)
                 {
-                    await PostFollowerStockAsync(session, actor, follower, current, line.OwnerItemId!.Value, reversalLineId, StockSourceTypes.PurchaseReturn, -line.OwnerQuantity!.Value, token);
+                    await PostFollowerStockAsync(session, actor, follower, current, line.OwnerItemId!.Value, reversalLineId, reverseType, -line.OwnerQuantity!.Value, token, reversal: true);
                 }
                 else
                 await stock.PostDeltaAsync(
                     new StockDeltaRequest(
                         actor.BranchId,
                         line.OwnerItemId!.Value,
-                        StockSourceTypes.PurchaseReturn,
+                        reverseType,
                         invoiceId,
                         reversalLineId,
                         -line.OwnerQuantity!.Value,
@@ -894,7 +1023,7 @@ public sealed class PurchaseService(
                 await reopen.ExecuteNonQueryAsync(token);
             }
 
-            await EnqueueAsync(session, current, "Unapprove", -current.TotalCost, actor.DisplayName, CostChanges(restored, links), token);
+            await EnqueueAsync(session, current, "Unapprove", -current.TotalCost, actor.DisplayName, CostChanges(restored, links), token, credits);
             return 0;
         }, cancellationToken);
 
@@ -1078,12 +1207,19 @@ public sealed class PurchaseService(
             hasMethods = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 1;
         }
 
+        bool hasReturns;
+        await using (var check = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.SupplierLedger', N'ReturnInvoiceID') IS NULL THEN 0 ELSE 1 END;", central))
+        {
+            hasReturns = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
         await using (var command = new SqlCommand(
             $"""
             SELECT ledger.EntryID, ledger.EntryType, ledger.Amount, ledger.InvoiceID, ledger.InvoiceNumber, ledger.SupplierInvoiceNumber,
                    ledger.PaymentMethod, ledger.EntryDate, ledger.CreatedByName, ledger.CreatedAt, branch.BranchName, ledger.SupplierName,
                    {(hasPayments ? "ledger.PaymentID" : "CAST(NULL AS uniqueidentifier)")},
-                   {(hasNotes ? "ledger.Notes" : "CAST(NULL AS nvarchar(1000))")}
+                   {(hasNotes ? "ledger.Notes" : "CAST(NULL AS nvarchar(1000))")},
+                   {(hasReturns ? "ledger.ReturnInvoiceID, ledger.ReturnInvoiceNumber" : "CAST(NULL AS uniqueidentifier), CAST(NULL AS int)")}
             FROM dbo.SupplierLedger AS ledger
             LEFT JOIN dbo.Branches AS branch ON branch.BranchID = ledger.BranchID
             WHERE ledger.BusinessID = @business AND ledger.SupplierKey = @key
@@ -1115,6 +1251,8 @@ public sealed class PurchaseService(
                     branchName = NullableString(reader, 10),
                     payment = reader.IsDBNull(12) ? null : payments.GetValueOrDefault(reader.GetGuid(12)),
                     notes = NullableString(reader, 13),
+                    returnInvoiceId = reader.IsDBNull(14) ? (Guid?)null : reader.GetGuid(14),
+                    returnInvoiceNumber = reader.IsDBNull(15) ? (int?)null : reader.GetInt32(15),
                 });
             }
         }
@@ -1355,11 +1493,31 @@ public sealed class PurchaseService(
                 RETURN;
             END;
 
-            INSERT INTO dbo.SupplierLedger
-                (EntryID, BusinessID, BranchID, SupplierName, SupplierKey, EntryType, Amount, InvoiceID, InvoiceNumber,
-                 SupplierInvoiceNumber, PaymentMethod, EntryDate, CreatedByName)
-            VALUES (@id, @business, @branch, @supplier, @key, @type, @amount, @invoice, @number,
-                    @supplierInvoice, @payment, @date, @by);
+            IF @hasOwnRow = 1
+                INSERT INTO dbo.SupplierLedger
+                    (EntryID, BusinessID, BranchID, SupplierName, SupplierKey, EntryType, Amount, InvoiceID, InvoiceNumber,
+                     SupplierInvoiceNumber, PaymentMethod, EntryDate, CreatedByName)
+                VALUES (@id, @business, @branch, @supplier, @key, @type, @amount, @invoice, @number,
+                        @supplierInvoice, @payment, @date, @by);
+
+            -- مرتجع للتاجر: قيد لكل فاتورة أصلية على تلك الفاتورة نفسها، يسمّي فاتورة المرتجع.
+            IF @returnsJson IS NOT NULL
+                EXEC sp_executesql
+                    N'INSERT INTO dbo.SupplierLedger
+                          (EntryID, BusinessID, BranchID, SupplierName, SupplierKey, EntryType, Amount, InvoiceID, InvoiceNumber,
+                           SupplierInvoiceNumber, PaymentMethod, EntryDate, CreatedByName, ReturnInvoiceID, ReturnInvoiceNumber)
+                      SELECT row.entry, @business, @branch, @supplier, @key, @returnType, row.amount, row.source, row.number,
+                             row.supplierInvoice, @payment, @date, @by, @invoice, @number
+                      FROM OPENJSON(@returnsJson) WITH (
+                          entry uniqueidentifier ''$.entry'',
+                          amount decimal(19, 4) ''$.amount'',
+                          source uniqueidentifier ''$.source'',
+                          number int ''$.number'',
+                          supplierInvoice nvarchar(100) ''$.supplierInvoice'') AS row;',
+                    N'@business uniqueidentifier, @branch uniqueidentifier, @supplier nvarchar(200), @key nvarchar(200), @returnType nvarchar(20),
+                      @payment nvarchar(20), @date date, @by nvarchar(200), @invoice uniqueidentifier, @number int, @returnsJson nvarchar(max)',
+                    @business = @business, @branch = @branch, @supplier = @supplier, @key = @key, @returnType = @returnType,
+                    @payment = @payment, @date = @date, @by = @by, @invoice = @invoice, @number = @number, @returnsJson = @returnsJson;
 
             DECLARE @costs TABLE (Seq int NOT NULL PRIMARY KEY, ItemID uniqueidentifier NOT NULL, UnitCost decimal(19, 4) NOT NULL, Payload nvarchar(max) NOT NULL);
             INSERT INTO @costs (Seq, ItemID, UnitCost, Payload)
@@ -1386,13 +1544,26 @@ public sealed class PurchaseService(
             COMMIT TRANSACTION;
             """,
             central);
-        Id(command, "@id", entryId);
+        var rows = PurchaseReturnLedger.Rows(entryId, kind == "Approve", payload.Amount, payload.Returns);
+        Id(command, "@id", rows.AnchorId);
         Id(command, "@business", payload.BusinessId);
         Id(command, "@branch", payload.BranchId);
         Text(command, "@supplier", payload.SupplierName, 200);
         Text(command, "@key", payload.SupplierKey, 200);
         Text(command, "@type", kind == "Approve" ? "Invoice" : "InvoiceReversal", 20);
-        Money(command, "@amount", payload.Amount);
+        Text(command, "@returnType", kind == "Approve" ? "Return" : "ReturnReversal", 20);
+        Money(command, "@amount", rows.OwnAmount);
+        command.Parameters.Add("@hasOwnRow", SqlDbType.Bit).Value = rows.HasOwnRow;
+        command.Parameters.Add("@returnsJson", SqlDbType.NVarChar, -1).Value = rows.Returns.Count == 0
+            ? DBNull.Value
+            : JsonSerializer.Serialize(rows.Returns.Select(row => new
+            {
+                entry = row.EntryId,
+                amount = row.Amount,
+                source = row.SourceInvoiceId,
+                number = row.SourceInvoiceNumber,
+                supplierInvoice = Limit(row.SourceSupplierInvoiceNumber, 100),
+            }), Json);
         Id(command, "@invoice", payload.InvoiceId);
         command.Parameters.Add("@number", SqlDbType.Int).Value = payload.InvoiceNumber;
         Text(command, "@supplierInvoice", payload.SupplierInvoiceNumber, 100);
@@ -1439,13 +1610,16 @@ public sealed class PurchaseService(
         Guid requestId,
         string sourceType,
         decimal delta,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool reversal = false)
     {
         await CentralStock.RequireReadyAsync(session.Connection, session.Transaction, cancellationToken);
         var (counted, expected) = XtraPOS.Api.Sales.FollowerSaleStock.CorrectionFor(delta);
-        var reason = sourceType == StockSourceTypes.Purchase
-            ? $"فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}"
-            : $"إلغاء تثبيت فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}";
+        var reason = reversal
+            ? $"إلغاء تثبيت فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}"
+            : delta < 0
+                ? $"مرتجع للتاجر في فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}"
+                : $"فاتورة شراء {header.DisplayNumber} من النقطة التابعة {follower.PosNumber}";
         await CentralStock.PostCorrectionAsync(
             session.Connection,
             session.Transaction,
@@ -1470,7 +1644,8 @@ public sealed class PurchaseService(
         decimal amount,
         string? by,
         List<CostChange> costs,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        List<PurchaseReturnCredit>? returns = null)
     {
         var payload = new OutboxPayload(
             header.InvoiceId,
@@ -1484,7 +1659,8 @@ public sealed class PurchaseService(
             header.InvoiceDate,
             amount,
             by,
-            costs);
+            costs,
+            returns is { Count: > 0 } ? returns : null);
         await using var command = new SqlCommand(
             "INSERT INTO dbo.PurchaseCentralOutbox (OutboxID, InvoiceID, Kind, Payload) VALUES (NEWID(), @invoice, @kind, @payload);",
             session.Connection,
@@ -1549,7 +1725,8 @@ public sealed class PurchaseService(
         PosDeviceContext actor,
         Guid invoiceId,
         CancellationToken cancellationToken,
-        ItemDetail items = ItemDetail.Central)
+        ItemDetail items = ItemDetail.Central,
+        SqlConnection? returnsConnection = null)
     {
         var header = await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken)
             ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
@@ -1597,11 +1774,34 @@ public sealed class PurchaseService(
             }
         }
 
+        // المرتجع: روابط أسطره السالبة بفواتيرها. الفاتورة الأصلية: المرتجعات المربوطة بها وكمية كل صنف أُرجعت منها.
+        // روابط المرتجعات في قاعدة هذا الجهاز دائماً، حتى للفاتورة المستوردة المقروءة من المركز.
+        var linkSource = returnsConnection ?? connection;
+        var ownLinks = await ReadReturnLinksAsync(connection, null, invoiceId, cancellationToken);
+        var returnsOf = await ReturnsOfSourceAsync(linkSource, invoiceId, cancellationToken);
+        var returnedByItem = new Dictionary<Guid, decimal>();
+        if (returnsOf.Count > 0)
+        {
+            var unitLinks = await ReadLinksAsync(linkSource, null, cancellationToken);
+            var returnedOwner = await ReturnedOwnerQuantitiesAsync(linkSource, null, [invoiceId], null, unitLinks, lockRows: false, cancellationToken);
+            foreach (var line in lines.Where(line => line.Quantity > 0))
+            {
+                var owner = line.OwnerItemId ?? TryResolve(line.ItemId, unitLinks)?.StockOwnerItemId;
+                var factor = TryResolve(line.ItemId, unitLinks)?.BaseQuantityFactor ?? 1m;
+                if (owner is Guid found && returnedOwner.TryGetValue((invoiceId, found), out var quantity) && factor > 0)
+                {
+                    returnedByItem[line.ItemId] = PurchaseRules.Round4(quantity / factor);
+                    returnedOwner.Remove((invoiceId, found));
+                }
+            }
+        }
+
         return new
         {
             invoiceId = header.InvoiceId,
             invoiceNumber = header.DisplayNumber,
             localNumber = header.InvoiceNumber,
+            returns = returnsOf,
             supplierName = header.SupplierName,
             supplierInvoiceNumber = header.SupplierInvoiceNumber,
             paymentMethod = header.PaymentMethod,
@@ -1634,6 +1834,19 @@ public sealed class PurchaseService(
                 companyQuantityBefore = line.CompanyQuantityBefore,
                 ownerQuantity = line.OwnerQuantity,
                 item = info.GetValueOrDefault(line.ItemId),
+                returnedQuantity = returnedByItem.GetValueOrDefault(line.ItemId),
+                returnLinks = line.Quantity < 0
+                    ? ownLinks.Where(link => link.ItemId == line.ItemId).Select(link => new
+                    {
+                        sourceInvoiceId = link.SourceInvoiceId,
+                        sourceInvoiceNumber = link.SourceInvoiceNumber,
+                        sourceSupplierInvoiceNumber = link.SourceSupplierInvoiceNumber,
+                        sourceInvoiceDate = link.SourceInvoiceDate,
+                        quantity = link.Quantity,
+                        unitCost = link.UnitCost,
+                        amount = link.Amount,
+                    }).ToList()
+                    : null,
             }).ToList(),
         };
     }
@@ -1697,7 +1910,7 @@ public sealed class PurchaseService(
                        ROW_NUMBER() OVER (PARTITION BY line.ItemID ORDER BY invoice.ApprovedAt DESC) AS Position
                 FROM dbo.PurchaseInvoiceLines AS line
                 INNER JOIN dbo.PurchaseInvoices AS invoice ON invoice.InvoiceID = line.InvoiceID
-                WHERE invoice.Status = N'Approved' AND (@exclude IS NULL OR invoice.InvoiceID <> @exclude)
+                WHERE invoice.Status = N'Approved' AND line.Quantity > 0 AND (@exclude IS NULL OR invoice.InvoiceID <> @exclude)
                   AND line.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))) AS ranked
             WHERE Position = 1;
             """,
@@ -2081,6 +2294,17 @@ public sealed class PurchaseService(
                 WHERE branch.BusinessID = @business AND balance.UnitCost > 0
                   AND balance.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))) AS ranked
             WHERE Position = 1;
+
+            -- تكلفة الشركة كما كتبها آخر تثبيت في ItemBranchInventory لكل الفروع، حين لا يعرفها BranchStockBalances
+            -- (صنف لم يُرحَّل رصيده إلى المركز بعد، كفواتير النقطة التابعة للمركز).
+            SELECT ItemID, UnitCost FROM (
+                SELECT inventory.ItemID, inventory.UnitCost,
+                       ROW_NUMBER() OVER (PARTITION BY inventory.ItemID ORDER BY inventory.UpdatedAt DESC) AS Position
+                FROM dbo.ItemBranchInventory AS inventory
+                INNER JOIN dbo.Branches AS branch ON branch.BranchID = inventory.BranchID
+                WHERE branch.BusinessID = @business AND inventory.UnitCost > 0
+                  AND inventory.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))) AS ranked
+            WHERE Position = 1;
             """,
             central);
         Id(command, "@business", businessId);
@@ -2089,6 +2313,8 @@ public sealed class PurchaseService(
         while (await reader.ReadAsync(cancellationToken)) quantities[reader.GetGuid(0)] = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
         await reader.NextResultAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) costs[reader.GetGuid(0)] = reader.GetDecimal(1);
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) costs.TryAdd(reader.GetGuid(0), reader.GetDecimal(1));
         return (quantities, costs);
     }
 

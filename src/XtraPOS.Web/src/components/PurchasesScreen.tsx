@@ -6,7 +6,10 @@ import {
   createPurchaseClient,
   exactSupplier,
   invoiceTotal,
+  isReturnLine,
   lineError,
+  linkedQuantity,
+  returnLinkWarning,
   lineTotal,
   parseAmount,
   PAYMENT_TEXT,
@@ -23,6 +26,7 @@ import {
   type PurchaseInvoiceSummary,
   type PurchaseDraftBackup,
   type PurchaseItemInfo,
+  type ReturnLink,
   type SaveInvoiceRequest,
   type SupplierBalance,
   EMPTY_LEDGER_FILTERS,
@@ -61,6 +65,7 @@ import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { PosPadCard } from "./PosNumberPad";
 import { PurchaseItemSearch } from "./PurchaseItemSearch";
+import { ReturnSourcesDialog } from "./ReturnSourcesDialog";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
 import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
@@ -154,6 +159,7 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
           back: savedId ? { kind: "edit", invoiceId: savedId, back: view.back } : view.back,
         })}
         onNew={() => setView({ kind: "edit", invoiceId: null, back: view.back, nonce: Date.now() })}
+        onOpenInvoice={(other) => setView({ kind: "edit", invoiceId: other, back: view })}
         onBack={() => setView(view.back)}
       />
     );
@@ -259,7 +265,7 @@ function focusLine(key: string, field: "quantity" | "cost" | "total"): boolean {
   return document.activeElement === input;
 }
 
-function InvoiceEditor({ client, session, userName, invoiceId, restore, suppliers, onSaved, onSupplierBalance, onSupplierPayment, onNew, onBack }: {
+function InvoiceEditor({ client, session, userName, invoiceId, restore, suppliers, onSaved, onSupplierBalance, onSupplierPayment, onNew, onOpenInvoice, onBack }: {
   client: PurchaseClient;
   session: DeviceSession;
   userName: string;
@@ -270,6 +276,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   onSupplierBalance: (supplier: string) => void;
   onSupplierPayment: (supplier: string, invoiceId: string | null) => void;
   onNew: () => void;
+  /** فتح فاتورة أخرى (الأصلية من المرتجع أو المرتجع من الأصلية)؛ الرجوع يعيد إلى هذه. */
+  onOpenInvoice: (invoiceId: string) => void;
   onBack: () => void;
 }) {
   const [invoice, setInvoice] = useState<PurchaseInvoice | null>(null);
@@ -291,6 +299,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const [itemsOpen, setItemsOpen] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
+  // سطر المرتجع المفتوحة له شاشة اختيار الفواتير.
+  const [returnFor, setReturnFor] = useState<string | null>(null);
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const entryRef = useRef<HTMLInputElement>(null);
@@ -413,6 +423,18 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
         itemId: line.item.itemId,
         quantity: parseAmount(line.quantity) ?? 0,
         unitCost: parseAmount(line.unitCost) ?? 0,
+        ...(isReturnLine(line)
+          ? {
+              links: (line.links ?? []).map((link) => ({
+                sourceInvoiceId: link.sourceInvoiceId,
+                quantity: link.quantity,
+                sourceInvoiceNumber: link.sourceInvoiceNumber,
+                sourceSupplierInvoiceNumber: link.sourceSupplierInvoiceNumber,
+                sourceInvoiceDate: link.sourceInvoiceDate,
+                unitCost: link.unitCost,
+              })),
+            }
+          : {}),
       })),
     };
   }
@@ -525,11 +547,39 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     if (target === entryRef.current) { void addByEntry(); return; }
     const line = target.dataset.line;
     const field = target.dataset.field;
-    if (line && field === "quantity") { focusLine(line, "cost"); return; }
+    if (line && field === "quantity") {
+      // الكمية السالبة مرتجع للتاجر: Enter يفتح الفواتير التي دخل فيها الصنف من نفس التاجر.
+      const current = lines.find((candidate) => candidate.key === line);
+      if (current && !approved && isReturnLine(current)) { openReturn(line); return; }
+      focusLine(line, "cost");
+      return;
+    }
     if (line) { focusStep(ENTRY_STEP); return; }
     const step = Number(target.dataset.step);
     if (step > 0 && step < ENTRY_STEP) { focusStep(step + 1); return; }
     focusStep(ENTRY_STEP);
+  }
+
+  function openReturn(key: string) {
+    if (!supplier.trim()) { setError("اختر التاجر أولاً، ثم اكتب الكمية السالبة."); focusStep(1); return; }
+    setError("");
+    setReturnFor(key);
+  }
+
+  /** بعد اختيار الفواتير: يُحفظ الربط، وتصبح تكلفة المرتجع متوسط تكلفة الفواتير المربوطة (يمكن تعديلها). */
+  function applyReturn(key: string, links: ReturnLink[], unitCost: number | null) {
+    setReturnFor(null);
+    setLines((current) => current.map((line) => (line.key === key
+      ? { ...line, links, unitCost: unitCost !== null ? String(unitCost) : line.unitCost }
+      : line)));
+    touch();
+    requestLineFocus(key, "cost");
+  }
+
+  /** فتح فاتورة مربوطة: التعديلات تُحفظ أولاً. */
+  async function openLinked(other: string) {
+    if (dirty && !approved && !(await save(true))) return;
+    onOpenInvoice(other);
   }
 
   function onEnterKey(event: ReactKeyboardEvent<HTMLElement>) {
@@ -589,9 +639,12 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
       clearDraftBackup(PURCHASE_BACKUP_KEY);
       setAutosave({ kind: "idle" });
       onSaved();
+      const returned = result.lines.some((line) => line.quantity < 0);
       setInfo(result.centralPending > 0
         ? "ثُبّتت الفاتورة وتغيّرت الكمية والتكلفة على هذا الجهاز. قيد التاجر وتكلفة باقي الفروع بانتظار الإرسال إلى المركز."
-        : "ثُبّتت الفاتورة: زادت الكميات وتحدّثت التكلفة في كل الفروع وأُضيفت إلى رصيد التاجر.");
+        : returned
+          ? "ثُبّت المرتجع: نقصت الكميات وأُعيد حساب التكلفة في كل الفروع، وخُصم المبلغ من رصيد التاجر ومن الفواتير المربوطة."
+          : "ثُبّتت الفاتورة: زادت الكميات وتحدّثت التكلفة في كل الفروع وأُضيفت إلى رصيد التاجر.");
     } catch (cause) {
       setError(message(cause, "تعذر تثبيت الفاتورة."));
     } finally {
@@ -721,7 +774,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     onSupplierPayment(name, savedId);
   }
 
-  const title = invoice ? `فاتورة شراء رقم ${invoice.invoiceNumber}` : "فاتورة شراء جديدة";
+  const hasReturns = lines.some((line) => isReturnLine(line));
+  const allReturns = lines.length > 0 && lines.every((line) => isReturnLine(line));
+  const title = invoice
+    ? `${allReturns ? "مرتجع للتاجر" : "فاتورة شراء"} رقم ${invoice.invoiceNumber}`
+    : allReturns ? "مرتجع للتاجر جديد" : "فاتورة شراء جديدة";
+  const returnLine = returnFor ? lines.find((line) => line.key === returnFor) ?? null : null;
+  const sourceReturns = invoice?.returns ?? [];
   const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
     { key: "new", label: "جديد", icon: Plus, run: () => void newInvoice() },
     { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice || legacy, run: () => setConfirm("delete") },
@@ -734,7 +793,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     { key: "items", label: "الأصناف", icon: Package, run: () => setItemsOpen(true) },
     { key: "balance", label: "رصيد التاجر", icon: Scale, run: () => void supplierBalance() },
     { key: "payment", label: "إجراء دفع", icon: Wallet, run: () => void supplierPayment() },
-    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved || legacy, run: () => setConfirm("transfer") },
+    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved || legacy || hasReturns, run: () => setConfirm("transfer") },
   ];
 
   return (
@@ -792,6 +851,20 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                     <button type="button" onClick={() => void retry()}><RefreshCw aria-hidden="true" />إعادة الإرسال</button>
                   </span>
                 ) : null}
+              </div>
+            ) : null}
+
+            {sourceReturns.length > 0 ? (
+              <div className="purchase-returns-strip" role="group" aria-label="المرتجعات على هذه الفاتورة">
+                <span className="purchase-returns-title"><RotateCcw aria-hidden="true" />مرتجعات على هذه الفاتورة</span>
+                {sourceReturns.map((row) => (
+                  <button key={row.invoiceId} type="button" className="purchase-return-chip" onClick={() => void openLinked(row.invoiceId)}>
+                    <strong>مرتجع {row.invoiceNumber}</strong>
+                    <span>{formatDate(row.invoiceDate)} · {money(row.amount)}</span>
+                    <span className={row.status === "Approved" ? "purchase-badge is-approved" : "purchase-badge"}>{STATUS_TEXT[row.status]}</span>
+                    <small>{row.items.map((item) => `${item.itemNumber} × ${qty(item.quantity)}`).join("، ")}</small>
+                  </button>
+                ))}
               </div>
             ) : null}
 
@@ -856,13 +929,33 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                       const source = invoice?.lines.find((candidate) => candidate.lineId === line.key);
                       const problem = approved ? "" : lineError(line);
                       const warning = priceWarning(line);
+                      const isReturn = isReturnLine(line);
+                      const linkWarning = approved || legacy ? "" : returnLinkWarning(line);
+                      const returned = source?.returnedQuantity ?? 0;
+                      const rowClass = [line.key === highlight ? "is-highlight" : "", isReturn ? "is-return" : ""].filter(Boolean).join(" ") || undefined;
                       return (
-                        <tr key={line.key} className={line.key === highlight ? "is-highlight" : undefined}>
+                        <tr key={line.key} className={rowClass}>
                           <td>{index + 1}</td>
                           <td className="purchase-item">
-                            <strong>{line.item.itemNumber}</strong>
+                            <strong>{line.item.itemNumber}{isReturn ? <span className="purchase-badge is-return">مرتجع</span> : null}</strong>
                             <span>{line.item.itemName}</span>
                             {line.item.unitsPerItem !== 1 ? <small>= {qty(line.item.unitsPerItem)} × {line.item.ownerItemName}</small> : null}
+                            {returned > 0 ? <small className="purchase-returned">أُرجع منها للتاجر {qty(returned)}</small> : null}
+                            {isReturn && (line.links ?? []).length > 0 ? (
+                              <span className="purchase-return-links">
+                                من:
+                                {(line.links ?? []).map((link) => (
+                                  <button key={link.sourceInvoiceId} type="button" className="purchase-link" onClick={() => void openLinked(link.sourceInvoiceId)}>
+                                    {link.sourceInvoiceNumber ?? "؟"} ({qty(link.quantity)})
+                                  </button>
+                                ))}
+                              </span>
+                            ) : null}
+                            {isReturn && !approved && !legacy ? (
+                              <button type="button" className="purchase-return-pick" onClick={() => openReturn(line.key)}>
+                                <ReceiptText aria-hidden="true" />الفواتير{linkedQuantity(line.links) > 0 ? ` · ${qty(linkedQuantity(line.links))}` : ""}
+                              </button>
+                            ) : null}
                           </td>
                           <td>
                             {approved ? qty(parseAmount(line.quantity)) : (
@@ -925,7 +1018,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                               <>
                                 <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand != null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>
                                 {line.item.salePrice != null ? <span>سعر البيع {money(line.item.salePrice)}</span> : null}
-                                {warning ? <span className="purchase-warning">{warning}</span> : null}
+                                {warning && !isReturn ? <span className="purchase-warning">{warning}</span> : null}
+                                {linkWarning ? <span className="purchase-warning">{linkWarning}</span> : null}
                               </>
                             )}
                           </td>
@@ -964,6 +1058,21 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
         </aside>
       </div>
 
+      {returnLine ? (
+        <ReturnSourcesDialog
+          client={client}
+          supplier={exactSupplier(suppliers, supplier) ?? supplier.trim()}
+          itemId={returnLine.item.itemId}
+          itemNumber={returnLine.item.itemNumber}
+          itemName={returnLine.item.itemName}
+          needed={round4(Math.abs(parseAmount(returnLine.quantity) ?? 0))}
+          excludeInvoiceId={invoiceIdRef.current}
+          initial={returnLine.links ?? []}
+          onConfirm={(links, unitCost) => applyReturn(returnLine.key, links, unitCost)}
+          onCancel={() => { const key = returnLine.key; setReturnFor(null); requestLineFocus(key, "quantity"); }}
+        />
+      ) : null}
+
       {searchOpen ? <PurchaseItemSearch client={client} onPick={addItem} onClose={() => setSearchOpen(false)} /> : null}
 
       {itemsOpen ? (
@@ -993,6 +1102,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
           count={lines.length}
           supplier={supplier}
           approved={approved}
+          returns={hasReturns ? (allReturns ? "all" : "some") : "none"}
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
             if (confirm === "approve") void approve();
@@ -1007,12 +1117,13 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   );
 }
 
-function ConfirmDialog({ kind, total, count, supplier, approved, onCancel, onConfirm }: {
+function ConfirmDialog({ kind, total, count, supplier, approved, returns = "none", onCancel, onConfirm }: {
   kind: Exclude<Confirm, null>;
   total: number;
   count: number;
   supplier: string;
   approved: boolean;
+  returns?: "none" | "some" | "all";
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -1041,6 +1152,13 @@ function ConfirmDialog({ kind, total, count, supplier, approved, onCancel, onCon
       action: "حسناً",
     },
   }[kind];
+  if (returns === "all" && kind === "approve") {
+    text.title = "تثبيت المرتجع";
+    text.body = `${count} صنف مرتجع بمبلغ ${money(Math.abs(total))} إلى ${supplier || "التاجر"}. تنقص الكمية من مخزون هذا الفرع، وتُحسب تكلفة الشركة من جديد بالمتوسط المرجّح (تكلفة الكمية الباقية بعد خروج المرتجع بتكلفة فواتيره)، ويُخصم المبلغ من رصيد التاجر ومن الفواتير المربوطة.`;
+  } else if (returns === "all" && kind === "unapprove") {
+    text.title = "إلغاء تثبيت المرتجع";
+    text.body = "تعود الكمية المرتجعة إلى المخزون، وتعود التكلفة كما كانت، ويُعاد المبلغ إلى رصيد التاجر وإلى الفواتير المربوطة. يبقى المرتجع مسودة يمكن تعديلها أو حذفها.";
+  }
   const single = kind === "transfer";
   return (
     <div className="purchase-dialog-backdrop" role="presentation">
@@ -1157,6 +1275,8 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
                       <td>
                         <span className={row.status === "Approved" ? "purchase-badge is-approved" : "purchase-badge"}>{STATUS_TEXT[row.status]}</span>
                         {row.legacy ? <span className="purchase-badge">قديمة</span> : null}
+                        {(row.returnLines ?? 0) > 0 ? <span className="purchase-badge is-return">مرتجع</span> : null}
+                        {(row.returnCount ?? 0) > 0 ? <span className="purchase-badge is-returned" title="مربوط بها مرتجع للتاجر">عليها مرتجع{(row.returnCount ?? 0) > 1 ? ` (${row.returnCount})` : ""}</span> : null}
                         {row.centralPending > 0 ? <span className="purchase-badge is-pending" title={row.centralError ?? undefined}>بانتظار المركز</span> : null}
                       </td>
                     </tr>
@@ -1179,6 +1299,19 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
 // ---------------------------------------------------------------------------
 
 /** سطر تفاصيل الدفعة تحت بيانها: البنك، الاستحقاق، الفواتير المغطاة بمبالغها، المستلم، والإلغاء. */
+/** بيان القيد: قيد المرتجع «مرتجع N من فاتورة M»، والباقي حسب نوعه ورقم الشيك أو الفاتورة. */
+function ledgerLabel(entry: LedgerEntry): string {
+  if (entry.returnInvoiceNumber != null && (entry.entryType === "Return" || entry.entryType === "ReturnReversal")) {
+    return `${ledgerEntryText(entry.entryType, null)} ${entry.returnInvoiceNumber} من فاتورة ${entry.invoiceNumber ?? "؟"}`;
+  }
+  return `${ledgerEntryText(entry.entryType, entry.payment?.method)} ${entry.payment?.chequeNumber ?? entry.invoiceNumber ?? ""}`.trim();
+}
+
+/** الفاتورة التي يفتحها القيد: فاتورة المرتجع لقيد المرتجع، وإلا فاتورة القيد. */
+function ledgerInvoice(entry: LedgerEntry): string | null {
+  return entry.returnInvoiceId ?? entry.invoiceId ?? null;
+}
+
 function paymentDetail(payment: LedgerPayment, entryType: LedgerEntryType): string {
   const parts: string[] = [];
   if ((payment.method === "Cheque" || payment.method === "ExternalCheque") && payment.bankName) parts.push(payment.bankName);
@@ -1207,7 +1340,7 @@ function LedgerEntryDialog({ entry, client, imageVersion, busy, onImage, onError
 }) {
   const payment = entry.payment;
   const rows: [string, string][] = [
-    ["البيان", `${ledgerEntryText(entry.entryType, payment?.method)} ${payment?.chequeNumber ?? entry.invoiceNumber ?? ""}`.trim()],
+    ["البيان", ledgerLabel(entry)],
     ["التاريخ", `${formatDate(entry.entryDate)} ${timeOf(entry.createdAt)}`],
     ["المبلغ", money(entry.amount)],
     ["الرصيد بعده", money(entry.balance)],
@@ -1215,6 +1348,10 @@ function LedgerEntryDialog({ entry, client, imageVersion, busy, onImage, onError
     ["بواسطة", entry.createdByName ?? "—"],
   ];
   if (entry.supplierInvoiceNumber) rows.push(["فاتورة التاجر", entry.supplierInvoiceNumber]);
+  if (entry.returnInvoiceNumber != null) {
+    rows.push(["فاتورة المرتجع", String(entry.returnInvoiceNumber)]);
+    rows.push(["الفاتورة الأصلية", String(entry.invoiceNumber ?? "—")]);
+  }
   if (payment) {
     rows.push(["طريقة الدفع", SUPPLIER_PAYMENT_METHOD_TEXT[payment.method] ?? payment.method]);
     if (payment.bankName) rows.push(["البنك", payment.bankName]);
@@ -1339,6 +1476,7 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
             <select value={filters.kind} onChange={(event) => change({ kind: event.target.value as LedgerKind })}>
               <option value="">الكل</option>
               <option value="invoices">فواتير</option>
+              <option value="returns">مرتجعات</option>
               <option value="payments">دفعات</option>
               <option value="opening">رصيد افتتاحي</option>
             </select>
@@ -1396,10 +1534,10 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
                   </thead>
                   <tbody>
                     {shown.map((entry) => (
-                      <tr key={entry.entryId} className={entry.invoiceId ? "is-clickable" : undefined} onClick={() => { if (entry.invoiceId) onOpen(entry.invoiceId, data.supplierName); }}>
+                      <tr key={entry.entryId} className={[ledgerInvoice(entry) ? "is-clickable" : "", entry.returnInvoiceId ? "is-return" : ""].filter(Boolean).join(" ") || undefined} onClick={() => { const id = ledgerInvoice(entry); if (id) onOpen(id, data.supplierName); }}>
                         <td>{formatDate(entry.entryDate)} {timeOf(entry.createdAt)}</td>
                         <td>
-                          {ledgerEntryText(entry.entryType, entry.payment?.method)} {entry.payment?.chequeNumber ?? entry.invoiceNumber ?? ""}
+                          {ledgerLabel(entry)}
                           {entry.payment ? <small className="ledger-payment-detail">{paymentDetail(entry.payment, entry.entryType)}</small> : null}
                           {!entry.payment && entry.notes ? <small className="ledger-payment-detail">{entry.notes}</small> : null}
                         </td>
@@ -1435,11 +1573,11 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
                 busy={!!shownEntry.payment && imageBusy === shownEntry.payment.paymentId}
                 onImage={(image) => void saveImage(shownEntry, image)}
                 onError={setError}
-                onOpenInvoice={shownEntry.invoiceId ? () => { const id = shownEntry.invoiceId!; setShownEntry(null); onOpen(id, data.supplierName); } : undefined}
+                onOpenInvoice={ledgerInvoice(shownEntry) ? () => { const id = ledgerInvoice(shownEntry)!; setShownEntry(null); onOpen(id, data.supplierName); } : undefined}
                 onClose={() => setShownEntry(null)}
               />
             ) : null}
-            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر. فلتر رقم الفاتورة يُظهر الفاتورة والدفعات التي غطّتها.</p>
+            <p className="purchase-hint">القيود الأحدث أولاً. الرصيد = الفواتير المثبّتة − الدفعات، للدفتر كاملاً مهما كانت الفلاتر. فلتر رقم الفاتورة يُظهر الفاتورة ومرتجعاتها والدفعات التي غطّتها.</p>
           </>
         ) : null}
       </div>

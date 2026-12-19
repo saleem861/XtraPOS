@@ -472,3 +472,133 @@
 .reorder-lead-edit input { width: 110px; height: 40px; padding: 0 10px; border: 1px solid #c9d7e8; border-radius: 10px; font-size: 1rem; }
 .reorder-lead-edit button { height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #c9d7e8; background: #fff; }
 .reorder-lead-edit button.primary-button { background: #0b5fa5; color: #fff; border-color: #0b5fa5; }
+
+/* مرتجع للتاجر (كمية سالبة في فاتورة الشراء): العلامات، الفواتير المربوطة، وشاشة اختيار الفواتير. */
+.purchase-badge.is-return { background: #fef3f2; color: #b42318; }
+.purchase-badge.is-returned { background: #fff6ed; color: #c4320a; }
+.purchase-item .purchase-badge { margin-inline-start: 6px; vertical-align: middle; }
+.purchase-lines tr.is-return { background: #fffbfa; }
+.purchase-lines tr.is-return.is-highlight { background: #fef3f2; }
+.purchase-lines tr.is-return td:first-child { box-shadow: inset -3px 0 0 #f04438; }
+.purchase-returned { color: #c4320a !important; font-weight: 700; }
+.purchase-return-links { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 13px; color: #475467; }
+.purchase-return-links .purchase-link { margin: 0; }
+.purchase-return-pick {
+  display: inline-flex; align-items: center; gap: 4px; align-self: flex-start;
+  height: 30px; margin-top: 2px; padding: 0 10px;
+  border: 1px solid #fda29b; border-radius: 8px; background: #fff; color: #b42318;
+  font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.purchase-return-pick svg { width: 16px; height: 16px; }
+
+.purchase-returns-strip {
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px;
+  padding: 8px 10px; border: 1px solid #fecdca; border-radius: 12px; background: #fffbfa;
+}
+.purchase-returns-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: #b42318; }
+.purchase-returns-title svg { width: 18px; height: 18px; }
+.purchase-return-chip {
+  display: grid; gap: 2px; min-width: 0; padding: 6px 10px;
+  border: 1px solid #fda29b; border-radius: 10px; background: #fff;
+  font: inherit; text-align: start; cursor: pointer;
+}
+.purchase-return-chip:hover { background: #fef3f2; }
+.purchase-return-chip strong { color: #b42318; }
+.purchase-return-chip span { font-size: 13px; color: #344054; }
+.purchase-return-chip small { color: #667085; overflow-wrap: anywhere; }
+
+.purchase-dialog.return-sources {
+  width: min(980px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  gap: 10px;
+}
+.return-sources-head { display: flex; align-items: flex-start; gap: 10px; }
+.return-sources-head > div { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.return-sources-head p { font-size: 15px; overflow-wrap: anywhere; }
+.return-sources-head small { color: #667085; }
+.return-sources-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 12px; background: #fef3f2; color: #b42318; }
+.return-sources-close { flex: 0 0 auto; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid #d0d5dd; border-radius: 10px; background: #fff; cursor: pointer; }
+.return-sources-need {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  padding: 8px 12px; border-radius: 12px; background: #f4f8fc; color: #344054;
+}
+.return-sources-need strong { margin-inline-start: 4px; color: #0b3f6b; font-size: 17px; }
+.return-sources-need strong.is-ok { color: #067647; }
+.return-sources-need strong.is-warn,
+.return-sources-row .is-warn { color: #b54708; }
+.return-sources-body { position: relative; flex: 1 1 auto; min-height: 120px; overflow: auto; }
+.return-sources-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.return-sources-row {
+  display: grid;
+  grid-template-columns: 36px minmax(110px, 1.3fr) 100px repeat(3, minmax(70px, 0.8fr)) minmax(80px, 0.9fr) 110px auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e4e7ec;
+  border-radius: 12px;
+  background: #fff;
+}
+.return-sources-row.is-head { position: sticky; top: 0; z-index: 1; padding-block: 6px; border-color: transparent; background: #f4f8fc; color: #14365c; font-size: 13px; font-weight: 700; }
+.return-sources-row.is-selected { border-color: #f04438; background: #fffbfa; box-shadow: 0 0 0 1px #f04438 inset; }
+.return-sources-row.is-empty { opacity: 0.6; }
+.return-sources-check { width: 22px; height: 22px; accent-color: #d92d20; cursor: pointer; }
+.return-sources-number { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.return-sources-number strong { font-size: 17px; color: #0b3f6b; }
+.return-sources-number small { color: #667085; }
+.return-sources-row input[inputmode] {
+  width: 100%; height: 38px; padding: 0 8px;
+  border: 1px solid #c9d7e8; border-radius: 8px; background: #fff; font: inherit; text-align: end;
+}
+.return-sources-row input[inputmode]:disabled { background: #f2f4f7; }
+.return-sources-row input[aria-invalid="true"] { border-color: #d92d20; background: #fef3f2; }
+.return-sources-view {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 36px; padding: 0 10px; border: 1px solid #c9d7e8; border-radius: 8px;
+  background: #f8fbff; color: #14365c; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer;
+}
+.return-sources-view svg { width: 16px; height: 16px; }
+.return-sources .purchase-dialog-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.return-sources .purchase-dialog-actions button:disabled { opacity: 0.5; }
+.return-peek-backdrop { z-index: 90; }
+.purchase-dialog.return-peek { width: min(720px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+.return-peek-meta { color: #475467; font-size: 14px; }
+.return-peek-lines { overflow: auto; }
+.return-peek-lines table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.return-peek-lines th,
+.return-peek-lines td { padding: 6px 8px; border-bottom: 1px solid #edf2f7; text-align: start; }
+.return-peek-lines th { background: #f4f8fc; color: #14365c; }
+.return-peek-lines tr.is-highlight { background: #fef3f2; }
+
+/* الشاشات الضيقة والهاتف: كل فاتورة بطاقة مضغوطة: الرقم والتاريخ، ثم الكميات والتكلفة، ثم كمية الإرجاع و«عرض». */
+@media (max-width: 760px) {
+  .return-sources-row.is-head { display: none; }
+  .return-sources-row {
+    grid-template-columns: 30px repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      "check num num date date"
+      "check qty ret avail cost"
+      "check input input input view";
+    gap: 6px 8px;
+    padding: 8px;
+    align-items: center;
+  }
+  .return-sources-row > .return-sources-check { grid-area: check; align-self: center; }
+  .return-sources-row > .return-sources-number { grid-area: num; }
+  .return-sources-row > [data-label="التاريخ"] { grid-area: date; text-align: end; color: #475467; font-size: 14px; }
+  .return-sources-row > [data-label="الكمية المدخلة"] { grid-area: qty; }
+  .return-sources-row > [data-label="أُرجع سابقاً"] { grid-area: ret; }
+  .return-sources-row > [data-label="المتاح"] { grid-area: avail; }
+  .return-sources-row > [data-label="التكلفة"] { grid-area: cost; }
+  .return-sources-row > [data-label="كمية الإرجاع"] { grid-area: input; }
+  .return-sources-row > .return-sources-view { grid-area: view; height: 44px; padding: 0 6px; }
+  .return-sources-row > [data-label="الكمية المدخلة"],
+  .return-sources-row > [data-label="أُرجع سابقاً"],
+  .return-sources-row > [data-label="المتاح"],
+  .return-sources-row > [data-label="التكلفة"] { display: grid; gap: 0; font-size: 15px; }
+  .return-sources-row > [data-label="الكمية المدخلة"]::before,
+  .return-sources-row > [data-label="أُرجع سابقاً"]::before,
+  .return-sources-row > [data-label="المتاح"]::before,
+  .return-sources-row > [data-label="التكلفة"]::before { content: attr(data-label); color: #667085; font-size: 11px; font-weight: 700; white-space: nowrap; }
+  .return-sources-row input[inputmode] { height: 44px; font-size: 17px; }
+}
