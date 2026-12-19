@@ -278,6 +278,55 @@ public class MembershipPasskeyTests
     }
 
     [Fact]
+    public void CardActivatedByPasswordOpensWithItsIdAndPasswordOnlyAndLocksAfterWrongGuesses()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "xtrapos-passkeys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new MembershipPasskeyStore(directory);
+            var now = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
+            var business = Guid.NewGuid();
+            var face = MembershipWalletCardFace.From("9944123456789015", "ابراهيم خطيب", null, "عالم المدخن", new MembershipCardDesign(), "ذهبي");
+            Assert.False(MembershipPasskeyStore.PasswordAcceptable("123"));
+            Assert.False(MembershipPasskeyStore.PasswordAcceptable("    "));
+            Assert.True(MembershipPasskeyStore.PasswordAcceptable("1234"));
+
+            var id = store.SavePassword("سرّي2468", face, now, business, "ذهبي");
+            Assert.StartsWith(MembershipPasskeyStore.PasswordPrefix, id);
+            Assert.True(store.HasPasskey(face.Number));
+            // لا تُفتح من مسار البصمة، ولا بمعرّف آخر، ولا بلا كلمة السر.
+            Assert.Null(store.Find(id));
+            Assert.Null(store.CheckPassword(MembershipPasskeyStore.PasswordPrefix + "unknown", "سرّي2468", now, out _));
+            Assert.Null(store.CheckPassword(id, null, now, out _));
+
+            var opened = store.CheckPassword(id, "سرّي2468", now, out var locked);
+            Assert.False(locked);
+            Assert.Equal(face.Number, opened?.Face.Number);
+            Assert.Equal(business, opened?.BusinessId);
+
+            // بعد إعادة التشغيل تبقى البطاقة، وكلمة السر لا تُحفظ نصاً.
+            var again = new MembershipPasskeyStore(directory);
+            Assert.NotNull(again.CheckPassword(id, "سرّي2468", now, out _));
+            Assert.DoesNotContain("سرّي2468", File.ReadAllText(Path.Combine(directory, "membership-passkeys.json")));
+
+            // خمس محاولات خاطئة تقفل البطاقة ربع ساعة حتى على كلمة السر الصحيحة.
+            for (var attempt = 1; attempt <= MembershipPasskeyStore.PasswordMaxWrong; attempt++)
+            {
+                Assert.Null(again.CheckPassword(id, "0000", now, out locked));
+                Assert.Equal(attempt == MembershipPasskeyStore.PasswordMaxWrong, locked);
+            }
+            Assert.Null(again.CheckPassword(id, "سرّي2468", now.AddMinutes(5), out locked));
+            Assert.True(locked);
+            Assert.NotNull(again.CheckPassword(id, "سرّي2468", now.AddMinutes(16), out locked));
+            Assert.False(locked);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void CardColourFollowsTheCustomerTierUnlessTurnedOff()
     {
         var design = new MembershipCardDesign { Background = "#0a7d4f" };

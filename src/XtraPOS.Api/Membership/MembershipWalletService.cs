@@ -35,6 +35,8 @@ public sealed record MembershipPasskeyOpened(MembershipWalletCardFace Face, stri
     public string? IconVersion { get; init; }
     /// <summary>مفتاح هذه البطاقة (base64url) ليولّد هاتف صاحبها رمزها بلا إنترنت. null إن لم تُعرف شركتها.</summary>
     public string? OfflineKey { get; init; }
+    /// <summary>بطاقة بكلمة سر: معرّفها الذي يحفظه الهاتف ليفتحها بكلمة السر لاحقاً.</summary>
+    public string? PasswordId { get; init; }
 }
 
 /// <summary>
@@ -621,19 +623,53 @@ public sealed class MembershipWalletService(
         // «تحويل القدامى» (المالك، 19 ديسمبر 2026): هاتف يحمل حساب Google/Apple قديماً ومسح الرمز الجديد دون أن يُدخل
         // البائع رقمه: بطاقته الجديدة تُربط بزبون حسابه القديم نفسه (الآن إن كانت القاعدة عند الموقع، وإلا عند جهاز الفرع
         // أو عند أول مسح للبطاقة). إن أدخل البائع رقم زبون فالربط به من شاشة البيع كأي بطاقة جديدة.
-        var convert = oldAccount is not null && context is { Kind: "Counter", CustomerName: null }
-            && oldAccount.Provider != MembershipWalletCard.Provider && !passkeys.HasUpgrade(oldAccount.Provider, oldAccount.Subject);
-        if (convert)
-        {
-            var upgrade = new MembershipCardUpgrade(known.Number, MembershipWalletCard.CleanName(name) ?? oldAccount!.Display, MembershipWalletCard.CleanPhone(phone), oldAccount!.Provider, oldAccount.Subject);
-            if (await LinkUpgradeAsync(upgrade, cancellationToken) is null && context!.BusinessId is Guid business) upgrades.Queue(business, upgrade, DateTime.UtcNow);
-            upgrades.MarkCard(oldAccount.Provider, oldAccount.Subject);
-        }
+        var convert = await ConvertOldAccountAsync(context, known.Number, name, phone, oldAccount, cancellationToken);
         // الختم فُحص عند طلب التحدي قبل دقائق (الحالة الموقّعة تثبت ذلك)، والزبون كان يكتب اسمه ويلمس البصمة.
         var issued = await IssueAsync(token, name, phone, null, origin, cancellationToken, known.Number, stampChecked: true);
         var now = DateTime.UtcNow;
         passkeys.Save(registered, issued.Face, now, context?.BusinessId, context?.Tier, convert ? oldAccount!.Provider : null, convert ? oldAccount!.Subject : null);
         return Opened(issued.Face, now, issued, context?.BusinessId) with { IconVersion = await PublicIconVersionAsync(context?.BusinessId, cancellationToken) };
+    }
+
+    private async Task<bool> ConvertOldAccountAsync(MembershipWalletContext? context, string number, string? name, string? phone, MembershipRememberedIdentity? oldAccount, CancellationToken cancellationToken)
+    {
+        var convert = oldAccount is not null && context is { Kind: "Counter", CustomerName: null }
+            && oldAccount.Provider != MembershipWalletCard.Provider && !passkeys.HasUpgrade(oldAccount.Provider, oldAccount.Subject);
+        if (!convert) return false;
+        var upgrade = new MembershipCardUpgrade(number, MembershipWalletCard.CleanName(name) ?? oldAccount!.Display, MembershipWalletCard.CleanPhone(phone), oldAccount!.Provider, oldAccount.Subject);
+        if (await LinkUpgradeAsync(upgrade, cancellationToken) is null && context!.BusinessId is Guid business) upgrades.Queue(business, upgrade, DateTime.UtcNow);
+        upgrades.MarkCard(oldAccount.Provider, oldAccount.Subject);
+        return true;
+    }
+
+    /// <summary>
+    /// «التفعيل بكلمة السر» (المالك، 19 ديسمبر 2026): هاتف بصمته معطلة أو متصفحه يرفضها. تُنشأ البطاقة وتُسلَّم للبائع
+    /// كما في البصمة، وتُحفظ بكلمة سر يختارها الزبون ومعرّف يبقى في هاتفه. بعدها يفتحها بكلمة السر من الهاتف نفسه.
+    /// </summary>
+    public async Task<MembershipPasskeyOpened> PasswordRegisterAsync(
+        string token, string? name, string? phone, string? ticket, string? password, string origin, CancellationToken cancellationToken,
+        string? stamp = null, MembershipRememberedIdentity? oldAccount = null)
+    {
+        if (!MembershipPasskeyStore.PasswordAcceptable(password)) throw new MembershipException("MEMBERSHIP_PASSWORD_WEAK");
+        var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
+        var saved = MembershipWalletTicket.Unprotect(protection, ticket);
+        // كما في البصمة: بطاقة الهاتف المحفوظة تبقى برقمها ما لم تكن مفعّلة من قبل.
+        var number = saved is not null && !passkeys.HasPasskey(saved.Number) ? saved.Number : MembershipWalletCard.NewNumber();
+        // الإصدار يفحص الرمز وختمه والاسم قبل أي حفظ أو ربط.
+        var issued = await IssueAsync(token, name ?? saved?.Name, phone, null, origin, cancellationToken, number, stamp);
+        var convert = await ConvertOldAccountAsync(context, number, name, phone, oldAccount, cancellationToken);
+        var now = DateTime.UtcNow;
+        var id = passkeys.SavePassword(password!, issued.Face, now, context.BusinessId, context.Tier, convert ? oldAccount!.Provider : null, convert ? oldAccount!.Subject : null);
+        return Opened(issued.Face, now, issued, context.BusinessId) with { IconVersion = await PublicIconVersionAsync(context.BusinessId, cancellationToken), PasswordId = id };
+    }
+
+    /// <summary>فتح بطاقة مفعّلة بكلمة سر: معرّفها من الهاتف وكلمة السر. مثل فتحها بالبصمة في كل ما بعد ذلك.</summary>
+    public async Task<MembershipPasskeyOpened> PasswordOpenAsync(string? id, string? password, CancellationToken cancellationToken, string? counterToken = null, string? stamp = null)
+    {
+        var now = DateTime.UtcNow;
+        var passkey = passkeys.CheckPassword(id, password, now, out var locked)
+            ?? throw new MembershipException(locked ? "MEMBERSHIP_PASSWORD_LOCKED" : "MEMBERSHIP_PASSWORD_WRONG");
+        return await OpenCardAsync(passkey, now, counterToken, stamp, cancellationToken) with { PasswordId = passkey.CredentialId };
     }
 
     /// <summary>تحدي فتح البطاقة من الأيقونة المثبتة: بلا رمز ولا اسم، الهاتف يختار مفتاحه بنفسه.</summary>
@@ -657,6 +693,12 @@ public sealed class MembershipWalletService(
             ?? throw new MembershipException("MEMBERSHIP_PASSKEY_INVALID");
         var now = DateTime.UtcNow;
         passkeys.Used(passkey.CredentialId, count, now);
+        return await OpenCardAsync(passkey, now, counterToken, stamp, cancellationToken);
+    }
+
+    /// <summary>بطاقة ثبت أن فاتحها صاحبها (بصمة أو كلمة سر): رمزها الجديد، وتسليمها لنقطة مسح رمزها إن وُجدت.</summary>
+    private async Task<MembershipPasskeyOpened> OpenCardAsync(MembershipPasskeyStore.Passkey passkey, DateTime now, string? counterToken, string? stamp, CancellationToken cancellationToken)
+    {
         var face = await CurrentFaceAsync(passkey, cancellationToken);
         MembershipWalletIssued? issued = null;
         if (!string.IsNullOrWhiteSpace(counterToken) && await ContextAsync(counterToken, cancellationToken) is { Kind: "Counter" or "Used" } context)

@@ -204,12 +204,88 @@ public sealed class MembershipPasskeyStore
         }
     }
 
+    // ---- «التفعيل بكلمة السر» (المالك، 19 ديسمبر 2026): لهاتف بصمته معطلة أو متصفحه يرفضها.
+    // البطاقة تُحفظ بمعرّف عشوائي يبقى في هاتف صاحبها، ومعه تجزئة كلمة السر (PBKDF2). فتحها يحتاج الاثنين معاً.
+
+    public const string PasswordPrefix = "pw-";
+    public const int PasswordMinLength = 4;
+    public const int PasswordMaxLength = 64;
+    public const int PasswordMaxWrong = 5;
+    public static readonly TimeSpan PasswordLock = TimeSpan.FromMinutes(15);
+    private const int PasswordRounds = 100_000;
+    private readonly Dictionary<string, (int Wrong, DateTime SinceUtc)> _wrong = new();
+
+    public static bool PasswordAcceptable(string? password) =>
+        password is { Length: >= PasswordMinLength and <= PasswordMaxLength } && !string.IsNullOrWhiteSpace(password);
+
+    private static string HashPassword(string password, byte[] salt) =>
+        Convert.ToBase64String(salt) + "." + Convert.ToBase64String(Rfc2898DeriveBytes.Pbkdf2(password, salt, PasswordRounds, HashAlgorithmName.SHA256, 32));
+
+    /// <summary>يحفظ بطاقة تُفتح بكلمة سر ويعيد معرّفها الذي يحتفظ به الهاتف.</summary>
+    public string SavePassword(string password, MembershipWalletCardFace face, DateTime utcNow, Guid? businessId = null, string? tier = null, string? viaProvider = null, string? viaSubject = null)
+    {
+        var id = PasswordPrefix + Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(18));
+        lock (_gate)
+        {
+            _entries.Add(new Entry
+            {
+                Id = id,
+                Secret = HashPassword(password, RandomNumberGenerator.GetBytes(16)),
+                Face = face,
+                BusinessId = businessId,
+                Tier = tier,
+                ViaProvider = viaProvider,
+                ViaSubject = viaSubject,
+                CreatedAtUtc = utcNow,
+                UsedAtUtc = utcNow,
+            });
+            Write();
+        }
+        return id;
+    }
+
+    /// <summary>
+    /// بطاقة هذا المعرّف إن صحت كلمة السر. خمس محاولات خاطئة تقفل المعرّف ربع ساعة (locked)، فلا تُخمَّن كلمة السر.
+    /// </summary>
+    public Passkey? CheckPassword(string? id, string? password, DateTime utcNow, out bool locked)
+    {
+        locked = false;
+        if (string.IsNullOrWhiteSpace(id) || id.Length > 80 || !id.StartsWith(PasswordPrefix, StringComparison.Ordinal) || password is null || password.Length > PasswordMaxLength) return null;
+        lock (_gate)
+        {
+            var entry = _entries.FirstOrDefault(item => item.Id == id);
+            if (entry?.Face is null || string.IsNullOrEmpty(entry.Secret)) return null;
+            if (_wrong.TryGetValue(id, out var seen) && utcNow - seen.SinceUtc >= PasswordLock) _wrong.Remove(id);
+            if (_wrong.TryGetValue(id, out seen) && seen.Wrong >= PasswordMaxWrong)
+            {
+                locked = true;
+                return null;
+            }
+            var parts = entry.Secret.Split('.');
+            var right = parts.Length == 2 && CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.ASCII.GetBytes(HashPassword(password, Convert.FromBase64String(parts[0]))),
+                System.Text.Encoding.ASCII.GetBytes(entry.Secret));
+            if (!right)
+            {
+                _wrong[id] = _wrong.TryGetValue(id, out seen) ? (seen.Wrong + 1, seen.SinceUtc) : (1, utcNow);
+                locked = _wrong[id].Wrong >= PasswordMaxWrong;
+                return null;
+            }
+            _wrong.Remove(id);
+            var write = entry.UsedAtUtc.Date != utcNow.Date;
+            entry.UsedAtUtc = utcNow;
+            if (write) Write();
+            return new Passkey(entry.Id, [], entry.Count, entry.Face, entry.BusinessId, entry.Tier);
+        }
+    }
+
     public Passkey? Find(string? credentialId)
     {
         if (string.IsNullOrWhiteSpace(credentialId) || credentialId.Length > 1400) return null;
         lock (_gate)
         {
-            var entry = _entries.FirstOrDefault(item => item.Id == credentialId);
+            // بطاقة بكلمة سر لا مفتاح بصمة لها: لا تُفتح من مسار البصمة.
+            var entry = _entries.FirstOrDefault(item => item.Id == credentialId && string.IsNullOrEmpty(item.Secret));
             return entry?.Face is null ? null : new Passkey(entry.Id, Convert.FromBase64String(entry.Key), entry.Count, entry.Face, entry.BusinessId, entry.Tier);
         }
     }
@@ -344,6 +420,8 @@ public sealed class MembershipPasskeyStore
     {
         public string Id { get; set; } = "";
         public string Key { get; set; } = "";
+        /// <summary>بطاقة بكلمة سر: الملح والتجزئة (لا مفتاح بصمة لها).</summary>
+        public string? Secret { get; set; }
         public uint Count { get; set; }
         public MembershipWalletCardFace? Face { get; set; }
         public Guid? BusinessId { get; set; }

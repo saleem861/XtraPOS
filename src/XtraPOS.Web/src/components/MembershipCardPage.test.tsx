@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MembershipCardPage, passkeyFailure, walletTicketKey } from "./MembershipCardPage";
-import { offlineCardKey, offlineCode } from "../membership/offlineCard";
+import { makeOfflinePin, offlineCardKey, offlineCode } from "../membership/offlineCard";
 
 // الكاميرا لا تعمل في بيئة الفحص: «مسح الرمز» يسلّم النص الممسوح مباشرة.
 const scanned = { text: "" };
@@ -25,71 +25,83 @@ describe("MembershipCardPage", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("asks a new customer for a name, then shows the card with a barcode (no fingerprint on this phone)", async () => {
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        expect(JSON.parse(String(init.body))).toEqual({ name: "أحمد خليل", phone: "0599123456" });
-        return { ok: true, json: async () => ({ kind: "Counter", delivered: true, ticket: "ticket-1", googleUrl: "https://pay.google.com/gp/v/save/jwt", appleUrl: null, card }) };
-      }
-      return { ok: true, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false, google: true, apple: false }) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
-
-    const submit = await screen.findByRole("button", { name: "أنشئ بطاقتي" });
-    expect((submit as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("الاسم"), { target: { value: "أحمد خليل" } });
-    fireEvent.change(screen.getByLabelText("رقم الجوال"), { target: { value: "0599123456" } });
-    fireEvent.click(submit);
-
-    await waitFor(() => expect(screen.getByText("بطاقتك جاهزة")).toBeTruthy());
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/membership/card/counter-token");
-    expect(screen.getByText("عالم المدخن")).toBeTruthy();
-    expect(screen.getByText("أحمد خليل")).toBeTruthy();
-    expect(screen.getByRole("img", { name: "باركود العضوية 9944000000000000" })).toBeTruthy();
-    expect(screen.getByText("9944 0000 0000 0000")).toBeTruthy();
-    // بطاقات المحفظة أُلغيت (قرار المالك 18 ديسمبر 2026): لا زر محفظة حتى لو أعاد الخادم رابطاً.
-    expect(screen.queryByRole("link", { name: /Wallet/ })).toBeNull();
-    expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy();
-    expect(localStorage.getItem(walletTicketKey)).toBe("ticket-1");
-  });
-
-  it("shows the card at once for a customer the cashier chose, with no questions", async () => {
-    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        expect(JSON.parse(String(init.body))).toEqual({});
-        return { ok: true, json: async () => ({ kind: "Enrollment", delivered: true, ticket: "ticket-2", googleUrl: null, appleUrl: null, card: { ...card, tier: "ذهبي" } }) };
-      }
-      return { ok: true, json: async () => ({ kind: "Enrollment", customerName: "أحمد خليل", hasCard: false }) };
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    render(<MembershipCardPage pathname="/membership/card/enroll-token" />);
-
-    await waitFor(() => expect(screen.getByText("بطاقتك جاهزة")).toBeTruthy());
-    expect(screen.queryByLabelText("الاسم")).toBeNull();
-    expect(screen.getByText("ذهبي")).toBeTruthy();
-    expect(screen.getByText("وصلت بطاقتك للبائع، وهو يربطها بحسابك الآن.")).toBeTruthy();
-    // لا محفظة مفعّلة بعد على الخادم: يبقى الباركود على الشاشة مع إرشاد.
-    expect(screen.queryByRole("link", { name: /Wallet/ })).toBeNull();
-    expect(screen.getByText(/صوّر الشاشة/)).toBeTruthy();
-  });
-
-  it("reuses the card saved on this phone instead of creating another", async () => {
-    localStorage.setItem(walletTicketKey, "saved-ticket");
+  it("offers the password by itself on a phone with no fingerprint, activates the card and opens it later by the password", async () => {
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    const opened = { kind: "Counter", delivered: true, ticket: "ticket-1", session: "session-1", code: "9945000000000009", otp: "4712", seconds: 60, passkey: true, card, passwordId: "pw-abc123" };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
-        expect(JSON.parse(String(init.body))).toEqual({ ticket: "saved-ticket" });
-        return { ok: true, json: async () => ({ kind: "Counter", delivered: false, ticket: "saved-ticket-2", googleUrl: null, appleUrl: null, card }) };
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        if (url.endsWith("/my-card/code")) return { ok: true, status: 200, json: async () => ({ code: "9945000000000009", otp: "4712", seconds: 60 }) };
+        return { ok: true, status: 200, json: async () => opened };
       }
-      expect(String(url)).toContain("ticket=saved-ticket");
-      return { ok: true, json: async () => ({ kind: "Counter", hasCard: true }) };
+      return { ok: true, status: 200, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false }) };
     });
     vi.stubGlobal("fetch", fetchMock);
-    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+    const first = render(<MembershipCardPage pathname="/membership/card/counter-token" />);
 
-    await waitFor(() => expect(screen.getByText("بطاقتك جاهزة")).toBeTruthy());
-    expect(screen.getByText(/صوّر الشاشة/)).toBeTruthy();
-    expect(localStorage.getItem(walletTicketKey)).toBe("saved-ticket-2");
+    const submit = await screen.findByRole("button", { name: "تفعيل العضوية بكلمة السر" });
+    // لا بصمة على هذا الهاتف: لا زر بصمة ولا رجوع إليها.
+    expect(screen.queryByRole("button", { name: "تفعيل العضوية بالبصمة" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /التفعيل بالبصمة/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("الاسم"), { target: { value: "أحمد خليل" } });
+    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "123" } });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "2468" } });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    expect(posts[0].url).toBe("/api/membership/card/counter-token/password");
+    expect(posts[0].body).toEqual({ name: "أحمد خليل", phone: "", ticket: "", password: "2468" });
+    expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy();
+    expect(localStorage.getItem("vellpos-card-password")).toBe("pw-abc123");
+    expect(localStorage.getItem(walletTicketKey)).toBe("ticket-1");
+    first.unmount();
+
+    // الزيارة التالية من الأيقونة المثبتة: كلمة السر مع المعرّف المحفوظ في الهاتف.
+    posts.length = 0;
+    render(<MembershipCardPage pathname="/membership/card" />);
+    fireEvent.change(await screen.findByLabelText("كلمة السر"), { target: { value: "2468" } });
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    expect(posts[0]).toEqual({ url: "/api/membership/my-card/password", body: { id: "pw-abc123", password: "2468" } });
+  });
+
+  it("asks only for a password when the cashier chose the customer", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ kind: "Enrollment", customerName: "أحمد خليل", hasCard: false, card: { ...card, tier: "ذهبي" } }) })));
+    render(<MembershipCardPage pathname="/membership/card/enroll-token" />);
+    expect(await screen.findByRole("button", { name: "تفعيل العضوية بكلمة السر" })).toBeTruthy();
+    expect(screen.queryByLabelText("الاسم")).toBeNull();
+    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
+    expect(screen.getByText("ذهبي")).toBeTruthy();
+  });
+
+  it("shows the password choice by itself when the phone supports passkeys but has no fingerprint or screen lock", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", Object.assign(function PublicKeyCredential() { /* متصفح يدعم مفاتيح المرور */ }, { isUserVerifyingPlatformAuthenticatorAvailable: async () => false }));
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get: vi.fn() } });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false }) })));
+    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+    expect(await screen.findByRole("button", { name: "تفعيل العضوية بكلمة السر" })).toBeTruthy();
+    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
+  });
+
+  it("switches to the password after a fingerprint that did not complete, and lets the customer go back", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", Object.assign(function PublicKeyCredential() { /* متصفح يدعم البصمة */ }, { isUserVerifyingPlatformAuthenticatorAvailable: async () => true }));
+    const create = vi.fn(async () => { throw Object.assign(new Error("refused"), { name: "NotAllowedError" }); });
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create, get: vi.fn() } });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).endsWith("/passkey/options")) return { ok: true, status: 200, json: async () => ({ state: "state-1", publicKey: { challenge: "Y2hhbGxlbmdl", rp: { id: "localhost", name: "عالم المدخن" }, user: { id: "OTk0NA", name: "يحيى", displayName: "يحيى" }, pubKeyCredParams: [], authenticatorSelection: {}, attestation: "none", timeout: 1000 } }) };
+      return { ok: true, status: 200, json: async () => ({ kind: "Counter", customerName: "يحيى خضر", hasCard: false, card }) };
+    }));
+    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "تفعيل العضوية بالبصمة" }));
+    expect(await screen.findByRole("button", { name: "تفعيل العضوية بكلمة السر" })).toBeTruthy();
+    expect(screen.getByText(/لم تكتمل البصمة على هذا الهاتف/)).toBeTruthy();
+    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "التفعيل بالبصمة بدل كلمة السر" }));
+    expect(screen.getByRole("button", { name: "تفعيل العضوية بالبصمة" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "البصمة لا تعمل؟ فعّل بكلمة سر" })).toBeTruthy();
   });
 
   it("activates the card with a fingerprint and shows a changing code and the install button", async () => {
@@ -364,5 +376,21 @@ describe("MembershipCardPage", () => {
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/membership/config?passkey=create-NotAllowedError");
     expect(passkeyFailure(Object.assign(new Error("exists"), { name: "InvalidStateError" }), "create")).toMatch(/عندي بطاقة مفعّلة/);
     expect(passkeyFailure(null, "open")).toBe("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
+  });
+
+  it("opens a password card with no internet only with the right password", async () => {
+    const pin = await makeOfflinePin("2468");
+    expect(pin).not.toBeNull();
+    localStorage.setItem("vellpos-card-password", "pw-abc123");
+    localStorage.setItem(offlineCardKey, JSON.stringify({ key: "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", card: { ...card, number: "9944123456789015" }, business: null, icon: null, credential: null, pin }));
+    expect(localStorage.getItem(offlineCardKey)).not.toContain("2468");
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    render(<MembershipCardPage pathname="/membership/card" />);
+    fireEvent.change(await screen.findByLabelText("كلمة السر"), { target: { value: "1111" } });
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
+    expect(await screen.findByText("كلمة السر غير صحيحة.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "2468" } });
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
+    await waitFor(() => expect(screen.getByText(/بطاقتك تعمل بلا إنترنت/)).toBeTruthy());
   });
 });

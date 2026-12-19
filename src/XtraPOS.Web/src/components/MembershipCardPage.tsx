@@ -4,7 +4,7 @@ import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./Membersh
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
-import { cacheCardShell, confirmOwner, offlineCode, offlineCodeSeconds, readOfflineCard, saveOfflineCard } from "../membership/offlineCard";
+import { cacheCardShell, checkOfflinePin, confirmOwner, makeOfflinePin, offlineCode, offlineCodeSeconds, readCardPasswordId, readOfflineCard, saveCardPasswordId, saveOfflineCard, type OfflinePin } from "../membership/offlineCard";
 import { cameraSupported, parseDisplayCode, startDisplayScan } from "../membership/displayScan";
 
 /** بطاقة هذا الهاتف (مشفّرة من الخادم): مسح الرمز مرة أخرى يعيد البطاقة نفسها بدل إنشاء بطاقة جديدة. */
@@ -41,7 +41,11 @@ interface Issued {
   offlineKey?: string | null;
   /** فُتحت بلا إنترنت: الرمز يولّده الهاتف بهذا المفتاح، ولا رقم قصير. */
   offline?: string;
+  /** بطاقة مفعّلة بكلمة سر: معرّفها الذي يحفظه الهاتف. */
+  passwordId?: string | null;
 }
+
+const passwordMin = 4;
 
 /** فُتحت من بطاقة «العضوية» في تطبيق الموبايل (‎?app=1): يظهر زر العودة إلى التطبيق، ويبقى بعد تحديث الصفحة. */
 const fromAppKey = "vellpos-card-from-app";
@@ -327,6 +331,23 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const unreachable = useRef(false);
   const credential = useRef<string | null>(null);
   const passkeys = passkeysSupported();
+  // «التفعيل بكلمة السر» (المالك، 19 ديسمبر 2026): الصفحة تعرف وحدها عند فتحها إن كانت البصمة أو قفل الشاشة غير متاحين
+  // على الهاتف فتعرض كلمة السر، وتعرضها كذلك بعد محاولة بصمة لم تكتمل. الزبون يبدّل بين الخيارين متى شاء.
+  const [fingerprint, setFingerprint] = useState<boolean | null>(passkeys ? null : false);
+  const [choice, setChoice] = useState<"fingerprint" | "password" | null>(null);
+  const [password, setPassword] = useState("");
+  const [passwordId, setPasswordId] = useState(readCardPasswordId);
+  const pin = useRef<OfflinePin | null>(null);
+  const canFingerprint = passkeys && fingerprint !== false;
+  const mode: "fingerprint" | "password" = choice ?? (canFingerprint ? "fingerprint" : "password");
+  useEffect(() => {
+    if (!passkeys) return;
+    let stop = false;
+    const ask = (window.PublicKeyCredential as unknown as { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean> }).isUserVerifyingPlatformAuthenticatorAvailable;
+    if (typeof ask !== "function") return;
+    void ask.call(window.PublicKeyCredential).then((available) => { if (!stop) setFingerprint(available); }).catch(() => undefined);
+    return () => { stop = true; };
+  }, [passkeys]);
   useCardApp(
     view.kind === "card" ? view.issued.card : view.kind === "form" ? view.context.card : undefined,
     view.kind === "card" ? view.issued.business : null,
@@ -336,28 +357,83 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   function show(issued: Issued) {
     if (issued.ticket) saveTicket(issued.ticket);
     setView({ kind: "card", issued });
+    if (issued.passwordId) {
+      saveCardPasswordId(issued.passwordId);
+      setPasswordId(issued.passwordId);
+    }
     if (issued.passkey && issued.offlineKey && issued.card?.number) {
       unreachable.current = false;
-      saveOfflineCard({ key: issued.offlineKey, card: issued.card, business: issued.business, icon: issued.icon, credential: credential.current });
+      saveOfflineCard({ key: issued.offlineKey, card: issued.card, business: issued.business, icon: issued.icon, credential: issued.passwordId ? null : credential.current, pin: pin.current });
       void cacheCardShell();
     }
     // العنوان بلا رمز: ما يُثبَّت على الشاشة الرئيسية هو صفحة «بطاقتي» لا رمز المحل.
     if (issued.passkey && token) window.history.replaceState(null, "", "/membership/card");
   }
 
-  /** بلا بصمة: البطاقة بباركود ثابت. */
-  async function issue(body: { name?: string; phone?: string; ticket?: string }) {
+  /** «تفعيل العضوية بكلمة السر»: تُنشأ البطاقة وتُسلَّم للبائع، وتُفتح بعدها بكلمة السر من هذا الهاتف. */
+  async function activatePassword(body: { name?: string; phone?: string }) {
+    if (password.length < passwordMin) return `اكتب كلمة سر من ${passwordMin} خانات على الأقل.`;
     setBusy(true);
     setError("");
     try {
-      const result = await post<Issued>(resource, stamp ? { ...body, stamp } : body);
-      if (!result.ok || !result.body.card || !result.body.ticket) {
-        return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
-      }
+      pin.current = await makeOfflinePin(password);
+      const result = await post<Issued>(`${resource}/password`, { ...body, ticket: readTicket(), ...(stamp ? { stamp } : {}), password });
+      if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
+      setPassword("");
       show(result.body);
       return "";
     } catch {
       return "تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً.";
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** فتح بطاقة مفعّلة بكلمة سر: معرّفها المحفوظ في الهاتف وكلمة السر. بلا إنترنت يتحقق الهاتف منها بنفسه. */
+  async function openPassword() {
+    if (password.length < passwordMin) {
+      setError(`اكتب كلمة السر (${passwordMin} خانات على الأقل).`);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    const offline = async () => {
+      const saved = readOfflineCard();
+      if (!saved?.pin) {
+        setError("يجب الاتصال بالإنترنت لإعادة تفعيل بطاقة عضويتك. اتصل بالإنترنت ثم افتح البطاقة بكلمة السر مرة واحدة، وبعدها تعمل بلا إنترنت.");
+        return;
+      }
+      if (!await checkOfflinePin(saved, password)) {
+        setError("كلمة السر غير صحيحة.");
+        return;
+      }
+      const code = await offlineCode(saved.card.number, saved.key, Date.now()).catch(() => "");
+      if (!code) {
+        setError("تعذر توليد الرمز بلا إنترنت. اتصل بالإنترنت ثم افتح بطاقتك.");
+        return;
+      }
+      setPassword("");
+      setView({ kind: "card", issued: { passkey: true, card: saved.card, business: saved.business, icon: saved.icon, code, seconds: offlineCodeSeconds, offline: saved.key } });
+    };
+    try {
+      if (navigator.onLine === false) {
+        await offline();
+        return;
+      }
+      let result: Awaited<ReturnType<typeof post<Issued>>>;
+      try {
+        result = await post<Issued>("/api/membership/my-card/password", { id: passwordId, password, ...(token ? { token, stamp } : {}) }, 8000);
+      } catch {
+        await offline();
+        return;
+      }
+      if (!result.ok || !result.body.card) {
+        setError(result.body.message || "تعذر فتح البطاقة الآن. حاول بعد قليل.");
+        return;
+      }
+      pin.current = await makeOfflinePin(password);
+      setPassword("");
+      show(result.body);
     } finally {
       setBusy(false);
     }
@@ -378,7 +454,13 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         created = null;
         failure = caught;
       }
-      if (!created) return passkeyFailure(failure, "create");
+      if (!created) {
+        const text = passkeyFailure(failure, "create");
+        if (failure instanceof Error && failure.name === "InvalidStateError") return text;
+        // البصمة معطلة أو رفضها الهاتف: يُعرض خيار كلمة السر فوراً، ويبقى الرجوع إلى البصمة متاحاً.
+        setChoice("password");
+        return "لم تكتمل البصمة على هذا الهاتف. اختر كلمة سر لتفعيل بطاقتك، أو عد إلى البصمة وحاول مرة أخرى.";
+      }
       credential.current = created.id;
       const result = await post<Issued>(`${resource}/passkey`, { ...body, ...created, state: options.body.state });
       if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
@@ -500,7 +582,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     if (!token) {
       // الأيقونة المثبتة: تُطلب البصمة فوراً إن سمح المتصفح، وإلا يضغط الزبون الزر.
       setView({ kind: "open" });
-      if (passkeys) void open(true);
+      if (passkeys && !readCardPasswordId()) void open(true);
       return;
     }
     const ticket = readTicket();
@@ -522,23 +604,14 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       }
       // لهذا الهاتف بطاقة مفعّلة بالبصمة: يبصم فتُفتح بطاقته نفسها وتصل الكاشير، بلا تسجيل جديد.
       // رمز التسجيل من شاشة إضافة الزبون أو تعديله يُنشئ بطاقة تُربط بذلك الزبون، فلا يُختصر.
-      if (passkeys && context.kind !== "Enrollment" && readOfflineCard()) {
+      if ((passkeys || readCardPasswordId()) && context.kind !== "Enrollment" && readOfflineCard()) {
         setView({ kind: "open", context });
-        void open(true);
+        if (!readCardPasswordId()) void open(true);
         return;
       }
       if (context.kind === "Used") {
         setView({ kind: "error", text: "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد." });
         return;
-      }
-      // بلا بصمة: الاسم معروف (رمز لزبون محدد) أو لهذا الهاتف بطاقة، فتظهر البطاقة فوراً بلا أسئلة.
-      if (!passkeys && (context.customerName || context.hasCard)) {
-        const failure = await issue(context.hasCard ? { ticket } : {});
-        if (!failure) return;
-        if (context.customerName) {
-          setView({ kind: "error", text: failure });
-          return;
-        }
       }
       setView({ kind: "form", context });
     })().catch(() => setView({ kind: "error", text: "تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً." }));
@@ -548,7 +621,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const failure = passkeys ? await activate({ name, phone }) : await issue({ name, phone });
+    const failure = mode === "fingerprint" ? await activate({ name, phone }) : await activatePassword({ name, phone });
     if (failure) setError(failure);
   }
 
@@ -570,7 +643,20 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   if (view.kind === "open") {
     return (
       <MembershipPhoneShell tone="welcome" title="بطاقة عضويتي">
-        {passkeys ? (
+        {passwordId ? (
+          <form className="mcp-form" onSubmit={(event) => { event.preventDefault(); if (!busy) void openPassword(); }}>
+            <p className="mp-text">اكتب كلمة سر بطاقتك لتظهر ورمزها، ثم أظهر الرمز للبائع.</p>
+            <label>
+              <span>كلمة السر</span>
+              <input aria-label="كلمة السر" type="password" autoComplete="current-password" enterKeyHint="go" maxLength={64} value={password} onChange={(event) => setPassword(event.target.value)} />
+            </label>
+            {error ? <p className="mcp-error" role="alert">{error}</p> : null}
+            <button type="submit" className="mp-button" disabled={busy}>{busy ? "جارٍ الفتح…" : "افتح بطاقتي"}</button>
+            {view.context && view.context.kind !== "Used" ? (
+              <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button>
+            ) : null}
+          </form>
+        ) : passkeys ? (
           <>
             <p className="mp-text">المس البصمة لتظهر بطاقتك ورمزها، ثم أظهر الرمز للبائع.</p>
             {error ? <p className="mcp-error" role="alert">{error}</p> : null}
@@ -580,7 +666,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
             ) : null}
           </>
         ) : (
-          <p className="mp-text">هذا المتصفح لا يدعم البصمة. امسح رمز العضوية على شاشة المحل لتظهر بطاقتك.</p>
+          <p className="mp-text">امسح رمز العضوية على شاشة المحل لتفعيل بطاقتك.</p>
         )}
         {fromApp ? <p className="mcp-hint">لا بطاقة لك بعد؟ امسح رمز العضوية الظاهر على شاشة المحل بكاميرا جوالك وفعّلها بالبصمة مرة واحدة.</p> : null}
         {back}
@@ -594,9 +680,9 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     return (
       <MembershipPhoneShell tone="welcome" title={known ? "بطاقة عضويتك" : "بطاقة عضويتك المجانية"} shop={!known && shop ? { name: shop } : null} shopLabel="عضوية">
         {known && preview ? <MembershipCardFace card={preview} /> : null}
-        <p className="mp-text">{passkeys
+        <p className="mp-text">{mode === "fingerprint"
           ? (known ? "فعّل بطاقتك بلمسة بصمة واحدة. في زيارتك القادمة تفتحها بالبصمة ويمسح البائع رمزها." : "اكتب اسمك ثم فعّل بطاقتك بلمسة بصمة. في زيارتك القادمة يمسحها البائع فيعرفك فوراً.")
-          : "اكتب اسمك لتظهر بطاقتك. في زيارتك القادمة يمسحها البائع فيعرفك فوراً."}</p>
+          : (known ? "اختر كلمة سر لبطاقتك. في زيارتك القادمة تفتحها بها من هذا الهاتف ويمسح البائع رمزها." : "اكتب اسمك واختر كلمة سر لبطاقتك. في زيارتك القادمة تفتحها بها من هذا الهاتف.")}</p>
         <form className="mcp-form" onSubmit={(event) => void submit(event)}>
           {known ? null : (
             <>
@@ -610,11 +696,22 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
               </label>
             </>
           )}
+          {mode === "password" ? (
+            <label>
+              <span>كلمة السر <small>({passwordMin} خانات على الأقل، احفظها)</small></span>
+              <input aria-label="كلمة السر" type="password" autoComplete="new-password" enterKeyHint="done" maxLength={64} value={password} onChange={(event) => setPassword(event.target.value)} />
+            </label>
+          ) : null}
           {error ? <p className="mcp-error" role="alert">{error}</p> : null}
-          <button type="submit" className="mp-button" disabled={busy || (!known && name.trim().length < 2)}>
-            {busy ? "جارٍ الإنشاء…" : passkeys ? "تفعيل العضوية بالبصمة" : "أنشئ بطاقتي"}
+          <button type="submit" className="mp-button" disabled={busy || (!known && name.trim().length < 2) || (mode === "password" && password.length < passwordMin)}>
+            {busy ? "جارٍ الإنشاء…" : mode === "fingerprint" ? "تفعيل العضوية بالبصمة" : "تفعيل العضوية بكلمة السر"}
           </button>
-          {passkeys ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
+          {mode === "fingerprint"
+            ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("password"); }}>البصمة لا تعمل؟ فعّل بكلمة سر</button>
+            : canFingerprint ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("fingerprint"); }}>التفعيل بالبصمة بدل كلمة السر</button> : null}
+          {passwordId
+            ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "open", context: view.context }); }}>عندي بطاقة مفعّلة: افتحها بكلمة السر</button>
+            : passkeys ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
         </form>
       </MembershipPhoneShell>
     );

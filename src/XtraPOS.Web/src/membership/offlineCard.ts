@@ -17,6 +17,63 @@ export interface OfflineCard {
   icon?: string | null;
   /** مفتاح البصمة الذي فُتحت به البطاقة: لا يُقبل غيره بلا إنترنت. */
   credential?: string | null;
+  /** بطاقة مفعّلة بكلمة سر: ما يتحقق به الهاتف من كلمة السر بلا إنترنت (ملح وتجزئة PBKDF2، لا الكلمة نفسها). */
+  pin?: OfflinePin | null;
+}
+
+export interface OfflinePin {
+  salt: string;
+  hash: string;
+}
+
+/** معرّف البطاقة المفعّلة بكلمة سر (يصدره الموقع ويبقى في هذا الهاتف): فتحها يحتاجه مع كلمة السر. */
+export const cardPasswordKey = "vellpos-card-password";
+
+export function readCardPasswordId() {
+  try {
+    const id = localStorage.getItem(cardPasswordKey) ?? "";
+    return id.startsWith("pw-") ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveCardPasswordId(id: string | null | undefined) {
+  try {
+    if (id) localStorage.setItem(cardPasswordKey, id);
+    else localStorage.removeItem(cardPasswordKey);
+  } catch {
+    // بلا تخزين (تصفح خاص): البطاقة تظهر الآن فقط.
+  }
+}
+
+function base64Url(bytes: Uint8Array) {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function pinHash(password: string, salt: ArrayBuffer) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  return base64Url(new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100_000 }, material, 256)));
+}
+
+export async function makeOfflinePin(password: string): Promise<OfflinePin | null> {
+  try {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    return { salt: base64Url(salt), hash: await pinHash(password, salt.buffer) };
+  } catch {
+    return null;
+  }
+}
+
+/** كلمة سر صاحب البطاقة بلا إنترنت: يتحقق منها الهاتف نفسه. */
+export async function checkOfflinePin(saved: OfflineCard, password: string) {
+  try {
+    return Boolean(saved.pin?.salt && saved.pin.hash) && await pinHash(password, fromBase64Url(saved.pin!.salt)) === saved.pin!.hash;
+  } catch {
+    return false;
+  }
 }
 
 const epoch = Date.UTC(2026, 0, 1);
@@ -32,8 +89,11 @@ export function readOfflineCard(): OfflineCard | null {
 
 export function saveOfflineCard(card: OfflineCard) {
   try {
-    const credential = card.credential ?? readOfflineCard()?.credential ?? null;
-    localStorage.setItem(offlineCardKey, JSON.stringify({ ...card, credential }));
+    const before = readOfflineCard();
+    const credential = card.credential ?? before?.credential ?? null;
+    // كلمة السر تخص بطاقة بعينها: لا تُنقل إلى بطاقة أخرى حلّت محلها.
+    const pin = card.pin ?? (before?.card.number === card.card.number ? before.pin ?? null : null);
+    localStorage.setItem(offlineCardKey, JSON.stringify({ ...card, credential, pin }));
   } catch {
     // بلا تخزين (تصفح خاص): البطاقة تعمل مع الإنترنت فقط.
   }
