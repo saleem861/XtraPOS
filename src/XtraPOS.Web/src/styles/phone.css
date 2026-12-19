@@ -875,6 +875,8 @@ html.is-phone .purchase-field input,
 html.is-phone .purchase-field select,
 html.is-phone .purchase-field .date-input { width: 100%; min-width: 0; height: 46px; }
 html.is-phone .date-input { min-width: 0; min-height: 46px; }
+/* «تاجر جديد» تحت الخانة في مكانه (لا يغطي عنوان الخانة التالية). */
+html.is-phone .purchase-screen .purchase-hint { position: static; white-space: normal; }
 html.is-phone .purchase-filters button { min-height: 46px; }
 
 /* رصيد التاجر: التاجر وزر «فلاتر» في سطر واحد، وباقي الفلاتر مطوية حتى يُضغط الزر،

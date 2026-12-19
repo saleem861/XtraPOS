@@ -275,7 +275,9 @@
 
 /* 6 ديسمبر: رأس مضغوط لكسب مساحة لجدول الأصناف، والمجموع في خانة ملونة بارزة. */
 .purchase-screen .purchase-header { align-items: flex-end; gap: 6px 10px; padding: 8px 10px; border-radius: 12px; }
-.purchase-screen .purchase-field { gap: 2px; font-size: 13px; }
+/* 19 ديسمبر: الخانة مرجع موضع قائمة الاقتراحات وتنبيه «تاجر جديد»؛ بدونه كانت القائمة
+   تُرسم أسفل منطقة التمرير فلا تظهر (التاجر في الفاتورة ودفع التجار وخصائص الصنف). */
+.purchase-screen .purchase-field { position: relative; gap: 2px; font-size: 13px; }
 .purchase-screen .purchase-field input,
 .purchase-screen .purchase-field select,
 .purchase-screen .purchase-field .date-input { height: 36px; min-height: 36px; border-radius: 8px; }
