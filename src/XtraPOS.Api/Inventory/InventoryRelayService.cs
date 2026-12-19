@@ -431,7 +431,31 @@ public sealed class InventoryRelayService(
             if (await check.ExecuteScalarAsync(cancellationToken) is not 1) return;
         }
 
-        var updated = await CentralStock.RecomputeRatesAsync(central, null, branch, null, cancellationToken);
+        // أرقام الطلب العالمية (المالك 19 ديسمبر 2026): مرة في اليوم لكل المنشأة، وتكتب سرعة كل الفروع مقفلة.
+        // قبل ترحيل 083 على المركز يبقى الحساب القديم.
+        int updated;
+        if (await ReorderStats.IsReadyAsync(central, cancellationToken))
+        {
+            updated = 0;
+            if (!await ReorderStats.DoneTodayAsync(central, today, cancellationToken))
+            {
+                try
+                {
+                    updated = await ReorderStats.RecomputeAsync(central, today, cancellationToken);
+                    logger.LogInformation("Inventory: reorder figures recalculated for {Count} branch item(s).", updated);
+                }
+                catch (SqlException error)
+                {
+                    logger.LogWarning(error, "Inventory: reorder figures were not recalculated this cycle.");
+                    return;
+                }
+            }
+        }
+        else
+        {
+            updated = await CentralStock.RecomputeRatesAsync(central, null, branch, null, cancellationToken);
+        }
+
         await using var stamp = new SqlCommand("UPDATE dbo.BranchSnapshotStatus SET CentralRateDate = @today WHERE BranchID = @branch;", central);
         stamp.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branch;
         stamp.Parameters.Add("@today", SqlDbType.Date).Value = today.ToDateTime(TimeOnly.MinValue);

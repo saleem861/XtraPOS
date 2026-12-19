@@ -21,10 +21,13 @@ public static class ShortageTaskTypes
     public const string Delete = "Delete";
 }
 
-/// <summary>رصيد فرع وسرعته لصنف واحد كما وصلا للمركز.</summary>
-public sealed record ShortageBranchInput(Guid BranchId, decimal? Quantity, decimal? DailySalesRate);
+/// <summary>رصيد فرع وسرعته لصنف واحد كما وصلا للمركز، وانحراف بيعه اليومي لمخزون الأمان (null: بلا أرقام طلب).</summary>
+public sealed record ShortageBranchInput(Guid BranchId, decimal? Quantity, decimal? DailySalesRate, decimal? SalesStdDev = null);
 
-public sealed record ShortageBranchResult(Guid BranchId, decimal? Quantity, decimal? DailySalesRate, decimal Target, decimal Need, decimal Surplus);
+public sealed record ShortageBranchResult(Guid BranchId, decimal? Quantity, decimal? DailySalesRate, decimal Target, decimal Need, decimal Surplus, decimal SafetyStock = 0m);
+
+/// <summary>أرقام الطلب على مستوى الصنف: مدة توريد التاجر والكمية المطلوبة التي لم تصل بعد (مهام شراء مفتوحة).</summary>
+public sealed record ShortageItemReorder(decimal LeadTimeDays, decimal OnOrder);
 
 public sealed record ShortageItemResult(
     IReadOnlyList<ShortageBranchResult> Branches,
@@ -33,9 +36,14 @@ public sealed record ShortageItemResult(
     decimal Required,
     decimal Balance,
     bool MissingRate,
-    bool MissingQuantity)
+    bool MissingQuantity,
+    decimal? SafetyStock = null,
+    decimal? OnOrder = null,
+    decimal? LeadTimeDays = null,
+    decimal? ReorderPoint = null)
 {
-    public bool IsShort => TotalNeed > 0;
+    /// <summary>ناقص إذا وجب شراء أو موازنة. (بلا أرقام طلب هذا يساوي «مجموع الاحتياج أكبر من صفر».)</summary>
+    public bool IsShort => Required > 0 || Balance > 0;
 
     /// <summary>بلا سرعة بيع في كل الفروع المختارة (لم يُبع أو لم تُحسب سرعته)، فهدفه صفر ولا يظهر في النواقص.</summary>
     public bool NoSales => Branches.All(branch => (branch.DailySalesRate ?? 0m) <= 0m);
@@ -67,6 +75,10 @@ public sealed record ShortageScopeSummary(int ScopeItems, int ShortItems, int No
 public sealed record ShortageDecision(decimal? Purchase, decimal? Warehouse, decimal? Balance, bool Delete, bool AlreadySupplied, string? Note, string? Substitute = null);
 
 /// <summary>
+/// أرقام الطلب العالمية (المالك 19 ديسمبر 2026) حين تتوفر للصنف (ShortageItemReorder):
+/// هدف الفرع = سقف(متوسط الطلب × أيام التوفير + مخزون أمان الفرع)، وأمان الفرع = 1.65 × الانحراف × √1 (المخزن يزوّده خلال يوم).
+/// المطلوب شراؤه = max(سقف(مجموع الطلب × أيام التوفير + أمان المجموع) − مجموع الأرصدة − المطلوب ولم يصل، 0)،
+/// وأمان المجموع = 1.65 × √(مجموع مربعات الانحرافات) × √مدة توريد التاجر. نقطة إعادة الطلب = مجموع الطلب × المدة + الأمان.
 /// معادلات معالجة النواقص كما في XtraPOS Inventory، لكل فرع أولاً:
 /// الهدف = سقف(السرعة × أيام التوفير)، الاحتياج = max(الهدف − الرصيد، 0)، الفائض = max(الرصيد − الهدف، 0).
 /// ثم المطلوب شراؤه = max(مجموع الاحتياج − مجموع الفائض، 0)، والموازنة = min(مجموع الاحتياج، مجموع الفائض).
@@ -98,9 +110,10 @@ public static class ShortageRules
     public static decimal? ImportantQuantity(decimal counted, DateTime? countedAt, decimal? balance, DateTime? balanceAt) =>
         balance is not null && balanceAt is { } changed && (countedAt is null || changed > countedAt.Value) ? balance : counted;
 
-    public static ShortageItemResult Calculate(IEnumerable<ShortageBranchInput> branches, int supplyDays)
+    public static ShortageItemResult Calculate(IEnumerable<ShortageBranchInput> branches, int supplyDays, ShortageItemReorder? reorder = null)
     {
         var results = new List<ShortageBranchResult>();
+        var deviations = new List<(decimal, decimal)>();
         var missingRate = false;
         var missingQuantity = false;
         foreach (var branch in branches)
@@ -109,19 +122,33 @@ public static class ShortageRules
             missingQuantity |= branch.Quantity is null;
             var rate = Math.Max(branch.DailySalesRate ?? 0m, 0m);
             var quantity = branch.Quantity ?? 0m;
-            var target = Math.Ceiling(rate * supplyDays);
+            var safety = reorder is null ? 0m : ReorderRules.Safety(branch.SalesStdDev ?? 0m, ReorderRules.BranchLeadTimeDays);
+            var target = Math.Ceiling(rate * supplyDays + safety);
+            deviations.Add((rate, branch.SalesStdDev ?? 0m));
             results.Add(new ShortageBranchResult(
                 branch.BranchId,
                 branch.Quantity,
                 branch.DailySalesRate,
                 target,
                 Math.Max(target - quantity, 0m),
-                Math.Max(quantity - target, 0m)));
+                Math.Max(quantity - target, 0m),
+                safety));
         }
 
         var need = results.Sum(row => row.Need);
         var surplus = results.Sum(row => row.Surplus);
-        return new ShortageItemResult(results, need, surplus, Math.Max(need - surplus, 0m), Math.Min(need, surplus), missingRate, missingQuantity);
+        var balance = Math.Min(need, surplus);
+        if (reorder is null)
+        {
+            return new ShortageItemResult(results, need, surplus, Math.Max(need - surplus, 0m), balance, missingRate, missingQuantity);
+        }
+
+        var totals = ReorderRules.Totals(deviations, reorder.LeadTimeDays);
+        var onOrder = Math.Max(reorder.OnOrder, 0m);
+        var onHand = results.Sum(row => row.Quantity ?? 0m);
+        var required = Math.Max(Math.Ceiling(totals.DailyDemand * supplyDays + totals.SafetyStock) - onHand - onOrder, 0m);
+        return new ShortageItemResult(results, need, surplus, required, balance, missingRate, missingQuantity,
+            totals.SafetyStock, onOrder, totals.LeadTimeDays, totals.ReorderPoint);
     }
 
     public static ShortageDecision ValidateDecision(ShortageDecision decision)

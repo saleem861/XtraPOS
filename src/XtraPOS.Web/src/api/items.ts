@@ -10,6 +10,7 @@ import type {
   ItemPage,
   ItemPrice,
   ItemQuery,
+  ItemReorderView,
   ItemStockBranch,
   ItemUnits,
   ItemWriteResult,
@@ -95,6 +96,8 @@ export function createItemClient(session: DeviceSession): ItemCatalogClient {
     loadInventory: (itemId, branchId) => get<ItemInventory>(`/api/items/${itemId}/inventory${branchId ? `?branchId=${branchId}` : ""}`, "تعذر تحميل المخزون."),
     loadMovements: (itemId, branchId) => get<ItemMovement[]>(`/api/items/${itemId}/stock-movements${branchId ? `?branchId=${branchId}` : ""}`, "تعذر تحميل الحركات."),
     loadStockBranches: () => get<ItemStockBranch[]>("/api/items/stock-branches", "تعذر تحميل الفروع."),
+    loadReorder: (itemId) => get<ItemReorderView>(`/api/items/${itemId}/reorder`, "تعذر تحميل أرقام الطلب."),
+    saveLeadTime: (itemId, days) => send<ItemReorderView>(`/api/items/${itemId}/reorder/lead-time`, "PUT", { days }, "تعذر حفظ مدة التوريد."),
     setActive: async (itemId, isActive) => {
       await send(`/api/items/${itemId}/active`, "PUT", { isActive }, isActive ? "تعذر إعادة الصنف." : "تعذر إيقاف الصنف.");
     },

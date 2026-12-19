@@ -6,6 +6,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import type { ItemCreateClient } from "../api/itemCreate";
 import { ItemCreateScreen } from "./ItemCreateScreen";
 import { ItemStockDialog } from "./ItemFormDialogs";
+import { ItemReorderDialog } from "./ItemReorderDialog";
 import "./purchases.css";
 import "./itemCreate.css";
 import { ItemDetailScreen } from "./ItemDetailScreen";
@@ -38,6 +39,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [stockFor, setStockFor] = useState<{ item: ItemListItem; view: "stock" | "moves" } | null>(null);
   const [toggling, setToggling] = useState<ItemListItem | null>(null);
+  const [reorderFor, setReorderFor] = useState<ItemListItem | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [toggleError, setToggleError] = useState("");
   const [reload, setReload] = useState(0);
@@ -239,6 +241,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
                 <td className="item-row-actions" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
                   <button type="button" onClick={() => setStockFor({ item, view: "stock" })}>المخزون</button>
                   <button type="button" onClick={() => setStockFor({ item, view: "moves" })}>الحركة</button>
+                  {client.loadReorder ? <button type="button" onClick={() => setReorderFor(item)}>أرقام الطلب</button> : null}
                   {canDeactivate && client.setActive ? (
                     <button type="button" className={item.isActive ? "is-danger" : undefined} onClick={() => { setToggleError(""); setToggling(item); }}>
                       {item.isActive ? "حذف" : "إعادة"}
@@ -285,6 +288,14 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
           initialView={stockFor.view}
           title={`${stockFor.item.itemNumber} — ${stockFor.item.itemName}`}
           onClose={() => setStockFor(null)}
+        />
+      ) : null}
+      {reorderFor ? (
+        <ItemReorderDialog
+          catalog={client}
+          itemId={reorderFor.itemId}
+          title={`${reorderFor.itemNumber} — ${reorderFor.itemName}`}
+          onClose={() => setReorderFor(null)}
         />
       ) : null}
       {toggling ? (

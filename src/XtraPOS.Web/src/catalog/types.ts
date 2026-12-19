@@ -163,6 +163,55 @@ export interface ItemMasterInput {
   rowVersion?: string | null;
 }
 
+/** «أرقام الطلب» لصنف في فرع (بوحدة الصنف المعروض: العبوة ÷ عدد حباتها). */
+export interface ItemReorderBranch {
+  branchId: string;
+  branchName: string | null;
+  onHand: number | null;
+  dailyDemand: number;
+  inStockDays: number;
+  windowDays: number;
+  soldQuantity: number;
+  maxDailySold: number;
+  cappedDays: number;
+  safetyStock: number;
+  reorderPoint: number;
+  leadTimeDays: number;
+  belowReorderPoint: boolean;
+}
+
+export interface ItemReorderFigures {
+  itemId: string;
+  itemNumber: string;
+  itemName: string | null;
+  ownerItemId: string;
+  ownerItemNumber: string;
+  ownerItemName: string | null;
+  isPackage: boolean;
+  unitsPerPackage: number;
+  windowDays: number;
+  computedAt: string | null;
+  leadTime: {
+    days: number;
+    autoDays: number | null;
+    manualDays: number | null;
+    source: string;
+    sourceLabel: string;
+    autoSourceLabel: string;
+    supplierName: string | null;
+    deliveries: number;
+    updatedByName: string | null;
+    updatedAt: string | null;
+  };
+  branches: ItemReorderBranch[];
+  total: { dailyDemand: number; safetyStock: number; reorderPoint: number; onHand: number; onOrder: number; belowReorderPoint: boolean };
+}
+
+export interface ItemReorderView {
+  canEditLeadTime: boolean;
+  figures: ItemReorderFigures;
+}
+
 export interface ItemCatalogClient {
   loadItems(query: ItemQuery): Promise<ItemPage>;
   loadDetail(itemId: string): Promise<ItemDetail>;
@@ -172,6 +221,10 @@ export interface ItemCatalogClient {
   loadInventory(itemId: string, branchId?: string): Promise<ItemInventory>;
   loadMovements(itemId: string, branchId?: string): Promise<ItemMovement[]>;
   loadStockBranches?(): Promise<ItemStockBranch[]>;
+  /** «أرقام الطلب» من المركز. */
+  loadReorder?(itemId: string): Promise<ItemReorderView>;
+  /** مدة التوريد اليدوية بالأيام، أو null للرجوع للحساب التلقائي. */
+  saveLeadTime?(itemId: string, days: number | null): Promise<ItemReorderView>;
   /** «حذف» = إيقاف الصنف (لا حذف نهائي)، والموقوف يُعاد. */
   setActive?(itemId: string, isActive: boolean): Promise<void>;
   loadEditForm(itemId: string): Promise<ItemEditForm>;

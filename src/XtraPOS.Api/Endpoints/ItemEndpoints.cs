@@ -14,6 +14,8 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/units", UnitsAsync);
         group.MapGet("/{id:guid}/inventory", InventoryAsync);
         group.MapGet("/{id:guid}/stock-movements", MovementsAsync);
+        group.MapGet("/{id:guid}/reorder", ReorderAsync);
+        group.MapPut("/{id:guid}/reorder/lead-time", SaveLeadTimeAsync);
         group.MapGet("/{id:guid}/edit-form", EditFormAsync);
         group.MapGet("/{id:guid}/full", FullAsync);
         group.MapPut("/{id:guid}/full", UpdateFullAsync);
@@ -492,6 +494,51 @@ public static class ItemEndpoints
 
         var movements = await catalog.GetMovementViewsAsync(caller.Caller!.BranchId, id, cancellationToken);
         return movements is null ? Results.NotFound() : Results.Ok(movements);
+    }
+
+    /// <summary>«أرقام الطلب» للصنف: لكل من يستعرض الأصناف؛ مدة التوريد فقط قابلة للتعديل لمن يعدّل الأصناف.</summary>
+    private static async Task<IResult> ReorderAsync(HttpContext http, Guid id, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            var view = await edits.ReorderAsync(id, cancellationToken);
+            return view is null ? Results.NotFound() : Results.Ok(new { canEditLeadTime = caller.Caller!.CanEditMaster, figures = view });
+        });
+    }
+
+    private static async Task<IResult> SaveLeadTimeAsync(
+        HttpContext http,
+        Guid id,
+        AuthService auth,
+        ItemEditService edits,
+        XtraPOS.Api.Inventory.ItemLeadTimeRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        var user = await auth.GetCurrentAsync(http, cancellationToken);
+        if (user is null || request is null)
+        {
+            return request is null ? Results.BadRequest(new { message = "أدخل مدة التوريد." }) : Results.Unauthorized();
+        }
+
+        var name = string.IsNullOrWhiteSpace(user.FullName) ? user.DisplayName : user.FullName;
+        return await ExecuteAsync(async () =>
+        {
+            await edits.SaveLeadTimeAsync(caller.Caller!, name, id, request.Days, cancellationToken);
+            var view = await edits.ReorderAsync(id, cancellationToken);
+            return view is null ? Results.NotFound() : Results.Ok(new { canEditLeadTime = caller.Caller!.CanEditMaster, figures = view });
+        });
     }
 
     private static async Task<IResult> EditFormAsync(

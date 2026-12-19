@@ -76,6 +76,8 @@ export interface RunItemBranch {
   target: number;
   need: number;
   surplus: number;
+  /** مخزون أمان الفرع المضاف للهدف (أرقام الطلب)؛ null في المعالجات القديمة. */
+  safetyStock?: number | null;
 }
 
 export interface RunItem {
@@ -99,6 +101,11 @@ export interface RunItem {
   substituteItemNumber?: string | null;
   /** false: غير مطلوب (بلا مبيعات أو رصيده يغطي)، يظهر فقط عند «إظهار الكل». */
   isRequired?: boolean;
+  /** أرقام الطلب (null في المعالجات القديمة): أمان المجموع، المطلوب ولم يصل، مدة التوريد، نقطة إعادة الطلب. */
+  safetyStock?: number | null;
+  onOrderQuantity?: number | null;
+  leadTimeDays?: number | null;
+  reorderPoint?: number | null;
   branches: RunItemBranch[];
 }
 
