@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  allocateReturn,
   balanceBefore,
+  isReturnLine,
+  returnLinkWarning,
+  weightedReturnCost,
   costFromTotal,
   EMPTY_LEDGER_FILTERS,
   exactSupplier,
@@ -163,5 +167,72 @@ describe("balanceBefore", () => {
 
   it("treats a missing ledger as zero", () => {
     expect(balanceBefore({ balance: undefined as unknown as number, pendingTotal: 0, entries: undefined as never, pending: undefined as never }, "x")).toBe(0);
+  });
+});
+
+describe("supplier returns (negative quantity)", () => {
+  const entryOf = (patch: Partial<LedgerEntry>): LedgerEntry => ({
+    entryId: "e", entryType: "Invoice", amount: 0, balance: 0, invoiceId: null, invoiceNumber: null, supplierInvoiceNumber: null,
+    paymentMethod: null, entryDate: "2026-12-01T10:00:00", createdByName: null, createdAt: "2026-12-01T10:00:00", branchName: null, ...patch,
+  });
+
+  it("accepts a negative quantity as a return but never zero", () => {
+    expect(lineError(line("-3", "2"))).toBe("");
+    expect(lineError(line("0", "2"))).toBe("الكمية لا يمكن أن تكون صفراً.");
+    expect(lineError(line("abc", "2"))).toBe("أدخل كمية صحيحة.");
+    expect(isReturnLine(line("-1", ""))).toBe(true);
+    expect(isReturnLine(line("1", ""))).toBe(false);
+    expect(costFromTotal("-4", "-10")).toBe("2.5");
+  });
+
+  it("warns until the whole return quantity is linked to invoices", () => {
+    const base = line("-6", "3");
+    expect(returnLinkWarning(base)).toMatch("اضغط Enter");
+    const link = (quantity: number) => ({ sourceInvoiceId: "s", sourceInvoiceNumber: 1, sourceSupplierInvoiceNumber: null, sourceInvoiceDate: null, quantity, unitCost: 2 });
+    expect(returnLinkWarning({ ...base, links: [link(4)] })).toMatch("رُبط 4 من 6");
+    expect(returnLinkWarning({ ...base, links: [link(4), { ...link(2), sourceInvoiceId: "t" }] })).toBe("");
+    expect(returnLinkWarning({ ...base, links: [link(7)] })).toMatch("أكثر");
+    expect(returnLinkWarning(line("5", "1"))).toBe("");
+  });
+
+  it("spreads the return over the chosen invoices newest first, within what each still has", () => {
+    const sources = [{ invoiceId: "new", available: 5 }, { invoiceId: "mid", available: 0 }, { invoiceId: "old", available: 10 }];
+    expect([...allocateReturn(6, sources, ["old", "new"])]).toEqual([["new", 5], ["old", 1]]);
+    expect([...allocateReturn(3, sources, ["old"])]).toEqual([["old", 3]]);
+    expect([...allocateReturn(20, sources, ["new"])]).toEqual([["new", 5]]);
+  });
+
+  it("prices the return at the quantity-weighted cost of its invoices", () => {
+    expect(weightedReturnCost([{ quantity: 5, unitCost: 4 }, { quantity: 1, unitCost: 2 }])).toBe(3.6667);
+    expect(weightedReturnCost([])).toBeNull();
+  });
+
+  it("filters return entries and shows them with their source invoice, and the source with its returns and payments", () => {
+    const entries = [
+      entryOf({ entryId: "a", entryType: "Invoice", amount: 20, invoiceId: "s1", invoiceNumber: 15 }),
+      entryOf({ entryId: "b", entryType: "Invoice", amount: 20, invoiceId: "s2", invoiceNumber: 16 }),
+      entryOf({ entryId: "r", entryType: "Return", amount: -10, invoiceId: "s1", invoiceNumber: 15, returnInvoiceId: "ret", returnInvoiceNumber: 30 }),
+      entryOf({
+        entryId: "p", entryType: "Payment", amount: -5,
+        payment: { paymentId: "x", method: "Cash", bankName: null, chequeNumber: null, dueDate: null, receiverName: null, status: "Active", reverseReason: null, invoices: [{ invoiceId: "s1", invoiceNumber: 15, supplierInvoiceNumber: null, amount: 5 }] },
+      }),
+    ];
+    const ids = (list: LedgerEntry[]) => list.map((entry) => entry.entryId).join("");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, kind: "returns" }))).toBe("r");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "15" }))).toBe("arp");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "30" }))).toBe("arp");
+    expect(ids(filterLedger(entries, { ...EMPTY_LEDGER_FILTERS, invoice: "16" }))).toBe("b");
+  });
+
+  it("leaves the return's own entries out of the supplier's previous balance", () => {
+    const data = {
+      balance: 30, pendingTotal: 0, pending: [],
+      entries: [
+        entryOf({ entryType: "Invoice", amount: 40, invoiceId: "s1", invoiceNumber: 15 }),
+        entryOf({ entryType: "Return", amount: -10, invoiceId: "s1", invoiceNumber: 15, returnInvoiceId: "ret", returnInvoiceNumber: 30 }),
+      ],
+    };
+    expect(balanceBefore(data, "ret")).toBe(40);
+    expect(balanceBefore(data, "s1")).toBe(-10);
   });
 });

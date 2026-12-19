@@ -50,6 +50,52 @@ export interface PurchaseLine {
   companyQuantityBefore: number | null;
   ownerQuantity: number | null;
   item: PurchaseItemInfo | null;
+  /** في الفاتورة الأصلية: ما أُرجع من هذا الصنف للتاجر في مرتجعات مربوطة بها (بوحدة السطر تقريباً، 0 إن لم يُرجع شيء). */
+  returnedQuantity?: number | null;
+  /** في سطر المرتجع (كمية سالبة): الفواتير المربوطة به. */
+  returnLinks?: ReturnLink[] | null;
+}
+
+/** ربط سطر مرتجع بفاتورة دخل فيها الصنف: الكمية (موجبة) بوحدة السطر. */
+export interface ReturnLink {
+  sourceInvoiceId: string;
+  sourceInvoiceNumber: number | null;
+  sourceSupplierInvoiceNumber: string | null;
+  sourceInvoiceDate: string | null;
+  quantity: number;
+  unitCost: number | null;
+  amount?: number | null;
+}
+
+/** مرتجع مربوط بفاتورة أصلية (يظهر في الفاتورة الأصلية). */
+export interface SourceReturn {
+  invoiceId: string;
+  invoiceNumber: number;
+  status: PurchaseStatus;
+  invoiceDate: string;
+  amount: number;
+  items: { itemId: string; itemNumber: string; itemName: string; quantity: number; amount: number | null }[];
+}
+
+/** فاتورة دخل فيها الصنف من نفس التاجر (لشاشة ربط المرتجع). الكميات بوحدة الصنف المطلوب. */
+export interface ReturnSource {
+  invoiceId: string;
+  invoiceNumber: number;
+  supplierInvoiceNumber: string | null;
+  invoiceDate: string;
+  legacy: boolean;
+  quantity: number;
+  returned: number;
+  available: number;
+  unitCost: number;
+}
+
+export interface ReturnSources {
+  itemId: string;
+  itemNumber: string;
+  itemName: string;
+  unitsPerItem: number;
+  sources: ReturnSource[];
 }
 
 export interface PurchaseInvoiceSummary {
@@ -71,6 +117,10 @@ export interface PurchaseInvoiceSummary {
   centralError: string | null;
   /** مستوردة من النظام القديم: للعرض فقط. */
   legacy?: boolean;
+  /** أسطر المرتجع (كمية سالبة) في هذه الفاتورة. */
+  returnLines?: number;
+  /** عدد المرتجعات المربوطة بهذه الفاتورة. */
+  returnCount?: number;
 }
 
 export interface PurchaseInvoice {
@@ -96,6 +146,8 @@ export interface PurchaseInvoice {
   /** مستوردة من النظام القديم: لم ترحّل مخزوناً ولا تكلفة، ولا يُلغى تثبيتها ولا تُحذف ولا تُحوَّل. */
   legacy?: boolean;
   lines: PurchaseLine[];
+  /** المرتجعات المربوطة بهذه الفاتورة (فاتورة أصلية). */
+  returns?: SourceReturn[];
 }
 
 /** ما يُحفظ على هذا الجهاز من فاتورة لم تصل الخادم بعد (الحفظ التلقائي). */
@@ -117,7 +169,16 @@ export interface SaveInvoiceRequest {
   paymentMethod: PaymentMethod;
   invoiceDate: string;
   notes: string;
-  lines: { itemId: string; quantity: number; unitCost: number }[];
+  lines: { itemId: string; quantity: number; unitCost: number; links?: ReturnLinkRequest[] }[];
+}
+
+export interface ReturnLinkRequest {
+  sourceInvoiceId: string;
+  quantity: number;
+  sourceInvoiceNumber?: number | null;
+  sourceSupplierInvoiceNumber?: string | null;
+  sourceInvoiceDate?: string | null;
+  unitCost?: number | null;
 }
 
 export interface InvoiceFilters {
@@ -128,7 +189,15 @@ export interface InvoiceFilters {
   search: string;
 }
 
-export type LedgerEntryType = "Invoice" | "InvoiceReversal" | "Payment" | "PaymentReversal" | "OpeningBalance" | "Adjustment";
+export type LedgerEntryType =
+  | "Invoice"
+  | "InvoiceReversal"
+  | "Payment"
+  | "PaymentReversal"
+  | "OpeningBalance"
+  | "Adjustment"
+  | "Return"
+  | "ReturnReversal";
 
 export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
   Invoice: "فاتورة",
@@ -137,6 +206,8 @@ export const LEDGER_TEXT: Record<LedgerEntryType, string> = {
   PaymentReversal: "إلغاء دفعة",
   OpeningBalance: "رصيد افتتاحي",
   Adjustment: "تسوية",
+  Return: "مرتجع",
+  ReturnReversal: "إلغاء مرتجع",
 };
 
 /** طريقة دفعة التاجر: الشيك، ومن النظام القديم النقدي والمسبق (من سحب درج). */
@@ -166,6 +237,9 @@ export interface LedgerEntry {
   createdByName: string | null;
   createdAt: string;
   branchName: string | null;
+  /** قيد مرتجع: فاتورة المرتجع (invoiceId/invoiceNumber = الفاتورة الأصلية التي خُصم منها). */
+  returnInvoiceId?: string | null;
+  returnInvoiceNumber?: number | null;
   /** ملاحظة القيد (تسويات النظام القديم). */
   notes?: string | null;
   /** تفاصيل الدفعة لقيدَي الدفعة وإلغائها، وإلا null (أو غائب من مركز قديم). */
@@ -218,6 +292,8 @@ export interface DraftLine {
   item: PurchaseItemInfo;
   quantity: string;
   unitCost: string;
+  /** سطر مرتجع: الفواتير المربوطة والكمية من كل واحدة. */
+  links?: ReturnLink[];
 }
 
 export function parseAmount(value: string): number | null {
@@ -245,7 +321,7 @@ export function lineTotal(line: Pick<DraftLine, "quantity" | "unitCost">): numbe
 export function costFromTotal(quantity: string, total: string): string {
   const amount = parseAmount(quantity);
   const sum = parseAmount(total);
-  if (amount === null || amount <= 0 || sum === null) return "";
+  if (amount === null || amount === 0 || sum === null) return "";
   return String(round4(sum / amount));
 }
 
@@ -253,15 +329,70 @@ export function invoiceTotal(lines: DraftLine[]): number {
   return round4(lines.reduce((sum, line) => sum + lineTotal(line), 0));
 }
 
-/** أخطاء تمنع الحفظ: كمية غير موجبة أو تكلفة سالبة أو غير رقمية. التكلفة الفارغة أو صفر مسموحة في المسودة وممنوعة عند التثبيت. */
+/**
+ * أخطاء تمنع الحفظ: كمية صفر أو غير رقمية، أو تكلفة سالبة أو غير رقمية. الكمية السالبة مرتجع للتاجر.
+ * التكلفة الفارغة أو صفر مسموحة في المسودة وممنوعة عند التثبيت.
+ */
 export function lineError(line: Pick<DraftLine, "quantity" | "unitCost">): string {
   const quantity = parseAmount(line.quantity);
-  if (quantity === null || quantity <= 0) return "الكمية يجب أن تكون أكبر من صفر.";
+  if (quantity === null) return "أدخل كمية صحيحة.";
+  if (quantity === 0) return "الكمية لا يمكن أن تكون صفراً.";
   // التكلفة الفارغة تُحفظ صفراً في المسودة؛ التثبيت وحده يطلبها.
   if (!line.unitCost.trim()) return "";
   const cost = parseAmount(line.unitCost);
   if (cost === null || cost < 0) return "أدخل تكلفة صحيحة.";
   return "";
+}
+
+/** سطر مرتجع للتاجر: كمية سالبة. */
+export function isReturnLine(line: Pick<DraftLine, "quantity">): boolean {
+  const quantity = parseAmount(line.quantity);
+  return quantity !== null && quantity < 0;
+}
+
+/** الكمية المربوطة من سطر المرتجع (موجبة). */
+export function linkedQuantity(links: Pick<ReturnLink, "quantity">[] | undefined): number {
+  return round4((links ?? []).reduce((sum, link) => sum + (Number(link.quantity) || 0), 0));
+}
+
+/** تحذير سطر المرتجع: لم يُربط بفواتير، أو رُبط بأقل/أكثر من كميته. */
+export function returnLinkWarning(line: Pick<DraftLine, "quantity" | "links">): string {
+  const quantity = parseAmount(line.quantity);
+  if (quantity === null || quantity >= 0) return "";
+  const needed = round4(-quantity);
+  const linked = linkedQuantity(line.links);
+  if (linked === 0) return "اضغط Enter على الكمية أو «الفواتير» لاختيار الفواتير التي دخل فيها الصنف.";
+  if (linked < needed) return `رُبط ${linked} من ${needed}. أكمل الربط قبل التثبيت.`;
+  if (linked > needed) return `المربوط ${linked} أكثر من كمية المرتجع ${needed}.`;
+  return "";
+}
+
+/**
+ * يوزّع كمية المرتجع على الفواتير المختارة بالترتيب المعروض (الأحدث أولاً)، ولا يتجاوز المتاح في كل واحدة.
+ * يعيد الكمية لكل فاتورة مختارة (قد يبقى جزء غير موزّع إن لم يكفِ المتاح).
+ */
+export function allocateReturn(needed: number, sources: Pick<ReturnSource, "invoiceId" | "available">[], selected: string[]): Map<string, number> {
+  const result = new Map<string, number>();
+  let left = round4(Math.max(0, needed));
+  for (const source of sources) {
+    if (!selected.includes(source.invoiceId)) continue;
+    const take = round4(Math.min(left, Math.max(0, source.available)));
+    result.set(source.invoiceId, take);
+    left = round4(left - take);
+  }
+  return result;
+}
+
+/** تكلفة المرتجع: متوسط تكلفة الفواتير المربوطة مرجّحاً بالكمية (هي ما يُخصم من التاجر). */
+export function weightedReturnCost(links: Pick<ReturnLink, "quantity" | "unitCost">[]): number | null {
+  let quantity = 0;
+  let total = 0;
+  for (const link of links) {
+    if (!(link.quantity > 0) || link.unitCost == null) continue;
+    quantity += link.quantity;
+    total += link.quantity * link.unitCost;
+  }
+  return quantity > 0 ? round4(total / quantity) : null;
 }
 
 /** تحذير فقط: سعر البيع الأساسي أقل من تكلفة الشراء (كما في النظام القديم). */
@@ -308,6 +439,8 @@ export function balanceBefore(data: Pick<SupplierBalance, "balance" | "pendingTo
   if (invoiceId) {
     for (const entry of entries) {
       if (entry.invoiceId === invoiceId && (entry.entryType === "Invoice" || entry.entryType === "InvoiceReversal")) total -= entry.amount;
+      // قيود المرتجع تُسجَّل على الفاتورة الأصلية ومعها رقم فاتورة المرتجع.
+      else if (entry.returnInvoiceId === invoiceId) total -= entry.amount;
     }
     for (const row of pending) if (row.invoiceId === invoiceId) total -= row.amount;
   }
@@ -341,6 +474,7 @@ export function toDraftLines(invoice: PurchaseInvoice, known: DraftLine[] = []):
     },
     quantity: String(line.quantity),
     unitCost: String(line.unitCost),
+    ...(line.quantity < 0 ? { links: (line.returnLinks ?? []).map((link) => ({ ...link })) } : {}),
   }));
 }
 
@@ -389,6 +523,11 @@ export function createPurchaseClient(session: DeviceSession) {
     suppliers: () => get<{ centralAvailable: boolean; suppliers: string[] }>("/api/purchases/suppliers", "تعذر تحميل التجار."),
     balance: (name: string) =>
       get<SupplierBalance>(`/api/purchases/suppliers/balance?name=${encodeURIComponent(name)}`, "تعذر تحميل رصيد التاجر."),
+    returnSources: (supplier: string, itemId: string, exclude: string | null) => {
+      const params = new URLSearchParams({ supplier, itemId });
+      if (exclude) params.set("exclude", exclude);
+      return get<ReturnSources>(`/api/purchases/returns/sources?${params}`, "تعذر تحميل فواتير الصنف.");
+    },
     items: (search: string) =>
       get<{ items: PurchaseItemInfo[] }>(`/api/purchases/items?search=${encodeURIComponent(search)}`, "تعذر البحث عن الصنف."),
     retryCentral: () =>
@@ -399,7 +538,7 @@ export function createPurchaseClient(session: DeviceSession) {
 export type PurchaseClient = ReturnType<typeof createPurchaseClient>;
 
 /** فلاتر عرض «رصيد التاجر». تُطبَّق على القيود المحمّلة؛ الرصيد يبقى رصيد الدفتر كاملاً. */
-export type LedgerKind = "" | "invoices" | "payments" | "opening";
+export type LedgerKind = "" | "invoices" | "returns" | "payments" | "opening";
 
 /** طريقة الدفعة في الفلتر: نقدي (ومعه «مسبق من الدرج» القديم)، شيكات، شيكات خارجية. */
 export type LedgerMethod = "" | "Cash" | "Cheque" | "ExternalCheque";
@@ -419,6 +558,7 @@ export const EMPTY_LEDGER_FILTERS: LedgerFilters = { from: "", to: "", kind: "",
 
 const LEDGER_KIND_TYPES: Record<Exclude<LedgerKind, "">, LedgerEntryType[]> = {
   invoices: ["Invoice", "InvoiceReversal"],
+  returns: ["Return", "ReturnReversal"],
   payments: ["Payment", "PaymentReversal"],
   opening: ["OpeningBalance"],
 };
@@ -438,11 +578,20 @@ function invoiceMatches(invoice: string, ours: number | null, theirs: string | n
 /**
  * يُبقي القيود المطابقة: التاريخ بين من وإلى (شاملاً)، نوع القيد، ورقم فاتورتنا أو رقم فاتورة التاجر مطابقاً تماماً.
  * قيد الدفعة (وإلغاؤها) يطابق رقم الفاتورة إن كانت من الفواتير التي غطّتها، فتظهر الفاتورة مع دفعاتها كما في النظام القديم.
+ * وقيود المرتجع مسجّلة على الفاتورة الأصلية، فتظهر معها مرتجعاتها؛ ورقم فاتورة المرتجع يُظهر فواتيرها الأصلية ودفعاتها.
  */
 export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): LedgerEntry[] {
   const invoice = latinNumber(filters.invoice);
   const cheque = latinNumber(filters.cheque ?? "").replace(/\s+/g, "");
   const types = filters.kind ? LEDGER_KIND_TYPES[filters.kind] : null;
+  // رقم فاتورة مرتجع: تُضاف الفواتير الأصلية التي خُصم منها، فتظهر مع مرتجعاتها ودفعاتها.
+  const related = new Set<number>();
+  if (invoice) {
+    for (const entry of entries) {
+      if (entry.invoiceNumber === null) continue;
+      if (entry.returnInvoiceNumber != null && String(entry.returnInvoiceNumber) === invoice) related.add(entry.invoiceNumber);
+    }
+  }
   return entries.filter((entry) => {
     const day = entry.entryDate.slice(0, 10);
     if (filters.from && day < filters.from) return false;
@@ -459,8 +608,15 @@ export function filterLedger(entries: LedgerEntry[], filters: LedgerFilters): Le
       if (!number || number !== cheque) return false;
     }
     if (invoice) {
-      const own = invoiceMatches(invoice, entry.invoiceNumber, entry.supplierInvoiceNumber);
-      const covered = entry.payment?.invoices.some((line) => invoiceMatches(invoice, line.invoiceNumber, line.supplierInvoiceNumber)) ?? false;
+      // قيد المرتجع يحمل الفاتورة الأصلية ورقم فاتورة المرتجع: يظهر عند فلترة أيٍّ منهما.
+      const own =
+        invoiceMatches(invoice, entry.invoiceNumber, entry.supplierInvoiceNumber) ||
+        (entry.invoiceNumber !== null && related.has(entry.invoiceNumber)) ||
+        (entry.returnInvoiceNumber != null && String(entry.returnInvoiceNumber) === invoice);
+      const covered =
+        entry.payment?.invoices.some(
+          (line) => invoiceMatches(invoice, line.invoiceNumber, line.supplierInvoiceNumber) || (line.invoiceNumber !== null && related.has(line.invoiceNumber)),
+        ) ?? false;
       if (!own && !covered) return false;
     }
     return true;

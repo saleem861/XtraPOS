@@ -36,6 +36,8 @@ public static class PurchaseEndpoints
             Run(http, auth, permissions, token, actor => service.SuppliersAsync(actor, token)));
         group.MapGet("/suppliers/balance", (string? name, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.SupplierBalanceAsync(actor, name, token)));
+        group.MapGet("/returns/sources", (string? supplier, Guid? itemId, Guid? exclude, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, actor => service.ReturnSourcesAsync(actor, supplier, itemId, exclude, token)));
         group.MapGet("/items", (string? search, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.ItemsAsync(actor, search, token)));
         group.MapPost("/central/retry", (HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>

@@ -1408,3 +1408,18 @@ html.is-phone .pos-fast-keypad svg { width: 22px; height: 22px; }
   html.is-phone .pos-fast-field { grid-column: auto; }
 }
 html.is-phone .shortcuts-edit { top: 10px; inset-inline-end: 12px; min-height: 36px; padding: 4px 12px; font-size: 14px; }
+
+/* مرتجع للتاجر على الهاتف: شاشة اختيار الفواتير بملء الشاشة والأزرار بعرضها. */
+html.is-phone .return-sources-backdrop { place-items: stretch; }
+html.is-phone .purchase-dialog.return-sources,
+html.is-phone .purchase-dialog.return-peek {
+  width: 100%;
+  max-height: none;
+  height: 100dvh;
+  border-radius: 0;
+  padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+}
+html.is-phone .return-sources .purchase-dialog-actions button { min-height: 50px; font-size: 17px; }
+html.is-phone .return-sources-need { gap: 4px 12px; font-size: 14px; }
+html.is-phone .purchase-returns-strip { flex-direction: column; }
+html.is-phone .purchase-return-chip { width: 100%; }

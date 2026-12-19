@@ -65,12 +65,13 @@ public static class PurchaseRules
 
     public static void ValidateLine(decimal? quantity, decimal? unitCost, string itemNumber)
     {
-        if (quantity is not decimal amount || amount <= 0)
+        // الكمية السالبة = مرتجع للتاجر (كما في النظام القديم، قرار المالك 19 ديسمبر 2026). الصفر وحده ممنوع.
+        if (quantity is not decimal amount || amount == 0)
         {
-            throw new PurchaseException($"الكمية يجب أن تكون أكبر من صفر ({itemNumber}).");
+            throw new PurchaseException($"الكمية لا يمكن أن تكون صفراً ({itemNumber}).");
         }
 
-        if (amount > MaxQuantity)
+        if (Math.Abs(amount) > MaxQuantity)
         {
             throw new PurchaseException($"الكمية كبيرة جداً ({itemNumber}).");
         }
@@ -109,20 +110,39 @@ public static class PurchaseRules
             {
                 var quantity = group.Sum(line => line.OwnerQuantity);
                 var total = group.Sum(line => line.LineTotal);
-                return new PurchaseOwnerTotal(group.Key, quantity, total, quantity > 0 ? Round4(total / quantity) : 0m);
+                return new PurchaseOwnerTotal(group.Key, quantity, total, quantity != 0 ? Round4(total / quantity) : 0m);
             })
             .ToList();
 
     /// <summary>
     /// تكلفة الشركة بعد الفاتورة.
     /// Q = كمية الشركة قبل الفاتورة (مجموع الأرصدة الموجبة في كل الفروع)، C = التكلفة الحالية، S وA من الفاتورة.
-    /// إن لم توجد كمية أو تكلفة معروفة: التكلفة = A. وإلا (Q×C + S×A) ÷ (Q + S).
+    /// شراء (S موجبة): إن لم توجد كمية أو تكلفة معروفة: التكلفة = A. وإلا (Q×C + S×A) ÷ (Q + S).
+    /// مرتجع للتاجر (S سالبة، A = سعر الإرجاع): المتوسط المتحرك نفسه يُطرح منه ما خرج بقيمته، (Q×C − |S|×A) ÷ (Q − |S|).
+    /// فإن لم يبقَ بعده مخزون (Q − |S| ≤ 0) أو لم تُعرف C أو خرج الناتج غير موجب، تبقى C كما هي: لا مخزون يحمل الفرق.
     /// </summary>
     public static decimal CompanyCost(decimal companyQuantity, decimal? currentCost, decimal invoiceQuantity, decimal invoiceCost)
     {
-        if (invoiceQuantity <= 0)
+        if (invoiceQuantity == 0)
         {
-            throw new PurchaseException("كمية الفاتورة يجب أن تكون موجبة.");
+            throw new PurchaseException("كمية الفاتورة لا يمكن أن تكون صفراً.");
+        }
+
+        if (invoiceQuantity < 0)
+        {
+            if (currentCost is not decimal held || held <= 0)
+            {
+                return Round4(invoiceCost);
+            }
+
+            var left = companyQuantity + invoiceQuantity;
+            if (companyQuantity <= 0 || left <= 0)
+            {
+                return Round4(held);
+            }
+
+            var averaged = ((companyQuantity * held) + (invoiceQuantity * invoiceCost)) / left;
+            return averaged > 0 && averaged <= MaxCost ? Round4(averaged) : Round4(held);
         }
 
         if (companyQuantity <= 0 || currentCost is not decimal cost || cost <= 0)

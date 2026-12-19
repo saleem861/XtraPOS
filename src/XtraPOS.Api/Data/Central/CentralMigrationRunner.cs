@@ -242,6 +242,9 @@ public sealed class CentralMigrationRunner
     // «الأصناف السرية»: الكمية القصوى لكل صنف يُجرد يومياً، والإنذار عند تجاوزها (المالك 19 ديسمبر 2026). Central only. Additive.
     public const string SecretItemsMigrationId = "085_CentralSecretItems";
     public const string SecretItemsMigrationName = "Secret items daily count and maximum quantity";
+    // «مرتجع للتاجر»: أسطر شراء سالبة مربوطة بفواتيرها، وقيود «مرتجع» في دفتر التاجر (المالك 19 ديسمبر 2026). Same SQL file as branch 085. Additive.
+    public const string PurchaseReturnsMigrationId = "086_CentralPurchaseReturns";
+    public const string PurchaseReturnsMigrationName = "Purchase returns to the supplier (linked return lines and ledger rows)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -331,6 +334,7 @@ public sealed class CentralMigrationRunner
         (MembershipCardIconsMigrationId, MembershipCardIconsMigrationName, "XtraPOS.Api.Data.Shared.MembershipCardIcons.sql"),
         (ReorderStatsMigrationId, ReorderStatsMigrationName, "XtraPOS.Api.Data.Central.Migrations.084_CentralReorderStats.sql"),
         (SecretItemsMigrationId, SecretItemsMigrationName, "XtraPOS.Api.Data.Central.Migrations.085_CentralSecretItems.sql"),
+        (PurchaseReturnsMigrationId, PurchaseReturnsMigrationName, "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
     ];
 
     private static readonly string ApplicationVersion =

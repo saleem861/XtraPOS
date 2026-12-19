@@ -197,6 +197,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «أيقونة بطاقة العضوية»: صورتا الأيقونة ونسخته على جدول تصميم البطاقة. Same SQL file as central 083. Additive.
     public const string MembershipCardIconsMigrationId = "084_MembershipCardIcons";
     public const string MembershipCardIconsMigrationName = "Membership card icons";
+    // «مرتجع للتاجر»: سطر بكمية سالبة في فاتورة الشراء مربوط بالفواتير التي دخل فيها الصنف. Same SQL file as central 086. Additive.
+    public const string PurchaseReturnsMigrationId = "085_PurchaseReturns";
+    public const string PurchaseReturnsMigrationName = "Purchase returns to the supplier (negative purchase lines linked to source invoices)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -543,6 +546,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             MembershipCardIconsMigrationId,
             MembershipCardIconsMigrationName,
             "XtraPOS.Api.Data.Shared.MembershipCardIcons.sql"),
+        new(
+            PurchaseReturnsMigrationId,
+            PurchaseReturnsMigrationName,
+            "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
