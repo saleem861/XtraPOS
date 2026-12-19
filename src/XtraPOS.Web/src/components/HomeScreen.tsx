@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
+import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -42,6 +42,9 @@ import { QuickItemsSettingsScreen } from "./QuickItemsSettingsScreen";
 import { LicenseScreen } from "./LicenseScreen";
 import { PurchasesScreen, type PurchasesStart } from "./PurchasesScreen";
 import { TransfersScreen, type TransfersStart } from "./TransfersScreen";
+
+/** صفحة «بطاقتي» مفتوحة من التطبيق: تُظهر زر العودة إليه. */
+export const membershipCardFromApp = "/membership/card?app=1";
 
 interface HomeScreenProps {
   session: DeviceSession;
@@ -790,6 +793,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           <button className="home-nav-card" type="button" onClick={() => setShowItems(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Package /></span>
             <span><strong>الأصناف</strong></span>
+          </button>
+        ) : null}
+        {/* الموبايل: بطاقة عضوية الموظف نفسه (التي أنشأها بمسح رمز المحل) تفتح من داخل التطبيق ببصمته. */}
+        {onInventory ? (
+          <button className="home-nav-card" type="button" onClick={() => window.location.assign(membershipCardFromApp)}>
+            <span className="home-nav-icon" aria-hidden="true"><IdCard /></span>
+            <span>
+              <strong>العضوية</strong>
+              <small>بطاقة عضويتي</small>
+            </span>
           </button>
         ) : null}
         {canReviewDrawer ? (

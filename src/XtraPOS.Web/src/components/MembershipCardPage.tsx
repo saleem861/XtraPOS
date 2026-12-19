@@ -40,6 +40,26 @@ interface Issued {
   offline?: string;
 }
 
+/** فُتحت من بطاقة «العضوية» في تطبيق الموبايل (‎?app=1): يظهر زر العودة إلى التطبيق، ويبقى بعد تحديث الصفحة. */
+const fromAppKey = "vellpos-card-from-app";
+function openedFromApp() {
+  try {
+    if (new URLSearchParams(window.location.search).get("app") === "1") sessionStorage.setItem(fromAppKey, "1");
+    return sessionStorage.getItem(fromAppKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** هذا الهاتف مربوط بتطبيق VellPOS (موظف المحل): بطاقته تفتح من بطاقة «العضوية» في التطبيق، فلا تثبيت ثانٍ. */
+function phoneHasApp() {
+  try {
+    return Boolean(localStorage.getItem("xtrapos.centralHost.device"));
+  } catch {
+    return false;
+  }
+}
+
 function takeOpened(): Issued | null {
   try {
     const text = sessionStorage.getItem(walletOpenedKey);
@@ -216,6 +236,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [install, setInstall] = useState<InstallPrompt | null>(null);
   const [steps, setSteps] = useState(false);
   const [installed, setInstalled] = useState(() => isInstalled());
+  const [fromApp] = useState(openedFromApp);
+  const [hasApp] = useState(phoneHasApp);
   const started = useRef(false);
   // تعذر الوصول إلى الموقع في هذه الجلسة: الضغطة التالية تفتح البطاقة المحفوظة مباشرة (البصمة تحتاج لمسة حديثة).
   const unreachable = useRef(false);
@@ -428,6 +450,10 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     if (failure) setError(failure);
   }
 
+  const back = fromApp ? (
+    <div className="mp-actions"><button type="button" className="mcp-back" onClick={() => { try { sessionStorage.removeItem(fromAppKey); } catch { /* بلا تخزين */ } window.location.assign("/"); }}>العودة إلى التطبيق</button></div>
+  ) : null;
+
   if (view.kind === "loading") {
     return <MembershipPhoneShell tone="wait" title="جارٍ تجهيز بطاقتك…"><p className="mp-text">لحظات قليلة.</p></MembershipPhoneShell>;
   }
@@ -451,6 +477,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         ) : (
           <p className="mp-text">هذا المتصفح لا يدعم البصمة. امسح رمز العضوية على شاشة المحل لتظهر بطاقتك.</p>
         )}
+        {fromApp ? <p className="mcp-hint">لا بطاقة لك بعد؟ امسح رمز العضوية الظاهر على شاشة المحل بكاميرا جوالك وفعّلها بالبصمة مرة واحدة.</p> : null}
+        {back}
       </MembershipPhoneShell>
     );
   }
@@ -493,7 +521,9 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   return (
     <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
       {/* زر التثبيت أعلى الصفحة: يظهر بلا تمرير. المتصفح لا يفتح نافذة التثبيت إلا بلمسة من الزبون. */}
-      {live && !installed ? (
+      {live && hasApp && !fromApp ? (
+        <p className="mcp-in-app" role="status">تم تثبيت بطاقة العضوية في تطبيقك. افتح تطبيق VellPOS واضغط «العضوية» لتظهر بطاقتك.</p>
+      ) : live && !installed && !fromApp ? (
         <>
           <button
             type="button"
@@ -521,6 +551,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       ) : live ? (
         <p className="mcp-hint">الرمز صالح دقيقة واحدة ولمسح واحد، فصورته لا تنفع أحداً.</p>
       ) : null}
+      {back}
     </MembershipPhoneShell>
   );
 }

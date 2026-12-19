@@ -93,4 +93,19 @@ describe("license gate on the home screen", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("shows the membership card on the phone home only, opening the card page inside the app", async () => {
+    stubGate({}, 404);
+    render(<HomeScreen session={session} user={user(false)} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("button", { name: /^العضوية/ })).toBeNull();
+
+    cleanup();
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
+    render(<HomeScreen session={session} user={user(false)} pending={false} onLogout={() => {}} onReset={() => {}} onInventory={() => {}} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    screen.getByRole("button", { name: /^العضوية/ }).click();
+    expect(assign).toHaveBeenCalledWith("/membership/card?app=1");
+  });
 });
