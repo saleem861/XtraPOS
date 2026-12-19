@@ -64,6 +64,17 @@ if ($DotnetFilter) {
 $WebTests = @($WebTests | ForEach-Object { $_ -split '[\s,]+' } | Where-Object { $_ })
 
 if ($WebTests.Count -gt 0) {
+  # A new web package (zxing-wasm, PR 321) never reached the tests with git pull alone.
+  # Run npm ci only when package-lock.json is newer than the last install, so normal deploys stay fast.
+  $web = Join-Path $root 'src\XtraPOS.Web'
+  $lock = Join-Path $web 'package-lock.json'
+  $installed = Join-Path $web 'node_modules\.package-lock.json'
+  if (-not (Test-Path $installed) -or (Get-Item $lock).LastWriteTimeUtc -gt (Get-Item $installed).LastWriteTimeUtc) {
+    Invoke-Step "npm ci (web packages changed)" {
+      Push-Location $web
+      try { npm ci --no-audit --no-fund } finally { Pop-Location }
+    }
+  }
   Invoke-Step "Web tests" {
     Push-Location (Join-Path $root 'src\XtraPOS.Web')
     try { npx vitest run @WebTests --silent } finally { Pop-Location }
