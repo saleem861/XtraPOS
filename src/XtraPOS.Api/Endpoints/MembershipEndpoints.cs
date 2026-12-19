@@ -601,6 +601,7 @@ public static class MembershipEndpoints
         var device = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         if (device is null) return Results.Unauthorized();
         var counter = await membership.EnsureCounterTokenAsync(device.BusinessId, device.BranchId, device.StationId, cancellationToken);
+        string? stamp = null;
         var agent = http.RequestServices.GetService<BranchAgentWorker>();
         if (agent is not null)
         {
@@ -617,6 +618,7 @@ public static class MembershipEndpoints
                 iconVersion ?? "",
                 async answer =>
                 {
+                    stamp = answer.Stamp;
                     // الموقع يسلّم مفتاح توقيع الرموز (يُحفظ هنا للتحقق بلا شبكة)، ويطلب الأيقونة إن تغيّرت.
                     http.RequestServices.GetRequiredService<MembershipCodeSecrets>().Remember(device.BusinessId, answer.CodeSecret);
                     if (answer.NeedIcon && await wallet.ReadIconAsync(device.BusinessId, cancellationToken) is { } icon)
@@ -630,7 +632,8 @@ public static class MembershipEndpoints
         {
             return Results.Json(new { message = "رابط العضوية غير معد على الموقع العام." }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
-        return Results.Ok(new { token = counter.Token, day = counter.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), phoneUrl });
+        // stamp: ختم يصدره الموقع ويتجدد كل دقيقة؛ شاشة البيع تعيد طلبه وترسم الرمز به، فلا ينفع رابط محفوظ.
+        return Results.Ok(new { token = counter.Token, day = counter.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), phoneUrl, stamp });
     }
 
     private static async Task<IResult> WatchCounterAsync(HttpContext http, AuthService auth, MembershipService membership, CounterWatchRequest? request, CancellationToken cancellationToken)

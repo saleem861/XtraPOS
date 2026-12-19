@@ -115,7 +115,7 @@ public sealed class MembershipRelay
         }
     }
 
-    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null)
+    public void TouchCounter(string token, DateTime utcNow, string? shopName = null, string? branchName = null, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null, bool? stamps = null)
     {
         if (!MembershipLinks.IsEnrollmentToken(token)) throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         lock (_gate)
@@ -129,6 +129,7 @@ public sealed class MembershipRelay
             }
 
             entry.SeenAtUtc = utcNow;
+            if (stamps == true) entry.Stamped = true;
             var shop = MembershipShop.Clean(shopName);
             if (shop is not null)
             {
@@ -186,8 +187,8 @@ public sealed class MembershipRelay
             if (counter is not null)
             {
                 // اسم الزبون يُعرض فقط وشاشة البيع مفتوحة الآن على هذا الزبون، ولأول بطاقة فقط.
-                if (counter.CustomerName is null || !Fresh(counter, utcNow)) return new MembershipWalletContext("Counter", counter.ShopName, counter.Card, null, null, null) { BusinessId = counter.BusinessId };
-                return new MembershipWalletContext(counter.CustomerUsed ? "Used" : "Counter", counter.ShopName, counter.Card, counter.CustomerName, counter.CustomerPhone, counter.Tier) { BusinessId = counter.BusinessId };
+                if (counter.CustomerName is null || !Fresh(counter, utcNow)) return new MembershipWalletContext("Counter", counter.ShopName, counter.Card, null, null, null) { BusinessId = counter.BusinessId, Stamped = counter.Stamped };
+                return new MembershipWalletContext(counter.CustomerUsed ? "Used" : "Counter", counter.ShopName, counter.Card, counter.CustomerName, counter.CustomerPhone, counter.Tier) { BusinessId = counter.BusinessId, Stamped = counter.Stamped };
             }
             var entry = Find(token);
             if (entry is null) return null;
@@ -521,6 +522,7 @@ public sealed class MembershipRelay
         public string? CustomerPhone { get; set; }
         public string? Tier { get; set; }
         public bool CustomerUsed { get; set; }
+        public bool Stamped { get; set; }
         public string? ResultStatus { get; set; }
         public string? Provider { get; set; }
         public string? Subject { get; set; }

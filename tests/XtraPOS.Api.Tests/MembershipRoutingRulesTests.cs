@@ -278,4 +278,16 @@ public sealed class MembershipRoutingRulesTests
         Assert.Contains("IF OBJECT_ID(N'dbo.MembershipRoutingEvents', N'U') IS NULL", sql);
         foreach (var outcome in MembershipRoutingEventLog.Outcomes) Assert.Contains($"N'{outcome}'", sql);
     }
+
+    [Fact]
+    public void ContinuingTheSaleWithTheDiscountIsOnUnlessTheManagerTurnsItOff()
+    {
+        // «التقيد بالتحقق» (19 ديسمبر 2026): وثيقة قديمة بلا الحقل = متابعة البيع بالخصم مفعّلة.
+        Assert.Null(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.Serialize([Rule()])).ContinueWithDiscount);
+        Assert.True(MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([], [])).ContinueWithDiscount ?? true);
+        var off = MembershipRoutingRules.DeserializeDocument(MembershipRoutingRules.SerializeDocument([Rule()], [], true, false));
+        Assert.False(off.ContinueWithDiscount);
+        Assert.True(off.AllMembers);
+        Assert.Single(off.Rules!);
+    }
 }

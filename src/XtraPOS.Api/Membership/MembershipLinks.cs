@@ -76,6 +76,8 @@ public sealed class SharedCounterPublish
     public Guid? BusinessId { get; set; }
     /// <summary>نسخة أيقونة الشركة عند الفرع ("" = لا أيقونة، null = غير معروف): الموقع يطلبها إن اختلفت عن نسخته.</summary>
     public string? IconVersion { get; set; }
+    /// <summary>برنامج الفرع يعرض الرمز بختم يتجدد (19 ديسمبر 2026): الموقع يرفض بعدها الرمز بلا ختم صالح.</summary>
+    public bool? Stamps { get; set; }
 }
 
 /// <summary>اسم المحل (الشركة) والفرع كما يظهران للزبون بعد مسح رمز التحقق.</summary>
@@ -106,7 +108,7 @@ public sealed record SharedCounterView(string Status, string? Provider, string? 
 }
 
 /// <summary>ما يعيده الموقع لجهاز الفرع عند نشر رمز النقطة: مفتاح توقيع الرموز، وهل تنقصه أيقونة الشركة.</summary>
-public sealed record SharedCounterPublished(string? CodeSecret, bool NeedIcon);
+public sealed record SharedCounterPublished(string? CodeSecret, bool NeedIcon, string? Stamp = null);
 
 /// <summary>أيقونة الشركة من جهاز الفرع إلى الموقع. بلا صور = حُذفت الأيقونة.</summary>
 public sealed class SharedCardIconPublish
@@ -122,6 +124,8 @@ public sealed record MembershipWalletContext(string Kind, string? ShopName, Memb
     /// <summary>المسار المباشر فقط: مفتاح البيع والزبون لمنع بطاقة ثانية من الرمز نفسه.</summary>
     public string? SaleKey { get; init; }
     public Guid? BusinessId { get; init; }
+    /// <summary>رمز نقطة يُعرض بختم يتجدد: لا يُقبل إلا بختم صالح (MembershipCounterStamp).</summary>
+    public bool Stamped { get; init; }
 }
 
 /// <summary>

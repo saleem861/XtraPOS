@@ -164,3 +164,8 @@
   .routing-audit-time, .routing-audit-branch, .routing-audit-cashier { display: none; }
   .routing-audit-meta { display: block; grid-area: meta; font-size: 13px; color: var(--muted); }
 }
+.routing-menu { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.routing-menu-card { display: grid; gap: 8px; align-content: start; min-height: 120px; padding: 18px; border: 2px solid var(--xp-border); border-radius: 16px; background: #fff; text-align: start; cursor: pointer; }
+.routing-menu-card strong { font-size: 20px; color: var(--navy); }
+.routing-menu-card small { color: #3d556e; font-size: 14px; line-height: 1.6; }
+.routing-menu-card:hover, .routing-menu-card:focus-visible { border-color: #1f5fa8; background: #f3f8fd; }

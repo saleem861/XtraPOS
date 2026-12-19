@@ -228,6 +228,56 @@ public class MembershipPasskeyTests
     }
 
     [Fact]
+    public void DisplayCodeCarriesAMinuteStampSoASavedLinkStopsWorking()
+    {
+        var secret = Enumerable.Range(1, 32).Select(item => (byte)item).ToArray();
+        var token = MembershipTokens.CreateOpaqueToken();
+        var now = new DateTime(2026, 12, 19, 10, 0, 30, DateTimeKind.Utc);
+        var stamp = MembershipCounterStamp.Create(secret, token, now);
+        Assert.NotNull(stamp);
+        Assert.Equal(10, stamp!.Length);
+
+        // صالح الآن وخلال خمس دقائق (وقت يكفي لتسجيل أول مرة)، ثم ينتهي: رابط محفوظ في البيت لا يدخل شاشة البيع.
+        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp, now));
+        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp.ToUpperInvariant(), now.AddMinutes(5)));
+        Assert.False(MembershipCounterStamp.Valid(secret, token, stamp, now.AddMinutes(7)));
+        Assert.False(MembershipCounterStamp.Valid(secret, token, stamp, now.AddHours(3)));
+        // الدقيقة التالية ختمها مختلف، والختم لا ينفع لنقطة أخرى ولا بمفتاح شركة أخرى.
+        Assert.NotEqual(stamp, MembershipCounterStamp.Create(secret, token, now.AddMinutes(1)));
+        Assert.False(MembershipCounterStamp.Valid(secret, MembershipTokens.CreateOpaqueToken(), stamp, now));
+        Assert.False(MembershipCounterStamp.Valid(Enumerable.Range(2, 32).Select(item => (byte)item).ToArray(), token, stamp, now));
+        Assert.False(MembershipCounterStamp.Valid(secret, token, null, now));
+        Assert.False(MembershipCounterStamp.Valid(secret, token, "", now));
+        Assert.False(MembershipCounterStamp.Valid(null, token, stamp, now));
+        Assert.Null(MembershipCounterStamp.Create(null, token, now));
+    }
+
+    [Fact]
+    public void OnlyATillWithTheNewProgramAsksForTheStamp()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "xtrapos-relay-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var relay = new MembershipRelay(directory);
+            var now = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
+            var old = MembershipTokens.CreateOpaqueToken();
+            relay.TouchCounter(old, now, "محل التجربة");
+            Assert.False(relay.ReadWalletContext(old, now)!.Stamped);
+
+            var fresh = MembershipTokens.CreateOpaqueToken();
+            relay.TouchCounter(fresh, now, "محل التجربة", stamps: true);
+            Assert.True(relay.ReadWalletContext(fresh, now)!.Stamped);
+            // نشر لاحق لا يذكر الختم (اسم زبون البيع مثلاً) لا يلغي الحماية.
+            relay.TouchCounter(fresh, now, null, null, null, new MembershipCounterCustomer("sale1", "يحيى خضر", null, "ذهبي"));
+            Assert.True(relay.ReadWalletContext(fresh, now)!.Stamped);
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void CardColourFollowsTheCustomerTierUnlessTurnedOff()
     {
         var design = new MembershipCardDesign { Background = "#0a7d4f" };

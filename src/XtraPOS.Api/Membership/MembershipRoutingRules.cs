@@ -221,8 +221,8 @@ public static class MembershipRoutingRules
     }
 
     /// <summary>الصيغة المحفوظة: {"rules":[…],"excluded":[…]}. الصيغة الأولى (مصفوفة قواعد فقط) تُقرأ كذلك.</summary>
-    public static string SerializeDocument(IReadOnlyList<MembershipRoutingRule> rules, IReadOnlyList<Guid> excluded, bool allMembers = true) =>
-        JsonSerializer.Serialize(new MembershipRoutingDocument([.. rules], [.. excluded], allMembers), Json);
+    public static string SerializeDocument(IReadOnlyList<MembershipRoutingRule> rules, IReadOnlyList<Guid> excluded, bool allMembers = true, bool continueWithDiscount = true) =>
+        JsonSerializer.Serialize(new MembershipRoutingDocument([.. rules], [.. excluded], allMembers, continueWithDiscount), Json);
 
     public static MembershipRoutingDocument DeserializeDocument(string? json)
     {
@@ -232,7 +232,7 @@ public static class MembershipRoutingRules
         try
         {
             var document = JsonSerializer.Deserialize<MembershipRoutingDocument>(text, Json);
-            return new MembershipRoutingDocument(document?.Rules ?? [], document?.Excluded ?? [], document?.AllMembers);
+            return new MembershipRoutingDocument(document?.Rules ?? [], document?.Excluded ?? [], document?.AllMembers, document?.ContinueWithDiscount);
         }
         catch (JsonException)
         {
@@ -257,8 +257,12 @@ public static class MembershipRoutingRules
 /// <summary>Types: رموز التسعيرة لخاصية «نوع الزبون» فقط.</summary>
 public sealed record MembershipRoutingCondition(string Kind, decimal Value, bool Must, string[]? Types = null);
 
-/// <summary>AllMembers: null (قواعد محفوظة قبل الخيار) = مفعّل.</summary>
-public sealed record MembershipRoutingDocument(MembershipRoutingRule[]? Rules, Guid[]? Excluded, bool? AllMembers = null);
+/// <summary>
+/// AllMembers: null (قواعد محفوظة قبل الخيار) = مفعّل.
+/// ContinueWithDiscount («التقيد بالتحقق»، 19 ديسمبر 2026): null أو true = الزبون المُدخل رقمه يأخذ خصمه دون تحقق؛
+/// false = لا خصم إلا بعد التحقق ببطاقة العضوية.
+/// </summary>
+public sealed record MembershipRoutingDocument(MembershipRoutingRule[]? Rules, Guid[]? Excluded, bool? AllMembers = null, bool? ContinueWithDiscount = null);
 
 public sealed record MembershipRoutingRule(
     string Name,

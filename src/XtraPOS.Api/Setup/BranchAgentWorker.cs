@@ -531,7 +531,7 @@ public sealed class BranchAgentWorker(
             return true;
         }
 
-        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card, customer, businessId, iconVersion }, cancellationToken);
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card, customer, businessId, iconVersion, stamps = true }, cancellationToken);
         if (response is null || !response.IsSuccessStatusCode)
         {
             DiagnosticLog.Write(environment, "membership-counter", "public-publish-failed");

@@ -245,14 +245,18 @@ public sealed class MembershipService(
         await transaction.CommitAsync(cancellationToken);
     }
 
-    /// <summary>هل للزبون حساب عضوية نشط؟ null حين يتعذر الوصول إلى مكان العضوية.</summary>
+    /// <summary>
+    /// هل للزبون بطاقة عضوية نشطة؟ null حين يتعذر الوصول إلى مكان العضوية.
+    /// قرار المالك 19 ديسمبر 2026: أُلغيت عضوية حساب Google/Apple، فالعضوية هي البطاقة (Wallet) فقط.
+    /// حسابات Google/Apple القديمة تبقى محفوظة ولا تُحسب، فصاحبها يُعامل كمن لا بطاقة له حتى يفعّل بطاقته.
+    /// </summary>
     public async Task<bool?> HasActiveIdentityAsync(Guid customerId, CancellationToken cancellationToken)
     {
         try
         {
             await using var connection = await OpenCentralAsync(cancellationToken);
             await using var command = new SqlCommand(
-                "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities WHERE CustomerID = @customer AND Status = N'Active') THEN 1 ELSE 0 END;",
+                "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities WHERE CustomerID = @customer AND Status = N'Active' AND Provider = N'Wallet') THEN 1 ELSE 0 END;",
                 connection);
             command.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customerId;
             return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;

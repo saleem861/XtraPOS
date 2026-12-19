@@ -14,9 +14,10 @@ export function CustomerDisplayPage() {
   const [fullscreen, setFullscreen] = useState(false);
   // م4: رمز الإنترنت للزبائن، ظاهر دائماً حتى يُخفيه المدير أو المشرف.
   const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
-  // رمز التحقق بالعضوية الثابت لنقطة البيع: يبقى ظاهراً في كل المراحل إلا شاشة الشكر.
+  // رمز بطاقة العضوية لنقطة البيع (قرار المالك 19 ديسمبر 2026: البطاقة فقط، ولا رمز لحساب Google/Apple):
+  // يبقى ظاهراً في كل المراحل إلا شاشة الشكر، ويتجدد كل دقيقة، وتظهر عليه علامة النجاح عند التحقق.
   const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
-  // «بطاقة المحفظة»: رمز لمن ليس له عضوية، يمسحه فتُضاف بطاقته إلى Google Wallet أو Apple Wallet.
+  // الرمز نفسه بحجم أكبر لعرض «ربط الحساب».
   const [cardQr, setCardQr] = useState("");
   // «ربط الحساب»: البائع ضغط الزر لزبون بلا عضوية، فيظهر رمز الربط كبيراً مع عبارة تشجيع حتى يربط أو يخفيه البائع.
   const [linkOffer, setLinkOffer] = useState(false);
@@ -105,9 +106,7 @@ export function CustomerDisplayPage() {
     : state;
 
   const memberCode = member ?? (shown.phase === "idle" && shown.memberQr ? { qr: shown.memberQr, verified: false } : null);
-  // بعد نجاح التحقق لا حاجة لعرض البطاقة: الزبون عضو.
-  const card = cardQr && !memberCode?.verified ? cardQr : "";
-  const codes: DisplayCodes = { member: memberCode, wifi, card };
+  const codes: DisplayCodes = { member: memberCode, wifi };
 
   return (
     <div className="cd-root" dir="rtl" lang="ar">
@@ -171,31 +170,19 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
 interface DisplayCodes {
   member: { qr: string; verified: boolean } | null;
   wifi: { qr: string; ssid: string } | null;
-  card?: string;
 }
 
 /** بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط، فلا تغطّيان شيئاً. */
-function Codes({ codes, large = false, compact = false }: { codes: DisplayCodes; large?: boolean; compact?: boolean }) {
-  // العمود الضيق أثناء البيع يتسع لرمزين فقط: بطاقة المحفظة تظهر فيه إن لم يكن رمز الإنترنت ظاهراً.
-  const card = compact && codes.member && codes.wifi ? "" : codes.card;
-  if (!codes.member && !codes.wifi && !card) return null;
+function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean }) {
+  if (!codes.member && !codes.wifi) return null;
   return (
     <div className={large ? "cd-codes is-large" : "cd-codes"}>
       {codes.member ? (
         <div className={codes.member.verified ? "cd-code is-verified" : "cd-code"}>
-          <img src={codes.member.qr} alt="رمز التحقق بالعضوية" />
+          <img src={codes.member.qr} alt="رمز بطاقة العضوية" />
           <div>
-            <strong>{codes.member.verified ? "تم التحقق ✓" : "العضوية"}</strong>
-            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز للتحقق من عضويتك"}</span>
-          </div>
-        </div>
-      ) : null}
-      {card ? (
-        <div className="cd-code is-card">
-          <img src={card} alt="رمز بطاقة العضوية" />
-          <div>
-            <strong>بطاقة عضوية مجانية</strong>
-            <span>امسح الرمز وفعّل بطاقة عضويتك بالبصمة</span>
+            <strong>{codes.member.verified ? "تم التحقق ✓" : "بطاقة العضوية"}</strong>
+            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز وابصم لفتح بطاقتك"}</span>
           </div>
         </div>
       ) : null}
@@ -258,7 +245,7 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
             {state.discount !== "0.00" ? <div><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
           </dl>
           <div className="cd-due"><span>المطلوب</span><strong>{state.total}</strong><span>شيكل</span></div>
-          <Codes codes={codes} compact />
+          <Codes codes={codes} />
         </aside>
       </main>
     </>

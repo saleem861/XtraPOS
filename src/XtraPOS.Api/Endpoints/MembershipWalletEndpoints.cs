@@ -24,6 +24,7 @@ public static class MembershipWalletEndpoints
         app.MapPost("/api/membership/my-card/options", PasskeyOpenOptions);
         app.MapPost("/api/membership/my-card/open", PasskeyOpen);
         app.MapPost("/api/membership/my-card/code", PasskeyCode);
+        app.MapPost("/api/membership/my-card/deliver", PasskeyDeliver);
         app.MapGet("/api/membership/card-app.webmanifest", CardApp);
         app.MapGet("/api/membership/card-icon/{business:guid}/{size:int}", CardIcon);
         app.MapGet("/api/membership/upgrade", UpgradeOfferAsync);
@@ -36,10 +37,12 @@ public static class MembershipWalletEndpoints
         app.MapPut("/api/customers/membership-card-design", SaveDesignAsync);
     }
 
-    private static async Task<IResult> ContextAsync(string token, string? ticket, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    private static async Task<IResult> ContextAsync(string token, string? ticket, string? s, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
     {
         var context = await wallet.ContextAsync(token, cancellationToken);
         if (context is null) return Results.Json(new { code = "MEMBERSHIP_REQUEST_NOT_FOUND", message = Arabic("MEMBERSHIP_REQUEST_NOT_FOUND") }, statusCode: StatusCodes.Status404NotFound);
+        // رمز شاشة الزبون بختم قديم (صورة أو رابط محفوظ): يُعامل كرمز منتهٍ، فيمسح الزبون الرمز الظاهر الآن.
+        if (!wallet.StampOk(context, token, s)) return Results.Ok(new { kind = "Expired", stale = true });
         var saved = wallet.ReadTicket(ticket);
         // معاينة البطاقة قبل إنشائها: التصميم نفسه باسم الزبون إن عُرف.
         var preview = MembershipWalletCardFace.From(saved?.Number ?? "", context.CustomerName ?? saved?.Name ?? "", null, context.ShopName, context.Card, context.Tier ?? saved?.Tier);
@@ -69,7 +72,7 @@ public static class MembershipWalletEndpoints
         }
         try
         {
-            var issued = await wallet.IssueAsync(token, body?.Name, body?.Phone, body?.Ticket, own, cancellationToken);
+            var issued = await wallet.IssueAsync(token, body?.Name, body?.Phone, body?.Ticket, own, cancellationToken, stamp: body?.Stamp);
             return Results.Ok(new
             {
                 kind = issued.Kind,
@@ -200,7 +203,7 @@ public static class MembershipWalletEndpoints
         if (OwnOrigin(http, out var failure) is not string own) return failure!;
         try
         {
-            return Results.Ok(CreateOptions(await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken)));
+            return Results.Ok(CreateOptions(await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken, body?.Stamp)));
         }
         catch (MembershipException exception)
         {
@@ -213,7 +216,7 @@ public static class MembershipWalletEndpoints
         if (OwnOrigin(http, out var failure) is not string own) return failure!;
         try
         {
-            var opened = await wallet.PasskeyRegisterAsync(token, body?.State, body?.Name, body?.Phone, Bytes(body?.ClientDataJson), Bytes(body?.AttestationObject), own, cancellationToken);
+            var opened = await wallet.PasskeyRegisterAsync(token, body?.State, body?.Name, body?.Phone, Bytes(body?.ClientDataJson), Bytes(body?.AttestationObject), own, cancellationToken, Remembered(http));
             return Results.Ok(OpenedBody(opened));
         }
         catch (MembershipException exception)
@@ -238,12 +241,21 @@ public static class MembershipWalletEndpoints
         if (OwnOrigin(http, out var failure) is not string own) return failure!;
         try
         {
-            return Results.Ok(OpenedBody(await wallet.PasskeyOpenAsync(body?.State, body?.Id, Bytes(body?.ClientDataJson), Bytes(body?.AuthenticatorData), Bytes(body?.Signature), own, cancellationToken)));
+            return Results.Ok(OpenedBody(await wallet.PasskeyOpenAsync(body?.State, body?.Id, Bytes(body?.ClientDataJson), Bytes(body?.AuthenticatorData), Bytes(body?.Signature), own, cancellationToken, body?.Token, body?.Stamp)));
         }
         catch (MembershipException exception)
         {
             return Failure(exception);
         }
+    }
+
+    private static async Task<IResult> PasskeyDeliver(PasskeyBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is null) return failure!;
+        var delivered = await wallet.PasskeyDeliverAsync(body?.Session, body?.Token, body?.Stamp, cancellationToken);
+        return delivered is null
+            ? Results.Json(new { code = "MEMBERSHIP_PASSKEY_EXPIRED", message = Arabic("MEMBERSHIP_PASSKEY_EXPIRED") }, statusCode: StatusCodes.Status401Unauthorized)
+            : Results.Ok(new { delivered });
     }
 
     private static IResult PasskeyCode(PasskeyBody? body, HttpContext http, MembershipWalletService wallet)
@@ -497,6 +509,7 @@ public static class MembershipWalletEndpoints
         public string? Name { get; set; }
         public string? Phone { get; set; }
         public string? Ticket { get; set; }
+        public string? Stamp { get; set; }
     }
 
     private sealed class PasskeyBody
@@ -511,6 +524,9 @@ public static class MembershipWalletEndpoints
         public string? AttestationObject { get; set; }
         public string? AuthenticatorData { get; set; }
         public string? Signature { get; set; }
+        /// <summary>رمز النقطة الذي مسحه العضو من شاشة الزبون: بطاقته تصل ذلك الكاشير.</summary>
+        public string? Token { get; set; }
+        public string? Stamp { get; set; }
     }
 
     private sealed class ScanBody

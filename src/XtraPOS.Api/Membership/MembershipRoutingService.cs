@@ -15,7 +15,8 @@ public sealed record MembershipRoutingRuleSet(
     DateTime? UpdatedAt,
     string? UpdatedByName,
     IReadOnlyList<Guid>? Excluded = null,
-    bool AllMembers = true);
+    bool AllMembers = true,
+    bool ContinueWithDiscount = true);
 
 /// <summary>زبون في «استعراض الزبائن»: من تشمله القواعد، ولماذا، وهل استُثني.</summary>
 public sealed record MembershipRoutingPreviewRow(
@@ -44,6 +45,10 @@ public sealed class MembershipRoutingService(
     public const string OperationType = "MembershipRoutingRules";
     private static readonly TimeSpan CacheLifetime = TimeSpan.FromSeconds(60);
     private static readonly ConcurrentDictionary<Guid, (DateTime At, MembershipRoutingRuleSet Set)> Cache = new();
+
+    /// <summary>«التقيد بالتحقق»: هل يتابع البيع بخصم الزبون دون تحقق؟ (الافتراضي نعم)</summary>
+    public async Task<bool> ContinueWithDiscountAsync(Guid businessId, CancellationToken cancellationToken) =>
+        (await CachedRulesAsync(businessId, cancellationToken)).ContinueWithDiscount;
 
     public async Task<MembershipRoutingDecision> DecideAsync(Guid businessId, Guid customerId, CancellationToken cancellationToken)
     {
@@ -201,7 +206,7 @@ public sealed class MembershipRoutingService(
         await using (var command = new SqlCommand(
             $"""
              SELECT customer.CustomerID, customer.CustomerNumber, customer.Name, price.PriceCode, price.PriceName,
-                    {(hasIdentityTable ? "CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities AS identityRow WHERE identityRow.CustomerID = customer.CustomerID AND identityRow.Status = N'Active') THEN 1 ELSE 0 END" : "0")}
+                    {(hasIdentityTable ? "CASE WHEN EXISTS (SELECT 1 FROM dbo.CustomerMembershipIdentities AS identityRow WHERE identityRow.CustomerID = customer.CustomerID AND identityRow.Status = N'Active' AND identityRow.Provider = N'Wallet') THEN 1 ELSE 0 END" : "0")}
              FROM dbo.Customers AS customer
              LEFT JOIN dbo.PriceTypes AS price ON price.PriceTypeID = customer.PriceTypeID
              WHERE customer.BusinessID = @business AND customer.IsActive = 1;
@@ -310,11 +315,11 @@ public sealed class MembershipRoutingService(
             ?? new MembershipRoutingRuleSet([], true, null, null, [], true);
     }
 
-    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, IReadOnlyList<Guid>? wantedExcluded, bool allMembers, CancellationToken cancellationToken)
+    public async Task<object> SaveAsync(PosDeviceContext actor, IReadOnlyList<MembershipRoutingRule> wanted, IReadOnlyList<Guid>? wantedExcluded, bool allMembers, CancellationToken cancellationToken, bool continueWithDiscount = true)
     {
         var rules = MembershipRoutingRules.Validate(wanted);
         var excluded = MembershipRoutingRules.ValidateExcluded(wantedExcluded);
-        var json = MembershipRoutingRules.SerializeDocument(rules, excluded, allMembers);
+        var json = MembershipRoutingRules.SerializeDocument(rules, excluded, allMembers, continueWithDiscount);
         await using var branch = await purchases.OpenLocalAsync(cancellationToken);
         if (!await CustomerPurchasesService.TableExistsAsync(branch, "dbo.MembershipRoutingRules", cancellationToken))
         {
@@ -493,7 +498,8 @@ public sealed class MembershipRoutingService(
             DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
             reader.IsDBNull(2) ? null : reader.GetString(2),
             document.Excluded ?? [],
-            document.AllMembers ?? true);
+            document.AllMembers ?? true,
+            document.ContinueWithDiscount ?? true);
     }
 
     private static async Task InsertAsync(
