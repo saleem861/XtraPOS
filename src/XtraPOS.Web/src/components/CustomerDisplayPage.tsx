@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { customerDisplayChannel, THANKS_SECONDS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
+import { fillCustomerScreen } from "../customerDisplay/posWindowPlacement";
 import { membershipDisplayUpdate } from "../membership/membershipDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
 import "./customerDisplay.css";
@@ -84,6 +85,22 @@ export function CustomerDisplayPage() {
     const sync = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", sync);
     return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  // تكبير تلقائي: النافذة تملأ شاشة الزبون كاملة فور فتحها، ومن جديد إذا سُحبت إليها أو صغُرت.
+  // ننتظر حتى تثبت النافذة في مكانها (لا نقاوم السحب)، ولا نملأ شاشة البائع أبداً.
+  useEffect(() => {
+    if (window.matchMedia?.("(display-mode: fullscreen)").matches) return;
+    fillCustomerScreen();
+    let lastX = window.screenX;
+    let lastY = window.screenY;
+    const timer = window.setInterval(() => {
+      const still = window.screenX === lastX && window.screenY === lastY;
+      lastX = window.screenX;
+      lastY = window.screenY;
+      if (still && !document.fullscreenElement) fillCustomerScreen();
+    }, 700);
+    return () => window.clearInterval(timer);
   }, []);
 
   // Full screen on its own: tried on open, and again on the first touch or key if the browser refused.
