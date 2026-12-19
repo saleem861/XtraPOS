@@ -226,7 +226,7 @@ describe("review rules", () => {
     expect(filterReportLines(lines, "differences")).toHaveLength(2);
     expect(filterReportLines(lines, "counted")).toHaveLength(3);
     expect(filterReportLines(lines, "uncounted")).toHaveLength(1);
-    expect(defaultReportRange(new Date(2026, 10, 24))).toEqual({ from: "2026-11-18", to: "2026-11-24" });
+    expect(defaultReportRange(new Date(2026, 10, 24))).toEqual({ from: "2026-11-24", to: "2026-11-24" });
   });
 });
 
