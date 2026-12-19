@@ -8483,8 +8483,10 @@ html.pos-fit .app:has(.pos-workspace) {
 
 /* 14 ديسمبر: «مؤشر النمو» (اليوم والوردية) في الفراغ بين أزرار الإجراءات ولوحة الأرقام.
    لا يغيّر قاعدة لوحة الأرقام: تبقى ملتصقة بأسفل الشريط، والمؤشر في منتصف الفراغ ويُقص إن ضاق المكان. */
-.pos-sidebar.pos-pro > .pos-side-card.pos-growth-card { flex: 0 1 auto; min-height: 0; margin-top: auto; overflow: hidden; }
-.pos-growth-card h3 small.pos-growth-asof { margin-inline-start: auto; color: #4b6375; font-size: 14px; font-weight: 600; }
+/* 19 ديسمبر: المالك طلب رفع المؤشر للأعلى، فصار تحت أزرار الإجراءات مباشرة والفراغ يذهب لبطاقة الأهداف/فوق لوحة الأرقام. */
+.pos-sidebar.pos-pro > .pos-side-card.pos-growth-card { flex: 0 1 auto; min-height: 0; margin-top: 0; overflow: hidden; }
+.pos-growth-card h3 { font-size: 20px; }
+.pos-growth-card h3 small.pos-growth-asof { margin-inline-start: auto; color: #4b6375; font-size: 18px; font-weight: 700; }
 .pos-growth-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pos-growth-gauge {
   display: flex;
@@ -8498,24 +8500,24 @@ html.pos-fit .app:has(.pos-workspace) {
   background: #f7fbfc;
   text-align: center;
 }
-.pos-growth-title { color: #17324d; font-size: 15px; font-weight: 700; }
+.pos-growth-title { color: #17324d; font-size: 19px; font-weight: 800; }
 .pos-growth-gauge svg { width: 100%; max-width: 150px; height: auto; }
 .pos-growth-track { fill: none; stroke: #e1e9ee; stroke-width: 10; stroke-linecap: round; }
 .pos-growth-fill { fill: none; stroke-width: 10; stroke-linecap: round; stroke: #8aa0b0; }
 .pos-growth-needle { stroke: #17324d; stroke-width: 3; stroke-linecap: round; }
 .pos-growth-hub { fill: #17324d; }
-.pos-growth-value { font-size: 28px; line-height: 1.1; font-weight: 800; color: #4b6375; }
-.pos-growth-gauge small { color: #34495a; font-size: 14px; font-weight: 600; line-height: 1.35; }
+.pos-growth-value { font-size: 40px; line-height: 1.05; font-weight: 900; color: #4b6375; }
+.pos-growth-gauge small { color: #34495a; font-size: 18px; font-weight: 700; line-height: 1.35; }
 .pos-growth-gauge.is-up .pos-growth-fill { stroke: #1f9d61; }
 .pos-growth-gauge.is-up .pos-growth-value { color: #1a8a55; }
 .pos-growth-gauge.is-near .pos-growth-fill { stroke: #e0a100; }
 .pos-growth-gauge.is-near .pos-growth-value { color: #b07d00; }
 .pos-growth-gauge.is-down .pos-growth-fill { stroke: #d64545; }
 .pos-growth-gauge.is-down .pos-growth-value { color: #c43c3c; }
-.pos-growth-progress { display: block; width: 86%; height: 7px; margin-top: 3px; border-radius: 999px; background: #e1e9ee; overflow: hidden; }
+.pos-growth-progress { display: block; width: 86%; height: 10px; margin-top: 3px; border-radius: 999px; background: #e1e9ee; overflow: hidden; }
 .pos-growth-progress > span { display: block; height: 100%; border-radius: inherit; background: #178d96; }
-.pos-growth-gauge small.pos-growth-pace { font-size: 13px; font-weight: 600; color: #4b6375; }
-.pos-growth-basis { display: block; margin-top: 6px; color: #34495a; font-size: 13.5px; line-height: 1.4; text-align: center; }
+.pos-growth-gauge small.pos-growth-pace { font-size: 17px; font-weight: 700; color: #4b6375; }
+.pos-growth-basis { display: block; margin-top: 6px; color: #34495a; font-size: 16px; font-weight: 600; line-height: 1.4; text-align: center; }
 html.is-phone .pos-growth-card { display: none; }
 
 /* نتيجة العد الثاني: المبلغ المفترض والفارق والحالة ثم تبرير اختياري */
