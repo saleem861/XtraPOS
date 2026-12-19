@@ -1428,3 +1428,10 @@ html.is-phone .return-sources .purchase-dialog-actions button { min-height: 50px
 html.is-phone .return-sources-need { gap: 4px 12px; font-size: 14px; }
 html.is-phone .purchase-returns-strip { flex-direction: column; }
 html.is-phone .purchase-return-chip { width: 100%; }
+
+/* إنذار الأصناف السرية وشارة الشكاوى على الهاتف: أعلى الشاشة الرئيسية لا في الهيدر (19 ديسمبر 2026). */
+html.is-phone .home-phone-alerts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+html.is-phone .home-phone-alerts:empty { display: none; }
+html.is-phone .home-phone-alerts .secret-alarm { max-width: none; }
+html.is-phone .home-phone-alerts .secret-alarm-text,
+html.is-phone .home-phone-alerts .cf-badge-text { display: inline; }

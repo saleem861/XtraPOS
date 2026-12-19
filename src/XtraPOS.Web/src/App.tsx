@@ -59,7 +59,7 @@ import {
   createCounterDatabase,
   type CounterDatabaseInput,
 } from "./api/centralHost";
-import { isMobileDevice } from "./centralHost/mobile";
+import { isMobileDevice, isPhoneUi } from "./centralHost/mobile";
 import { returnToPosScreen } from "./customerDisplay/posWindowPlacement";
 
 type Phase =
@@ -658,8 +658,8 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
           <>
             <span className="topbar-rule" aria-hidden="true" />
             <CentralLinkBadge />
-            {phase.kind === "home" ? <SecretItemsAlarm session={phase.session} /> : null}
-            {phase.kind === "home" ? <ComplaintsBadge session={phase.session} /> : null}
+            {phase.kind === "home" && !isPhoneUi() ? <SecretItemsAlarm session={phase.session} /> : null}
+            {phase.kind === "home" && !isPhoneUi() ? <ComplaintsBadge session={phase.session} /> : null}
             {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
             <div className="topbar-actions">
               <button className="topbar-pill" type="button" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" />الرئيسية</button>

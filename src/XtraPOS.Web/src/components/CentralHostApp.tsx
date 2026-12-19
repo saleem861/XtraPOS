@@ -175,8 +175,9 @@ export function CentralHostApp({
           <span className="topbar-title-fallback">المركز</span>
         </h1>
         <div className="topbar-actions">
-          {view.kind === "home" ? <SecretItemsAlarm session={view.session} /> : null}
-            {view.kind === "home" ? <ComplaintsBadge session={view.session} /> : null}
+          {/* على الهاتف يبقى الهيدر كما كان: الإنذار والشكاوى أعلى الشاشة الرئيسية بدلاً منه. */}
+          {view.kind === "home" && !mobile ? <SecretItemsAlarm session={view.session} /> : null}
+          {view.kind === "home" && !mobile ? <ComplaintsBadge session={view.session} /> : null}
           {view.kind === "home" ? <IncomingCashBadge session={view.session} /> : null}
           {view.kind === "home" && phoneHome ? (
             <button
