@@ -248,6 +248,9 @@ public sealed class CentralMigrationRunner
     // «تقييم الموظفين»: فحوص التدقيق وسجلها واعتماد العلامة الشهرية (دليل التدقيق المالي، 19 ديسمبر 2026). Central only. Additive.
     public const string StaffAuditMigrationId = "087_CentralStaffAudit";
     public const string StaffAuditMigrationName = "Staff audit checks, history and monthly score approvals";
+    // «أهداف البائعين» و«ملاحظات الزبائن» (المالك 19 ديسمبر 2026). Central only. Additive.
+    public const string SalesTargetsMigrationId = "088_CentralSalesTargets";
+    public const string SalesTargetsMigrationName = "Sales targets and customer feedback";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -339,6 +342,7 @@ public sealed class CentralMigrationRunner
         (SecretItemsMigrationId, SecretItemsMigrationName, "XtraPOS.Api.Data.Central.Migrations.085_CentralSecretItems.sql"),
         (PurchaseReturnsMigrationId, PurchaseReturnsMigrationName, "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
         (StaffAuditMigrationId, StaffAuditMigrationName, "XtraPOS.Api.Data.Central.Migrations.087_CentralStaffAudit.sql"),
+        (SalesTargetsMigrationId, SalesTargetsMigrationName, "XtraPOS.Api.Data.Central.Migrations.088_CentralSalesTargets.sql"),
     ];
 
     private static readonly string ApplicationVersion =

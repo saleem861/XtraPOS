@@ -2,6 +2,7 @@ import { Home, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
 import { IncomingCashBadge } from "./components/IncomingCashBadge";
 import { SecretItemsAlarm } from "./components/SecretItems";
+import { ComplaintsBadge } from "./components/CustomerFeedback";
 import { useEffect, useRef, useState } from "react";
 import {
   claimLocalDeviceRegistration,
@@ -658,6 +659,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             <span className="topbar-rule" aria-hidden="true" />
             <CentralLinkBadge />
             {phase.kind === "home" ? <SecretItemsAlarm session={phase.session} /> : null}
+            {phase.kind === "home" ? <ComplaintsBadge session={phase.session} /> : null}
             {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
             <div className="topbar-actions">
               <button className="topbar-pill" type="button" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" />الرئيسية</button>

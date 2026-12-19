@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award } from "lucide-react";
+import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -35,6 +35,8 @@ import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
 import { BranchLocationsScreen } from "./BranchLocationsScreen";
+import { SalesTargetsReportScreen, SalesTargetsSettingsScreen } from "./SalesTargets";
+import { CustomerComplaintsScreen, OPEN_COMPLAINTS } from "./CustomerFeedback";
 import { MoneyPointsScreen } from "./MoneyPointsScreen";
 import { CustomerStarsSettingsScreen } from "./CustomerStarsSettingsScreen";
 import { MembershipRoutingAuditScreen } from "./MembershipRoutingAuditScreen";
@@ -102,6 +104,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [showTargets, setShowTargets] = useState(false);
+  const [showTargetsReport, setShowTargetsReport] = useState(false);
+  const [showComplaints, setShowComplaints] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [licenseGate, setLicenseGate] = useState<LicenseGate | null>(null);
   const [licenseChecking, setLicenseChecking] = useState(false);
@@ -132,7 +137,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const isManager = isAdmin || user.roles.some((role) => role.roleCode === "Admin" || role.roleCode === "Manager" || role.roleName === "مدير" || role.roleName === "مدير النظام");
   const canConfigureDevice = isAdmin || user.permissions.includes("Devices.ConfigureCurrent") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
   // «الإعدادات» (ومعها «تنظيم الواجهة») كما كانت: لمن يملك إعداداً واحداً على الأقل، لا للكاشير.
-  const canOpenSettings = isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
+  // «أهداف البائعين» و«شكاوى الزبائن»: مدير النظام والمدير والمشرف.
+  const isLead = isManager || canReviewDrawer;
+  const canOpenSettings = isLead || isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
   const canManageCustomers = isAdmin || user.permissions.includes("Customers.Manage");
   const canCreateCustomers = canManageCustomers || user.permissions.includes("Customers.Create");
   const canViewCustomers = canCreateCustomers || user.permissions.includes("Customers.View");
@@ -222,6 +229,11 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "audit.routing", group: AUDIT, title: "التحقق", description: "من ظهرت له شاشة التحقق ونتيجتها", icon: UserCheck, open: () => setShowRoutingAudit(true) },
       { id: "audit.staff", group: AUDIT, title: "تقييم الموظفين", description: "فحوص التدقيق وعلامة كل موظف من 100", icon: Award, open: () => setShowStaffAudit(true) },
     ] : []),
+    ...(isLead ? [
+      { id: "audit.targets", group: AUDIT, title: "أهداف الموظفين", description: "نتائج الأهداف لكل شيفت وموظف", icon: Trophy, open: () => setShowTargetsReport(true) },
+      { id: "home.complaints", group: HOME_GROUP, title: "شكاوى الزبائن", description: "ملاحظات الجودة والسعر والإجراء", icon: MessageSquareWarning, open: () => setShowComplaints(true) },
+      { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
+    ] : []),
     ...(canReviewDrawer && canSeeProfit ? [
       { id: "audit.profit", group: AUDIT, title: "تقرير الربح والخسارة", description: "النتيجة وسببها والتوصية", icon: TrendingUp, open: () => setShowProfitLoss(true) },
       { id: "audit.fixedCosts", group: AUDIT, title: "التكاليف الثابتة", description: "إيجار، اتصالات، ضريبة", icon: Wallet, open: () => setShowFixedCosts(true) },
@@ -293,10 +305,23 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowPurchases(false);
       setShowTransfers(false);
       setShowAi(false);
+      setShowTargets(false);
+      setShowTargetsReport(false);
+      setShowComplaints(false);
       setResetOpen(false);
     };
     window.addEventListener("xtrapos-home", home);
-    return () => window.removeEventListener("xtrapos-home", home);
+    // شارة «شكاوى» في الهيدر: تفتح القائمة من أي شاشة.
+    const complaints = () => {
+      home();
+      window.dispatchEvent(new Event("xtrapos-home"));
+      setShowComplaints(true);
+    };
+    window.addEventListener(OPEN_COMPLAINTS, complaints);
+    return () => {
+      window.removeEventListener("xtrapos-home", home);
+      window.removeEventListener(OPEN_COMPLAINTS, complaints);
+    };
   }, []);
 
   // بوابة الترخيص: تُقرأ عند الفتح وبعد الرجوع من «ترخيص VellPOS» (التفعيل أو إعادة الفحص).
@@ -489,6 +514,14 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <ProfitLossScreen session={session} onBack={() => setShowProfitLoss(false)} onFixedCosts={() => setShowFixedCosts(true)} />;
   }
 
+  if (showTargetsReport && isLead) {
+    return <SalesTargetsReportScreen session={session} onBack={() => setShowTargetsReport(false)} />;
+  }
+
+  if (showComplaints && isLead) {
+    return <CustomerComplaintsScreen session={session} onBack={() => setShowComplaints(false)} />;
+  }
+
   // «التدقيق والمراجعة»: للمشرف والمدير.
   if (showAudit && canReviewDrawer) {
     return (
@@ -555,6 +588,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               <small>فحوص التدقيق وعلامة كل موظف من 100</small>
             </span>
           </button>
+          {isLead ? (
+            <button className="home-nav-card" type="button" data-screen="audit.targets" onClick={() => setShowTargetsReport(true)}>
+              <span className="home-nav-icon" aria-hidden="true"><Trophy /></span>
+              <span>
+                <strong>أهداف الموظفين</strong>
+                <small>نتائج الأهداف لكل شيفت وموظف</small>
+              </span>
+            </button>
+          ) : null}
           {canSeeProfit ? (
             <button className="home-nav-card" type="button" data-screen="audit.profit" onClick={() => setShowProfitLoss(true)}>
               <span className="home-nav-icon" aria-hidden="true"><TrendingUp /></span>
@@ -614,6 +656,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
 
   if (showLocations && canConfigureDevice) {
     return <BranchLocationsScreen session={session} context={settingsContext} onBack={() => setShowLocations(false)} />;
+  }
+
+  if (showTargets && isLead) {
+    return <SalesTargetsSettingsScreen session={session} context={settingsContext} onBack={() => setShowTargets(false)} />;
   }
 
   if (showMoneyPoints && canConfigureDrawer) {
@@ -706,6 +752,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 <span>
                   <strong>تحديد المواقع</strong>
                   <small>موقع كل فرع على الخريطة</small>
+                </span>
+              </button>
+            ) : null}
+            {isLead ? (
+              <button className="home-nav-card" type="button" data-screen="settings.targets" disabled={pending} onClick={() => setShowTargets(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><Target /></span>
+                <span>
+                  <strong>أهداف البائعين</strong>
+                  <small>أهداف الشيفت والموظفين وفترتها</small>
                 </span>
               </button>
             ) : null}
@@ -869,6 +924,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <small>إدارة الزبائن والحسابات</small>
           </span>
         </button>
+        {isLead ? (
+          <button className="home-nav-card" type="button" data-screen="home.complaints" onClick={() => setShowComplaints(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><MessageSquareWarning /></span>
+            <span>
+              <strong>شكاوى الزبائن</strong>
+              <small>ملاحظات الجودة والسعر والإجراء</small>
+            </span>
+          </button>
+        ) : null}
         {isManager ? (
           <button className="home-nav-card" type="button" data-screen="home.ai" onClick={() => setShowAi(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
