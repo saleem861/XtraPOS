@@ -108,6 +108,7 @@ export function CustomersMenuScreen({ session, user, onBack, initialView = "menu
               key={card.title}
               type="button"
               className={`customers-menu-card customers-menu-card-${card.tone}`}
+              data-screen={card.title === "إضافة زبون جديد" ? "customers.add" : card.title === "ديون الزبائن" ? "customers.debts" : card.title === "مشتريات الزبون" ? "customers.purchases" : "customers.browse"}
               disabled={!active}
               aria-disabled={!active}
               onClick={active ? () => { setNotice(""); setView(card.title === "إضافة زبون جديد" ? "add" : card.title === "ديون الزبائن" ? "debts" : card.title === "مشتريات الزبون" ? "purchases" : "browse"); } : undefined}

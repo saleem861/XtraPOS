@@ -245,6 +245,7 @@ export function HomeShortcutsDock({ shortcuts, onEdit }: DockProps) {
                 key={shortcut.id}
                 type="button"
                 className="shortcuts-card"
+                data-screen={shortcut.id}
                 onClick={() => {
                   setOpen(false);
                   shortcut.open();

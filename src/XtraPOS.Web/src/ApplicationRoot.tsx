@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
+import { NewWindowMenu } from "./components/OpenInNewWindow";
 import { traceUi } from "./diagnostics/trace";
 import App from "./App";
 import { MembershipDisplayPage } from "./components/MembershipDisplayPage";
@@ -80,5 +81,10 @@ export function ApplicationRoot({
     );
   }
 
-  return <App onNavigate={onNavigate} />;
+  return (
+    <>
+      <App onNavigate={onNavigate} />
+      <NewWindowMenu />
+    </>
+  );
 }

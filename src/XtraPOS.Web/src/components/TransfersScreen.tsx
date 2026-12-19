@@ -158,11 +158,11 @@ export function TransfersScreen({ session, userName = "", start = "menu", onBack
         </p>
       ) : null}
       <div className="home-nav">
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() })}>
+        <button className="home-nav-card" type="button" data-screen="transfers.new" onClick={() => setView({ kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() })}>
           <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
           <span><strong>تحويل بضاعة</strong><small>تحويل أصناف من فرع إلى فرع أو مستودع</small></span>
         </button>
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "browse" })}>
+        <button className="home-nav-card" type="button" data-screen="transfers.browse" onClick={() => setView({ kind: "browse" })}>
           <span className="home-nav-icon" aria-hidden="true"><ReceiptText /></span>
           <span><strong>استعراض</strong><small>التحويلات، والواردة بانتظار الاستلام</small></span>
         </button>

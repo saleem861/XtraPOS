@@ -12,6 +12,7 @@ import { AiAssistantScreen } from "./AiAssistantScreen";
 import { CustomersMenuScreen, type CustomersMenuView } from "./CustomersMenuScreen";
 import { HOME_GROUP, HomeShortcutsDock, HomeShortcutsSettingsScreen, useHomeShortcutIds, type HomeShortcut } from "./HomeShortcuts";
 import { ScreenHeader } from "./ScreenHeader";
+import { takeRequestedScreen } from "./OpenInNewWindow";
 import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { ItemCreateScreen } from "./ItemCreateScreen";
@@ -242,6 +243,21 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const activeShortcuts = shortcutIds
     .map((id) => allShortcuts.find((shortcut) => shortcut.id === id))
     .filter((shortcut): shortcut is HomeShortcut => Boolean(shortcut));
+
+  // نافذة فُتحت من «فتح بنافذة جديدة»: تفتح الشاشة المطلوبة مباشرة (إن كانت ضمن صلاحيات هذا المستخدم).
+  useEffect(() => {
+    const requested = takeRequestedScreen();
+    if (!requested) return;
+    if (requested === "settings.ui") {
+      if (canOpenSettings) {
+        setShowSettings(true);
+        setShowUiSettings(true);
+      }
+      return;
+    }
+    allShortcuts.find((shortcut) => shortcut.id === requested)?.open();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const home = () => {
@@ -476,49 +492,49 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           onBack={() => setShowAudit(false)}
         />
         <div className="home-nav">
-          <button className="home-nav-card" type="button" onClick={() => setShowSales(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.sales" onClick={() => setShowSales(true)}>
             <span className="home-nav-icon" aria-hidden="true"><ReceiptText /></span>
             <span>
               <strong>المبيعات</strong>
               <small>مراجعة المبيعات وتصديرها</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowErrors(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.errors" onClick={() => setShowErrors(true)}>
             <span className="home-nav-icon" aria-hidden="true"><TriangleAlert /></span>
             <span>
               <strong>الأخطاء</strong>
               <small>أخطاء الموظفين بالجرار وتسويتها</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowDrawerReview(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.drawer" onClick={() => setShowDrawerReview(true)}>
             <span className="home-nav-icon" aria-hidden="true"><ClipboardList /></span>
             <span>
               <strong>مراجعة الجرد</strong>
               <small>عمليات جرار كل الفروع</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowExpenses(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.expenses" onClick={() => setShowExpenses(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
             <span>
               <strong>النفقات</strong>
               <small>تدقيق النفقات وعكسها</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowBudgets(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.budgets" onClick={() => setShowBudgets(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Landmark /></span>
             <span>
               <strong>الميزانيات</strong>
               <small>تدقيق الميزانيات وعكس الحركة</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowDrawerMoves(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.moves" onClick={() => setShowDrawerMoves(true)}>
             <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
             <span>
               <strong>حركات الجرار</strong>
               <small>التحويلات والنفقات والميزانيات لنقطة</small>
             </span>
           </button>
-          <button className="home-nav-card" type="button" onClick={() => setShowRoutingAudit(true)}>
+          <button className="home-nav-card" type="button" data-screen="audit.routing" onClick={() => setShowRoutingAudit(true)}>
             <span className="home-nav-icon" aria-hidden="true"><UserCheck /></span>
             <span>
               <strong>التحقق</strong>
@@ -526,7 +542,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
           {canSeeProfit ? (
-            <button className="home-nav-card" type="button" onClick={() => setShowProfitLoss(true)}>
+            <button className="home-nav-card" type="button" data-screen="audit.profit" onClick={() => setShowProfitLoss(true)}>
               <span className="home-nav-icon" aria-hidden="true"><TrendingUp /></span>
               <span>
                 <strong>تقرير الربح والخسارة</strong>
@@ -535,7 +551,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </button>
           ) : null}
           {canSeeProfit ? (
-            <button className="home-nav-card" type="button" onClick={() => setShowFixedCosts(true)}>
+            <button className="home-nav-card" type="button" data-screen="audit.fixedCosts" onClick={() => setShowFixedCosts(true)}>
               <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
               <span>
                 <strong>التكاليف الثابتة</strong>
@@ -636,7 +652,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </form>
         ) : (
           <div className="home-nav">
-            <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowUiSettings(true)}>
+            <button className="home-nav-card" type="button" data-screen="settings.ui" disabled={pending} onClick={() => setShowUiSettings(true)}>
               <span className="home-nav-icon" aria-hidden="true"><LayoutDashboard /></span>
               <span>
                 <strong>تنظيم الواجهة</strong>
@@ -644,25 +660,25 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               </span>
             </button>
             {canViewUsers ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowUsers(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.users" disabled={pending} onClick={() => setShowUsers(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Users /></span>
                 <span><strong>إدارة المستخدمين</strong></span>
               </button>
             ) : null}
             {canConfigureDrawer ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowDenominations(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.denominations" disabled={pending} onClick={() => setShowDenominations(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Coins /></span>
                 <span><strong>فئات النقد</strong></span>
               </button>
             ) : null}
             {canConfigureDevice ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowDeviceSettings(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.initialValues" disabled={pending} onClick={() => setShowDeviceSettings(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Monitor /></span>
                 <span><strong>القيم الأولية</strong></span>
               </button>
             ) : null}
             {canConfigureDevice ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowRename(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.rename" disabled={pending} onClick={() => setShowRename(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><PencilLine /></span>
                 <span>
                   <strong>إعادة تسمية الجهاز</strong>
@@ -671,7 +687,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               </button>
             ) : null}
             {canConfigureDevice ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowLocations(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.locations" disabled={pending} onClick={() => setShowLocations(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><MapPin /></span>
                 <span>
                   <strong>تحديد المواقع</strong>
@@ -680,7 +696,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               </button>
             ) : null}
             {canConfigureDrawer ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowMoneyPoints(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.moneyPoints" disabled={pending} onClick={() => setShowMoneyPoints(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><HandCoins /></span>
                 <span>
                   <strong>نقاط إرسال واستقبال المال</strong>
@@ -689,37 +705,37 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
               </button>
             ) : null}
             {canManageStars ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowStars(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.stars" disabled={pending} onClick={() => setShowStars(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Star /></span>
                 <span><strong>نجوم الزبائن</strong></span>
               </button>
             ) : null}
             {canManageStars ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowRouting(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.routing" disabled={pending} onClick={() => setShowRouting(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><UserCheck /></span>
                 <span><strong>توجيه التحقق</strong></span>
               </button>
             ) : null}
             {canManageStars ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowCardDesign(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.cardDesign" disabled={pending} onClick={() => setShowCardDesign(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><WalletCards /></span>
                 <span><strong>تصميم بطاقة العضوية</strong></span>
               </button>
             ) : null}
             {isAdmin ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowOperationLog(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.operationLog" disabled={pending} onClick={() => setShowOperationLog(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><ScrollText /></span>
                 <span><strong>سجل الترحيل</strong></span>
               </button>
             ) : null}
             {isAdmin && !session.follower ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowCentral(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.central" disabled={pending} onClick={() => setShowCentral(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Link2 /></span>
                 <span><strong>الربط المركزي</strong></span>
               </button>
             ) : null}
             {isAdmin ? (
-              <button className="home-nav-card" type="button" disabled={pending} onClick={() => setShowLicense(true)}>
+              <button className="home-nav-card" type="button" data-screen="settings.license" disabled={pending} onClick={() => setShowLicense(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><KeyRound /></span>
                 <span><strong>ترخيص VellPOS</strong></span>
               </button>
@@ -775,7 +791,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       </dl>
       <div className="home-nav">
         {onInventory ? (
-          <button className="home-nav-card home-nav-primary" type="button" onClick={onInventory}>
+          <button className="home-nav-card home-nav-primary" type="button" data-screen="home.inventory" onClick={onInventory}>
             <span className="home-nav-icon" aria-hidden="true"><ClipboardCheck /></span>
             <span>
               <strong>الجرد</strong>
@@ -784,13 +800,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canViewItems ? (
-          <button className="home-nav-card" type="button" onClick={() => openPos()}>
+          <button className="home-nav-card" type="button" data-screen="home.pos" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
             <span><strong>نقطة البيع</strong></span>
           </button>
         ) : null}
         {canViewItems ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowItems(true)}>
+          <button className="home-nav-card" type="button" data-screen="home.items" onClick={() => setShowItems(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Package /></span>
             <span><strong>الأصناف</strong></span>
           </button>
@@ -806,7 +822,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canReviewDrawer ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowAudit(true)}>
+          <button className="home-nav-card" type="button" data-screen="home.audit" onClick={() => setShowAudit(true)}>
             <span className="home-nav-icon" aria-hidden="true"><ShieldCheck /></span>
             <span>
               <strong>التدقيق والمراجعة</strong>
@@ -815,7 +831,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canManagePurchases ? (
-          <button className="home-nav-card" type="button" onClick={() => openPurchases("menu")}>
+          <button className="home-nav-card" type="button" data-screen="home.purchases" onClick={() => openPurchases("menu")}>
             <span className="home-nav-icon" aria-hidden="true"><Truck /></span>
             <span>
               <strong>الفواتير والتجار</strong>
@@ -824,7 +840,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canManageTransfers ? (
-          <button className="home-nav-card" type="button" onClick={() => openTransfers("menu")}>
+          <button className="home-nav-card" type="button" data-screen="home.transfers" onClick={() => openTransfers("menu")}>
             <span className="home-nav-icon" aria-hidden="true"><ArrowLeftRight /></span>
             <span>
               <strong>تحويل بضاعة</strong>
@@ -832,7 +848,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        <button className="home-nav-card" type="button" onClick={() => openCustomers("menu")}>
+        <button className="home-nav-card" type="button" data-screen="home.customers" onClick={() => openCustomers("menu")}>
           <span className="home-nav-icon" aria-hidden="true"><UsersRound /></span>
           <span>
             <strong>الزبائن</strong>
@@ -840,7 +856,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </span>
         </button>
         {isManager ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowAi(true)}>
+          <button className="home-nav-card" type="button" data-screen="home.ai" onClick={() => setShowAi(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
             <span>
               <strong>الذكاء الاصطناعي</strong>
@@ -849,7 +865,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {canOpenSettings ? (
-          <button className="home-nav-card" type="button" onClick={() => setShowSettings((open) => !open)}>
+          <button className="home-nav-card" type="button" data-screen="home.settings" onClick={() => setShowSettings((open) => !open)}>
             <span className="home-nav-icon" aria-hidden="true"><Settings /></span>
             <span><strong>الإعدادات</strong></span>
           </button>

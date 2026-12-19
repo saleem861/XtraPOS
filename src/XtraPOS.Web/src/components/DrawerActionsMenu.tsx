@@ -99,7 +99,7 @@ export function DrawerActionsMenu({
             const card = CARDS[action];
             const Icon = card.icon;
             return (
-              <button key={action} type="button" className={`drawer-action-card is-${action}`} onClick={() => onChoose(action)}>
+              <button key={action} type="button" className={`drawer-action-card is-${action}`} data-screen={`drawer.${action}`} onClick={() => onChoose(action)}>
                 <Icon />
                 <strong>{card.label}</strong>
                 <span>{card.hint}</span>
