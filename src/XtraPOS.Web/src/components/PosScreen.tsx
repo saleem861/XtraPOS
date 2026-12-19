@@ -36,6 +36,10 @@ import {
   type LucideIcon,
   LayoutGrid,
   ChevronDown,
+  Keyboard,
+  KeyboardOff,
+  Zap,
+  ZapOff,
 } from "lucide-react";
 import { isPhoneUi } from "../centralHost/mobile";
 import { InvoicePreview } from "./SaleA4Sheet";
@@ -140,6 +144,32 @@ const QUICK_ACTIONS: { label: string; icon: LucideIcon; title: string }[] = [
   { label: "شاشة", icon: Monitor, title: "شاشة الزبون" },
   { label: "مشتريات الزبون", icon: UserRoundSearch, title: "مشتريات الزبون في كل الفروع ونجومه" },
 ];
+
+const PHONE_KEYPAD_KEY = "xtrapos.pos.phoneKeypad";
+const PHONE_QUICK_ITEMS_KEY = "xtrapos.pos.phoneQuickItems";
+
+/** اختيار محفوظ على الجهاز (إظهار/إخفاء)؛ الافتراضي مخفي. */
+function readPhoneChoice(key: string): boolean {
+  try { return window.localStorage.getItem(key) === "1"; } catch { return false; }
+}
+
+function writePhoneChoice(key: string, on: boolean) {
+  try { window.localStorage.setItem(key, on ? "1" : "0"); } catch { /* التخزين غير متاح: يبقى الاختيار لهذه الجلسة فقط */ }
+}
+
+/** هل الشاشة طولية؟ يُتابع تدوير الهاتف. */
+function usePortrait(enabled: boolean): boolean {
+  const [portrait, setPortrait] = useState(() => enabled && typeof window.matchMedia === "function" && window.matchMedia("(orientation: portrait)").matches);
+  useEffect(() => {
+    if (!enabled || typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(orientation: portrait)");
+    const onChange = () => setPortrait(query.matches);
+    onChange();
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, [enabled]);
+  return portrait;
+}
 
 function placeEntryCaret(field: HTMLInputElement) {
   const pin = () => {
@@ -362,6 +392,12 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   // الموبايل: الإجراءات السريعة (الجرار، المحفوظات، تأجيل الدفع...) في لوحة تُفتح من أسفل الشاشة.
   const phone = isPhoneUi();
   const [phoneActions, setPhoneActions] = useState(false);
+  // الموبايل: لوحة الأرقام لخانة «رقم الصنف» مخفية حتى يطلبها المستخدم، والأصناف السريعة مخفية في الوضع الطولي.
+  // يبقى آخر اختيار للمستخدم محفوظاً على الجهاز.
+  const [phoneKeypad, setPhoneKeypad] = useState(() => readPhoneChoice(PHONE_KEYPAD_KEY));
+  const [phoneQuickItems, setPhoneQuickItems] = useState(() => readPhoneChoice(PHONE_QUICK_ITEMS_KEY));
+  const phonePortrait = usePortrait(phone);
+  const showQuickItems = !phone || !phonePortrait || phoneQuickItems;
   const [quantityTarget, setQuantityTarget] = useState<string | null>(null);
   const [quantityDraft, setQuantityDraft] = useState("");
   const [quantityError, setQuantityError] = useState("");
@@ -1837,6 +1873,43 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
 
   const priceTier = [...new Set(cart.lines.flatMap((line) => line.lineType === "Fixed" ? [line.priceTypeCode] : []))].join("، ");
 
+  const entryInput = (
+    <input
+      id="pos-fast-entry"
+      ref={entryRef}
+      dir="ltr"
+      autoComplete="off"
+      aria-autocomplete="none"
+      aria-label="رقم الصنف"
+      aria-describedby="pos-fast-help"
+      inputMode={phone ? (phoneKeypad ? "decimal" : "none") : undefined}
+      value={entry}
+      onChange={(event) => setEntry(event.target.value)}
+      placeholder="أدخل رقم الصنف أو امسح الباركود..."
+    />
+  );
+
+  function togglePhoneKeypad() {
+    const next = !phoneKeypad;
+    setPhoneKeypad(next);
+    writePhoneChoice(PHONE_KEYPAD_KEY, next);
+    const field = entryRef.current;
+    if (!field) return;
+    // يتغيّر نوع لوحة المفاتيح فقط عند إعادة التركيز: نُفقد التركيز ثم نعيده بعد تطبيق القيمة الجديدة.
+    field.inputMode = next ? "decimal" : "none";
+    field.blur();
+    requestAnimationFrame(() => {
+      field.focus({ preventScroll: true });
+      placeEntryCaret(field);
+    });
+  }
+
+  function togglePhoneQuickItems() {
+    const next = !phoneQuickItems;
+    setPhoneQuickItems(next);
+    writePhoneChoice(PHONE_QUICK_ITEMS_KEY, next);
+  }
+
   return (
     <section className="card pos-screen pos-workspace" onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
       <div className="pos-desktop-shell">
@@ -1846,18 +1919,20 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
       <div className="pos-toolbar">
         <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void submitEntry(); }}>
           <label htmlFor="pos-fast-entry">رقم الصنف</label>
-          <input
-            id="pos-fast-entry"
-            ref={entryRef}
-            dir="ltr"
-            autoComplete="off"
-            aria-autocomplete="none"
-            aria-label="رقم الصنف"
-            aria-describedby="pos-fast-help"
-            value={entry}
-            onChange={(event) => setEntry(event.target.value)}
-            placeholder="أدخل رقم الصنف أو امسح الباركود..."
-          />
+          {phone ? (
+            <span className="pos-fast-field">
+              {entryInput}
+              <button
+                type="button"
+                className={`pos-fast-keypad${phoneKeypad ? " is-on" : ""}`}
+                aria-pressed={phoneKeypad}
+                aria-label={phoneKeypad ? "إخفاء لوحة الأرقام" : "إظهار لوحة الأرقام"}
+                title={phoneKeypad ? "إخفاء لوحة الأرقام" : "إظهار لوحة الأرقام"}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={togglePhoneKeypad}
+              >{phoneKeypad ? <KeyboardOff aria-hidden="true" /> : <Keyboard aria-hidden="true" />}</button>
+            </span>
+          ) : entryInput}
           <button className="nav-button" type="submit"><CirclePlus className="pos-pro-icon" aria-hidden="true" />إضافة</button>
         </form>
         <button className="nav-button pos-item-search" type="button" aria-keyshortcuts={phone ? undefined : "F2"} onClick={() => setSearchOpen((open) => !open)}><Search className="pos-pro-icon" aria-hidden="true" />بحث عن صنف{phone ? null : <kbd className="pos-key-hint pos-key-hint-big" aria-hidden="true">F2</kbd>}</button>
@@ -2022,7 +2097,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         </div>
       ) : null}
       {message && !searchOpen ? <p className="status-error">{message}</p> : null}
-      <QuickItemsStrip session={session} onPick={(itemNumber) => void submitEntry(itemNumber)} />
+      {showQuickItems ? <QuickItemsStrip session={session} onPick={(itemNumber) => void submitEntry(itemNumber)} /> : null}
       <div className="actions pos-action-bar" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
         <button className="nav-button" type="button" onClick={() => void refreshPricesAndCosts()}><RefreshCw className="pos-pro-icon" aria-hidden="true" />تحديث الأسعار والتكاليف</button>
         {confirmClear ? (
@@ -2113,6 +2188,11 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
                 </span>
               );
             })}
+            {phone && phonePortrait ? (
+              <button type="button" className="pos-quick-items-toggle" aria-pressed={phoneQuickItems} title={phoneQuickItems ? "إخفاء الأصناف السريعة من شاشة البيع" : "إظهار الأصناف السريعة في شاشة البيع"} onClick={togglePhoneQuickItems}>
+                {phoneQuickItems ? <ZapOff aria-hidden="true" /> : <Zap aria-hidden="true" />}<span>{phoneQuickItems ? "إخفاء الاختصارات" : "إظهار الاختصارات"}</span>
+              </button>
+            ) : null}
             <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
         </section>
