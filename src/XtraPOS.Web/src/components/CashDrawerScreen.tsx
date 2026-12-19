@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { deviceHeaders } from "../api/client";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
@@ -74,6 +74,11 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
   const [saved, setSaved] = useState<SubmitResult | null>(null);
   const [savedNote, setSavedNote] = useState("");
   const [reportOpen, setReportOpen] = useState(false);
+  /** الجرد الدوري المطابق من أول مرة: تظهر إشارة «الجرد صحيح» لحظة ثم تعود الشاشة وحدها. */
+  const [autoReturn, setAutoReturn] = useState(false);
+  const successRef = useRef<HTMLDivElement | null>(null);
+  const backRef = useRef(onBack);
+  backRef.current = onBack;
   const desktop = useDrawerKeyboard();
   const [keyboardOpen] = useFullKeyboardVisible();
   const columns = 3;
@@ -192,12 +197,9 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
         setMessage("");
         return;
       }
-      // الجرد الدوري المطابق من أول مرة: يعود للشاشة السابقة (مثل شاشة البيع).
-      if (payload.attempt === 1 && payload.status === "Matched" && !isShiftType(payload.countType ?? countType)) {
-        onBack();
-        return;
-      }
+      // الجرد الدوري المطابق من أول مرة: تظهر إشارة «الجرد صحيح» ثم يعود للشاشة السابقة (مثل شاشة البيع).
       // غير ذلك تبقى النتيجة ظاهرة: التبرير الاختياري وتقرير الشيفت.
+      setAutoReturn(payload.attempt === 1 && payload.status === "Matched" && !isShiftType(payload.countType ?? countType));
       setReview(null);
       setSaved({ ...payload, countType: payload.countType ?? countType ?? "Periodic" });
       setSavedNote("");
@@ -207,6 +209,18 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
       setPending(false);
     }
   }
+
+  const matchedSaved = saved?.status === "Matched";
+  useEffect(() => {
+    if (!matchedSaved) return;
+    // على الهاتف اللوحة تحت الفئات: تُمرَّر الإشارة إلى العين.
+    if (document.documentElement.classList.contains("is-phone")) {
+      successRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    }
+    if (!autoReturn) return;
+    const timer = window.setTimeout(() => backRef.current(), SUCCESS_RETURN_MS);
+    return () => window.clearTimeout(timer);
+  }, [matchedSaved, autoReturn]);
 
   async function saveJustification() {
     if (!saved?.countId || !justification.trim()) return;
@@ -254,8 +268,10 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
   }
 
   const result = saved ?? review;
+  // الجرد المطابق المحفوظ لا خانات فيه للكتابة: تُخفى لوحة المفاتيح لتظهر إشارة «الجرد صحيح» كاملة.
+  const keyboardShown = desktop && keyboardOpen && !matchedSaved;
   return (
-    <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
+    <section className={keyboardShown ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
         <div className="sales-review-body drawer-body">
           <aside className="sales-review-actions drawer-side">
@@ -283,7 +299,8 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
             ) : (
               <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
             )}
-            {result ? (
+            {/* المطابق المحفوظ تكفيه إشارة «الجرد صحيح» تحت الأزرار، فلا تُكرر مربعات النتيجة (تتسع اللوحة مع لوحة المفاتيح). */}
+            {result && !(saved && saved.status === "Matched") ? (
               <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
                 <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(result.expected ?? 0)}</strong></article>
                 <article className="drawer-result-box"><span>الفارق</span><strong>₪ {money(Math.abs(result.difference))}</strong></article>
@@ -317,6 +334,18 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
             ) : (
               <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || !countType} onClick={() => void confirm(true)}>تأكيد العد</button>
             )}
+            {saved && saved.status === "Matched" ? (
+              <div className="drawer-success" role="status" ref={successRef} aria-label="الجرد صحيح">
+                <svg className="drawer-success-icon" viewBox="0 0 52 52" aria-hidden="true">
+                  <circle className="drawer-success-ring" cx="26" cy="26" r="24" />
+                  <path className="drawer-success-check" d="M15 27.5l7.5 7.5L37.5 19" />
+                </svg>
+                <div className="drawer-success-text">
+                  <strong>الجرد صحيح</strong>
+                  <span>{saved.attempt === 2 ? "مطابق في التأكيد الثاني" : "مطابق من التأكيد الأول"}</span>
+                </div>
+              </div>
+            ) : null}
             {saved ? null : (
               <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
             )}
@@ -369,10 +398,10 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
             ) : null}
           </div>
         </div>
-      {desktop ? (
+      {desktop && !matchedSaved ? (
         <KeyboardToggle />
       ) : null}
-      {desktop && keyboardOpen ? <FullKeyboard onEnter={moveFromPad} /> : null}
+      {keyboardShown ? <FullKeyboard onEnter={moveFromPad} /> : null}
       {typeDialog && !saved ? (
         <CountTypeDialog
           initial={countType}
@@ -391,6 +420,9 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
     </section>
   );
 }
+
+/** مدة ظهور إشارة «الجرد صحيح» قبل العودة التلقائية في الجرد الدوري المطابق من أول مرة. */
+export const SUCCESS_RETURN_MS = 1800;
 
 function deferredAmount(text: string) {
   const value = Number(text);

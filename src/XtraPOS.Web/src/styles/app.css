@@ -8530,6 +8530,23 @@ html.is-phone .pos-growth-card { display: none; }
 .drawer-side article.drawer-result-box.is-surplus strong { color: #946200; }
 .drawer-side article.drawer-result-box.is-matched { background: #eefaf2; border-color: #8fd0a6; }
 .drawer-side article.drawer-result-box.is-matched strong { color: #157a3c; }
+/* إشارة «الجرد صحيح» تحت الأزرار بعد التأكيد الأول أو الثاني (المالك 19 ديسمبر 2026). */
+.drawer-success { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 12px 14px; border: 2px solid #34b26a; border-radius: 16px; background: linear-gradient(135deg, #ecfbf2 0%, #d5f5e2 100%); box-shadow: 0 6px 18px rgb(21 122 60 / 18%); color: #0f5f30; animation: drawer-success-in 0.35s ease-out both; }
+.drawer-success-icon { flex: 0 0 auto; width: 64px; height: 64px; }
+.drawer-success-ring { fill: #1f9d55; stroke: #1f9d55; stroke-width: 2; }
+.drawer-success-check { fill: none; stroke: #fff; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 36; stroke-dashoffset: 36; animation: drawer-success-draw 0.45s 0.2s ease-out forwards; }
+.drawer-success-text { display: grid; gap: 2px; text-align: right; }
+.drawer-side .drawer-success-text strong { font-size: 26px; line-height: 1.15; font-weight: 900; color: #0f5f30; }
+.drawer-success-text span { font-size: 15px; font-weight: 700; color: #2b7a4b; }
+.sales-review.has-keyboard .drawer-success { padding: 6px 10px; gap: 10px; }
+.sales-review.has-keyboard .drawer-success-icon { width: 44px; height: 44px; }
+.sales-review.has-keyboard .drawer-side .drawer-success-text strong { font-size: 21px; }
+@keyframes drawer-success-in { from { opacity: 0; transform: scale(0.92); } to { opacity: 1; transform: scale(1); } }
+@keyframes drawer-success-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .drawer-success { animation: none; }
+  .drawer-success-check { animation: none; stroke-dashoffset: 0; }
+}
 
 /* نوع الجرد وتقرير الشيفت (طلب المالك 16 ديسمبر 2026) */
 .count-type-head { background: #eef4fb; color: #14365c; }
