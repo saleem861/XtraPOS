@@ -1,4 +1,5 @@
-import { Building2, MonitorSmartphone, Network } from "lucide-react";
+import { Building2, CreditCard, MonitorSmartphone, Network } from "lucide-react";
+import { markCustomerPhone } from "../membership/customerApp";
 import { useState } from "react";
 import type { LocalBranchConfiguration } from "../setup/branchAgentLocal";
 import { ScreenHeader } from "./ScreenHeader";
@@ -126,6 +127,18 @@ export function SetupChoiceScreen({
         })}
       </div>
       <button className="primary-button" type="button" disabled={selected === ""} onClick={start}>البدء بالإعداد</button>
+      {/* زبون ثبّت الأيقونة فبدأت من هنا: يفتح بطاقة عضويته، ويحفظ الهاتف ذلك فتفتح البطاقة مباشرة بعدها. */}
+      <button
+        className="ghost-button setup-customer-card"
+        type="button"
+        onClick={() => {
+          markCustomerPhone();
+          window.location.assign("/membership/card");
+        }}
+      >
+        <CreditCard aria-hidden="true" />
+        أنا زبون: افتح بطاقة عضويتي
+      </button>
     </section>
   );
 }

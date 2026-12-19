@@ -11,6 +11,7 @@ import { MembershipReadyPage } from "./components/MembershipReadyPage";
 import { MembershipPhonePage } from "./components/MembershipPhonePage";
 import { PasskeyPhonePage } from "./components/PasskeyPhonePage";
 import { isSetupPreviewEnabled } from "./setup/setupPreview";
+import { opensCustomerCard } from "./membership/customerApp";
 
 const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
 
@@ -44,6 +45,12 @@ export function ApplicationRoot({
         <VendorApp />
       </Suspense>
     );
+  }
+
+  // أيقونة مثبتة في هاتف زبون تبدأ من «/»: تفتح بطاقته لا شاشة إعداد الجهاز.
+  if (opensCustomerCard(pathname, window.location.search)) {
+    window.history.replaceState(null, "", "/membership/card");
+    return <MembershipCardPage pathname="/membership/card" />;
   }
 
   if (pathname === "/myLog") {

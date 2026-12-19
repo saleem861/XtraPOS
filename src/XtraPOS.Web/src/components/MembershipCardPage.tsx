@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
+import { markCustomerPhone } from "../membership/customerApp";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
 import { cacheCardShell, checkOfflinePin, confirmOwner, makeOfflinePin, offlineCode, offlineCodeSeconds, readCardPasswordId, readOfflineCard, saveCardPasswordId, saveOfflineCard, type OfflinePin } from "../membership/offlineCard";
@@ -321,6 +322,10 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // هاتف زبون (لا تطبيق موظف): أيقونته المثبتة إن بدأت من «/» تعود إلى البطاقة.
+  useEffect(() => {
+    if (!openedFromApp()) markCustomerPhone();
+  }, []);
   const [install, setInstall] = useState<InstallPrompt | null>(null);
   const [steps, setSteps] = useState(false);
   const [installed, setInstalled] = useState(() => isInstalled());

@@ -6956,6 +6956,8 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .setup-welcome h1 { margin: 4px 0; font-size: clamp(1.6rem, 3vw, 2.2rem); }
 .setup-welcome-copy p { margin: 0; color: var(--muted); }
 .setup-choice-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.setup-customer-card { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; }
+.setup-customer-card svg { width: 18px; height: 18px; }
 .setup-choice-card {
   min-height: 180px;
   display: grid;
