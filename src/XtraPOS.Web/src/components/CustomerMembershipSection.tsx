@@ -85,7 +85,8 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       return;
     }
     traceUi("customer", "enrollment-qr", "created");
-    const url = phoneMembershipUrl(body.enrollUrl) || phoneMembershipUrl(`${publicMembershipOrigin}/membership/enroll/${body.token}`);
+    // قرار المالك 19 ديسمبر 2026: التسجيل ببطاقة العضوية (البصمة) فقط؛ الرمز يفتح صفحة البطاقة مباشرة، لا اختيار حساب Google/Apple.
+    const url = (phoneMembershipUrl(body.enrollUrl) || phoneMembershipUrl(`${publicMembershipOrigin}/membership/enroll/${body.token}`)).replace("/membership/enroll/", "/membership/card/");
     if (!url) {
       setQrError("رابط العضوية غير معد على الموقع العام.");
       return;
@@ -202,14 +203,14 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   const shownIdentity = customerId
     ? membershipFieldText((summary?.accounts ?? []).map((account) => account.display), scannedIdentity, summary?.display)
     : scannedIdentity;
-  const enrollLabel = customerId || pendingEnrollment ? "تعديل العضوية (حساب أو بطاقة بالبصمة)" : "تسجيل عضوية (حساب أو بطاقة بالبصمة)";
+  const enrollLabel = customerId || pendingEnrollment ? "تعديل العضوية (بطاقة بالبصمة)" : "تسجيل عضوية (بطاقة بالبصمة)";
   const dialog = qrImage ? (
     <div className="membership-dialog-backdrop" role="presentation">
       <div className="membership-dialog" role="dialog" aria-label="رمز العضوية">
-        <h2>امسح رمز العضوية</h2>
+        <h2>امسح رمز بطاقة العضوية</h2>
         {qrOnDisplay
-          ? <p>الرمز ظاهر على شاشة الزبون. اطلب منه مسحه بهاتفه، ثم يختار حسابه أو يفعّل بطاقة العضوية بالبصمة.</p>
-          : <><img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} /><p>يمسحه الزبون بهاتفه، ثم يختار حسابه أو يفعّل بطاقة العضوية بالبصمة.</p></>}
+          ? <p>الرمز ظاهر على شاشة الزبون. اطلب منه مسحه بهاتفه ثم تفعيل بطاقة العضوية بالبصمة.</p>
+          : <><img src={qrImage} alt="رمز تسجيل العضوية" width={220} height={220} /><p>يمسحه الزبون بهاتفه ثم يفعّل بطاقة العضوية بالبصمة.</p></>}
         <div>
           <button type="button" onClick={() => void startQr()}>إعادة التوليد</button>
           <button type="button" onClick={() => { setQrImage(""); setQrToken(""); }}>إغلاق</button>
@@ -223,7 +224,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       <section className="membership-compact" aria-label="العضوية الذكية">
         <strong>العضوية الذكية</strong>
         <span>{pendingEnrollment || scannedIdentity ? "بانتظار الحفظ" : "غير مرتبطة"}</span>
-        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : scannedIdentity ? <p>الحساب الممسوح يُربط بالزبون عند الحفظ.</p> : <p>يمكن تسجيل العضوية قبل حفظ الزبون.</p>}
+        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : scannedIdentity ? <p>البطاقة الممسوحة تُربط بالزبون عند الحفظ.</p> : <p>يمكن تسجيل العضوية قبل حفظ الزبون.</p>}
         <div className="membership-register-row">
           <button type="button" onClick={() => void startQr()}>{enrollLabel}</button>
           <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>
@@ -249,7 +250,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
         <ul className="membership-accounts" aria-label="الحسابات المرتبطة">
           {accounts.map((account) => (
             <li key={account.identityId}>
-              <em className={`membership-provider is-${account.provider.toLowerCase()}`}>{account.provider === "Wallet" ? "بطاقة عضوية" : account.provider}</em>
+              <em className={`membership-provider is-${account.provider.toLowerCase()}`}>{account.provider === "Wallet" ? "بطاقة عضوية" : `${account.provider} (طريقة قديمة متوقفة)`}</em>
               <span className="membership-account-name" dir="ltr">{account.display}</span>
               <small>رُبط {account.linkedAtUtc ? formatDateTime(account.linkedAtUtc) : "—"} · آخر استعمال {account.lastAuthenticatedAtUtc ? formatDateTime(account.lastAuthenticatedAtUtc) : "—"}</small>
               {canUnlink ? <button type="button" onClick={() => void unlinkAccount(account)}>إلغاء الربط</button> : null}
@@ -258,7 +259,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
         </ul>
       ) : null}
       <div className="membership-register-row">
-        <button type="button" onClick={() => void startQr()}>{linked ? "ربط حساب آخر" : enrollLabel}</button>
+        <button type="button" onClick={() => void startQr()}>{linked ? "ربط بطاقة أخرى" : enrollLabel}</button>
         <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>
         {canExcept ? <label className="membership-exception"><input type="checkbox" disabled={exceptionLocked} checked={withoutMembership} onChange={(event) => { const next = event.target.checked; if (next && !window.confirm("سيتم تسجيل الزبون بدون تعريف إلكتروني. هل تؤكد هذا الاستثناء؟")) return; setWithoutMembership(next); onException?.(next); }} /><span>تسجيل الزبون بدون تعريف إلكتروني</span></label> : null}
       </div>

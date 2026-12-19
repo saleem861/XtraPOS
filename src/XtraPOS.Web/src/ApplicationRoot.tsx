@@ -4,7 +4,6 @@ import App from "./App";
 import { MembershipDisplayPage } from "./components/MembershipDisplayPage";
 import { CustomerDisplayPage } from "./components/CustomerDisplayPage";
 import { customerDisplayPath } from "./customerDisplay/customerDisplay";
-import { MembershipEnrollPage } from "./components/MembershipEnrollPage";
 import { MembershipCardPage } from "./components/MembershipCardPage";
 import { MyLogPage } from "./components/MyLogPage";
 import { MembershipReadyPage } from "./components/MembershipReadyPage";
@@ -51,12 +50,8 @@ export function ApplicationRoot({
   }
 
   // قرار المالك 19 ديسمبر 2026: العضوية بالبطاقة فقط. رمز قديم لصفحة حساب Google/Apple يفتح صفحة البطاقة.
-  if (pathname.startsWith("/membership/card/") || pathname === "/membership/card" || pathname.startsWith("/membership/counter/")) {
+  if (pathname.startsWith("/membership/card/") || pathname === "/membership/card" || pathname.startsWith("/membership/counter/") || pathname.startsWith("/membership/enroll/")) {
     return <MembershipCardPage pathname={pathname} />;
-  }
-
-  if (pathname.startsWith("/membership/enroll/")) {
-    return <MembershipEnrollPage pathname={pathname} />;
   }
 
   if (pathname.startsWith("/membership/verify/")) {

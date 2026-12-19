@@ -2033,7 +2033,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="ربط الحساب">
             <h2>ربط حساب الزبون</h2>
             {cardQr ? <img src={cardQr} alt="رمز ربط العضوية" width={220} height={220} /> : <p>جاري إظهار رمز الربط…</p>}
-            <p>الرمز ظاهر الآن على شاشة الزبون. يمسحه {saleCustomer?.name ?? "الزبون"} بهاتفه ويفعّل بطاقته بالبصمة، فتُربط برقمه تلقائياً. الربط اختياري والبيع مستمر بخصمه المعتاد.</p>
+            <p>الرمز ظاهر الآن على شاشة الزبون. يمسحه {saleCustomer?.name ?? "الزبون"} بهاتفه ويفعّل بطاقته بالبصمة، فتُربط برقمه تلقائياً. {membershipRestrict ? "خصمه يُفعَّل فور الربط («متابعة البيع بالخصم» ملغاة في الإعدادات)." : "الربط اختياري والبيع مستمر بخصمه المعتاد."}</p>
             <div>
               <button type="button" onClick={() => { setLinkOffer(""); setLinkDialog(false); }}>إخفاء الرمز</button>
               <button type="button" onClick={() => setLinkDialog(false)}>متابعة البيع</button>

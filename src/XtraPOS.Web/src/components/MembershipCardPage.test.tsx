@@ -342,4 +342,17 @@ describe("MembershipCardPage", () => {
     expect(get).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog", { name: "مسح رمز شاشة المحل" })).toBeNull();
   });
+
+  it("makes a card for the customer being added even on a phone that already has a card (registration code)", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const get = vi.fn();
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    localStorage.setItem(offlineCardKey, JSON.stringify({ key: "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", card, business: null, icon: null, credential: "Y3JlZA" }));
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ kind: "Enrollment", customerName: "يحيى خضر", card: { ...card, name: "يحيى خضر" } }) })));
+    // الرمز القديم لصفحة اختيار الحساب يفتح صفحة البطاقة نفسها.
+    render(<MembershipCardPage pathname="/membership/enroll/enroll-token-1" />);
+    expect(await screen.findByRole("button", { name: "تفعيل العضوية بالبصمة" })).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+  });
 });
