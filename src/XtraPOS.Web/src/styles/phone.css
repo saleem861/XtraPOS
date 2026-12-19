@@ -535,19 +535,21 @@ html.is-phone .pos-phone-customer {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 45%;
+  max-width: 55%;
   min-height: 40px;
   margin-inline-start: auto;
-  padding: 0 12px;
-  overflow: hidden;
+  padding: 4px 12px;
   border: 1.5px solid rgb(255 255 255 / 70%);
-  border-radius: 999px;
+  border-radius: 18px;
   background: transparent;
   color: #fff;
   font-size: 14px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
+  text-align: start;
+  /* الاسم الطويل يلتف على أكثر من سطر بدل أن يُقص. */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 html.is-phone .pos-phone-customer .pos-pro-icon { display: inline-block; width: 18px; height: 18px; flex: 0 0 auto; }
@@ -1368,3 +1370,38 @@ html.is-phone .shortcuts-card-icon { flex: 0 0 auto; width: 46px; height: 46px; 
 
 html.is-phone .shortcuts-group { grid-template-columns: 1fr; }
 html.is-phone .shortcuts-option-copy strong { font-size: 16px; }
+
+/* خانة «رقم الصنف» على الموبايل: زر في نهايتها يُظهر ويخفي لوحة الأرقام (يبقى آخر اختيار محفوظاً). */
+html.is-phone .pos-fast-field {
+  grid-column: 1 / -1;
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+html.is-phone .pos-screen .pos-fast-field input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding-left: 50px;
+}
+html.is-phone .pos-fast-keypad {
+  position: absolute;
+  inset-block: 4px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: #eef4fa;
+  color: #17324d;
+}
+html.is-phone .pos-fast-keypad.is-on { background: #17324d; color: #fff; }
+html.is-phone .pos-fast-keypad svg { width: 22px; height: 22px; }
+@media (orientation: landscape) {
+  html.is-phone .pos-fast-field { grid-column: auto; }
+}
