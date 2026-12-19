@@ -120,6 +120,7 @@ var branchAgentPhoneOrigin = isBranchAgent && XtraPOS.Api.Membership.MembershipL
     : null;
 builder.Services.AddSingleton(new LocalAppHostState(isBranchAgent ? BranchAgentHostCommand.LocalAppUrl : null, branchAgentPhoneOrigin));
 builder.Services.AddSingleton<LocalPosSessionStore>();
+builder.Services.AddSingleton<SiteLoopback>();
 builder.Services.AddSingleton<BranchAgentWorker>();
 if (isBranchAgent)
 {

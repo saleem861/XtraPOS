@@ -247,6 +247,14 @@ public static class BranchAgentEndpoints
 
     private static bool Authorize(HttpContext http, BranchAgentRegistry registry, out IResult? failure)
     {
+        // الموقع يستدعي مسارات العضوية لنفسه عن نقطة تابعة (SiteLoopback): سرّ داخلي، ولمسارات العضوية وحدها.
+        if (http.Request.Path.StartsWithSegments("/api/branch-agent/membership", StringComparison.OrdinalIgnoreCase)
+            && http.RequestServices.GetService<SiteLoopback>()?.Accepts(ReadBearer(http)) == true)
+        {
+            failure = null;
+            return true;
+        }
+
         try
         {
             registry.Authorize(ReadBearer(http), DateTimeOffset.UtcNow);

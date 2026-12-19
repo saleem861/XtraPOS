@@ -15,7 +15,8 @@ public sealed class BranchAgentWorker(
     IDataProtectionProvider protection,
     LocalPosSessionStore localSessions,
     ILogger<BranchAgentWorker>? logger = null,
-    LocalAppHostState? localAppHost = null)
+    LocalAppHostState? localAppHost = null,
+    SiteLoopback? loopback = null)
 {
     private LocalSqlExpressInstaller? _sqlInstallerInstance;
 
@@ -601,7 +602,14 @@ public sealed class BranchAgentWorker(
     {
         var http = _client;
         var bearer = _bearer;
-        if (http?.BaseAddress is null || string.IsNullOrWhiteSpace(bearer)) return null;
+        if (http?.BaseAddress is null || string.IsNullOrWhiteSpace(bearer))
+        {
+            // الموقع العام يخدم نقطة تابعة (لا برنامج فرع): يؤدي دور برنامج الفرع لنفسه على عنوانه المحلي.
+            if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null || loopback?.Client() is not { } own) return null;
+            http = own;
+            bearer = loopback.Secret;
+        }
+
         if (MembershipServerResting(DateTime.UtcNow)) return null;
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
