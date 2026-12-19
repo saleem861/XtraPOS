@@ -1407,3 +1407,4 @@ html.is-phone .pos-fast-keypad svg { width: 22px; height: 22px; }
 @media (orientation: landscape) {
   html.is-phone .pos-fast-field { grid-column: auto; }
 }
+html.is-phone .shortcuts-edit { top: 10px; inset-inline-end: 12px; min-height: 36px; padding: 4px 12px; font-size: 14px; }

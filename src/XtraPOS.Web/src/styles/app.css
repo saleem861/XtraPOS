@@ -8739,6 +8739,7 @@ html.is-phone .user-permission-list li { flex-wrap: wrap; }
 }
 
 .shortcuts-sheet-head {
+  position: relative;
   display: grid;
   justify-items: center;
   gap: 8px;
@@ -8746,6 +8747,35 @@ html.is-phone .user-permission-list li { flex-wrap: wrap; }
   cursor: grab;
   touch-action: none;
   user-select: none;
+}
+
+/* زر «تعديل» صغير في طرف رأس اللوحة: يفتح «تنظيم الواجهة». */
+.shortcuts-edit {
+  position: absolute;
+  top: 12px;
+  inset-inline-end: 16px;
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--xp-border);
+  border-radius: 19px;
+  background: var(--xp-surface, #fff);
+  color: var(--xp-primary);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.shortcuts-edit:hover {
+  background: color-mix(in srgb, var(--xp-primary) 8%, white);
+}
+
+.shortcuts-edit svg {
+  width: 18px;
+  height: 18px;
 }
 
 .shortcuts-grip {

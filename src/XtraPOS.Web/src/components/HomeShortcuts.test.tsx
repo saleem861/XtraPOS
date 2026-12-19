@@ -45,7 +45,7 @@ describe("home shortcuts", () => {
     await userEvent.click(bar);
     expect(bar.getAttribute("aria-expanded")).toBe("true");
     const sheet = screen.getByRole("dialog", { name: "اختصارات" });
-    expect(within(sheet).getAllByRole("button").map((button) => button.textContent)).toEqual([
+    expect(within(sheet).getAllByRole("button").filter((button) => button.classList.contains("shortcuts-card")).map((button) => button.textContent)).toEqual([
       expect.stringContaining("الأصناف السريعة"),
       expect.stringContaining("عد الجرار"),
     ]);
@@ -60,5 +60,13 @@ describe("home shortcuts", () => {
     for (const name of ["الجرار", "عد الجرار", "إرسال مبلغ", "استقبال مبلغ", "إضافة فاتورة", "دفع التجار", "تحويل بضاعة جديد", "استعراض التحويلات"]) {
       expect(screen.getByRole("checkbox", { name })).toBeTruthy();
     }
+  });
+
+  it("opens «تنظيم الواجهة» from the edit button of the shortcuts sheet", async () => {
+    localStorage.setItem("xtrapos.homeShortcuts.v1.u-shortcuts", JSON.stringify(["home.pos"]));
+    render(<HomeScreen session={session} user={user} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /اختصارات/ }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "اختصارات" })).getByRole("button", { name: /تعديل/ }));
+    expect(screen.getByRole("checkbox", { name: "نقطة البيع" })).toBeTruthy();
   });
 });
