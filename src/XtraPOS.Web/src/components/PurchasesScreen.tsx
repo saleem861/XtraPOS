@@ -209,19 +209,19 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         </div>
       ) : null}
       <div className="home-nav">
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "edit", invoiceId: null, back: { kind: "menu" }, nonce: Date.now() })}>
+        <button className="home-nav-card" type="button" data-screen="purchases.new" onClick={() => setView({ kind: "edit", invoiceId: null, back: { kind: "menu" }, nonce: Date.now() })}>
           <span className="home-nav-icon" aria-hidden="true"><Plus /></span>
           <span><strong>إضافة فاتورة</strong><small>فاتورة شراء جديدة من تاجر</small></span>
         </button>
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "browse" })}>
+        <button className="home-nav-card" type="button" data-screen="purchases.browse" onClick={() => setView({ kind: "browse" })}>
           <span className="home-nav-icon" aria-hidden="true"><ReceiptText /></span>
           <span><strong>استعراض الفواتير</strong><small>فتح فاتورة وتثبيتها أو إلغاء تثبيتها</small></span>
         </button>
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "balance", supplier: "" })}>
+        <button className="home-nav-card" type="button" data-screen="purchases.balance" onClick={() => setView({ kind: "balance", supplier: "" })}>
           <span className="home-nav-icon" aria-hidden="true"><Scale /></span>
           <span><strong>رصيد التاجر</strong><small>فواتير التاجر ودفعاته ورصيده</small></span>
         </button>
-        <button className="home-nav-card" type="button" onClick={() => setView({ kind: "payments" })}>
+        <button className="home-nav-card" type="button" data-screen="purchases.payments" onClick={() => setView({ kind: "payments" })}>
           <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
           <span><strong>دفع التجار</strong><small>دفعة بشيك وتوزيعها على فواتير التاجر</small></span>
         </button>

@@ -2193,7 +2193,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
-            <button type="button" title="المحفوظات" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>
+            <button type="button" title="المحفوظات" data-screen="pos.held" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>
             {QUICK_ACTIONS.map(({ label, icon: Icon, title }) => {
               const creditAction = label === "تأجيل الدفع";
               const salesAction = label === "المبيعات";
@@ -2205,7 +2205,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
               const collectionAllowed = collectionEnabled && (user.permissions.includes("Credit.Collect") || user.permissions.includes("System.Administer"));
               return (
                 <span key={label} style={{ display: "contents" }}>
-                  <button type="button" disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
+                  <button type="button" data-screen={salesAction ? "pos.sales" : drawerAction ? "pos.drawer" : purchasesAction ? "customers.purchases" : undefined} disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
                     ? lastReceipt ? "طباعة وصل آخر بيعة" : "طباعة وصل السلة الحالية"
                     : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
                     if (receiptAction) { void printReceiptButton(); return; }
@@ -2245,7 +2245,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 {phoneQuickItems ? <ZapOff aria-hidden="true" /> : <Zap aria-hidden="true" />}<span>{phoneQuickItems ? "إخفاء الاختصارات" : "إظهار الاختصارات"}</span>
               </button>
             ) : null}
-            <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
+            <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} data-screen="pos.inventory" onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
         </section>
         {growthConfig && !phone ? <SalesGrowthGauges session={session} config={growthConfig} refreshKey={growthRefresh} /> : null}
