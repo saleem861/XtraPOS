@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins } from "lucide-react";
+import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -29,6 +29,7 @@ import { DeviceRenameScreen } from "./DeviceRenameScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
+import { StaffAuditScreen } from "./StaffAuditScreen";
 import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
 import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
@@ -88,6 +89,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showErrors, setShowErrors] = useState(false);
   const [showExpenses, setShowExpenses] = useState(false);
   const [showBudgets, setShowBudgets] = useState(false);
+  const [showStaffAudit, setShowStaffAudit] = useState(false);
   const [showDrawerMoves, setShowDrawerMoves] = useState(false);
   const [showRoutingAudit, setShowRoutingAudit] = useState(false);
   const [showProfitLoss, setShowProfitLoss] = useState(false);
@@ -218,6 +220,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "audit.budgets", group: AUDIT, title: "الميزانيات", description: "تدقيق الميزانيات وعكس الحركة", icon: Landmark, open: () => setShowBudgets(true) },
       { id: "audit.moves", group: AUDIT, title: "حركات الجرار", description: "التحويلات والنفقات والميزانيات لنقطة", icon: ArrowLeftRight, open: () => setShowDrawerMoves(true) },
       { id: "audit.routing", group: AUDIT, title: "التحقق", description: "من ظهرت له شاشة التحقق ونتيجتها", icon: UserCheck, open: () => setShowRoutingAudit(true) },
+      { id: "audit.staff", group: AUDIT, title: "تقييم الموظفين", description: "فحوص التدقيق وعلامة كل موظف من 100", icon: Award, open: () => setShowStaffAudit(true) },
     ] : []),
     ...(canReviewDrawer && canSeeProfit ? [
       { id: "audit.profit", group: AUDIT, title: "تقرير الربح والخسارة", description: "النتيجة وسببها والتوصية", icon: TrendingUp, open: () => setShowProfitLoss(true) },
@@ -462,6 +465,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <CashDrawerMovementsScreen session={session} user={user} onBack={() => setShowDrawerMoves(false)} />;
   }
 
+  if (showStaffAudit && canReviewDrawer) {
+    return <StaffAuditScreen session={session} user={user} onBack={() => setShowStaffAudit(false)} />;
+  }
+
   if (showBudgets && canReviewDrawer) {
     return <CashBudgetsReviewScreen session={session} user={user} onBack={() => setShowBudgets(false)} />;
   }
@@ -539,6 +546,13 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>التحقق</strong>
               <small>من ظهرت له شاشة التحقق ونتيجتها</small>
+            </span>
+          </button>
+          <button className="home-nav-card" type="button" data-screen="audit.staff" onClick={() => setShowStaffAudit(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><Award /></span>
+            <span>
+              <strong>تقييم الموظفين</strong>
+              <small>فحوص التدقيق وعلامة كل موظف من 100</small>
             </span>
           </button>
           {canSeeProfit ? (

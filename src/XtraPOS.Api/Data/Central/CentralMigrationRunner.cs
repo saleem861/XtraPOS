@@ -245,6 +245,9 @@ public sealed class CentralMigrationRunner
     // «مرتجع للتاجر»: أسطر شراء سالبة مربوطة بفواتيرها، وقيود «مرتجع» في دفتر التاجر (المالك 19 ديسمبر 2026). Same SQL file as branch 085. Additive.
     public const string PurchaseReturnsMigrationId = "086_CentralPurchaseReturns";
     public const string PurchaseReturnsMigrationName = "Purchase returns to the supplier (linked return lines and ledger rows)";
+    // «تقييم الموظفين»: فحوص التدقيق وسجلها واعتماد العلامة الشهرية (دليل التدقيق المالي، 19 ديسمبر 2026). Central only. Additive.
+    public const string StaffAuditMigrationId = "087_CentralStaffAudit";
+    public const string StaffAuditMigrationName = "Staff audit checks, history and monthly score approvals";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -335,6 +338,7 @@ public sealed class CentralMigrationRunner
         (ReorderStatsMigrationId, ReorderStatsMigrationName, "XtraPOS.Api.Data.Central.Migrations.084_CentralReorderStats.sql"),
         (SecretItemsMigrationId, SecretItemsMigrationName, "XtraPOS.Api.Data.Central.Migrations.085_CentralSecretItems.sql"),
         (PurchaseReturnsMigrationId, PurchaseReturnsMigrationName, "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
+        (StaffAuditMigrationId, StaffAuditMigrationName, "XtraPOS.Api.Data.Central.Migrations.087_CentralStaffAudit.sql"),
     ];
 
     private static readonly string ApplicationVersion =
