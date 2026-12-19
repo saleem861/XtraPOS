@@ -235,6 +235,19 @@ public sealed class MembershipRoutingRulesTests
     }
 
     [Fact]
+    public void WhenNoRuleAppliesTheMembershipStateIsStillReported()
+    {
+        // زر «ربط الحساب» في البيع يعتمد على hasMembership حتى لو لم تنطبق أي قاعدة على الزبون.
+        var memberOnly = Rule(membership: MembershipRoutingRules.MembershipMember);
+        var unlinked = MembershipRoutingRules.Decide([memberOnly], false, _ => Busy);
+        Assert.Equal(MembershipRoutingRules.ActionNone, unlinked.Action);
+        Assert.Equal(false, unlinked.HasMembership);
+        Assert.Equal(false, MembershipRoutingRules.WithAllMembers(unlinked, false, true).HasMembership);
+        Assert.Equal(true, MembershipRoutingRules.Decide([Rule() with { Enabled = false }], true, _ => Busy).HasMembership);
+        Assert.Null(MembershipRoutingRules.Decide([memberOnly], null, _ => Busy).HasMembership);
+    }
+
+    [Fact]
     public void EveryRegisteredMemberMustScanWhenTheOptionIsOn()
     {
         var none = MembershipRoutingDecision.None;

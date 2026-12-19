@@ -183,7 +183,8 @@ public static class MembershipRoutingRules
             if (chosen.Mode == ModeRequired) break;
         }
 
-        if (chosen is null) return MembershipRoutingDecision.None;
+        // لا قاعدة تنطبق: لا إجراء، لكن حالة العضوية تُذكر (زر «ربط الحساب» في البيع يعتمد عليها).
+        if (chosen is null) return MembershipRoutingDecision.None with { HasMembership = hasMembership };
         return new MembershipRoutingDecision(
             hasMembership == false ? ActionEnroll : ActionVerify,
             chosen.Mode == ModeRequired,
