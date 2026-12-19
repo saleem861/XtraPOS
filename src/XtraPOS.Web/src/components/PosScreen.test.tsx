@@ -551,6 +551,44 @@ describe("POS cashier screen", () => {
     await waitFor(() => expect(document.activeElement).toBe(input));
   });
 
+  it("removes the chosen customer from the sale with the clear button and F4", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const customer = { customerId: "c1", customerNumber: "77", name: "أحمد", phone: "059", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "None", required: false, hasMembership: false });
+      if (path.includes("/api/customers/c1/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c1")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const clear = await screen.findByRole("button", { name: "حذف الزبون" });
+    expect(clear.getAttribute("aria-keyshortcuts")).toBe("F4");
+    expect((clear as HTMLButtonElement).disabled).toBe(true);
+
+    const pick = async () => {
+      await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+      await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
+      await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+      await cashier.click(await screen.findByText("أحمد"));
+      await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("أحمد"));
+    };
+
+    await pick();
+    expect((screen.getByRole("button", { name: "حذف الزبون" }) as HTMLButtonElement).disabled).toBe(false);
+    await cashier.click(screen.getByRole("button", { name: "حذف الزبون" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("زبون عادي"));
+
+    await pick();
+    await cashier.keyboard("{F4}");
+    await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("زبون عادي"));
+    expect((screen.getByRole("button", { name: "حذف الزبون" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("opens the item search with F2", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
