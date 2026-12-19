@@ -1,4 +1,5 @@
 import { Search, X } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { useRef, useState } from "react";
 import type { PurchaseItemInfo } from "../api/purchases";
 import { isPhoneUi } from "../centralHost/mobile";
@@ -96,29 +97,31 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
             <button type="button" className="pos-search-close" aria-label="إغلاق" onClick={onClose}><X aria-hidden="true" /></button>
           </header>
           <div className="pos-search-row">
-            <input
-              ref={inputRef}
-              autoFocus
-              enterKeyHint="search"
-              aria-label="نص البحث"
-              value={text}
-              placeholder="اسم الصنف أو رقم الصنف..."
-              onChange={(event) => { setText(event.target.value); setDone(false); }}
-              onKeyDown={(event) => {
-                // Enter: بعد عرض النتائج يُدخل الصنف المحدد، وإلا يبحث. لا يصل Enter لأي شاشة خلف النافذة.
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  const item = done ? results[selected] : undefined;
-                  if (item) onPick(item);
-                  else void run();
-                  return;
-                }
-                if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
-                if (event.key === "ArrowDown") { event.preventDefault(); setSelected((index) => Math.min(results.length - 1, index + 1)); }
-                if (event.key === "ArrowUp") { event.preventDefault(); setSelected((index) => Math.max(0, index - 1)); }
-              }}
-            />
+            <ScanWrap onScan={(code) => { setText(code); setDone(false); }} then="enter">
+              <input
+                ref={inputRef}
+                autoFocus
+                enterKeyHint="search"
+                aria-label="نص البحث"
+                value={text}
+                placeholder="اسم الصنف أو رقم الصنف..."
+                onChange={(event) => { setText(event.target.value); setDone(false); }}
+                onKeyDown={(event) => {
+                  // Enter: بعد عرض النتائج يُدخل الصنف المحدد، وإلا يبحث. لا يصل Enter لأي شاشة خلف النافذة.
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const item = done ? results[selected] : undefined;
+                    if (item) onPick(item);
+                    else void run();
+                    return;
+                  }
+                  if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+                  if (event.key === "ArrowDown") { event.preventDefault(); setSelected((index) => Math.min(results.length - 1, index + 1)); }
+                  if (event.key === "ArrowUp") { event.preventDefault(); setSelected((index) => Math.max(0, index - 1)); }
+                }}
+              />
+            </ScanWrap>
             <button className="nav-button" type="submit" disabled={busy}>عرض النتائج</button>
           </div>
           {done ? <p className="pos-search-count">{results.length} نتيجة</p> : null}

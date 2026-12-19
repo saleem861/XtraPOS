@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ScanWrap } from "./ScanButton";
 import { blank } from "../catalog/format";
 import type { ItemActivity, ItemCatalogClient, ItemListItem, ItemQuery, ItemSort } from "../catalog/types";
 import { ItemPhoto } from "./ItemImageField";
@@ -136,14 +137,16 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
       <div className="catalog-tools">
         <label className="catalog-search">
           <span className="sr-only">بحث</span>
-          <input
-            value={searchInput}
-            placeholder="ابحث برقم الصنف أو الاسم"
-            onChange={(event) => {
-              setSearchInput(event.target.value);
-              setPage(1);
-            }}
-          />
+          <ScanWrap onScan={(code) => { setSearchInput(code); setPage(1); }}>
+            <input
+              value={searchInput}
+              placeholder="ابحث برقم الصنف أو الاسم"
+              onChange={(event) => {
+                setSearchInput(event.target.value);
+                setPage(1);
+              }}
+            />
+          </ScanWrap>
         </label>
         <label>
           الحالة

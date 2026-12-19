@@ -1,4 +1,5 @@
 import { Calendar, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { deviceHeaders } from "../api/client";
 import { distinctBy } from "../distinct";
@@ -385,7 +386,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
           <div className="sales-review-filters">
             <div className="sales-review-line is-single">
             <FilterCheck label="رقم الطلبية" checked={useSaleNumber} onChange={setUseSaleNumber}><input aria-label="رقم الطلبية" placeholder="رقم الطلبية" disabled={!useSaleNumber} value={saleNumber} onChange={(event) => setSaleNumber(event.target.value)} /></FilterCheck>
-            <FilterCheck label="رقم الصنف" checked={useItem} onChange={setUseItem}><input aria-label="رقم الصنف" placeholder="رقم الصنف" disabled={!useItem} value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} /></FilterCheck>
+            <FilterCheck label="رقم الصنف" checked={useItem} onChange={setUseItem}><ScanWrap onScan={(code) => { setUseItem(true); setItemNumber(code); }}><input aria-label="رقم الصنف" placeholder="رقم الصنف" disabled={!useItem} value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} /></ScanWrap></FilterCheck>
             <label className="sales-review-check"><input type="checkbox" checked={matchItem} onChange={(event) => { setMatchItem(event.target.checked); if (event.target.checked) setUseItem(true); }} />مطابقة تامة</label>
             <FilterCheck className="is-wide" label="اسم الصنف" checked={useName} onChange={setUseName}><input aria-label="اسم الصنف" placeholder="اسم الصنف" disabled={!useName} value={itemName} onChange={(event) => setItemName(event.target.value)} /></FilterCheck>
             <FilterCheck className="is-wide" label="اسم الموظف" checked={useUser} onChange={setUseUser}>

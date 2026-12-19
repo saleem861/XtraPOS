@@ -1,4 +1,5 @@
 import { Boxes, CircleCheck, ClipboardCopy, ClipboardPaste, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Search, Sparkles, Unlock } from "lucide-react";
+import { ScanWrap } from "./ScanButton";
 import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -1043,7 +1044,7 @@ function UnitPickDialog({ items, exclude, onPick, onClose }: { items: ItemCatalo
       <div className="purchase-dialog" role="dialog" aria-modal="true" aria-labelledby="item-pick-unit-title">
         <h3 id="item-pick-unit-title">اختيار الوحدة الداخلية</h3>
         <label className="purchase-field"><span>بحث</span>
-          <input autoFocus value={search} placeholder="رقم الصنف أو اسمه" onChange={(event) => setSearch(event.target.value)} />
+          <ScanWrap onScan={setSearch}><input autoFocus value={search} placeholder="رقم الصنف أو اسمه" onChange={(event) => setSearch(event.target.value)} /></ScanWrap>
         </label>
         {failure ? <p className="form-error" role="alert">{failure}</p> : null}
         <ul className="item-pick-list">

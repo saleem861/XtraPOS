@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { ScanButton, ScanWrap } from "./ScanButton";
 import QRCode from "qrcode";
 import {
   Archive,
@@ -1993,6 +1994,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={togglePhoneKeypad}
               >{phoneKeypad ? <KeyboardOff aria-hidden="true" /> : <Keyboard aria-hidden="true" />}</button>
+              {/* الكاميرا: ما يُقرأ رقم صنف دائماً (# يمنع اعتبار 1..300 قيمة ميزان)، وبطاقة العضوية تبقى كما هي. */}
+              <ScanButton className="pos-fast-scan" onScan={(code) => void submitEntry(!walletCardNumber(code) && /^\d+(?:\.\d+)?$/.test(code) && Number(code) <= 300 ? `#${code}` : code)} />
             </span>
           ) : entryInput}
           <button className="nav-button" type="submit"><CirclePlus className="pos-pro-icon" aria-hidden="true" />إضافة</button>
@@ -2519,10 +2522,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
               <button type="button" className="pos-search-close" aria-label="إغلاق" onClick={closeSearch}><X aria-hidden="true" /></button>
             </header>
             <div className="pos-search-row">
-              <input ref={searchInputRef} autoFocus enterKeyHint="search" aria-label="بحث عن صنف" value={search} placeholder="اسم الصنف أو رقم الصنف..." onChange={(event) => { setSearch(event.target.value); setSearchDone(false); setSearchSort(null); }} onKeyDown={(event) => {
-                if (event.key === "ArrowDown") { event.preventDefault(); setSelectedResult((index) => Math.min(shownResults.length - 1, Math.max(-1, index) + 1)); }
-                if (event.key === "ArrowUp") { event.preventDefault(); setSelectedResult((index) => index <= 0 ? 0 : index - 1); }
-              }} />
+              <ScanWrap onScan={(code) => { setSearch(code); setSearchDone(false); setSearchSort(null); }} then="submit">
+                <input ref={searchInputRef} autoFocus enterKeyHint="search" aria-label="بحث عن صنف" value={search} placeholder="اسم الصنف أو رقم الصنف..." onChange={(event) => { setSearch(event.target.value); setSearchDone(false); setSearchSort(null); }} onKeyDown={(event) => {
+                  if (event.key === "ArrowDown") { event.preventDefault(); setSelectedResult((index) => Math.min(shownResults.length - 1, Math.max(-1, index) + 1)); }
+                  if (event.key === "ArrowUp") { event.preventDefault(); setSelectedResult((index) => index <= 0 ? 0 : index - 1); }
+                }} />
+              </ScanWrap>
               <button className="nav-button" type="submit">عرض النتائج</button>
             </div>
             {searchDone ? <p className="pos-search-count">{searchTotal} نتيجة</p> : null}

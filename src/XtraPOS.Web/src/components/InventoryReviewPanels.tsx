@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ScanButton } from "./ScanButton";
 import type { InventoryType } from "../api/inventory";
 import {
   type AuditLine,
@@ -365,6 +366,7 @@ function SessionDetailView({ client, sessionId, branchId, onMessage, onBusy, onC
       <span className="inv-phone-search-field session-search">
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="ابحث برقم أو اسم الصنف" aria-label="ابحث عن صنف" />
         {query ? <button type="button" aria-label="مسح البحث" onClick={() => setQuery("")}>×</button> : null}
+        <ScanButton onScan={setQuery} />
       </span>
 
       <div className="inventory-list">
@@ -494,6 +496,7 @@ function AuditPanel({ client, auditId, onMessage, onBusy, onConfirm }: {
       <form className="inventory-search" onSubmit={(event: FormEvent) => event.preventDefault()}>
         <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="بحث باسم الصنف أو رقم الصنف" aria-label="بحث" />
         {query ? <button type="button" className="ghost-button" aria-label="مسح البحث" onClick={() => setQuery("")}>×</button> : null}
+        <ScanButton onScan={setQuery} />
       </form>
 
       <div className="inventory-list">
@@ -665,6 +668,7 @@ export function ItemProcessingPanel({ client, shortageClient, canClassify, canCo
       <strong className="inventory-panel-title">{mode === "quantity" ? "كمية صنف" : "تغيير تصنيف الصنف"}</strong>
       <form className="inventory-search" onSubmit={(event) => void find(event)}>
         <input value={code} onChange={(event) => setCode(event.target.value)} placeholder="بحث برقم الصنف أو الاسم أو الباركود" aria-label="رقم الصنف" />
+        <ScanButton onScan={setCode} then="submit" />
         <button type="submit" className="primary-button">بحث</button>
       </form>
 

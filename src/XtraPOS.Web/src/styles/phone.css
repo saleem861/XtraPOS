@@ -1408,6 +1408,19 @@ html.is-phone .pos-fast-keypad {
   color: #17324d;
 }
 html.is-phone .pos-fast-keypad.is-on { background: #17324d; color: #fff; }
+/* زر الكاميرا بجانب زر لوحة الأرقام داخل الخانة؛ النص يبتعد عنهما معاً. */
+html.is-phone .pos-fast-field:has(.pos-fast-scan) input { padding-left: 96px; }
+html.is-phone .pos-fast-field .pos-fast-scan {
+  position: absolute;
+  inset-block: 4px;
+  left: 50px;
+  width: 42px;
+  min-width: 42px;
+  height: auto;
+  min-height: 0;
+  border-radius: 8px;
+  background: #eef4fa;
+}
 html.is-phone .pos-fast-keypad svg { width: 22px; height: 22px; }
 @media (orientation: landscape) {
   html.is-phone .pos-fast-field { grid-column: auto; }
