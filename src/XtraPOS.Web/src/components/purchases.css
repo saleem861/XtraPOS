@@ -452,3 +452,23 @@
 .ledger-entry-details dt { color: #475467; font-weight: 700; }
 .ledger-entry-details dd { margin: 0; }
 .cheque-image-view img { display: block; max-width: 100%; max-height: 50vh; margin: 0 auto 10px; border: 1px solid #d0d5dd; border-radius: 8px; }
+
+/* «أرقام الطلب» في استعراض الأصناف (المالك 19 ديسمبر 2026). */
+.purchase-dialog.reorder-dialog { width: min(920px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.reorder-title { font-weight: 700; }
+.reorder-note { font-size: 0.85rem; color: #4a5d73; }
+.reorder-note.is-below { color: #a33a00; }
+.reorder-table-wrap { overflow-x: auto; }
+.reorder-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.reorder-table th, .reorder-table td { padding: 6px 8px; border-bottom: 1px solid #e1e9f2; text-align: center; white-space: nowrap; }
+.reorder-table th { background: #f2f6fb; color: #0b3f6b; font-weight: 700; }
+.reorder-table td:first-child, .reorder-table th:first-child { text-align: start; }
+.reorder-table tfoot td { font-weight: 700; border-top: 2px solid #c9d7e8; }
+.reorder-table tr.is-below td { background: #fff3e6; }
+.reorder-lead { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid #c9d7e8; border-radius: 12px; background: #f8fbfe; }
+.reorder-lead span { font-size: 0.88rem; color: #4a5d73; }
+.reorder-lead-edit { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.reorder-lead-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 0.88rem; }
+.reorder-lead-edit input { width: 110px; height: 40px; padding: 0 10px; border: 1px solid #c9d7e8; border-radius: 10px; font-size: 1rem; }
+.reorder-lead-edit button { height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid #c9d7e8; background: #fff; }
+.reorder-lead-edit button.primary-button { background: #0b5fa5; color: #fff; border-color: #0b5fa5; }

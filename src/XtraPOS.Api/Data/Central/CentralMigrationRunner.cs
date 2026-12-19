@@ -236,6 +236,9 @@ public sealed class CentralMigrationRunner
     public const string MembershipWalletCardsMigrationName = "Membership wallet cards";
     public const string MembershipCardIconsMigrationId = "083_CentralMembershipCardIcons";
     public const string MembershipCardIconsMigrationName = "Membership card icons";
+    // أرقام الطلب العالمية: متوسط الطلب على أيام التوفر، مخزون الأمان، مدة التوريد (المالك 19 ديسمبر 2026). Central only. Additive.
+    public const string ReorderStatsMigrationId = "084_CentralReorderStats";
+    public const string ReorderStatsMigrationName = "Reorder statistics (in-stock demand, safety stock, lead time)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -323,6 +326,7 @@ public sealed class CentralMigrationRunner
         (CashTransferPointsMigrationId, CashTransferPointsMigrationName, "XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql"),
         (MembershipWalletCardsMigrationId, MembershipWalletCardsMigrationName, "XtraPOS.Api.Data.Shared.MembershipWalletCards.sql"),
         (MembershipCardIconsMigrationId, MembershipCardIconsMigrationName, "XtraPOS.Api.Data.Shared.MembershipCardIcons.sql"),
+        (ReorderStatsMigrationId, ReorderStatsMigrationName, "XtraPOS.Api.Data.Central.Migrations.084_CentralReorderStats.sql"),
     ];
 
     private static readonly string ApplicationVersion =

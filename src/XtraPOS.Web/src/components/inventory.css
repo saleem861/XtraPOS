@@ -3475,3 +3475,11 @@
   line-height: 1.6;
 }
 .inventory-wrong-branch strong { display: block; font-size: 17px; margin-bottom: 2px; }
+
+/* أرقام الطلب تحت «المطلوب» في بطاقة النواقص (المالك 19 ديسمبر 2026). */
+.ls-reorder {
+  margin-top: 4px !important;
+  color: #4a5d73;
+  font-size: 13px;
+  font-weight: 600;
+}

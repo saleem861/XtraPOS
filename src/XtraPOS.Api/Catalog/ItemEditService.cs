@@ -506,6 +506,50 @@ public sealed class ItemEditService(
         return await ItemCatalogStore.ReadBranchMovementsAsync(target, itemId, branchId, cancellationToken);
     }
 
+    /// <summary>زر «أرقام الطلب»: تُقرأ من المركز دائماً (الفرع المستقل بلا مركز لا أرقام له).</summary>
+    public async Task<object?> ReorderAsync(Guid itemId, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode == ItemEditing.Standalone)
+        {
+            throw new ItemEditException(StatusCodes.Status409Conflict, "أرقام الطلب تُحسب على المركز، وهذا الفرع غير مرتبط بمركز.");
+        }
+
+        await using var central = await OpenTargetAsync(topology, cancellationToken);
+        try
+        {
+            return await Inventory.ReorderStore.ReadAsync(central, itemId, cancellationToken);
+        }
+        catch (Inventory.InventoryException exception)
+        {
+            throw new ItemEditException(exception.StatusCode, exception.Message);
+        }
+    }
+
+    public async Task SaveLeadTimeAsync(CatalogCaller caller, string? byName, Guid itemId, decimal? days, CancellationToken cancellationToken)
+    {
+        if (!caller.CanEditMaster)
+        {
+            throw new ItemEditException(StatusCodes.Status403Forbidden, "تعديل مدة التوريد لمن يملك صلاحية تعديل الأصناف.");
+        }
+
+        var topology = await ResolveAsync(cancellationToken);
+        if (topology.Mode == ItemEditing.Standalone)
+        {
+            throw new ItemEditException(StatusCodes.Status409Conflict, "أرقام الطلب تُحسب على المركز، وهذا الفرع غير مرتبط بمركز.");
+        }
+
+        await using var central = await OpenTargetAsync(topology, cancellationToken);
+        try
+        {
+            await Inventory.ReorderStore.SaveLeadTimeAsync(central, itemId, days, byName, cancellationToken);
+        }
+        catch (Inventory.InventoryException exception)
+        {
+            throw new ItemEditException(exception.StatusCode, exception.Message);
+        }
+    }
+
     /// <summary>«حذف» = إيقاف الصنف أو إعادته، على القاعدة الهدف ثم الفرع المرتبط فوراً.</summary>
     public async Task SetActiveAsync(CatalogCaller caller, Guid itemId, bool isActive, CancellationToken cancellationToken)
     {

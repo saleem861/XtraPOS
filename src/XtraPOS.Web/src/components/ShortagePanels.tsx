@@ -720,8 +720,27 @@ function proposedBalance(item: RunItem): { from: RunItemBranch; to: RunItemBranc
   return best;
 }
 
+/** سطر أرقام الطلب تحت «المطلوب»: المطلوب ولم يصل ومدة التوريد (المعالجات الجديدة فقط). */
+function ReorderLine({ item }: { item: RunItem }) {
+  if (item.leadTimeDays === null || item.leadTimeDays === undefined) return null;
+  const parts = [`مدة التوريد ${formatQuantity(item.leadTimeDays)} يوم`];
+  if ((item.onOrderQuantity ?? 0) > 0) parts.unshift(`في الطريق ${formatQuantity(item.onOrderQuantity)}`);
+  if ((item.safetyStock ?? 0) > 0) parts.push(`أمان ${formatQuantity(item.safetyStock)}`);
+  if ((item.reorderPoint ?? 0) > 0) parts.push(`نقطة الطلب ${formatQuantity(item.reorderPoint)}`);
+  return <p className="ls-reorder">{parts.join(" · ")}</p>;
+}
+
 /** سطور «المطلوب» في البطاقة (ShortageItemCountInfo في النظام القديم). */
 function RequirementLines({ item }: { item: RunItem }) {
+  return (
+    <>
+      <RequirementLinesCore item={item} />
+      <ReorderLine item={item} />
+    </>
+  );
+}
+
+function RequirementLinesCore({ item }: { item: RunItem }) {
   const requiredQuantity = item.requiredQuantity ?? item.totalNeed ?? 0;
   const balance = item.balanceQuantity ?? 0;
   if (requiredQuantity > 0 && balance <= 0) {
@@ -1345,6 +1364,9 @@ function QuantitiesLines({ client, item, runId, onRecalculated, onMessage, onBus
               <span>السرعة المستخدمة في الحساب</span>
               <strong>{branch.dailySalesRate === null ? "غير محسوبة" : `${formatQuantity(branch.dailySalesRate)} وحدة/يوم`}</strong>
             </div>
+            {branch.safetyStock !== null && branch.safetyStock !== undefined ? (
+              <div className="shortage-figure"><span>مخزون الأمان</span><strong>{formatQuantity(branch.safetyStock)}</strong></div>
+            ) : null}
             <div className="shortage-figure"><span>الهدف حسب أيام التوفير</span><strong>{formatQuantity(branch.target)}</strong></div>
             <div className="shortage-figure is-boxed"><span>المطلوب حسب الحساب</span><strong>{formatQuantity(branch.need)}</strong></div>
             <div className="shortage-figure"><span>الفائض حسب الحساب</span><strong>{formatQuantity(branch.surplus)}</strong></div>

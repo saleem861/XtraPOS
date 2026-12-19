@@ -407,6 +407,7 @@ public sealed class ShortageService(InventoryCountService counting)
             while (await reader.ReadAsync(cancellationToken)) counted[(reader.GetGuid(0), reader.GetGuid(1))] = reader.GetDecimal(2);
         }
 
+        var reorder = await ShortageReorderInputs.LoadAsync(central, transaction, cancellationToken);
         var items = new DataTable();
         foreach (var (name, kind) in new (string, Type)[]
                  {
@@ -430,6 +431,12 @@ public sealed class ShortageService(InventoryCountService counting)
             branchRows.Columns.Add(name, kind);
         }
 
+        if (reorder is not null)
+        {
+            foreach (var name in new[] { "SafetyStock", "OnOrderQuantity", "LeadTimeDays", "ReorderPoint" }) items.Columns.Add(name, typeof(decimal));
+            foreach (var name in new[] { "SalesStdDev", "SafetyStock" }) branchRows.Columns.Add(name, typeof(decimal));
+        }
+
         var results = new List<ShortageItemResult>();
         foreach (var group in rows.GroupBy(row => row.ItemId))
         {
@@ -442,16 +449,31 @@ public sealed class ShortageService(InventoryCountService counting)
                             ? ShortageRules.ImportantQuantity(count, countedAt.GetValueOrDefault((row.BranchId, row.ItemId)), row.Quantity, row.BalanceAt)
                             : count
                         : row.Quantity,
-                    row.Rate)),
-                days);
+                    row.Rate,
+                    reorder?.StdDev(row.BranchId, row.ItemId))),
+                days,
+                reorder?.ItemFor(first.ItemId));
             results.Add(result);
             // المالك 27 نوفمبر: غير المطلوب يُحفظ أيضاً ليظهر عند «إظهار الكل» بعلامة «غير مطلوب».
-            items.Rows.Add(Guid.NewGuid(), runId, first.ItemId, first.Number, (object?)first.Name ?? DBNull.Value,
+            var itemRow = items.Rows.Add(Guid.NewGuid(), runId, first.ItemId, first.Number, (object?)first.Name ?? DBNull.Value,
                 result.TotalNeed, result.TotalSurplus, result.Required, result.Balance, result.MissingRate, result.MissingQuantity, result.IsShort);
+            if (reorder is not null)
+            {
+                itemRow["SafetyStock"] = (object?)result.SafetyStock ?? DBNull.Value;
+                itemRow["OnOrderQuantity"] = (object?)result.OnOrder ?? DBNull.Value;
+                itemRow["LeadTimeDays"] = (object?)result.LeadTimeDays ?? DBNull.Value;
+                itemRow["ReorderPoint"] = (object?)result.ReorderPoint ?? DBNull.Value;
+            }
+
             foreach (var branch in result.Branches)
             {
-                branchRows.Rows.Add(runId, first.ItemId, branch.BranchId, (object?)branch.Quantity ?? DBNull.Value,
+                var branchRow = branchRows.Rows.Add(runId, first.ItemId, branch.BranchId, (object?)branch.Quantity ?? DBNull.Value,
                     (object?)branch.DailySalesRate ?? DBNull.Value, branch.Target, branch.Need, branch.Surplus);
+                if (reorder is not null)
+                {
+                    branchRow["SalesStdDev"] = (object?)reorder.StdDev(branch.BranchId, first.ItemId) ?? DBNull.Value;
+                    branchRow["SafetyStock"] = branch.SafetyStock;
+                }
             }
         }
 
@@ -479,10 +501,12 @@ public sealed class ShortageService(InventoryCountService counting)
         await using var central = await CentralAsync(cancellationToken);
         var header = await RunHeaderAsync(central, actor, runId, cancellationToken)
             ?? throw new InventoryException("عملية معالجة النواقص غير موجودة.", StatusCodes.Status404NotFound);
+        var withReorder = await ShortageReorderInputs.IsReadyAsync(central, null, cancellationToken);
         var branchRows = new Dictionary<Guid, List<object>>();
         await using (var command = new SqlCommand(
-            """
+            $"""
             SELECT row.ItemID, row.BranchID, target.BranchName, row.CurrentQuantity, row.DailySalesRate, row.TargetQuantity, row.NeedQuantity, row.SurplusQuantity
+                   {(withReorder ? ", row.SafetyStock" : ", CAST(NULL AS decimal(18, 4))")}
             FROM dbo.ShortageRunItemBranches AS row
             INNER JOIN dbo.ShortageRunBranches AS target ON target.RunID = row.RunID AND target.BranchID = row.BranchID
             WHERE row.RunID = @run
@@ -505,16 +529,18 @@ public sealed class ShortageService(InventoryCountService counting)
                     target = reader.GetDecimal(5),
                     need = reader.GetDecimal(6),
                     surplus = reader.GetDecimal(7),
+                    safetyStock = Dec(reader, 8),
                 });
             }
         }
 
         var items = new List<object>();
         await using (var command = new SqlCommand(
-            """
+            $"""
             SELECT ItemID, ItemNumber, ItemName, TotalNeed, TotalSurplus, RequiredQuantity, BalanceQuantity, MissingRate, MissingQuantity,
                    IsProcessed, PurchaseQuantity, WarehouseQuantity, BalanceDecision, DeleteRequested, AlreadySupplied, Note, ProcessedByName,
-                   SubstituteItemNumber, IsRequired
+                   SubstituteItemNumber, IsRequired,
+                   {(withReorder ? "SafetyStock, OnOrderQuantity, LeadTimeDays, ReorderPoint" : "NULL, NULL, NULL, NULL")}
             FROM dbo.ShortageRunItems WHERE RunID = @run ORDER BY IsRequired DESC, IsProcessed, ItemNumber;
             """,
             central))
@@ -545,6 +571,10 @@ public sealed class ShortageService(InventoryCountService counting)
                     processedByName = Str(reader, 16),
                     substituteItemNumber = Str(reader, 17),
                     isRequired = reader.GetBoolean(18),
+                    safetyStock = Dec(reader, 19),
+                    onOrderQuantity = Dec(reader, 20),
+                    leadTimeDays = Dec(reader, 21),
+                    reorderPoint = Dec(reader, 22),
                     branches = branchRows.GetValueOrDefault(itemId) ?? new List<object>(),
                 });
             }
@@ -928,9 +958,12 @@ public sealed class ShortageService(InventoryCountService counting)
                 supplyDays = Convert.ToInt32(await header.ExecuteScalarAsync(cancellationToken));
             }
 
+            var withReorder = await ShortageReorderInputs.IsReadyAsync(central, transaction, cancellationToken);
             var inputs = new List<ShortageBranchInput>();
             await using (var read = new SqlCommand(
-                "SELECT BranchID, CurrentQuantity, DailySalesRate FROM dbo.ShortageRunItemBranches WITH (UPDLOCK) WHERE RunID = @run AND ItemID = @item;",
+                withReorder
+                    ? "SELECT BranchID, CurrentQuantity, DailySalesRate, SalesStdDev FROM dbo.ShortageRunItemBranches WITH (UPDLOCK) WHERE RunID = @run AND ItemID = @item;"
+                    : "SELECT BranchID, CurrentQuantity, DailySalesRate FROM dbo.ShortageRunItemBranches WITH (UPDLOCK) WHERE RunID = @run AND ItemID = @item;",
                 central,
                 transaction))
             {
@@ -940,7 +973,7 @@ public sealed class ShortageService(InventoryCountService counting)
                 while (await reader.ReadAsync(cancellationToken))
                 {
                     var id = reader.GetGuid(0);
-                    inputs.Add(new ShortageBranchInput(id, id == branchId ? value : Dec(reader, 1), Dec(reader, 2)));
+                    inputs.Add(new ShortageBranchInput(id, id == branchId ? value : Dec(reader, 1), Dec(reader, 2), withReorder ? Dec(reader, 3) : null));
                 }
             }
 
@@ -949,7 +982,21 @@ public sealed class ShortageService(InventoryCountService counting)
                 throw new InventoryException("الفرع غير موجود في هذه المعالجة.", StatusCodes.Status404NotFound);
             }
 
-            var result = ShortageRules.Calculate(inputs, supplyDays);
+            // المعالجة القديمة (قبل أرقام الطلب) بلا مدة توريد محفوظة: تبقى على معادلتها.
+            ShortageItemReorder? reorder = null;
+            if (withReorder)
+            {
+                await using var read = new SqlCommand("SELECT LeadTimeDays, OnOrderQuantity FROM dbo.ShortageRunItems WHERE RunID = @run AND ItemID = @item;", central, transaction);
+                Id(read, "@run", runId);
+                Id(read, "@item", itemId);
+                await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+                if (await reader.ReadAsync(cancellationToken) && Dec(reader, 0) is decimal lead)
+                {
+                    reorder = new ShortageItemReorder(lead, Dec(reader, 1) ?? 0m);
+                }
+            }
+
+            var result = ShortageRules.Calculate(inputs, supplyDays, reorder);
             foreach (var branch in result.Branches)
             {
                 await using var update = new SqlCommand(
