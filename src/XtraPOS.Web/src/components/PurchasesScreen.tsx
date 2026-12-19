@@ -99,9 +99,22 @@ function message(error: unknown, fallback: string): string {
 }
 
 /** «الفواتير والتجار»: إضافة فاتورة شراء، واستعراض الفواتير، ورصيد التاجر. */
-export function PurchasesScreen({ session, userName = "", canReversePayment = false, onBack }: { session: DeviceSession; userName?: string; canReversePayment?: boolean; onBack: () => void }) {
+/** البطاقة الداخلية التي تُفتح مباشرة (من «اختصارات» الرئيسية). */
+export type PurchasesStart = "menu" | "new" | "browse" | "balance" | "payments";
+
+function startView(start: PurchasesStart): View {
+  switch (start) {
+    case "new": return { kind: "edit", invoiceId: null, back: { kind: "menu" }, nonce: Date.now() };
+    case "browse": return { kind: "browse" };
+    case "balance": return { kind: "balance", supplier: "" };
+    case "payments": return { kind: "payments" };
+    default: return { kind: "menu" };
+  }
+}
+
+export function PurchasesScreen({ session, userName = "", canReversePayment = false, start = "menu", onBack }: { session: DeviceSession; userName?: string; canReversePayment?: boolean; start?: PurchasesStart; onBack: () => void }) {
   const client = useMemo(() => createPurchaseClient(session), [session]);
-  const [view, setView] = useState<View>({ kind: "menu" });
+  const [view, setView] = useState<View>(() => startView(start));
   const [suppliers, setSuppliers] = useState<string[]>([]);
   // نسخة على هذا الجهاز من فاتورة لم يكتمل حفظها (انقطاع كهرباء أو مركز غير متاح): تُعرض للاستعادة.
   const [backup, setBackup] = useState<DraftBackup<PurchaseDraftBackup> | null>(() => readDraftBackup<PurchaseDraftBackup>(PURCHASE_BACKUP_KEY));

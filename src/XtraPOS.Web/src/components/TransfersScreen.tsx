@@ -93,9 +93,14 @@ function desktopKeyboardAvailable(): boolean {
 }
 
 /** «تحويل بضاعة»: بطاقتان، تحويل جديد واستعراض التحويلات. */
-export function TransfersScreen({ session, userName = "", onBack }: { session: DeviceSession; userName?: string; onBack: () => void }) {
+/** البطاقة الداخلية التي تُفتح مباشرة (من «اختصارات» الرئيسية). */
+export type TransfersStart = "menu" | "new" | "browse";
+
+export function TransfersScreen({ session, userName = "", start = "menu", onBack }: { session: DeviceSession; userName?: string; start?: TransfersStart; onBack: () => void }) {
   const client = useMemo(() => createTransferClient(session), [session]);
-  const [view, setView] = useState<View>({ kind: "menu" });
+  const [view, setView] = useState<View>(() => start === "new"
+    ? { kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() }
+    : start === "browse" ? { kind: "browse" } : { kind: "menu" });
   // نسخة على هذا الجهاز من تحويل لم يكتمل حفظه (انقطاع كهرباء أو مركز غير متاح): تُعرض للاستعادة.
   const [backup, setBackup] = useState<DraftBackup<TransferDraftBackup> | null>(() => readDraftBackup<TransferDraftBackup>(TRANSFER_BACKUP_KEY));
   useEffect(() => {

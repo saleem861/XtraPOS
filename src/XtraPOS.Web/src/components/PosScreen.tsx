@@ -128,11 +128,15 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { createMembershipRoutingClient, type RoutingDecision, type RoutingOutcome } from "../api/membershipRouting";
 import "./membershipRouting.css";
 
+/** إجراء داخل شاشة البيع يُفتح مباشرة من «اختصارات» الرئيسية؛ عند إغلاقه يعود المستخدم للرئيسية. */
+export type PosShortcutAction = "drawer" | "count" | "send" | "receive" | "budget" | "expense" | "sales" | "held" | "inventory";
+
 interface PosScreenProps {
   session: DeviceSession;
   user: CurrentUser;
   onBack: () => void;
   onLogout?: () => void;
+  initialAction?: PosShortcutAction;
 }
 
 const QUICK_ACTIONS: { label: string; icon: LucideIcon; title: string }[] = [
@@ -228,7 +232,7 @@ export function customerSyncLabel(state: string | null): string {
   }
 }
 
-export function PosScreen({ session, user, onBack }: PosScreenProps) {
+export function PosScreen({ session, user, onBack, initialAction }: PosScreenProps) {
   const [professionalShell, setProfessionalShell] = useState(prefersProfessionalShell);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -414,6 +418,32 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const heldSales = useMemo(() => createHeldSaleClient(session), [session]);
   const holdBusy = useRef({ busy: false });
   const [heldOpen, setHeldOpen] = useState(false);
+
+  // «اختصارات»: يُفتح الإجراء المطلوب مرة عند الدخول، وبعد إغلاقه يعود المستخدم للرئيسية لا لشاشة البيع.
+  const shortcutShown = useRef(false);
+  useEffect(() => {
+    switch (initialAction) {
+      case "drawer": setDrawerMenu(true); break;
+      case "count": case "budget": case "expense": setDrawerOpen(initialAction); break;
+      case "send": case "receive": setDrawerTransfer(initialAction); break;
+      case "sales": setSalesOpen(true); break;
+      case "held": setHeldOpen(true); break;
+      case "inventory": setInventoryOpen(true); break;
+      default: break;
+    }
+    // مرة واحدة عند الدخول فقط.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const shortcutOverlayOpen = Boolean(drawerMenu || drawerOpen || drawerTransfer || salesOpen || heldOpen || inventoryOpen);
+  useEffect(() => {
+    if (!initialAction) return;
+    if (shortcutOverlayOpen) {
+      shortcutShown.current = true;
+    } else if (shortcutShown.current) {
+      shortcutShown.current = false;
+      onBack();
+    }
+  }, [initialAction, shortcutOverlayOpen, onBack]);
   const [heldRestoring, setHeldRestoring] = useState(false);
   const [heldGuard, setHeldGuard] = useState<string | null>(null);
   const [completedShare, setCompletedShare] = useState<{ saleId: string; phone: string | null } | null>(null);
