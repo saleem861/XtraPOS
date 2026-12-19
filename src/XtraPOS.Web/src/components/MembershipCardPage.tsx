@@ -156,10 +156,20 @@ function useCardApp(card: WalletCardFace | undefined, business?: string | null, 
     const previousTouch = touch?.getAttribute("href") ?? null;
     const name = card?.title?.trim();
     const own = business && icon ? `&business=${encodeURIComponent(business)}&v=${encodeURIComponent(icon)}` : "";
-    link?.setAttribute("href", name
+    // بلا اسم بعد (البطاقة لم تُحمَّل): يبقى ما اختاره index.html (ملف برمز الصفحة أو آخر بطاقة محفوظة).
+    const href = name
       ? `/api/membership/card-app.webmanifest?name=${encodeURIComponent(name)}&color=${encodeURIComponent(card?.background ?? "")}${own}`
-      : "/membership-card.webmanifest");
-    title?.setAttribute("content", name || "عضويتي");
+      : previous ?? "/membership-card.webmanifest";
+    link?.setAttribute("href", href);
+    // Safari يأخذ ملف التثبيت عند التحميل فقط: index.html يقرأ هذا في التحميل التالي (‎/membership/card بعد التفعيل).
+    if (name) {
+      try {
+        localStorage.setItem("vellpos-card-app", JSON.stringify({ href, title: name }));
+      } catch {
+        // بلا تخزين: يبقى ملف البطاقة العام.
+      }
+    }
+    if (name) title?.setAttribute("content", name);
     if (own && touch) touch.setAttribute("href", `/api/membership/card-icon/${encodeURIComponent(business!)}/192?v=${encodeURIComponent(icon!)}`);
     return () => {
       if (link && previous) link.setAttribute("href", previous);

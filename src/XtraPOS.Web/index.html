@@ -14,14 +14,27 @@
       // صفحة بطاقة العضوية تُثبَّت على الشاشة الرئيسية كتطبيق «عضويتي» يفتح البطاقة، لا شاشة إعداد VellPOS.
       // Safari على iPhone يقرأ ملف التثبيت عند تحميل الصفحة ولا يلتفت لتغييره لاحقاً، فيُختار هنا قبل أي شيء.
       (function () {
-        var card = /^\/membership\//.test(location.pathname);
+        var path = location.pathname;
+        var card = /^\/membership\//.test(path);
+        var href = "/manifest.webmanifest";
+        var title = null;
+        if (card) {
+          href = "/membership-card.webmanifest";
+          title = "عضويتي";
+          var saved = null;
+          try { saved = JSON.parse(localStorage.getItem("vellpos-card-app") || "null"); } catch (e) { saved = null; }
+          var token = /^\/membership\/(card|counter|enroll)\/([A-Za-z0-9_-]{20,})$/.exec(path);
+          if (token) href = "/api/membership/card-app.webmanifest?token=" + encodeURIComponent(token[2]);
+          else if (saved && saved.href) href = saved.href;
+          if (saved && saved.title) title = saved.title;
+        }
         var link = document.createElement("link");
         link.rel = "manifest";
-        link.href = card ? "/membership-card.webmanifest" : "/manifest.webmanifest";
+        link.href = href;
         document.head.appendChild(link);
-        if (card) {
-          var title = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-          if (title) title.setAttribute("content", "عضويتي");
+        if (title) {
+          var meta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+          if (meta) meta.setAttribute("content", title);
         }
       })();
     </script>

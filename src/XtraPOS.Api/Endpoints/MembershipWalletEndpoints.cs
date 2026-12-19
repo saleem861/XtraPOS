@@ -300,8 +300,19 @@ public static class MembershipWalletEndpoints
     /// «تثبيت العضوية على الشاشة الرئيسية»: أيقونة باسم الشركة (عنوان البطاقة من «تصميم بطاقة العضوية») تفتح
     /// صفحة «بطاقتي» ملء الشاشة. الاسم واللون يأتيان من الصفحة نفسها، فلا حالة على الخادم.
     /// </summary>
-    private static async Task<IResult> CardApp(string? name, string? color, Guid? business, MembershipWalletService wallet, CancellationToken cancellationToken)
+    private static async Task<IResult> CardApp(string? name, string? color, Guid? business, string? token, MembershipWalletService wallet, CancellationToken cancellationToken)
     {
+        // Safari على iPhone يقرأ ملف التثبيت عند تحميل الصفحة فقط: index.html يطلبه برمز الصفحة، فيأتي الاسم واللون من تصميم البطاقة هنا.
+        if (string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(token))
+        {
+            var context = await wallet.ContextAsync(token, cancellationToken);
+            if (context is not null)
+            {
+                name = MembershipShop.Clean(context.Card?.Title) ?? MembershipShop.Clean(context.ShopName);
+                color ??= context.Card?.Background;
+                business ??= context.BusinessId;
+            }
+        }
         var title = MembershipShop.Clean(name) is string clean ? (clean.Length <= 40 ? clean : clean[..40]) : "بطاقة العضوية";
         var theme = MembershipCardDesign.Color(color) ?? MembershipCardDesign.DefaultBackground;
         // أيقونة الشركة المرفوعة في «تصميم بطاقة العضوية»، وإلا أيقونة VellPOS.
