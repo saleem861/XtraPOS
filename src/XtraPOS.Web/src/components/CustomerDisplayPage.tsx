@@ -232,6 +232,8 @@ function Idle({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
 function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: "sale" }>; codes: DisplayCodes }) {
   const last = state.lines.find((line) => line.id === state.lastLineId) ?? state.lines[state.lines.length - 1];
   const visible = state.lines.slice(-8);
+  // 19 ديسمبر: المجموع قبل الخصم يظهر مشطوباً داخل مربع «المطلوب»، والخصم شارة ملوّنة بارزة.
+  const hasDiscount = state.discount !== "0.00";
   return (
     <>
       <Bar business={state.business} branch={state.branch} customerName={state.customerName} />
@@ -258,10 +260,14 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
         <aside className="cd-summary">
           <dl className="cd-facts">
             <div><dt>عدد القطع</dt><dd>{state.pieces}</dd></div>
-            <div><dt>المجموع قبل الخصم</dt><dd>{state.beforeDiscount} ₪</dd></div>
-            {state.discount !== "0.00" ? <div><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
+            {hasDiscount ? <div className="cd-discount-row"><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
           </dl>
-          <div className="cd-due"><span>المطلوب</span><strong>{state.total}</strong><span>شيكل</span></div>
+          <div className="cd-due">
+            <span>المطلوب</span>
+            {hasDiscount ? <s className="cd-was" aria-label={`قبل الخصم ${state.beforeDiscount}`}>{state.beforeDiscount}</s> : null}
+            <strong>{state.total}</strong>
+            <span>شيكل</span>
+          </div>
           <Codes codes={codes} />
         </aside>
       </main>
