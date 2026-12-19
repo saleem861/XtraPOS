@@ -7363,6 +7363,27 @@ html.pos-fit .app:has(.pos-workspace) {
   max-height: var(--pos-fit-height);
 }
 
+/* داخل التصغير (zoom) تُصغَّر وحدات vw/dvh أيضاً بنفس النسبة، فكانت النوافذ أقصر من الشاشة وتحتاج تمريراً
+   (نافذة إتمام البيع في الفرع الثاني، 19 ديسمبر 2026). الأبعاد هنا مقسومة على النسبة لتعود لحجم الشاشة الحقيقي،
+   ونافذة الدفع تبقى بعمودين (لوحة الأرقام بجانب المبلغ) لأن عرضها الفعلي بعد التصغير يتسع لهما. */
+html.pos-fit .pos-modal {
+  max-height: calc(var(--pos-fit-height) - 32px);
+}
+
+html.pos-fit .pos-modal.pos-checkout-modal {
+  width: min(940px, calc(92vw / var(--pos-fit)));
+  max-height: min(920px, calc(var(--pos-fit-height) * 0.92));
+}
+
+html.pos-fit .pos-checkout-body {
+  grid-template-columns: minmax(240px, 1.08fr) minmax(260px, 0.92fr);
+  justify-items: stretch;
+}
+
+html.pos-fit .pos-checkout-body:not(:has(.pos-checkout-pad)) {
+  grid-template-columns: 1fr;
+}
+
 .pos-fit-toggle {
   margin-inline-start: auto;
   padding: 2px 8px;
