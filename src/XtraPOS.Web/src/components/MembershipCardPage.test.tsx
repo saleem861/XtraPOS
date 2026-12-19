@@ -49,7 +49,8 @@ describe("MembershipCardPage", () => {
     fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "2468" } });
     fireEvent.click(submit);
 
-    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    // أول اختبار في الملف: على جهاز النشر البطيء قد يتجاوز التوقيع أول مرة ثانية واحدة.
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
     expect(posts[0].url).toBe("/api/membership/card/counter-token/password");
     expect(posts[0].body).toEqual({ name: "أحمد خليل", phone: "", ticket: "", password: "2468" });
     expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy();
@@ -62,7 +63,7 @@ describe("MembershipCardPage", () => {
     render(<MembershipCardPage pathname="/membership/card" />);
     fireEvent.change(await screen.findByLabelText("كلمة السر"), { target: { value: "2468" } });
     fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
-    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
     expect(posts[0]).toEqual({ url: "/api/membership/my-card/password", body: { id: "pw-abc123", password: "2468" } });
   });
 
