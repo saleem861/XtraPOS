@@ -157,25 +157,39 @@ public sealed class CustomerPurchasesService(
             }
         }
 
-        // صفحة واحدة من الفواتير، ونطلب سطراً زائداً لنعرف إن بقي المزيد.
+        // صفحة واحدة من أسطر الأصناف (لا الفواتير)، ونطلب سطراً زائداً لنعرف إن بقي المزيد.
+        // مع رقم صنف تُعرض أسطر هذا الصنف وحده.
         var skip = Math.Max(0, query.Skip);
         var take = Math.Clamp(query.Take, 1, PageSize);
         var lines = new List<object>();
         var hasMore = false;
+        var lineFilter = item is not null ? " AND line.ItemNumberSnapshot = @item" : "";
+        int lineTotal;
+        await using (var countLines = new SqlCommand(
+            $"""
+             SELECT COUNT(*)
+             FROM dbo.SaleItems AS line
+             INNER JOIN dbo.Sales AS sale ON sale.SaleID = line.SaleID
+             WHERE {filter}{lineFilter};
+             """,
+            connection))
+        {
+            AddAll(countLines, parameters);
+            lineTotal = Convert.ToInt32(await countLines.ExecuteScalarAsync(cancellationToken));
+        }
+
         await using (var page = new SqlCommand(
             $"""
-             SELECT sale.SaleID, sale.SaleNumber, sale.CompletedAt, branch.BranchName, station.StationNumber, station.StationName,
-                    COALESCE(cashier.DisplayName, N''), sale.Total,
-                    (SELECT COUNT(*) FROM dbo.SaleItems AS line WHERE line.SaleID = sale.SaleID) AS LineCount,
-                    {(seeTotals && profit is not null ? $"(SELECT SUM({profit}) FROM dbo.SaleItems AS line WHERE line.SaleID = sale.SaleID)" : "CAST(NULL AS decimal(19, 4))")} AS Earn,
-                    {(item is not null ? "(SELECT SUM(line.Quantity) FROM dbo.SaleItems AS line WHERE line.SaleID = sale.SaleID AND line.ItemNumberSnapshot = @item)" : "CAST(NULL AS decimal(19, 4))")} AS ItemQuantity,
-                    {(item is not null ? "(SELECT SUM(line.LineTotal) FROM dbo.SaleItems AS line WHERE line.SaleID = sale.SaleID AND line.ItemNumberSnapshot = @item)" : "CAST(NULL AS decimal(19, 4))")} AS ItemTotal
-             FROM dbo.Sales AS sale
+             SELECT line.SaleItemID, sale.SaleID, sale.SaleNumber, sale.CompletedAt, branch.BranchName, station.StationNumber, station.StationName,
+                    COALESCE(cashier.DisplayName, N''), line.ItemNumberSnapshot, line.ItemNameSnapshot, line.Quantity, line.UnitPrice, line.LineTotal,
+                    {(seeTotals && profit is not null ? profit : "CAST(NULL AS decimal(19, 4))")} AS Earn
+             FROM dbo.SaleItems AS line
+             INNER JOIN dbo.Sales AS sale ON sale.SaleID = line.SaleID
              LEFT JOIN dbo.Branches AS branch ON branch.BranchID = sale.BranchID
              LEFT JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
              LEFT JOIN dbo.Users AS cashier ON cashier.UserID = sale.CashierUserID
-             WHERE {filter}
-             ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC
+             WHERE {filter}{lineFilter}
+             ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC, line.LineNumber
              OFFSET @skip ROWS FETCH NEXT @takeOne ROWS ONLY;
              """,
             connection))
@@ -194,18 +208,20 @@ public sealed class CustomerPurchasesService(
 
                 lines.Add(new
                 {
-                    saleId = reader.GetGuid(0),
-                    saleNumber = reader.GetInt64(1),
-                    completedAt = reader.IsDBNull(2) ? (DateTime?)null : reader.GetDateTime(2),
-                    branchName = reader.IsDBNull(3) ? null : reader.GetString(3),
-                    stationNumber = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4),
-                    stationName = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    cashier = reader.GetString(6),
-                    total = reader.GetDecimal(7),
-                    lineCount = reader.GetInt32(8),
-                    earn = reader.IsDBNull(9) ? (decimal?)null : reader.GetDecimal(9),
-                    itemQuantity = reader.IsDBNull(10) ? (decimal?)null : reader.GetDecimal(10),
-                    itemTotal = reader.IsDBNull(11) ? (decimal?)null : reader.GetDecimal(11),
+                    lineId = reader.GetGuid(0),
+                    saleId = reader.GetGuid(1),
+                    saleNumber = reader.GetInt64(2),
+                    completedAt = reader.IsDBNull(3) ? (DateTime?)null : reader.GetDateTime(3),
+                    branchName = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    stationNumber = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5),
+                    stationName = reader.IsDBNull(6) ? null : reader.GetString(6),
+                    cashier = reader.GetString(7),
+                    itemNumber = reader.GetString(8),
+                    itemName = reader.GetString(9),
+                    quantity = reader.GetDecimal(10),
+                    unitPrice = reader.GetDecimal(11),
+                    total = reader.GetDecimal(12),
+                    earn = reader.IsDBNull(13) ? (decimal?)null : reader.GetDecimal(13),
                 });
             }
         }
@@ -232,6 +248,7 @@ public sealed class CustomerPurchasesService(
             totals = new
             {
                 count,
+                lineCount = lineTotal,
                 salesTotal = seeTotals ? salesTotal : (decimal?)null,
                 earnTotal = seeTotals ? earnTotal : null,
                 itemNumber = item,

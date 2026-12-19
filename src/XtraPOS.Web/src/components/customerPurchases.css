@@ -97,7 +97,12 @@
 .customer-purchases-cards small { color: #5c6d7c; }
 
 .customer-purchases-results { flex: 1 1 auto; min-height: 240px; display: flex; flex-direction: column; border-radius: 14px; }
-.customer-purchases-table tbody tr { cursor: pointer; }
+.customer-purchases-table tbody tr { cursor: pointer; user-select: none; touch-action: manipulation; }
+.customer-purchases-table tbody tr.is-selected td { background: #e8f1fc; }
+.customer-purchases-table tbody tr:focus-visible { outline: 2px solid #0d63d8; outline-offset: -2px; }
+.customer-purchases-table td.cp-item-name { min-width: 180px; font-weight: 700; color: #14365c; }
+.customer-purchases-table td.cp-item-number, .customer-purchases-table td.cp-qty { direction: ltr; text-align: right; white-space: nowrap; }
+.customer-purchases-hint { margin: 0; padding: 6px 12px; color: #5c6d7c; font-size: 13px; }
 .customer-purchases-more { display: flex; justify-content: center; padding: 12px; color: #5c6d7c; }
 .customer-purchases-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 16px; color: #5c6d7c; }
 .customer-purchases-empty svg { width: 46px; height: 46px; color: #98a2b3; }
@@ -172,6 +177,9 @@
   .customer-purchases-table td { display: flex; justify-content: space-between; gap: 6px; min-width: 0; padding: 0; border: 0; font-size: 14px; }
   .customer-purchases-table td::before { content: attr(data-label); color: #6b7f91; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .customer-purchases-table td.cp-date, .customer-purchases-table td.cp-number { font-weight: 700; color: #14365c; }
+  .customer-purchases-table tbody tr.is-selected { border-color: #0d63d8; background: #e8f1fc; }
+  .customer-purchases-table tbody tr.is-selected td { background: transparent; }
+  .customer-purchases-table td.cp-item-name { grid-column: 1 / -1; min-width: 0; font-size: 15px; }
   .customer-purchases-table td.cp-total { grid-column: 1 / -1; padding-top: 6px; border-top: 1px dashed #d5e1ee; font-size: 17px; font-weight: 800; }
   .customer-purchases-table td.cash-errors-amount { direction: rtl; text-align: start; }
   .customer-purchases-table td.cash-errors-empty { grid-column: 1 / -1; justify-content: center; }

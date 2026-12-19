@@ -1,6 +1,9 @@
 import { Printer, X } from "lucide-react";
 import { useState } from "react";
+import { createDeviceSettingsClient } from "../api/deviceSettings";
 import type { A4Document } from "../cart/saleA4";
+import { NO_PRINTER, printReceipt, readReceiptConfig, type ReceiptData } from "../pos/receiptPrinter";
+import type { DeviceSession } from "../types/setup";
 import { InvoicePreview } from "./SaleA4Sheet";
 import { ScreenHeader } from "./ScreenHeader";
 import "./debtScreens.css";
@@ -31,14 +34,42 @@ export function OrderDetailsScreen({
   document: sheet,
   onClose,
   embedded = false,
+  session,
 }: {
   title: string;
   document: DebtDocument;
   onClose: () => void;
   embedded?: boolean;
+  /** مع الجلسة يُطبع الوصل مباشرة على طابعة الجهاز عبر برنامج الفرع، دون نافذة الطابعة. */
+  session?: DeviceSession;
 }) {
   const [preview, setPreview] = useState<A4Document | null>(null);
   const [printingReceipt, setPrintingReceipt] = useState(false);
+  const [printStatus, setPrintStatus] = useState("");
+  const [printBusy, setPrintBusy] = useState(false);
+
+  async function printReceiptNow() {
+    if (!session) {
+      setPrintingReceipt(true);
+      window.setTimeout(() => { window.print(); setPrintingReceipt(false); }, 50);
+      return;
+    }
+    setPrintBusy(true);
+    setPrintStatus("");
+    try {
+      let config = NO_PRINTER;
+      try {
+        config = readReceiptConfig((await createDeviceSettingsClient(session).current()).settings);
+      } catch {
+        config = NO_PRINTER;
+      }
+      const result = await printReceipt(session, config, toReceipt(sheet, session));
+      setPrintStatus(result.ok ? "أُرسل الوصل إلى الطابعة." : `تعذرت طباعة الوصل. ${result.message}`);
+    } finally {
+      setPrintBusy(false);
+    }
+  }
+
   const lines = sheet.lines ?? [];
   const a4 = toA4(title, sheet);
   return (
@@ -93,9 +124,10 @@ export function OrderDetailsScreen({
         <p className="debt-pay-split">المدفوع فوراً {money(sheet.immediate)} · المؤجل {money(sheet.deferred)}</p>
         <div className="debt-actions">
           <button type="button" className="debt-print" onClick={() => setPreview(a4)}><Printer aria-hidden="true" />طباعة A4</button>
-          <button type="button" className="debt-print is-receipt" onClick={() => { setPrintingReceipt(true); window.setTimeout(() => { window.print(); setPrintingReceipt(false); }, 50); }}><Printer aria-hidden="true" />طباعة وصل</button>
+          <button type="button" className="debt-print is-receipt" disabled={printBusy} onClick={() => void printReceiptNow()}><Printer aria-hidden="true" />{printBusy ? "جاري الطباعة…" : "طباعة وصل"}</button>
           <button type="button" className="debt-close" onClick={onClose}><X aria-hidden="true" />إغلاق</button>
         </div>
+        {printStatus ? <p className="debt-print-status" role="status">{printStatus}</p> : null}
       </div>
       <article className="debt-receipt-sheet" aria-hidden={!printingReceipt}>
         <h1>وصل {sheet.kind === "receipt" ? "تسديد" : "بيع"}</h1>
@@ -134,6 +166,37 @@ export function OrderDetailsScreen({
   );
 }
 
+/** بيانات الوصل الحراري من تفاصيل الفاتورة أو سند التسديد. */
+export function toReceipt(sheet: DebtDocument, session: Pick<DeviceSession, "businessName" | "businessDisplayName" | "branchName">): ReceiptData {
+  const isVoucher = sheet.kind === "receipt";
+  const when = sheet.when ? new Date(sheet.when) : new Date();
+  const payments: ReceiptData["payments"] = [];
+  if (isVoucher) {
+    payments.push({ method: "Cash", amount: plain(sheet.amount ?? sheet.total), tenderedAmount: null, changeAmount: "0" });
+  } else {
+    if ((sheet.immediate ?? 0) !== 0) payments.push({ method: "Cash", amount: plain(sheet.immediate), tenderedAmount: null, changeAmount: "0" });
+    if ((sheet.deferred ?? 0) !== 0) payments.push({ method: "Credit", amount: plain(sheet.deferred), tenderedAmount: null, changeAmount: "0" });
+  }
+  const number = Number(sheet.saleNumber);
+  return {
+    businessName: session.businessDisplayName || session.businessName,
+    branchName: sheet.branchName || session.branchName,
+    cashierName: sheet.cashier || "—",
+    saleNumber: sheet.saleNumber && Number.isFinite(number) ? number : null,
+    when: Number.isNaN(when.getTime()) ? new Date() : when,
+    customerName: sheet.customerName || null,
+    lines: (sheet.lines ?? []).map((line) => ({
+      name: line.name || line.itemNumber || "—",
+      quantity: String(line.quantity ?? ""),
+      unitPrice: plain(line.unitPrice),
+      total: plain(line.total),
+    })),
+    discountTotal: plain(sheet.discount ?? 0),
+    total: plain(isVoucher ? (sheet.amount ?? sheet.total) : (sheet.total ?? sheet.amount)),
+    payments,
+  };
+}
+
 function toA4(title: string, sheet: DebtDocument): A4Document {
   return {
     title,
@@ -166,4 +229,9 @@ function Fact({ label, value, tone }: { icon?: string; label: string; value: str
 function money(value: number | null | undefined) {
   if (value == null || Number.isNaN(Number(value))) return "—";
   return Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function plain(value: number | null | undefined) {
+  const number = Number(value ?? 0);
+  return (Number.isFinite(number) ? number : 0).toFixed(2);
 }
