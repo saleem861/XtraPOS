@@ -1757,7 +1757,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     logRouting(routing.decision.action === "Enroll" ? "Enrolled" : "Verified", routing);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [membershipVerifiedFor, routing, routingCartId]);
-  const memberNeedsScan = routing !== null && !routingSettled && !routing.refused && routing.decision.action === "Verify"
+  // قرار المالك 19 ديسمبر 2026: زبون له بطاقة أُدخل رقمه تظهر للكاشير إشارة «يجب مسح بطاقة الزبون»،
+  // ومع «متابعة البيع بالخصم» مفعّلة يتابع البيع بخصمه كاملاً دون مسح (لا تسعير أقل بدرجة ولا «الزبون رفض»).
+  const softMember = !membershipRestrict && routing !== null && routing.decision.action === "Verify" && routing.decision.hasMembership === true;
+  const memberNeedsScan = routing !== null && !softMember && !routingSettled && !routing.refused && routing.decision.action === "Verify"
     && routing.decision.required && routing.decision.hasMembership === true
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
   useEffect(() => {
@@ -1769,7 +1772,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   }, [memberNeedsScan, cart?.customerId, cart?.pricingStepDown]);
   const routingPending = routing !== null && !routingSettled && !routing.skipped && routing.decision.action !== "None"
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
-  const routingBlocks = routingPending && routing.decision.required;
+  const routingBlocks = routingPending && routing.decision.required && !softMember;
 
   // «ربط الحساب» يعمل لزبون مُدخل عُرف أنه بلا عضوية ولم يُربط في هذا البيع.
   // قبل أول صنف لا فاتورة ولا قرار توجيه، فتُسأل حالة العضوية وحدها حتى يعمل الزر فور إدخال الزبون.
@@ -1858,11 +1861,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       ],
     } : routingPending && !routing.open ? {
       tone: "warn",
-      label: routing.decision.required ? "تحقق إجباري" : "تحقق اختياري",
-      text: <>{routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</>,
+      label: softMember ? "له بطاقة" : routing.decision.required ? "تحقق إجباري" : "تحقق اختياري",
+      text: <>{softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</>,
       actions: [
         { label: "إظهار", primary: true, run: () => setRouting((value) => value && { ...value, open: true }) },
-        routing.decision.required
+        softMember
+          ? { label: "متابعة بالخصم", run: skipRouting }
+          : routing.decision.required
           ? { label: "الزبون رفض", run: () => void refuseRouting() }
           : { label: "تخطي", run: skipRouting },
       ],
@@ -2011,8 +2016,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {routingPending && routing.open && !membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className={`membership-dialog routing-dialog${routing.decision.required ? " is-required" : ""}`} role="dialog" aria-modal="true" aria-label="توجيه التحقق">
-            <h2>{routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
-            <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
+            <h2>{softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
+            <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {softMember ? "المتابعة بالخصم مسموحة" : routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
             {memberAdd && memberAdd === routing.customerId
               ? (cardQr ? <img src={cardQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)
               : (counterQr ? <img src={counterQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)}
@@ -2025,10 +2030,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
               {memberMismatch(routing.customerId)
                 ? <button type="button" className="ghost-button" onClick={() => setMemberAdd((value) => value === routing.customerId ? "" : routing.customerId)}>{memberAdd === routing.customerId ? "رجوع للتحقق" : "إضافة حساب آخر"}</button>
                 : null}
-              {routing.decision.required
+              {softMember
+                ? <button type="button" className="ghost-button" onClick={skipRouting}>متابعة البيع بالخصم</button>
+                : routing.decision.required
                 ? <button type="button" className="routing-refuse" onClick={() => void refuseRouting()}>الزبون رفض</button>
                 : <button type="button" className="ghost-button" onClick={skipRouting}>تخطي</button>}
-              <button type="button" className="ghost-button" onClick={() => setRouting((value) => value && { ...value, open: false })}>متابعة البيع</button>
+              {softMember ? null : <button type="button" className="ghost-button" onClick={() => setRouting((value) => value && { ...value, open: false })}>متابعة البيع</button>}
             </div>
           </div>
         </div>
