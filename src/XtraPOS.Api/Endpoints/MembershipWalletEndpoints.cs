@@ -25,6 +25,8 @@ public static class MembershipWalletEndpoints
         app.MapPost("/api/membership/my-card/open", PasskeyOpen);
         app.MapPost("/api/membership/my-card/code", PasskeyCode);
         app.MapPost("/api/membership/my-card/deliver", PasskeyDeliver);
+        app.MapPost("/api/membership/card/{token}/password", PasswordRegisterAsync);
+        app.MapPost("/api/membership/my-card/password", PasswordOpenAsync);
         app.MapGet("/api/membership/card-app.webmanifest", CardApp);
         app.MapGet("/api/membership/card-icon/{business:guid}/{size:int}", CardIcon);
         app.MapGet("/api/membership/upgrade", UpgradeOfferAsync);
@@ -140,6 +142,7 @@ public static class MembershipWalletEndpoints
         business = opened.BusinessId,
         icon = opened.IconVersion,
         offlineKey = opened.OfflineKey,
+        passwordId = opened.PasswordId,
     };
 
     // ---------------------------------------------------------------- ترقية أعضاء Google/Apple القدامى
@@ -218,6 +221,32 @@ public static class MembershipWalletEndpoints
         {
             var opened = await wallet.PasskeyRegisterAsync(token, body?.State, body?.Name, body?.Phone, Bytes(body?.ClientDataJson), Bytes(body?.AttestationObject), own, cancellationToken, Remembered(http));
             return Results.Ok(OpenedBody(opened));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static async Task<IResult> PasswordRegisterAsync(string token, IssueBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            return Results.Ok(OpenedBody(await wallet.PasswordRegisterAsync(token, body?.Name, body?.Phone, body?.Ticket, body?.Password, own, cancellationToken, body?.Stamp, Remembered(http))));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static async Task<IResult> PasswordOpenAsync(PasskeyBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is null) return failure!;
+        try
+        {
+            return Results.Ok(OpenedBody(await wallet.PasswordOpenAsync(body?.Id, body?.Password, cancellationToken, body?.Token, body?.Stamp)));
         }
         catch (MembershipException exception)
         {
@@ -500,6 +529,9 @@ public static class MembershipWalletEndpoints
         "MEMBERSHIP_PASSKEY_EXPIRED" => "انتهت المهلة. حاول مرة أخرى.",
         "MEMBERSHIP_PASSKEY_INVALID" => "لم يكتمل التحقق بالبصمة. حاول مرة أخرى.",
         "MEMBERSHIP_UPGRADE_UNAVAILABLE" => "لتفعيل البصمة امسح رمز العضوية عند البائع أولاً.",
+        "MEMBERSHIP_PASSWORD_WEAK" => "اكتب كلمة سر من 4 خانات على الأقل.",
+        "MEMBERSHIP_PASSWORD_WRONG" => "كلمة السر غير صحيحة.",
+        "MEMBERSHIP_PASSWORD_LOCKED" => "محاولات خاطئة كثيرة. حاول بعد ربع ساعة.",
         "MEMBERSHIP_PASSKEY_UNKNOWN" => "لا توجد بطاقة لهذه البصمة. اطلب من البائع رمز العضوية.",
         _ => "تعذر إنشاء البطاقة الآن. حاول بعد قليل.",
     };
@@ -510,10 +542,12 @@ public static class MembershipWalletEndpoints
         public string? Phone { get; set; }
         public string? Ticket { get; set; }
         public string? Stamp { get; set; }
+        public string? Password { get; set; }
     }
 
     private sealed class PasskeyBody
     {
+        public string? Password { get; set; }
         public string? State { get; set; }
         public string? Session { get; set; }
         public string? Name { get; set; }
