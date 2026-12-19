@@ -54,6 +54,9 @@ html.is-phone .topbar-title {
   text-align: start;
 }
 
+/* شارة النقطة في الهيدر: مكانها ضيق على الهاتف، والنقطة لم تكن تظهر على شاشة البيع في الهاتف أصلًا. */
+html.is-phone .topbar-station { display: none; }
+
 html.is-phone .topbar-actions { gap: 6px; flex: 0 0 auto; }
 html.is-phone #app-back-slot:empty { display: none; }
 

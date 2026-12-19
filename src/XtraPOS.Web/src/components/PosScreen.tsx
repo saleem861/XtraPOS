@@ -1977,7 +1977,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       <div className="pos-desktop-shell">
       <div className="pos-main-workspace">
       <div className="pos-top">
-      {creditOpen || collectOpen || salesOpen || drawerOpen || purchasesOpen || registerOpen || inventoryOpen ? null : <ScreenHeader title={heldOpen ? "استرجاع المسودات المحفوظة" : "نقطة البيع"} onBack={heldOpen ? () => { setHeldOpen(false); setHeldGuard(null); } : onBack} />}
+      {creditOpen || collectOpen || salesOpen || drawerOpen || purchasesOpen || registerOpen || inventoryOpen ? null : <ScreenHeader title={heldOpen ? "استرجاع المسودات المحفوظة" : "نقطة البيع"} badge={heldOpen ? undefined : <span className="topbar-station" title={`النقطة: ${session.stationName || "—"}`}><Store aria-hidden="true" />{session.stationName || "—"}</span>} onBack={heldOpen ? () => { setHeldOpen(false); setHeldGuard(null); } : onBack} />}
       <div className="pos-toolbar">
         <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void submitEntry(); }}>
           <label htmlFor="pos-fast-entry">رقم الصنف</label>
@@ -2009,8 +2009,6 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         <div className="pos-name-cell"><button type="button" onClick={openCustomerSearch} title={saleCustomer?.name ?? "زبون عادي"}><span className="pos-name-label">اسم الزبون:</span> <strong>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : cart.pricingStepDown && cart.customerId ? (priceTier || "—") : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
-        <div><span><Store className="pos-pro-icon" aria-hidden="true" />النقطة</span><strong title={session.stationName}>{session.stationName || "—"}</strong></div>
-        <div className="pos-name-cell" title={user.displayName}><p><span className="pos-name-label">اسم الموظف:</span> <strong>{user.displayName}</strong></p></div>
         <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : cart.pricingStepDown && cart.customerId ? "أقل بدرجة" : saleCustomer.variableValueDiscountPercent}</strong></div>
       </div>
       {routingPending && routing.open && !membershipOpen ? (
