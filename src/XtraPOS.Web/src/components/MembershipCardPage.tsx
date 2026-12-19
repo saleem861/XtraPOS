@@ -497,7 +497,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         return;
       }
       // لهذا الهاتف بطاقة مفعّلة بالبصمة: يبصم فتُفتح بطاقته نفسها وتصل الكاشير، بلا تسجيل جديد.
-      if (passkeys && readOfflineCard()) {
+      // رمز التسجيل من شاشة إضافة الزبون أو تعديله يُنشئ بطاقة تُربط بذلك الزبون، فلا يُختصر.
+      if (passkeys && context.kind !== "Enrollment" && readOfflineCard()) {
         setView({ kind: "open", context });
         void open(true);
         return;
