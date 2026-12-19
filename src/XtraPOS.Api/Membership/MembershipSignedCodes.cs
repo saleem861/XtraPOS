@@ -108,7 +108,11 @@ public static class MembershipSignedCode
 /// </summary>
 public static class MembershipCounterStamp
 {
-    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+    /// <summary>
+    /// قرار المالك 20 ديسمبر 2026 («نكتفي بالساعة والتاريخ»): الختم بالتاريخ والساعة لا بالدقيقة، فلا يرفض الموقع رمزاً
+    /// لأن ساعة حاسوب الفرع تختلف دقائق أو لأن الإنترنت تأخر. صورة الرمز تبقى صالحة حتى ساعتين على الأكثر.
+    /// </summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(1);
 
     public static string? Create(byte[]? secret, string? token, DateTime utcNow) =>
         secret is { Length: >= 16 } && !string.IsNullOrWhiteSpace(token) ? Of(secret, token, Window(utcNow)) : null;
@@ -118,18 +122,18 @@ public static class MembershipCounterStamp
         if (secret is not { Length: >= 16 } || string.IsNullOrWhiteSpace(token) || stamp is not { Length: 10 }) return false;
         var now = Window(utcNow);
         var given = Encoding.ASCII.GetBytes(stamp.ToLowerInvariant());
-        // دقيقة الإصدار وما قبلها حتى خمس دقائق، ودقيقة بعدها لفرق جزء من الثانية بين طلبين.
-        for (var window = now + 1; window >= now - (long)Lifetime.TotalMinutes; window--)
+        // الساعة الحالية والسابقة، والتالية لفرق ساعة الجهاز عند تغيّر الساعة.
+        for (var window = now + 1; window >= now - 1; window--)
         {
             if (CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Of(secret, token, window)), given)) return true;
         }
         return false;
     }
 
-    private static long Window(DateTime utcNow) => new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)).ToUnixTimeSeconds() / 60;
+    private static long Window(DateTime utcNow) => new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)).ToUnixTimeSeconds() / 3600;
 
     private static string Of(byte[] secret, string token, long window) =>
-        Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"counter:{token}:{window}")), 0, 5).ToLowerInvariant();
+        Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"counter:{token}:h{window}")), 0, 5).ToLowerInvariant();
 }
 
 /// <summary>

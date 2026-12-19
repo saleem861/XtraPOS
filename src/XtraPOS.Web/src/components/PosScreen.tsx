@@ -1693,9 +1693,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       if (loadingQr) return;
       loadingQr = true;
       void fetch("/api/pos/membership-counter", { headers: deviceHeaders(session), credentials: "same-origin" }).finally(() => { loadingQr = false; }).then(async (response) => {
-        const body = await response.json().catch(() => ({})) as { token?: string; phoneUrl?: string; stamp?: string | null };
+        const body = await response.json().catch(() => ({})) as { token?: string; phoneUrl?: string; stamp?: string | null; online?: boolean };
         const page = phoneMembershipUrl(body.phoneUrl);
-        if (!stop) setCardOnline(response.ok && Boolean(body.stamp));
+        // online: ردّ الموقع الآن. الختم قد يحسبه جهاز الفرع بنفسه والإنترنت متقطع (البرنامج القديم بلا online).
+        if (!stop) setCardOnline(response.ok && (body.online ?? Boolean(body.stamp)));
         if (!response.ok || stop || !body.token || !page) return;
         shownDay = hebronToday();
         shownAt = Date.now();

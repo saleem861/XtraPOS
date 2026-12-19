@@ -228,7 +228,7 @@ public class MembershipPasskeyTests
     }
 
     [Fact]
-    public void DisplayCodeCarriesAMinuteStampSoASavedLinkStopsWorking()
+    public void DisplayCodeCarriesAnHourStampSoASavedLinkStopsWorking()
     {
         var secret = Enumerable.Range(1, 32).Select(item => (byte)item).ToArray();
         var token = MembershipTokens.CreateOpaqueToken();
@@ -237,13 +237,17 @@ public class MembershipPasskeyTests
         Assert.NotNull(stamp);
         Assert.Equal(10, stamp!.Length);
 
-        // صالح الآن وخلال خمس دقائق (وقت يكفي لتسجيل أول مرة)، ثم ينتهي: رابط محفوظ في البيت لا يدخل شاشة البيع.
+        // بالتاريخ والساعة (قرار المالك 20 ديسمبر 2026): صالح هذه الساعة والتي تليها، وفرق دقائق في ساعة الجهاز لا يضر،
+        // ثم ينتهي: رابط محفوظ في البيت لا يدخل شاشة البيع بعد ساعتين.
         Assert.True(MembershipCounterStamp.Valid(secret, token, stamp, now));
-        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp.ToUpperInvariant(), now.AddMinutes(5)));
-        Assert.False(MembershipCounterStamp.Valid(secret, token, stamp, now.AddMinutes(7)));
+        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp.ToUpperInvariant(), now.AddMinutes(45)));
+        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp, now.AddMinutes(90)));
+        Assert.True(MembershipCounterStamp.Valid(secret, token, stamp, now.AddMinutes(-10)));
+        Assert.False(MembershipCounterStamp.Valid(secret, token, stamp, now.AddHours(2)));
         Assert.False(MembershipCounterStamp.Valid(secret, token, stamp, now.AddHours(3)));
-        // الدقيقة التالية ختمها مختلف، والختم لا ينفع لنقطة أخرى ولا بمفتاح شركة أخرى.
-        Assert.NotEqual(stamp, MembershipCounterStamp.Create(secret, token, now.AddMinutes(1)));
+        // الدقيقة التالية الختم نفسه، والساعة التالية ختمها مختلف، والختم لا ينفع لنقطة أخرى ولا بمفتاح شركة أخرى.
+        Assert.Equal(stamp, MembershipCounterStamp.Create(secret, token, now.AddMinutes(1)));
+        Assert.NotEqual(stamp, MembershipCounterStamp.Create(secret, token, now.AddHours(1)));
         Assert.False(MembershipCounterStamp.Valid(secret, MembershipTokens.CreateOpaqueToken(), stamp, now));
         Assert.False(MembershipCounterStamp.Valid(Enumerable.Range(2, 32).Select(item => (byte)item).ToArray(), token, stamp, now));
         Assert.False(MembershipCounterStamp.Valid(secret, token, null, now));

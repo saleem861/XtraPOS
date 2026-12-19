@@ -613,7 +613,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       }
       if (context.kind === "Expired") {
         setView({ kind: "error", text: context.stale
-          ? "هذا الرمز قديم. الرمز على شاشة المحل يتجدد كل دقيقة: امسح الرمز الظاهر الآن على الشاشة."
+          ? "هذا الرمز قديم. امسح الرمز الظاهر الآن على الشاشة."
           : "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً." });
         return;
       }
