@@ -268,7 +268,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             FROM dbo.SalePayments AS payment
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
             WHERE payment.CashSessionID = @session
-              AND sale.Status = N'Completed'
+              AND sale.Status IN (N'Completed', N'CreditPending')
               AND sale.BranchID = @branch
               AND (@from IS NULL OR payment.CreatedAt > @from)
               AND payment.CreatedAt <= @to

@@ -10,7 +10,7 @@ public static class CreditReversalEndpoints
     public static void MapCreditReversalEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/pos/credit-reversals");
-        group.MapGet("/enabled", (IConfiguration configuration) => Results.Ok(new { enabled = configuration.GetValue("CreditReversals:Enabled", false) }));
+        group.MapGet("/enabled", (IConfiguration configuration) => Results.Ok(new { enabled = ReversalsEnabled(configuration) }));
         group.MapGet("/collections/{collectionId:guid}", EligibilityAsync);
         group.MapPost("/", ConfirmAsync);
         group.MapGet("/{operationId:guid}", StatusAsync);
@@ -112,7 +112,7 @@ public static class CreditReversalEndpoints
         var origin = FinancialRequestGuard.RejectUntrusted(http, configuration);
         if (origin is not null) return origin;
 
-        if (!configuration.GetValue("CreditReversals:Enabled", false))
+        if (!ReversalsEnabled(configuration))
         {
             return Results.Json(new { code = "REVERSAL_DISABLED" }, statusCode: StatusCodes.Status403Forbidden);
         }
@@ -177,6 +177,10 @@ public static class CreditReversalEndpoints
         if (!await reader.ReadAsync(cancellationToken)) return Results.NotFound();
         return Results.Ok(new { operationId, state = reader.GetString(0), amount = reader.GetDecimal(1), reasonCode = reader.GetString(2), cashEffect = reader.GetString(3), collectionOperationId = reader.GetGuid(4) });
     }
+
+    /// <summary>عكس تسديد الدين مفعّل افتراضياً (قرار المالك 19 ديسمبر 2026)، ويُطفأ بوضع CreditReversals:Enabled = false.</summary>
+    internal static bool ReversalsEnabled(IConfiguration configuration) =>
+        configuration.GetValue<bool?>("CreditReversals:Enabled") ?? true;
 
     private static async Task<Microsoft.Data.SqlClient.SqlConnection?> OpenCentralAsync(SyncEndpointStore centralStore, CancellationToken cancellationToken)
     {

@@ -1,5 +1,6 @@
 using XtraPOS.Api.Credit;
 using XtraPOS.Api.Data;
+using XtraPOS.Api.Sales;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Sync;
 
@@ -80,7 +81,7 @@ public static class CreditCollectionEndpoints
         }
     }
 
-    private static async Task<IResult> ConfirmAsync(CollectionBody? request, HttpContext http, AuthService auth, PermissionService permissions, IConfiguration configuration, IHostEnvironment environment, SqlConnectionFactory connections, SyncEndpointStore centralStore, CreditCollectionService collections, CancellationToken cancellationToken)
+    private static async Task<IResult> ConfirmAsync(CollectionBody? request, HttpContext http, AuthService auth, PermissionService permissions, IConfiguration configuration, IHostEnvironment environment, SqlConnectionFactory connections, SyncEndpointStore centralStore, CreditCollectionService collections, CashSessionService sessions, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(http, auth, permissions, PermissionCodes.CreditCollect, cancellationToken);
         if (actor.Error is not null) return actor.Error;
@@ -114,11 +115,27 @@ public static class CreditCollectionEndpoints
         }
 
         var context = actor.Context!;
+        // التسديد من قائمة «الزبائن» (بلا وردية في الشاشة) يدخل جرار هذا الجهاز أيضاً: تُستعمل جلسته المفتوحة
+        // (أو تُفتح كما في البيع)، وإلا لا يظهر النقد في أي جرار ويخرج «زيادة» عند العد.
+        var allowWithoutSession = request.AllowWithoutSession;
+        if (allowWithoutSession && (request.CashSessionId ?? Guid.Empty) == Guid.Empty)
+        {
+            try
+            {
+                await sessions.EnsureOpenAsync(context, cancellationToken);
+                allowWithoutSession = false;
+            }
+            catch (Exception exception) when (exception is Microsoft.Data.SqlClient.SqlException or CashSessionException or InvalidOperationException)
+            {
+                // جهاز بلا جرار: يبقى التسديد بلا جلسة كما كان.
+            }
+        }
+
         await using var branch = new Microsoft.Data.SqlClient.SqlConnection(branchConnection);
         await using var centralConnection = central ?? new Microsoft.Data.SqlClient.SqlConnection(branchConnection);
         {
             await branch.OpenAsync(cancellationToken);
-            var outcome = await collections.CollectAsync(centralConnection, branch, new CreditCollectionRequest(operationId, customerId, context.BranchId, context.DeviceId, context.UserId, request.CashSessionId ?? Guid.Empty, amount, request.PaymentMethod ?? "Cash", request.ReceivableId, request.AllowWithoutSession), central is not null, false, false, cancellationToken);
+            var outcome = await collections.CollectAsync(centralConnection, branch, new CreditCollectionRequest(operationId, customerId, context.BranchId, context.DeviceId, context.UserId, request.CashSessionId ?? Guid.Empty, amount, request.PaymentMethod ?? "Cash", request.ReceivableId, allowWithoutSession), central is not null, false, false, cancellationToken);
             var body = new { operationId, state = outcome.ToString() };
             return outcome switch
             {
