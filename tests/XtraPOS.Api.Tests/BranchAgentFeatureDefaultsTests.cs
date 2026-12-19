@@ -14,7 +14,7 @@ public sealed class BranchAgentFeatureDefaultsTests
 
         Assert.True(configuration.GetValue<bool?>("CreditSales:Enabled"));
         Assert.True(configuration.GetValue<bool?>("CreditCollections:Enabled"));
-        Assert.Null(configuration.GetValue<bool?>("CreditReversals:Enabled"));
+        Assert.True(configuration.GetValue<bool?>("CreditReversals:Enabled"));
     }
 
     [Fact]

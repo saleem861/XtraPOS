@@ -290,7 +290,8 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
             WHERE payment.CashSessionID = @session
               AND payment.PaymentMethodCode = N'Cash'
-              AND sale.Status = N'Completed'
+              -- الدفعة الفورية في البيع الآجل دخلت الجرار حتى لو لم يعتمد المركز البيع بعد (CreditPending).
+              AND sale.Status IN (N'Completed', N'CreditPending')
               AND sale.BranchID = @branch
               AND (@since IS NULL OR payment.CreatedAt > @since);
             """,

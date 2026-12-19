@@ -151,6 +151,53 @@ public sealed class CashShiftReportFlowTests
         }
     }
 
+    [Fact]
+    public async Task Immediate_cash_of_a_credit_sale_waiting_for_central_is_in_the_drawer()
+    {
+        if (!await ServerAvailableAsync())
+        {
+            return;
+        }
+
+        const string database = Branch + "_Pending";
+        await RecreateAsync(database);
+        await ApplyMigrationsAsync(database);
+        await ExecuteAsync(database,
+            $"""
+             INSERT INTO dbo.Businesses (BusinessID, BusinessName) VALUES ('{Business}', N'شركة');
+             INSERT INTO dbo.Branches (BranchID, BusinessID, BranchCode, BranchName, BranchType) VALUES ('{BranchId}', '{Business}', N'01', N'الفرع', N'Retail');
+             INSERT INTO dbo.POSStations (StationID, BranchID, StationNumber, StationName) VALUES ('{Station}', '{BranchId}', 1, N'كاونتر');
+             INSERT INTO dbo.Devices (DeviceID, BranchID, StationID, DeviceName, DeviceType, RegisteredAt) VALUES ('{Device}', '{BranchId}', '{Station}', N'جهاز', N'POS', SYSUTCDATETIME());
+             INSERT INTO dbo.Users (UserID, Username, NormalizedUsername, DisplayName, PasswordHash, IsActive, MustChangePassword, FailedLoginCount, CreatedAt) VALUES
+                 ('{User}', N'a', N'A', N'سليم', N'x', 1, 0, 0, SYSUTCDATETIME());
+             """);
+
+        try
+        {
+            var sessions = new CashSessionService(Factory(database));
+            var session = (await sessions.EnsureOpenAsync(Actor, CancellationToken.None)).CashSessionId;
+
+            // بيع آجل 50 بدفعة فورية 10 لم يعتمده المركز بعد (CreditPending)، وبيع نقدي 100 ملغى.
+            await ExecuteAsync(database,
+                $"""
+                 ALTER TABLE dbo.Sales NOCHECK CONSTRAINT ALL;
+                 DECLARE @pending uniqueidentifier = NEWID(), @cancelled uniqueidentifier = NEWID();
+                 INSERT INTO dbo.Sales (SaleID, BusinessID, BranchID, POSStationID, DeviceID, CartID, CashierUserID, SaleNumber, Status, Subtotal, Total, CashSessionID) VALUES
+                     (@pending, '{Business}', '{BranchId}', '{Station}', '{Device}', NEWID(), '{User}', 1, N'CreditPending', 50, 50, '{session}'),
+                     (@cancelled, '{Business}', '{BranchId}', '{Station}', '{Device}', NEWID(), '{User}', 2, N'Cancelled', 100, 100, '{session}');
+                 INSERT INTO dbo.SalePayments (SalePaymentID, SaleID, CashSessionID, BranchID, ClientPaymentKey, PaymentMethodCode, Amount, TenderedAmount, CreatedByUserID) VALUES
+                     (NEWID(), @pending, '{session}', '{BranchId}', NEWID(), N'Cash', 10, 10, '{User}'),
+                     (NEWID(), @cancelled, '{session}', '{BranchId}', NEWID(), N'Cash', 100, 100, '{User}');
+                 """);
+
+            Assert.Equal(10m, await sessions.PreviewExpectedCashAsync(Actor, CancellationToken.None));
+        }
+        finally
+        {
+            await DropAsync(database);
+        }
+    }
+
     private static async Task<object> SubmitAsync(CashDrawerService drawer, PosDeviceContext actor, int coins, string? type, Guid? parent = null) =>
         await drawer.SubmitAsync(actor, parent, [(Coin, coins)], null, CancellationToken.None, countType: type);
 
