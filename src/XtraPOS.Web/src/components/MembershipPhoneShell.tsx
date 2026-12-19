@@ -8,20 +8,28 @@ export type MembershipTone = "welcome" | "wait" | "success" | "info" | "error";
 export type MembershipShop = { name: string; branch?: string | null };
 
 /** إطار صفحات العضوية على موبايل الزبون: علامة VellPOS، بطاقة في الوسط، ورمز الحالة. */
-export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضويتك لدى", children }: { tone: MembershipTone; title: string; shop?: MembershipShop | null; shopLabel?: string; children?: ReactNode }) {
+export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضويتك لدى", brand, children }: { tone: MembershipTone; title: string; shop?: MembershipShop | null; shopLabel?: string; /** صفحة بطاقة العضوية تحمل اسم المحل بدل علامة VellPOS (فارغ = بلا علامة حتى يُعرف الاسم). */ brand?: string; children?: ReactNode }) {
+  const own = brand?.trim();
   return (
-    <main className="mp-page" dir="rtl" aria-label="عضوية VellPOS">
-      <header className="mp-brand" aria-hidden="true">
-        <span className="mp-brand-mark">V</span>
-        <span className="mp-brand-name">VellPOS</span>
-      </header>
+    <main className="mp-page" dir="rtl" aria-label={brand === undefined ? "عضوية VellPOS" : `عضوية ${own ?? ""}`.trim()}>
+      {brand === undefined ? (
+        <header className="mp-brand" aria-hidden="true">
+          <span className="mp-brand-mark">V</span>
+          <span className="mp-brand-name">VellPOS</span>
+        </header>
+      ) : own ? (
+        <header className="mp-brand" aria-hidden="true">
+          <span className="mp-brand-mark">{Array.from(own)[0]}</span>
+          <span className="mp-brand-name">{own}</span>
+        </header>
+      ) : null}
       <section className={`mp-card is-${tone}`} aria-live="polite">
         <div className="mp-state">{stateIcon(tone)}</div>
         <h1 className="mp-title">{title}</h1>
         {shop ? <MembershipShopPlate shop={shop} label={shopLabel} /> : null}
         {children}
       </section>
-      <footer className="mp-foot">عضوية آمنة · VellPOS</footer>
+      <footer className="mp-foot">{brand === undefined ? "عضوية آمنة · VellPOS" : "عضوية آمنة"}</footer>
     </main>
   );
 }

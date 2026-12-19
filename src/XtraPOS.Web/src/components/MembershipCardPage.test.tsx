@@ -34,6 +34,8 @@ describe("MembershipCardPage", () => {
     await waitFor(() => expect(screen.getByText("بطاقتك جاهزة")).toBeTruthy());
     expect(fetchMock.mock.calls[0][0]).toBe("/api/membership/card/counter-token");
     expect(screen.getByText("عالم المدخن")).toBeTruthy();
+    // صفحة البطاقة باسم المحل فقط، بلا علامة VellPOS.
+    expect(screen.queryByText(/VellPOS/)).toBeNull();
     expect(screen.getByText("أحمد خليل")).toBeTruthy();
     expect(screen.getByRole("img", { name: "باركود العضوية 9944000000000000" })).toBeTruthy();
     expect(screen.getByText("9944 0000 0000 0000")).toBeTruthy();

@@ -428,12 +428,15 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     if (failure) setError(failure);
   }
 
+  // صفحة البطاقة بلا علامة VellPOS: اسم المحل يظهر على البطاقة نفسها.
+  const brand = "";
+
   if (view.kind === "loading") {
-    return <MembershipPhoneShell tone="wait" title="جارٍ تجهيز بطاقتك…"><p className="mp-text">لحظات قليلة.</p></MembershipPhoneShell>;
+    return <MembershipPhoneShell brand={brand} tone="wait" title="جارٍ تجهيز بطاقتك…"><p className="mp-text">لحظات قليلة.</p></MembershipPhoneShell>;
   }
   if (view.kind === "error") {
     return (
-      <MembershipPhoneShell tone="error" title="تعذّر الإكمال">
+      <MembershipPhoneShell brand={brand} tone="error" title="تعذّر الإكمال">
         <p className="mp-text">{view.text}</p>
         <div className="mp-actions"><button type="button" className="mp-button" onClick={() => window.location.reload()}>إعادة المحاولة</button></div>
       </MembershipPhoneShell>
@@ -441,7 +444,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   }
   if (view.kind === "open") {
     return (
-      <MembershipPhoneShell tone="welcome" title="بطاقة عضويتي">
+      <MembershipPhoneShell brand={brand} tone="welcome" title="بطاقة عضويتي">
         {passkeys ? (
           <>
             <p className="mp-text">المس البصمة لتظهر بطاقتك ورمزها، ثم أظهر الرمز للبائع.</p>
@@ -459,7 +462,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     const known = Boolean(view.context.customerName);
     const preview = view.context.card;
     return (
-      <MembershipPhoneShell tone="welcome" title={known ? "بطاقة عضويتك" : "بطاقة عضويتك المجانية"} shop={!known && shop ? { name: shop } : null} shopLabel="عضوية">
+      <MembershipPhoneShell brand={brand} tone="welcome" title={known ? "بطاقة عضويتك" : "بطاقة عضويتك المجانية"} shop={!known && shop ? { name: shop } : null} shopLabel="عضوية">
         {known && preview ? <MembershipCardFace card={preview} /> : null}
         <p className="mp-text">{passkeys
           ? (known ? "فعّل بطاقتك بلمسة بصمة واحدة. في زيارتك القادمة تفتحها بالبصمة ويمسح البائع رمزها." : "اكتب اسمك ثم فعّل بطاقتك بلمسة بصمة. في زيارتك القادمة يمسحها البائع فيعرفك فوراً.")
@@ -491,7 +494,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const apple = isApplePhone();
   const live = Boolean(issued.passkey && issued.code && (issued.session || issued.offline));
   return (
-    <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
+    <MembershipPhoneShell brand={brand} tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
       {/* زر التثبيت أعلى الصفحة: يظهر بلا تمرير. المتصفح لا يفتح نافذة التثبيت إلا بلمسة من الزبون. */}
       {live && !installed ? (
         <>
