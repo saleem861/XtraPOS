@@ -41,6 +41,9 @@ public static class CentralHostEndpoints
         group.MapPost("/counter-database", CounterDatabaseAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
         group.MapPost("/devices/current/release", ReleaseCurrentDeviceAsync);
+        group.MapPost("/devices/current/install-ticket", InstallTicketAsync);
+        group.MapPost("/install/{code}", RedeemInstallTicket);
+        group.MapGet("/install/{code}/app.webmanifest", InstallManifest);
         group.MapPost("/auth/login", LoginAsync);
         group.MapGet("/auth/me", MeAsync);
         group.MapPost("/auth/logout", LogoutAsync);
@@ -610,6 +613,52 @@ public static class CentralHostEndpoints
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Ok(new { released = true, posNumber = device.PosNumber });
         });
+
+    /// <summary>iPhone في Safari: رمز لمرة واحدة تحمله الأيقونة المثبتة لتأخذ ربط هذا الجهاز (AppInstallTickets).</summary>
+    private static async Task<IResult> InstallTicketAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
+        await GuardAsync(async () =>
+        {
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null) return Problem("هذا الجهاز غير مربوط أو أُلغي ربطه.", StatusCodes.Status401Unauthorized);
+            var code = AppInstallTickets.Issue(device.DeviceId, http.Request.Headers["X-Device-Token"].ToString(), DateTime.UtcNow);
+            return Results.Ok(new { code });
+        });
+
+    private static IResult RedeemInstallTicket(string code)
+    {
+        var redeemed = AppInstallTickets.Redeem(code, DateTime.UtcNow);
+        return redeemed is { } value
+            ? Results.Ok(new { deviceId = value.DeviceId, deviceToken = value.DeviceToken })
+            : Problem("انتهى رمز التثبيت. اربط الجهاز من جديد داخل التطبيق.", StatusCodes.Status404NotFound);
+    }
+
+    /// <summary>ملف تثبيت VellPOS نفسه، لكن start_url يحمل رمز التثبيت.</summary>
+    private static IResult InstallManifest(string code)
+    {
+        if (!AppInstallTickets.IsCode(code)) return Results.NotFound();
+        return Results.Json(new
+        {
+            id = "/",
+            name = "VellPOS نقاط البيع",
+            short_name = "VellPOS",
+            description = "نظام نقاط البيع والجرد",
+            lang = "ar",
+            dir = "rtl",
+            start_url = "/?install=" + code,
+            scope = "/",
+            display = "standalone",
+            orientation = "any",
+            background_color = "#0b1d36",
+            theme_color = "#0c2340",
+            icons = new object[]
+            {
+                new { src = "/icons/icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-512.png", sizes = "512x512", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-maskable-512.png", sizes = "512x512", type = "image/png", purpose = "maskable" },
+            },
+        }, contentType: "application/manifest+json");
+    }
 
     private static async Task<IResult> CurrentDeviceAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
         await GuardAsync(async () =>
