@@ -71,3 +71,33 @@ export function returnToPosScreen(win: WindowLike = window as unknown as WindowL
     return false;
   }
 }
+
+/** True when the window already covers the usable area of the screen it is on (a little slack for window borders). */
+export function coversScreen(win: WindowLike, slack = 16) {
+  const rect = rectOf(win.screen);
+  if (!rect) return true;
+  return win.screenX <= rect.left + slack
+    && win.screenY <= rect.top + slack
+    && win.screenX + win.outerWidth >= rect.left + rect.width - slack
+    && win.screenY + win.outerHeight >= rect.top + rect.height - slack;
+}
+
+/**
+ * Customer display only: grows the window to fill the screen it is on, the customer screen.
+ * It never fills the cashier's own screen, so a display that opened there stays small until
+ * it is dragged to the customer screen. Returns true if it resized the window.
+ */
+export function fillCustomerScreen(win: WindowLike = window as unknown as WindowLike, storage: Storage = window.localStorage) {
+  const pos = readPosScreen(storage);
+  if (pos && !isOnOtherScreen(win, pos)) return false;
+  if (coversScreen(win)) return false;
+  const rect = rectOf(win.screen);
+  if (!rect) return false;
+  try {
+    win.moveTo(rect.left, rect.top);
+    win.resizeTo(rect.width, rect.height);
+    return true;
+  } catch {
+    return false;
+  }
+}

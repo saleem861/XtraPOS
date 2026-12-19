@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { isOnOtherScreen, posScreenKey, readPosScreen, rememberPosScreen, returnToPosScreen, type WindowLike } from "./posWindowPlacement";
+import { fillCustomerScreen, isOnOtherScreen, posScreenKey, readPosScreen, rememberPosScreen, returnToPosScreen, type WindowLike } from "./posWindowPlacement";
 
 function memoryStorage(): Storage {
   const data = new Map<string, string>();
@@ -59,5 +59,37 @@ describe("POS window placement", () => {
     storage.setItem(posScreenKey, "{bad");
     expect(readPosScreen(storage)).toBeNull();
     expect(returnToPosScreen(appWindow(1920), storage)).toBe(false);
+  });
+});
+
+describe("customer display fills its screen", () => {
+  const customerScreen = { availLeft: 1920, availTop: 0, availWidth: 1366, availHeight: 728, isExtended: true };
+  function displayWindow(screenX: number, width: number, screen: WindowLike["screen"] = customerScreen): WindowLike {
+    return { screen, screenX, screenY: 100, outerWidth: width, outerHeight: 400, moveTo: vi.fn(), resizeTo: vi.fn() };
+  }
+
+  it("grows a small window on the customer screen to the whole screen", () => {
+    const storage = memoryStorage();
+    rememberPosScreen(posScreen, storage);
+    const win = displayWindow(2000, 600);
+    expect(fillCustomerScreen(win, storage)).toBe(true);
+    expect(win.moveTo).toHaveBeenCalledWith(1920, 0);
+    expect(win.resizeTo).toHaveBeenCalledWith(1366, 728);
+  });
+
+  it("leaves a window that already fills the screen alone", () => {
+    const storage = memoryStorage();
+    rememberPosScreen(posScreen, storage);
+    const win = { ...displayWindow(1912, 1382), screenY: -8, outerHeight: 744 };
+    expect(fillCustomerScreen(win, storage)).toBe(false);
+    expect(win.resizeTo).not.toHaveBeenCalled();
+  });
+
+  it("never fills the cashier's own screen", () => {
+    const storage = memoryStorage();
+    rememberPosScreen(posScreen, storage);
+    const win = displayWindow(200, 600, posScreen);
+    expect(fillCustomerScreen(win, storage)).toBe(false);
+    expect(win.moveTo).not.toHaveBeenCalled();
   });
 });

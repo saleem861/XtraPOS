@@ -132,15 +132,23 @@ export async function openCustomerDisplay(): Promise<boolean> {
   const url = `${window.location.origin}${customerDisplayPath}`;
   // The screen this POS window is on now: the app returns here on its next start (posWindowPlacement).
   rememberPosScreen();
-  let features = `popup=yes,left=0,top=0,width=${window.screen.availWidth},height=${window.screen.availHeight}`;
+  let area: ScreenArea = { availLeft: 0, availTop: 0, availWidth: window.screen.availWidth, availHeight: window.screen.availHeight };
   try {
     const details = await (window as unknown as { getScreenDetails?: () => Promise<{ screens: ScreenArea[]; currentScreen: ScreenArea }> }).getScreenDetails?.();
     const other = details?.screens.find((screen) => screen !== details.currentScreen);
-    if (other) features = `popup=yes,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`;
+    if (other) area = other;
   } catch {
     // Without the window-placement permission the display opens here and can be dragged to the second screen.
   }
+  const features = `popup=yes,left=${area.availLeft},top=${area.availTop},width=${area.availWidth},height=${area.availHeight}`;
   const opened = window.open(url, "xtrapos-customer-display", features);
+  // A display that was already open keeps its old size when reused, so size it here too.
+  try {
+    opened?.moveTo(area.availLeft, area.availTop);
+    opened?.resizeTo(area.availWidth, area.availHeight);
+  } catch {
+    // The display page fills its screen by itself anyway.
+  }
   opened?.focus();
   return opened != null;
 }
