@@ -181,7 +181,8 @@ public sealed class MembershipPasskeyStore
     public sealed record Passkey(string CredentialId, byte[] PublicKey, uint SignCount, MembershipWalletCardFace Face, Guid? BusinessId, string? Tier);
 
     /// <param name="tier">تصنيف الزبون كما عرفه البائع (لا النص الافتراضي)، ليُعاد رسم البطاقة بتصميم جديد.</param>
-    public void Save(MembershipPasskey.Registered registered, MembershipWalletCardFace face, DateTime utcNow, Guid? businessId = null, string? tier = null)
+    /// <param name="viaProvider">ترقية عضو قديم: حسابه (Google/Apple) الذي تُربط البطاقة بزبونه.</param>
+    public void Save(MembershipPasskey.Registered registered, MembershipWalletCardFace face, DateTime utcNow, Guid? businessId = null, string? tier = null, string? viaProvider = null, string? viaSubject = null)
     {
         lock (_gate)
         {
@@ -194,6 +195,8 @@ public sealed class MembershipPasskeyStore
                 Face = face,
                 BusinessId = businessId,
                 Tier = tier,
+                ViaProvider = viaProvider,
+                ViaSubject = viaSubject,
                 CreatedAtUtc = utcNow,
                 UsedAtUtc = utcNow,
             });
@@ -222,6 +225,25 @@ public sealed class MembershipPasskeyStore
             var write = entry.UsedAtUtc.Date != utcNow.Date;
             entry.UsedAtUtc = utcNow;
             if (write) Write();
+        }
+    }
+
+    /// <summary>بطاقة أُنشئت بالترقية: حساب صاحبها القديم، ليربطها جهاز الفرع بزبونه عند أول مسح.</summary>
+    public MembershipWalletCardInfo? CardInfo(string? number)
+    {
+        lock (_gate)
+        {
+            var entry = _entries.FirstOrDefault(item => item.Face?.Number == number);
+            return entry?.Face is null ? null : new MembershipWalletCardInfo(entry.Face.Number, entry.Face.Name, entry.Face.Phone) { ViaProvider = entry.ViaProvider, ViaSubject = entry.ViaSubject };
+        }
+    }
+
+    public bool HasUpgrade(string? provider, string? subject)
+    {
+        if (string.IsNullOrWhiteSpace(provider) || string.IsNullOrWhiteSpace(subject)) return false;
+        lock (_gate)
+        {
+            return _entries.Any(item => item.ViaProvider == provider && item.ViaSubject == subject);
         }
     }
 
@@ -326,6 +348,8 @@ public sealed class MembershipPasskeyStore
         public MembershipWalletCardFace? Face { get; set; }
         public Guid? BusinessId { get; set; }
         public string? Tier { get; set; }
+        public string? ViaProvider { get; set; }
+        public string? ViaSubject { get; set; }
         public DateTime CreatedAtUtc { get; set; }
         public DateTime UsedAtUtc { get; set; }
     }

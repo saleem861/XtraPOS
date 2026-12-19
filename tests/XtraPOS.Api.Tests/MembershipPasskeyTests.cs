@@ -236,4 +236,161 @@ public class MembershipPasskeyTests
         Assert.Equal("#0A7D4F", MembershipWalletCardFace.From("9944000000000000", "أحمد", null, null, design, "السعر العادي").Background);
         Assert.Equal("#0A7D4F", MembershipWalletCardFace.From("9944000000000000", "أحمد", null, null, design with { ColorByTier = false }, "ذهبي").Background);
     }
+
+    // ---------------------------------------------------------------- 19 ديسمبر 2026: تحقق بلا شبكة، أيقونة، ترقية القدامى
+
+    private static string Scratch() => Directory.CreateTempSubdirectory("xtrapos-signed-").FullName;
+
+    [Fact]
+    public void SignedCodeIsVerifiedWithTheCompanyKeyAloneAndCarriesTheCardAndTime()
+    {
+        var secret = RandomNumberGenerator.GetBytes(32);
+        var card = MembershipWalletCard.NewNumber();
+        var now = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
+
+        var code = MembershipSignedCode.Create(card, now, secret)!;
+
+        Assert.Equal(MembershipSignedCode.Length, code.Length);
+        Assert.StartsWith("9946", code, StringComparison.Ordinal);
+        Assert.All(code, item => Assert.True(char.IsAsciiDigit(item)));
+        var read = MembershipSignedCode.Read(code, secret);
+        Assert.Equal(card, read?.Number);
+        Assert.Equal(now, read?.IssuedAtUtc);
+        // قارئ الباركود بلوحة عربية أو بفراغات.
+        var arabic = string.Concat(code.Select(item => (char)('\u0660' + (item - '0'))));
+        Assert.Equal(card, MembershipSignedCode.Read(" " + arabic + " ", secret)?.Number);
+        // مفتاح شركة أخرى، أو رقم واحد تغيّر: مرفوض.
+        Assert.Null(MembershipSignedCode.Read(code, RandomNumberGenerator.GetBytes(32)));
+        var tampered = code[..20] + (char)('0' + (code[20] - '0' + 1) % 10) + code[21..];
+        Assert.Null(MembershipSignedCode.Read(tampered, secret));
+        Assert.Null(MembershipSignedCode.Read(code, null));
+        // ليس رقم بطاقة ولا رمزاً عادياً، فلا يختلط بهما ولا بباركود صنف.
+        Assert.Null(MembershipWalletCard.Normalize(code));
+        Assert.Null(MembershipLiveCode.Normalize(code));
+        Assert.Null(MembershipSignedCode.Normalize("7290001234567"));
+        Assert.Null(MembershipSignedCode.Create("7290001234567", now, secret));
+    }
+
+    [Fact]
+    public void CompanyKeySurvivesARestartAndSigningWaitsForOldProgramsToUpdate()
+    {
+        var directory = Scratch();
+        var business = Guid.NewGuid();
+        var now = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
+        var site = new MembershipCodeSecrets(directory);
+        var secret = site.GetOrCreate(business)!;
+
+        Assert.Equal(secret, site.GetOrCreate(business));
+        // لم ينشر أي جهاز محدَّث بعد: لا توقيع.
+        Assert.Null(site.Signing(business, now));
+        site.MarkBranch(business, signed: false, now);
+        site.MarkBranch(business, signed: true, now.AddMinutes(1));
+        // جهاز بنسخة قديمة نشر قبل دقيقة: يبقى الرمز العادي يوماً.
+        Assert.Null(site.Signing(business, now.AddHours(2)));
+        Assert.Equal(secret, site.Signing(business, now.AddHours(25)));
+        Assert.Equal(secret, new MembershipCodeSecrets(directory).Signing(business, now.AddHours(25)));
+
+        // جهاز الفرع يحفظ ما سلّمه الموقع، ويبقى عنده والإنترنت مقطوع.
+        var branchDirectory = Scratch();
+        var branch = new MembershipCodeSecrets(branchDirectory);
+        Assert.Null(branch.Find(business));
+        branch.Remember(business, Convert.ToBase64String(secret));
+        branch.Remember(business, "not-a-key");
+        Assert.Equal(secret, new MembershipCodeSecrets(branchDirectory).Find(business));
+
+        // الرمز لمسح واحد عند الجهاز.
+        Assert.True(branch.Use("99460001", now));
+        Assert.False(branch.Use("99460001", now.AddMinutes(4)));
+        Assert.True(branch.Use("99460002", now));
+    }
+
+    private static byte[] Png(int size, int length = 200)
+    {
+        var bytes = new byte[length];
+        new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, (byte)'I', (byte)'H', (byte)'D', (byte)'R' }.CopyTo(bytes, 0);
+        bytes[18] = (byte)(size >> 8); bytes[19] = (byte)size;
+        bytes[22] = (byte)(size >> 8); bytes[23] = (byte)size;
+        return bytes;
+    }
+
+    [Fact]
+    public void CompanyIconMustBeTwoSquarePngsAndIsKeptOnTheSite()
+    {
+        var icon = MembershipCardIcon.From(Png(192), Png(512))!;
+
+        Assert.True(MembershipCardIcon.IsVersion(icon.Version));
+        Assert.Null(MembershipCardIcon.From(Png(512), Png(512)));
+        Assert.Null(MembershipCardIcon.From(Png(192), Png(256)));
+        Assert.Null(MembershipCardIcon.From(Png(192), Encoding.ASCII.GetBytes("<svg onload=alert(1)>" + new string(' ', 60))));
+        Assert.Null(MembershipCardIcon.From(Png(192), Png(512, MembershipCardIcon.MaxBytes + 1)));
+
+        var directory = Scratch();
+        var business = Guid.NewGuid();
+        var store = new MembershipCardIconStore(directory);
+        Assert.Null(store.Version(business));
+        Assert.Null(store.Read(business, 192));
+        store.Save(business, icon);
+        var restarted = new MembershipCardIconStore(directory);
+        Assert.Equal(icon.Version, restarted.Version(business));
+        Assert.Equal(icon.Png192, restarted.Read(business, 192));
+        Assert.Equal(icon.Png512, restarted.Read(business, 512));
+        Assert.Null(restarted.Read(business, 64));
+        restarted.Save(business, null);
+        Assert.Null(new MembershipCardIconStore(directory).Version(business));
+    }
+
+    [Fact]
+    public void OldMemberVerifiedByABranchIsOfferedACardOnceAndItsLinkWaitsForTheBranch()
+    {
+        var upgrades = new MembershipUpgrades();
+        var business = Guid.NewGuid();
+        var now = new DateTime(2026, 12, 19, 10, 0, 0, DateTimeKind.Utc);
+        upgrades.Remember(new MembershipMemberFace(business, "Google", "sub-1", "يحيى خضر", null, "ذهبي", false), now);
+
+        Assert.Equal("يحيى خضر", upgrades.Find("Google", "sub-1", now.AddMinutes(5))?.Name);
+        Assert.Null(upgrades.Find("Google", "sub-2", now));
+        Assert.Null(upgrades.Find("Apple", "sub-1", now));
+        Assert.Null(upgrades.Find("Google", "sub-1", now.AddMinutes(31)));
+        upgrades.MarkCard("Google", "sub-1");
+        Assert.True(upgrades.Find("Google", "sub-1", now)?.HasCard);
+
+        var card = MembershipWalletCard.NewNumber();
+        upgrades.Queue(business, new MembershipCardUpgrade(card, "يحيى خضر", null, "Google", "sub-1"), now);
+        Assert.Empty(upgrades.Take(Guid.NewGuid()));
+        Assert.Equal(card, Assert.Single(upgrades.Take(business)).Number);
+        // يُسلَّم مرة واحدة.
+        Assert.Empty(upgrades.Take(business));
+    }
+
+    [Fact]
+    public void UpgradeCardRemembersTheOldAccountItBelongsTo()
+    {
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var directory = Scratch();
+        var store = new MembershipPasskeyStore(directory);
+        var face = MembershipWalletCardFace.From(MembershipWalletCard.NewNumber(), "يحيى خضر", null, "عالم المدخن", null, "ذهبي");
+        var registered = new MembershipPasskey.Registered("cred-upgrade", key.ExportSubjectPublicKeyInfo(), 0);
+
+        store.Save(registered, face, DateTime.UtcNow, Guid.NewGuid(), "ذهبي", "Google", "sub-1");
+
+        var restarted = new MembershipPasskeyStore(directory);
+        Assert.True(restarted.HasUpgrade("Google", "sub-1"));
+        Assert.False(restarted.HasUpgrade("Google", "sub-2"));
+        var info = restarted.CardInfo(face.Number);
+        Assert.Equal("Google", info?.ViaProvider);
+        Assert.Equal("sub-1", info?.ViaSubject);
+        Assert.Null(restarted.CardInfo(MembershipWalletCard.NewNumber()));
+    }
+
+    [Fact]
+    public void IconColumnsMigrationIsRegisteredOnBothDatabases()
+    {
+        Assert.Equal("084_MembershipCardIcons", XtraPOS.Api.Data.Migrations.MigrationRunner.MembershipCardIconsMigrationId);
+        Assert.Equal("083_CentralMembershipCardIcons", XtraPOS.Api.Data.Central.CentralMigrationRunner.MembershipCardIconsMigrationId);
+        using var stream = typeof(MembershipWalletCard).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.MembershipCardIcons.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("IconVersion", sql, StringComparison.Ordinal);
+        Assert.Contains("COL_LENGTH", sql, StringComparison.Ordinal);
+    }
 }

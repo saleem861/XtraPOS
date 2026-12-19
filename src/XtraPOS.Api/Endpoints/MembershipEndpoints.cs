@@ -605,8 +605,25 @@ public static class MembershipEndpoints
         if (agent is not null)
         {
             // تصميم «بطاقة المحفظة» يُنشر مع الرمز، فيرسم الموقع العام البطاقة باسم الشركة وألوانها.
-            var card = await http.RequestServices.GetRequiredService<MembershipWalletService>().DesignForPublishAsync(device.BusinessId, cancellationToken);
-            await agent.PublishCounterAsync(counter.Token, await membership.ReadCounterShopAsync(counter.Token, cancellationToken), cancellationToken, card ?? new MembershipCardDesign(), null, device.BusinessId);
+            var wallet = http.RequestServices.GetRequiredService<MembershipWalletService>();
+            var (card, iconVersion) = await wallet.PublishStateAsync(device.BusinessId, cancellationToken);
+            await agent.PublishCounterAsync(
+                counter.Token,
+                await membership.ReadCounterShopAsync(counter.Token, cancellationToken),
+                cancellationToken,
+                card ?? new MembershipCardDesign(),
+                null,
+                device.BusinessId,
+                iconVersion ?? "",
+                async answer =>
+                {
+                    // الموقع يسلّم مفتاح توقيع الرموز (يُحفظ هنا للتحقق بلا شبكة)، ويطلب الأيقونة إن تغيّرت.
+                    http.RequestServices.GetRequiredService<MembershipCodeSecrets>().Remember(device.BusinessId, answer.CodeSecret);
+                    if (answer.NeedIcon && await wallet.ReadIconAsync(device.BusinessId, cancellationToken) is { } icon)
+                    {
+                        await agent.PublishCardIconAsync(device.BusinessId, icon, cancellationToken);
+                    }
+                });
         }
         var phoneUrl = PhonePage(http, membership, "/membership/counter/" + counter.Token);
         if (phoneUrl is null)
@@ -670,16 +687,22 @@ public static class MembershipEndpoints
         var device = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         if (device is null) return Results.Unauthorized();
         string? token = null;
+        SharedCounterView? remote = null;
         try
         {
             token = await membership.ReadCounterTokenAsync(device.StationId, cancellationToken);
             var agent = http.RequestServices.GetService<BranchAgentWorker>();
             if (agent is not null && !string.IsNullOrWhiteSpace(token))
             {
-                var remote = await agent.ReadCounterAsync(token, cancellationToken);
+                remote = await agent.ReadCounterAsync(token, cancellationToken);
                 if (remote is not null)
                 {
                     await membership.ApplyRemoteCounterAsync(token, remote, cancellationToken);
+                    // بطاقات ترقية أنشأها أعضاء قدامى على هواتفهم: تُربط بزبائن حساباتهم القديمة.
+                    foreach (var upgrade in remote.Upgrades ?? [])
+                    {
+                        await http.RequestServices.GetRequiredService<MembershipWalletService>().LinkUpgradeAsync(upgrade, cancellationToken);
+                    }
                 }
             }
         }
@@ -688,6 +711,13 @@ public static class MembershipEndpoints
         }
 
         var result = await membership.ConsumeCounterResultAsync(device.StationId, cancellationToken);
+        if (result is { Status: "Verified", CustomerId: Guid member } && remote is { Status: "Verified" })
+        {
+            // عضو قديم تحقق بحسابه: يُنشر اسمه وتصنيفه ليعرض عليه الموقع «فعّل البصمة وثبّت بطاقتك».
+            var agent = http.RequestServices.GetService<BranchAgentWorker>();
+            var face = agent is null ? null : await http.RequestServices.GetRequiredService<MembershipWalletService>().MemberFaceAsync(device.BusinessId, member, remote.Provider ?? "Google", remote.Subject, cancellationToken);
+            if (face is not null) await agent!.PublishMemberAsync(face, cancellationToken);
+        }
         if (result.Status != "Waiting" && !string.IsNullOrWhiteSpace(token))
         {
             var agent = http.RequestServices.GetService<BranchAgentWorker>();

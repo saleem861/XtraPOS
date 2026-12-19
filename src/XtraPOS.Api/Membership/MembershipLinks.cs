@@ -74,6 +74,8 @@ public sealed class SharedCounterPublish
     public MembershipCounterCustomer? Customer { get; set; }
     /// <summary>الشركة صاحبة الرمز: الموقع يحفظ آخر تصميم لبطاقتها، فيظهر على كل بطاقة عند فتحها.</summary>
     public Guid? BusinessId { get; set; }
+    /// <summary>نسخة أيقونة الشركة عند الفرع ("" = لا أيقونة، null = غير معروف): الموقع يطلبها إن اختلفت عن نسخته.</summary>
+    public string? IconVersion { get; set; }
 }
 
 /// <summary>اسم المحل (الشركة) والفرع كما يظهران للزبون بعد مسح رمز التحقق.</summary>
@@ -97,7 +99,22 @@ public sealed record MembershipShop(string ShopName, string? BranchName)
     }
 }
 
-public sealed record SharedCounterView(string Status, string? Provider, string? Subject, string? Email, string? Display);
+public sealed record SharedCounterView(string Status, string? Provider, string? Subject, string? Email, string? Display)
+{
+    /// <summary>بطاقات ترقية تنتظر أن يربطها جهاز الفرع بزبائن حساباتها القديمة.</summary>
+    public IReadOnlyList<MembershipCardUpgrade>? Upgrades { get; init; }
+}
+
+/// <summary>ما يعيده الموقع لجهاز الفرع عند نشر رمز النقطة: مفتاح توقيع الرموز، وهل تنقصه أيقونة الشركة.</summary>
+public sealed record SharedCounterPublished(string? CodeSecret, bool NeedIcon);
+
+/// <summary>أيقونة الشركة من جهاز الفرع إلى الموقع. بلا صور = حُذفت الأيقونة.</summary>
+public sealed class SharedCardIconPublish
+{
+    public Guid BusinessId { get; set; }
+    public string? Png192 { get; set; }
+    public string? Png512 { get; set; }
+}
 
 /// <summary>ما تعرفه صفحة «بطاقة المحفظة» عن الرمز الممسوح: المحل، التصميم، والزبون إن كان الرمز لزبون محدد.</summary>
 public sealed record MembershipWalletContext(string Kind, string? ShopName, MembershipCardDesign? Card, string? CustomerName, string? CustomerPhone, string? Tier)
@@ -114,4 +131,9 @@ public sealed record MembershipWalletContext(string Kind, string? ShopName, Memb
 public sealed record MembershipCounterCustomer(string Key, string? Name, string? Phone, string? Tier);
 
 /// <summary>بطاقة أُنشئت على الموقع العام ولم تُربط بزبون بعد: اسم صاحبها وجواله ليراهما البائع عند أول مسح.</summary>
-public sealed record MembershipWalletCardInfo(string Number, string? Name, string? Phone);
+public sealed record MembershipWalletCardInfo(string Number, string? Name, string? Phone)
+{
+    /// <summary>بطاقة ترقية: حساب العضو القديم (Google/Apple) الذي تُربط البطاقة بزبونه.</summary>
+    public string? ViaProvider { get; init; }
+    public string? ViaSubject { get; init; }
+}

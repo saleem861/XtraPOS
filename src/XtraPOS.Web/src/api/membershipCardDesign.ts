@@ -19,6 +19,11 @@ export interface CardDesignView {
   updatedAt: string | null;
   updatedByName: string | null;
   defaults: { background: string; subtitle: string; tier: string };
+  /** أيقونة الشركة المرفوعة (صورة 192 كـ data URL)، أو null. */
+  icon?: string | null;
+  /** زبائن لهم حساب Google/Apple مربوط، وكم منهم صارت له بطاقة بصمة. */
+  legacyMembers?: number;
+  legacyConverted?: number;
 }
 
 /** ألوان جاهزة للخلفية؛ ويمكن اختيار أي لون آخر. */
@@ -46,6 +51,18 @@ export function createMembershipCardDesignClient(session: DeviceSession) {
         body: JSON.stringify(design),
       });
       return readJson<CardDesignView>(response, "تعذر حفظ تصميم البطاقة.");
+    },
+    async saveIcon(icon: { png192: string; png512: string }) {
+      const response = await fetch("/api/customers/membership-card-icon", {
+        method: "PUT",
+        headers: { ...headers, "Content-Type": "application/json" },
+        body: JSON.stringify(icon),
+      });
+      return readJson<CardDesignView>(response, "تعذر حفظ الأيقونة.");
+    },
+    async deleteIcon() {
+      const response = await fetch("/api/customers/membership-card-icon", { method: "DELETE", headers });
+      return readJson<CardDesignView>(response, "تعذر حذف الأيقونة.");
     },
   };
 }

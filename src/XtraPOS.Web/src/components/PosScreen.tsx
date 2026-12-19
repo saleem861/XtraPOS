@@ -14,7 +14,7 @@ import {
   PackageSearch,
   Percent,
   Printer,
-  KeyRound,
+  KeyRound, Link2,
   QrCode,
   Wifi,
   ReceiptText,
@@ -236,7 +236,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [wifiOpen, setWifiOpen] = useState(false);
   const wifiQrRef = useRef({ qr: "", ssid: "" });
   // رمز التحقق الثابت على شاشة الزبون في كل المراحل، وحالته بعد التحقق.
-  const memberCodeRef = useRef({ qr: "", verified: false, card: "" });
+  const memberCodeRef = useRef({ qr: "", verified: false, card: "", link: false });
   const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -303,6 +303,10 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const [otpOpen, setOtpOpen] = useState(false);
   const [otpError, setOtpError] = useState("");
   // «إضافة حساب آخر» لزبون له عضوية (ابنه، زوجته…): البائع يضغطها فيعمل رمز البطاقة لهذا الزبون مرة واحدة.
+  // «ربط الحساب» (19 ديسمبر 2026): زبون أُدخل رقمه وليس له عضوية. البائع يضغط الزر فيظهر رمز الربط كبيراً على
+  // شاشة الزبون مع عبارة تشجيع. اختياري: البيع مستمر بخصمه المعتاد سواء ربط أم لا.
+  const [linkOffer, setLinkOffer] = useState("");
+  const [linkDialog, setLinkDialog] = useState(false);
   const [memberAdd, setMemberAdd] = useState("");
   const memberAddRef = useRef("");
   memberAddRef.current = memberAdd;
@@ -1503,15 +1507,15 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
     };
     return () => {
       channel.postMessage({ type: "state", state: { phase: "idle", business: session.businessName, branch: session.branchName, memberQr: "" } });
-      channel.postMessage({ type: "member", qr: "", verified: false, card: "" });
+      channel.postMessage({ type: "member", qr: "", verified: false, card: "", link: false });
       channel.close();
       displayChannelRef.current = null;
     };
   }, [session.businessName, session.branchName]);
   useEffect(() => {
-    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok", card: cardQr };
+    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok", card: cardQr, link: Boolean(linkOffer) };
     displayChannelRef.current?.postMessage({ type: "member", ...memberCodeRef.current });
-  }, [counterQr, membershipMark, cardQr]);
+  }, [counterQr, membershipMark, cardQr, linkOffer]);
   useEffect(() => {
     let stop = false;
     void loadCustomerWifi(session).then((loaded) => { if (!stop) setWifi(loaded); }).catch(() => undefined);
@@ -1556,7 +1560,7 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
         if (body.token === counterTokenRef.current) return;
         counterTokenRef.current = body.token;
         const image = await QRCode.toDataURL(page, { margin: 0, width: 220 });
-        const cardImage = await QRCode.toDataURL(walletCardUrl(page), { margin: 0, width: 220 });
+        const cardImage = await QRCode.toDataURL(walletCardUrl(page), { margin: 0, width: 440 });
         if (!stop) {
           setCounterQr(image);
           setCardQr(cardImage);
@@ -1671,6 +1675,16 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
   const routingPending = routing !== null && !routingSettled && !routing.skipped && routing.decision.action !== "None"
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
   const routingBlocks = routingPending && routing.decision.required;
+
+  // «ربط الحساب» يعمل لزبون مُدخل عُرف أنه بلا عضوية ولم يُربط في هذا البيع.
+  const linkable = Boolean(saleCustomer) && routing?.customerId === saleCustomer?.customerId
+    && routing?.decision.hasMembership === false && membershipVerifiedFor !== saleCustomer?.customerId;
+  useEffect(() => {
+    if (linkOffer && (!linkable || saleCustomer?.customerId !== linkOffer)) {
+      setLinkOffer("");
+      setLinkDialog(false);
+    }
+  }, [linkOffer, linkable, saleCustomer?.customerId]);
 
   /** طلب التحقق قائم لزبون له عضوية مسجلة (تحقق، لا إضافة). */
   memberMismatchRef.current = memberMismatch;
@@ -1874,6 +1888,19 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           </div>
         </div>
       ) : null}
+      {linkDialog && linkOffer && !membershipOpen ? (
+        <div className="membership-dialog-backdrop" role="presentation">
+          <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="ربط الحساب">
+            <h2>ربط حساب الزبون</h2>
+            {cardQr ? <img src={cardQr} alt="رمز ربط العضوية" width={220} height={220} /> : <p>جاري إظهار رمز الربط…</p>}
+            <p>الرمز ظاهر الآن على شاشة الزبون. يمسحه {saleCustomer?.name ?? "الزبون"} بهاتفه ويفعّل بطاقته بالبصمة، فتُربط برقمه تلقائياً. الربط اختياري والبيع مستمر بخصمه المعتاد.</p>
+            <div>
+              <button type="button" onClick={() => { setLinkOffer(""); setLinkDialog(false); }}>إخفاء الرمز</button>
+              <button type="button" onClick={() => setLinkDialog(false)}>متابعة البيع</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز التحقق">
@@ -2007,6 +2034,18 @@ export function PosScreen({ session, user, onBack }: PosScreenProps) {
           <h3>إجراءات سريعة</h3>
           <div className="pos-quick-grid">
             <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
+            <button
+              type="button"
+              className={linkable ? `pos-link-offer${linkOffer ? " is-on" : ""}` : undefined}
+              disabled={!linkable}
+              title={linkable ? "إظهار رمز ربط العضوية على شاشة الزبون (اختياري)" : "يعمل عند إدخال رقم زبون ليس له عضوية مربوطة."}
+              onClick={() => {
+                if (!saleCustomer) return;
+                if (linkOffer === saleCustomer.customerId && !linkDialog) { setLinkOffer(""); return; }
+                setLinkOffer(saleCustomer.customerId);
+                setLinkDialog(true);
+              }}
+            ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
             <button type="button" title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>

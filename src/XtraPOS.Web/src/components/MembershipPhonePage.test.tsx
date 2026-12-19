@@ -122,4 +122,43 @@ describe("MembershipPhonePage", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/membership/forget")).toBe(true);
     go.mockRestore();
   });
+
+  it("offers an old member a fingerprint card after the usual scan and hands it to the card page", async () => {
+    document.cookie = "xtrapos-membership-csrf=csrf";
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const create = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), attestationObject: bytes("attestation") } }));
+    vi.stubGlobal("navigator", { ...navigator, credentials: { create, get: vi.fn() } });
+    const go = vi.spyOn(phoneNavigation, "go").mockImplementation(() => undefined);
+    const face = { number: "", name: "يحيى خضر", title: "عالم المدخن", subtitle: "بطاقة عضوية", address: null, background: "#9A7400", tier: "ذهبي" };
+    let asked = 0;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/complete")) return { ok: true, json: async () => ({ status: "Sent" }) };
+      // الفرع ينشر اسم العضو بعد لحظة: السؤال الأول بلا عرض.
+      if (path === "/api/membership/upgrade") return { ok: true, json: async () => ((asked += 1) > 1 ? { offer: true, card: face } : { offer: false }) };
+      if (path === "/api/membership/upgrade/options") {
+        return { ok: true, json: async () => ({ state: "state-u", publicKey: { challenge: "Y2hhbGxlbmdl", rp: { id: "localhost", name: "عالم المدخن" }, user: { id: "OTk0NA", name: "يحيى خضر", displayName: "يحيى خضر" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: {}, attestation: "none", timeout: 1000 } }) };
+      }
+      if (path === "/api/membership/upgrade/passkey") {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ state: "state-u", id: "Y3JlZA" });
+        return { ok: true, json: async () => ({ ticket: "ticket-u", session: "session-u", code: "9945000000000009", seconds: 60, passkey: true, card: { ...face, number: "9944000000000000" } }) };
+      }
+      return { ok: true, json: async () => ({ status: "Pending" }) };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MembershipPhonePage pathname="/membership/counter/opaque-token" />);
+
+    await waitFor(() => expect(screen.getByText("تم التحقق بنجاح")).toBeTruthy());
+    const button = await screen.findByRole("button", { name: "فعّل البصمة وثبّت بطاقتك" }, { timeout: 5000 });
+    expect(screen.getByText("يحيى خضر")).toBeTruthy();
+    button.click();
+
+    await waitFor(() => expect(go).toHaveBeenCalledWith("/membership/card"));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem("vellpos-card-opened") ?? "{}")).toMatchObject({ session: "session-u", card: { number: "9944000000000000" } });
+    sessionStorage.clear();
+    go.mockRestore();
+  });
 });

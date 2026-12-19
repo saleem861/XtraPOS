@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { iconPlacement } from "./cardIcon";
 import { code128Bars, code128Symbols, readableOn, spacedCardNumber, walletCardNumber, walletCardUrl } from "./walletCard";
 
 describe("wallet membership card", () => {
@@ -16,6 +17,22 @@ describe("wallet membership card", () => {
     // الرمز المتغير من بطاقة فُتحت بالبصمة (بادئة 9945) يُعامل كزبون أيضاً.
     expect(walletCardNumber("9945000000000009")).toBe("9945000000000009");
     expect(walletCardNumber("9945000000000000")).toBe("");
+    // الرمز الموقّع (تحقق بلا شبكة): 34 رقماً ببادئة 9946، يتحقق الخادم من توقيعه.
+    const signed = "9946" + "030412345" + "12345678901" + "0123456789";
+    expect(walletCardNumber(signed)).toBe(signed);
+    expect(walletCardNumber(signed.slice(0, 33))).toBe("");
+    expect(walletCardNumber("9947" + signed.slice(4))).toBe("");
+  });
+
+  it("places the uploaded logo whole inside the square icon", () => {
+    // شعار عريض: يملأ العرض (بهامش) ويتوسط عمودياً دون قص.
+    const wide = iconPlacement(1000, 500, 512);
+    expect(wide.width).toBe(471);
+    expect(wide.height).toBe(236);
+    expect(wide.x).toBe(Math.round((512 - 471) / 2));
+    expect(wide.y).toBe(138);
+    const square = iconPlacement(300, 300, 192);
+    expect(square).toEqual({ x: 8, y: 8, width: 177, height: 177 });
   });
 
   it("points the customer screen code at the card page of the same counter", () => {

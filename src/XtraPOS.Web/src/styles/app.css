@@ -5301,6 +5301,37 @@ html.pos-pro-shell .topbar {
     opacity: 0.9;
   }
 
+  /* «ربط الحساب»: يتلوّن حين يُدخل زبون بلا عضوية، ليلفت البائع إلى دعوته للربط. */
+  .pos-quick-grid button.pos-link-offer {
+    border-color: #d9870b;
+    background: linear-gradient(135deg, #ffb020, #f2740d);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(242, 116, 13, 0.35);
+    animation: pos-link-offer-pulse 1.8s ease-in-out infinite;
+  }
+
+  .pos-quick-grid button.pos-link-offer:hover:not(:disabled),
+  .pos-quick-grid button.pos-link-offer:active:not(:disabled) {
+    border-color: #b86a00;
+    background: linear-gradient(135deg, #ffa40a, #e56705);
+  }
+
+  .pos-quick-grid button.pos-link-offer.is-on {
+    border-color: #0f7a4a;
+    background: linear-gradient(135deg, #1fae6d, #0f8a55);
+    box-shadow: 0 4px 12px rgba(15, 138, 85, 0.35);
+    animation: none;
+  }
+
+  @keyframes pos-link-offer-pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.04); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pos-quick-grid button.pos-link-offer { animation: none; }
+  }
+
   .pos-pad-card {
     flex: 1 1 auto;
     min-height: 0;

@@ -180,3 +180,7 @@
 @media (prefers-reduced-motion: reduce) {
   .mp-shop { animation: none; }
 }
+
+/* «ترقية القدامى»: عرض بطاقة البصمة تحت «تم التحقق» لعضو مربوط بحساب Google/Apple. */
+.mp-upgrade { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 12px; margin-top: 6px; padding-top: 16px; border-top: 1px solid #d7e2ee; }
+.mp-upgrade h2 { margin: 0; font-size: 18px; font-weight: 800; color: #0b3f6b; }

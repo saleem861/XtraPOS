@@ -18,14 +18,17 @@ export function CustomerDisplayPage() {
   const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
   // «بطاقة المحفظة»: رمز لمن ليس له عضوية، يمسحه فتُضاف بطاقته إلى Google Wallet أو Apple Wallet.
   const [cardQr, setCardQr] = useState("");
+  // «ربط الحساب»: البائع ضغط الزر لزبون بلا عضوية، فيظهر رمز الربط كبيراً مع عبارة تشجيع حتى يربط أو يخفيه البائع.
+  const [linkOffer, setLinkOffer] = useState(false);
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean }>) => {
       if (event.data?.type === "member") {
         setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
         setCardQr(event.data.card ?? "");
+        setLinkOffer(Boolean(event.data.link));
       }
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
       if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
@@ -118,6 +121,14 @@ export function CustomerDisplayPage() {
           {membership.status === "Verified"
             ? <h2>تم التحقق من العضوية</h2>
             : <><h2>امسح رمز العضوية</h2>{membership.image ? <img src={membership.image} alt="رمز العضوية" width={360} height={360} /> : null}<p>افتح كاميرا هاتفك ووجّهها إلى الرمز</p></>}
+        </div>
+      ) : null}
+      {linkOffer && cardQr && !membership && shown.phase !== "thanks" ? (
+        <div className="cd-member cd-link" role="dialog" aria-label="ربط العضوية">
+          <h2>اربط عضويتك الآن</h2>
+          <img src={cardQr} alt="رمز ربط العضوية" width={360} height={360} />
+          <p>امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة</p>
+          <p className="cd-link-cheer">بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار</p>
         </div>
       ) : null}
       {!fullscreen ? (
