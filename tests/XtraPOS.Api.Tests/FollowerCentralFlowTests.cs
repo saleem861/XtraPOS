@@ -247,6 +247,37 @@ public sealed class FollowerCentralFlowTests
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
     }
 
+    [Fact]
+    public async Task Counter_scan_from_the_public_page_lands_on_central_for_a_follower()
+    {
+        // النقطة التابعة: رمز نقطتها ونتيجة مسح الزبون (بطاقة جديدة غير مربوطة) يُكتبان على المركز مباشرة.
+        await using var central = await FollowerCentralDatabase.CreateAsync("LinkCounter");
+        if (central is null) return;
+        var membership = new XtraPOS.Api.Membership.MembershipService(
+            central.Connections,
+            Endpoints(central),
+            new XtraPOS.Api.Setup.LocalAppHostState(null),
+            new XtraPOS.Api.Membership.MembershipRelay(Path.Combine(Path.GetTempPath(), "follower-link-" + Guid.NewGuid().ToString("N"))),
+            Microsoft.Extensions.Options.Options.Create(new XtraPOS.Api.Membership.MembershipOptions { Enabled = true }));
+        var station = FollowerCentralDatabase.Actor.StationId;
+        var sale = Guid.NewGuid();
+
+        var result = await central.AsFollowerAsync(async () =>
+        {
+            var counter = await membership.EnsureCounterTokenAsync(FollowerCentralDatabase.Business, FollowerCentralDatabase.Branch, station, CancellationToken.None);
+            await membership.WatchCounterAsync(station, sale, null, CancellationToken.None);
+            Assert.Equal(counter.Token, await membership.ReadCounterTokenAsync(station, CancellationToken.None));
+            await membership.ApplyRemoteCounterAsync(
+                counter.Token,
+                new XtraPOS.Api.Membership.SharedCounterView("Verified", "Wallet", "9944123456789012", null, "بطاقة"),
+                CancellationToken.None);
+            return await membership.ConsumeCounterResultAsync(station, CancellationToken.None);
+        });
+
+        Assert.Equal("Unlinked", result.Status);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.MembershipCounterCodes;"));
+    }
+
     internal static SyncEndpointStore Endpoints(FollowerCentralDatabase central)
     {
         var protection = new EphemeralDataProtectionProvider();

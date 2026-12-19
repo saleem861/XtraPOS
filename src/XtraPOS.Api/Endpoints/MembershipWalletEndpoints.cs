@@ -329,7 +329,8 @@ public static class MembershipWalletEndpoints
                 cancellationToken,
                 agent is null ? null : code => agent.RedeemWalletCodeAsync(code, device.BusinessId, cancellationToken),
                 body?.Otp == true,
-                agent is null ? null : code => agent.BurnWalletCodeAsync(code, device.BusinessId, cancellationToken));
+                // النقطة التابعة تمسح على الموقع نفسه: سجلّ الرموز المستعملة هنا هو سجلّ الموقع، فلا سؤال ثانٍ يرفض الرمز.
+                agent is null || XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null ? null : code => agent.BurnWalletCodeAsync(code, device.BusinessId, cancellationToken));
             if (result.Status == "Expired")
             {
                 return Results.Json(new { message = "انتهى هذا الرمز أو استُعمل. اطلب من الزبون فتح بطاقته من جديد." }, statusCode: StatusCodes.Status409Conflict);
