@@ -42,6 +42,7 @@ import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
+import { prepareAppleInstall, takeInstalledLink } from "../pwa/iosInstall";
 import { StatusScreen } from "./StatusScreen";
 
 type View =
@@ -112,6 +113,8 @@ export function CentralHostApp({
           : { kind: "setup", admin: false });
         return;
       }
+      // أيقونة iPhone المثبتة: تخزينها منفصل عن Safari، فتأخذ ربط الجهاز من رمز التثبيت عند أول فتح.
+      await takeInstalledLink(Boolean(readFollowerDevice()), saveFollowerDevice);
       const stored = readFollowerDevice();
       const linkTicket = linkTicketFromUrl();
       if (linkTicket) clearLinkTicketFromUrl();
@@ -138,6 +141,7 @@ export function CentralHostApp({
       }
       const session = { ...device, deviceToken: stored.deviceToken, follower: true };
       saveFollowerDevice(session);
+      void prepareAppleInstall(session);
       const user = await followerMe(session);
       setView(user ? homeView(session, user) : { kind: "login", session });
     } catch (error) {
@@ -250,6 +254,7 @@ export function CentralHostApp({
               const session = { ...registered, follower: true };
               saveFollowerDevice(session);
               setView({ kind: "login", session });
+              void prepareAppleInstall(session);
             }}
           />
         ) : null}

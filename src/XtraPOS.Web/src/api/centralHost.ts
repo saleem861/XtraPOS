@@ -423,3 +423,25 @@ export async function fingerprintLogin(session: DeviceSession): Promise<CurrentU
   );
   return body.user;
 }
+
+/** iPhone في Safari: رمز لمرة واحدة تحمله الأيقونة المثبتة لتأخذ ربط هذا الجهاز. */
+export async function requestInstallTicket(session: DeviceSession): Promise<string> {
+  const body = await send<{ code: string }>(
+    "/api/central-host/devices/current/install-ticket",
+    { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" },
+    "تعذر تجهيز التثبيت.",
+  );
+  return body.code;
+}
+
+/** أول فتح للأيقونة المثبتة على iPhone: الرمز يُستبدل بمعرّف الجهاز ومفتاحه (مرة واحدة). */
+export async function redeemInstallTicket(code: string): Promise<{ deviceId: string; deviceToken: string } | null> {
+  try {
+    const response = await fetch(`/api/central-host/install/${encodeURIComponent(code)}`, { method: "POST", headers: json, body: "{}" });
+    if (!response.ok) return null;
+    const body = (await response.json()) as { deviceId?: string; deviceToken?: string };
+    return body.deviceId && body.deviceToken ? { deviceId: body.deviceId, deviceToken: body.deviceToken } : null;
+  } catch {
+    return null;
+  }
+}

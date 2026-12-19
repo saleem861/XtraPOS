@@ -28,6 +28,9 @@
           else if (saved && saved.href) href = saved.href;
           if (saved && saved.title) title = saved.title;
         }
+        // iPhone مربوط في Safari: ملف تثبيت يبدأ من ‎/?install=رمز‎، فتأخذ الأيقونة ربط الجهاز (src/pwa/iosInstall.ts).
+        var install = /[?&]app-install=(XI-[A-Za-z0-9_-]{32})(&|$)/.exec(location.search);
+        if (!card && install) href = "/api/central-host/install/" + install[1] + "/app.webmanifest";
         var link = document.createElement("link");
         link.rel = "manifest";
         link.href = href;
