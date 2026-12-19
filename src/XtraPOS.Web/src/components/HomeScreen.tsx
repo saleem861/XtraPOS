@@ -227,7 +227,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "audit.budgets", group: AUDIT, title: "الميزانيات", description: "تدقيق الميزانيات وعكس الحركة", icon: Landmark, open: () => setShowBudgets(true) },
       { id: "audit.moves", group: AUDIT, title: "حركات الجرار", description: "التحويلات والنفقات والميزانيات لنقطة", icon: ArrowLeftRight, open: () => setShowDrawerMoves(true) },
       { id: "audit.routing", group: AUDIT, title: "التحقق", description: "من ظهرت له شاشة التحقق ونتيجتها", icon: UserCheck, open: () => setShowRoutingAudit(true) },
-      { id: "audit.staff", group: AUDIT, title: "تقييم الموظفين", description: "فحوص التدقيق وعلامة كل موظف من 100", icon: Award, open: () => setShowStaffAudit(true) },
+      { id: "audit.staff", group: AUDIT, title: "التدقيق المالي", description: "فحوص التدقيق وتقييم الموظفين من 100", icon: Award, open: () => setShowStaffAudit(true) },
     ] : []),
     ...(isLead ? [
       { id: "audit.targets", group: AUDIT, title: "أهداف الموظفين", description: "نتائج الأهداف لكل شيفت وموظف", icon: Trophy, open: () => setShowTargetsReport(true) },
@@ -584,8 +584,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           <button className="home-nav-card" type="button" data-screen="audit.staff" onClick={() => setShowStaffAudit(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Award /></span>
             <span>
-              <strong>تقييم الموظفين</strong>
-              <small>فحوص التدقيق وعلامة كل موظف من 100</small>
+              <strong>التدقيق المالي</strong>
+              <small>فحوص التدقيق وتقييم الموظفين من 100</small>
             </span>
           </button>
           {isLead ? (
@@ -895,7 +895,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span className="home-nav-icon" aria-hidden="true"><ShieldCheck /></span>
             <span>
               <strong>التدقيق والمراجعة</strong>
-              <small>المبيعات والأخطاء والجرد والنفقات والميزانيات</small>
+              <small>المبيعات والأخطاء والجرد والنفقات والميزانيات والتدقيق المالي</small>
             </span>
           </button>
         ) : null}
