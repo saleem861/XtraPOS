@@ -432,7 +432,7 @@ public sealed class InventoryRelayService(
         }
 
         // أرقام الطلب العالمية (المالك 19 ديسمبر 2026): مرة في اليوم لكل المنشأة، وتكتب سرعة كل الفروع مقفلة.
-        // قبل ترحيل 083 على المركز يبقى الحساب القديم.
+        // قبل ترحيل 084 على المركز يبقى الحساب القديم.
         int updated;
         if (await ReorderStats.IsReadyAsync(central, cancellationToken))
         {

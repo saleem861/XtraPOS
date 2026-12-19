@@ -484,17 +484,53 @@ public sealed class BranchAgentWorker(
         return await response.Content.ReadFromJsonAsync<MembershipWalletCardInfo>(Json, cancellationToken);
     }
 
+    /// <summary>
+    /// الرمز الموقّع تحقق منه هذا الجهاز بنفسه؛ يسأل الموقع فقط ليُلغى الرمز عند كل الأجهزة. Reached=false: الموقع
+    /// لا يُطال الآن (الإنترنت مقطوع)، فيُقبل الرمز محلياً. Reached=true و Info=null: الموقع رفضه (مستعمل أو منتهٍ).
+    /// </summary>
+    public async Task<(bool Reached, MembershipWalletCardInfo? Info)> BurnWalletCodeAsync(string code, Guid businessId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/card-code/" + Uri.EscapeDataString(code) + "?business=" + businessId.ToString("D"), null, cancellationToken);
+            if (response is null || (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.Unauthorized) return (false, null);
+            if (!response.IsSuccessStatusCode) return (true, null);
+            return (true, await response.Content.ReadFromJsonAsync<MembershipWalletCardInfo>(Json, cancellationToken));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or JsonException)
+        {
+            return (false, null);
+        }
+    }
+
+    /// <summary>عضو تحقق منه هذا الجهاز بحسابه القديم: يُنشر اسمه وتصنيفه ليعرض عليه الموقع تفعيل البصمة.</summary>
+    public async Task PublishMemberAsync(MembershipMemberFace face, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/member", face, cancellationToken);
+    }
+
+    public async Task<bool> PublishCardIconAsync(Guid businessId, MembershipCardIcon icon, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(
+            HttpMethod.Post,
+            "api/branch-agent/membership/card-icon",
+            new SharedCardIconPublish { BusinessId = businessId, Png192 = Convert.ToBase64String(icon.Png192), Png512 = Convert.ToBase64String(icon.Png512) },
+            cancellationToken);
+        return response is not null && response.IsSuccessStatusCode;
+    }
+
     /// <param name="card">تصميم بطاقة المحفظة: يُنشر مع الرمز عند فتح شاشة البيع (بلا انتظار مهلة النشر).</param>
     /// <param name="customer">الزبون المُدخل في البيع تغيّر: يُنشر فوراً ليظهر اسمه على بطاقته.</param>
-    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null)
+    /// <param name="iconVersion">نسخة أيقونة الشركة ("" = لا أيقونة). الرد يحمل مفتاح الرموز وهل تنقص الموقع الأيقونة.</param>
+    public async Task<bool> PublishCounterAsync(string token, MembershipShop? shop, CancellationToken cancellationToken, MembershipCardDesign? card = null, MembershipCounterCustomer? customer = null, Guid? businessId = null, string? iconVersion = null, Func<SharedCounterPublished, Task>? published = null)
     {
         var now = DateTime.UtcNow.Ticks;
-        if (card is null && customer is null && _counterPublishedAt.TryGetValue(token, out var published) && now - published < TimeSpan.FromSeconds(10).Ticks)
+        if (card is null && customer is null && _counterPublishedAt.TryGetValue(token, out var last) && now - last < TimeSpan.FromSeconds(10).Ticks)
         {
             return true;
         }
 
-        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card, customer, businessId }, cancellationToken);
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/counter", new { token, shopName = shop?.ShopName, branchName = shop?.BranchName, card, customer, businessId, iconVersion }, cancellationToken);
         if (response is null || !response.IsSuccessStatusCode)
         {
             DiagnosticLog.Write(environment, "membership-counter", "public-publish-failed");
@@ -502,6 +538,16 @@ public sealed class BranchAgentWorker(
         }
 
         _counterPublishedAt[token] = now;
+        if (published is not null && response.StatusCode == HttpStatusCode.OK)
+        {
+            try
+            {
+                if (await response.Content.ReadFromJsonAsync<SharedCounterPublished>(Json, cancellationToken) is { } answer) await published(answer);
+            }
+            catch (Exception exception) when (exception is JsonException or HttpRequestException or OperationCanceledException)
+            {
+            }
+        }
         return true;
     }
 

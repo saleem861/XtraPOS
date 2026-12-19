@@ -118,8 +118,8 @@ public sealed class ReorderRulesTests
     [Fact]
     public void Migration_is_registered_as_embedded_central_resource()
     {
-        Assert.Equal("083_CentralReorderStats", CentralMigrationRunner.ReorderStatsMigrationId);
-        using var stream = typeof(ReorderRules).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.083_CentralReorderStats.sql");
+        Assert.Equal("084_CentralReorderStats", CentralMigrationRunner.ReorderStatsMigrationId);
+        using var stream = typeof(ReorderRules).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.084_CentralReorderStats.sql");
         Assert.NotNull(stream);
     }
 }

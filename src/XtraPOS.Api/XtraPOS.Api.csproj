@@ -414,6 +414,9 @@
     <EmbeddedResource Include="Data\Shared\CashDrawerCountType.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashDrawerCountType.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\MembershipCardIcons.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.MembershipCardIcons.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\MembershipWalletCards.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.MembershipWalletCards.sql</LogicalName>
     </EmbeddedResource>
@@ -459,8 +462,8 @@
     <EmbeddedResource Include="Data\Central\Migrations\081_CentralCashTransferPoints.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Data\Central\Migrations\083_CentralReorderStats.sql">
-      <LogicalName>XtraPOS.Api.Data.Central.Migrations.083_CentralReorderStats.sql</LogicalName>
+    <EmbeddedResource Include="Data\Central\Migrations\084_CentralReorderStats.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.084_CentralReorderStats.sql</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\065_CentralLegacySalesArchive.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.065_CentralLegacySalesArchive.sql</LogicalName>

@@ -937,6 +937,54 @@ describe("POS cashier screen", () => {
     expect(screen.queryByRole("button", { name: "ربط بزبون" })).toBeNull();
   });
 
+  it("offers «ربط الحساب» for a typed customer with no membership, without blocking the sale", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      // لا قاعدة تحقق تنطبق، والزبون بلا عضوية مربوطة.
+      if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "None", required: false, ruleName: null, hasMembership: false });
+      if (path.includes("/api/pos/membership-counter/result")) return json({ status: "Waiting" });
+      if (path.includes("/api/pricing/items/")) {
+        const itemId = path.split("/api/pricing/items/")[1]?.split("/")[0] ?? "";
+        return json({ itemId, priceTypeId: "p1", priceTypeCode: "Price1", resolvedPrice: 15, basePrice: 20, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/customers/c1/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c1")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const fast = await screen.findByLabelText("رقم الصنف");
+    // بلا زبون: الزر معطّل.
+    expect((screen.getByRole("button", { name: "ربط الحساب" }) as HTMLButtonElement).disabled).toBe(true);
+    await cashier.type(fast, "#224{Enter}");
+    expect(await screen.findByText(/صنف منخفض/)).toBeTruthy();
+    await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("أحمد"));
+
+    await waitFor(() => expect((screen.getByRole("button", { name: "ربط الحساب" }) as HTMLButtonElement).disabled).toBe(false));
+    // اختياري: لا شاشة تظهر من نفسها.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const offer = screen.getByRole("button", { name: "ربط الحساب" });
+    expect(offer.className).toContain("pos-link-offer");
+    await cashier.click(offer);
+    const dialog = await screen.findByRole("dialog", { name: "ربط الحساب" });
+    expect(dialog.textContent).toContain("البيع مستمر بخصمه المعتاد");
+    await cashier.click(screen.getByRole("button", { name: "متابعة البيع" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // الرمز باقٍ على شاشة الزبون (الزر أخضر) حتى يربط الزبون أو يخفيه البائع.
+    expect(screen.getByRole("button", { name: "ربط الحساب" }).className).toContain("is-on");
+    await cashier.click(screen.getByRole("button", { name: "ربط الحساب" }));
+    expect(screen.getByRole("button", { name: "ربط الحساب" }).className).not.toContain("is-on");
+  });
+
   it("shows the four customer synchronization states without blocking search", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();

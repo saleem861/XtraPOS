@@ -21,6 +21,8 @@ public static class BranchAgentEndpoints
         app.MapPost("/api/branch-agent/membership/counter/{token}/consume", ConsumePublishedCounter);
         app.MapGet("/api/branch-agent/membership/card/{number}", ReadWalletCard);
         app.MapPost("/api/branch-agent/membership/card-code/{code}", RedeemWalletCode);
+        app.MapPost("/api/branch-agent/membership/card-icon", PublishCardIcon);
+        app.MapPost("/api/branch-agent/membership/member", PublishMember);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -146,7 +148,7 @@ public static class BranchAgentEndpoints
         }
     }
 
-    private static IResult PublishCounter(HttpContext http, SharedCounterPublish? request, BranchAgentRegistry registry, MembershipRelay relay)
+    private static IResult PublishCounter(HttpContext http, SharedCounterPublish? request, BranchAgentRegistry registry, MembershipRelay relay, MembershipCodeSecrets secrets, MembershipCardIconStore icons)
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
         if (request?.Token is not string token || !MembershipLinks.IsEnrollmentToken(token))
@@ -155,23 +157,75 @@ public static class BranchAgentEndpoints
         }
 
         relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card, request.Customer, request.BusinessId);
+        if (request.BusinessId is not Guid business || business == Guid.Empty) return Results.NoContent();
+        // IconVersion يرسله البرنامج الذي يعرف الرمز الموقّع والأيقونة؛ النسخ الأقدم لا ترسله.
+        secrets.MarkBranch(business, request.IconVersion is not null, DateTime.UtcNow);
+        if (request.IconVersion is null) return Results.NoContent();
+        var needIcon = false;
+        if (request.IconVersion.Length == 0)
+        {
+            if (icons.Version(business) is not null) icons.Save(business, null);
+        }
+        else
+        {
+            needIcon = icons.Version(business) != request.IconVersion;
+        }
+        return Results.Ok(new SharedCounterPublished(Convert.ToBase64String(secrets.GetOrCreate(business)!), needIcon));
+    }
+
+    private static IResult PublishCardIcon(HttpContext http, SharedCardIconPublish? request, BranchAgentRegistry registry, MembershipCardIconStore icons)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (request is null || request.BusinessId == Guid.Empty) return Results.BadRequest();
+        try
+        {
+            var icon = MembershipCardIcon.From(Convert.FromBase64String(request.Png192 ?? ""), Convert.FromBase64String(request.Png512 ?? ""));
+            if (icon is null) return Results.BadRequest();
+            icons.Save(request.BusinessId, icon);
+            return Results.NoContent();
+        }
+        catch (FormatException)
+        {
+            return Results.BadRequest();
+        }
+    }
+
+    /// <summary>جهاز الفرع تحقق من عضو بحسابه القديم: الموقع يعرض عليه تفعيل البصمة وتثبيت بطاقته.</summary>
+    private static IResult PublishMember(HttpContext http, MembershipMemberFace? request, BranchAgentRegistry registry, MembershipUpgrades upgrades, MembershipPasskeyStore passkeys)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (request is null) return Results.BadRequest();
+        upgrades.Remember(request with { HasCard = request.HasCard || passkeys.HasUpgrade(request.Provider, request.Subject) }, DateTime.UtcNow);
         return Results.NoContent();
     }
 
     /// <summary>البائع مسح الرمز المتغير من هاتف الزبون: الموقع يعيد رقم البطاقة ويلغي الرمز (مسح واحد).</summary>
-    private static IResult RedeemWalletCode(string code, Guid? business, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay, MembershipPasskeyStore passkeys)
+    private static IResult RedeemWalletCode(string code, Guid? business, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay, MembershipPasskeyStore passkeys, MembershipCodeSecrets secrets)
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
-        // 4 خانات = «إدخال OTP» (لبطاقات شركة الفرع فقط)، و16 رقماً = الرمز الممسوح.
-        var number = code.Length == 4 ? passkeys.RedeemShort(code, business ?? Guid.Empty, DateTime.UtcNow) : passkeys.Redeem(code, DateTime.UtcNow);
+        string? number;
+        if (code.Length == MembershipSignedCode.Length)
+        {
+            // الرمز الموقّع: جهاز الفرع تحقق من توقيعه بنفسه، ويسأل هنا فقط حتى لا يُمسح الرمز نفسه عند جهازين.
+            var now = DateTime.UtcNow;
+            var read = MembershipSignedCode.Read(code, secrets.Find(business));
+            if (read is null || now - read.Value.IssuedAtUtc > MembershipLiveCode.Lifetime + TimeSpan.FromSeconds(15) || read.Value.IssuedAtUtc - now > TimeSpan.FromSeconds(15)) return Results.NotFound();
+            if (!secrets.Use(code, now)) return Results.NotFound();
+            number = read.Value.Number;
+        }
+        else
+        {
+            // 4 خانات = «إدخال OTP» (لبطاقات شركة الفرع فقط)، و16 رقماً = الرمز الممسوح.
+            number = code.Length == 4 ? passkeys.RedeemShort(code, business ?? Guid.Empty, DateTime.UtcNow) : passkeys.Redeem(code, DateTime.UtcNow);
+        }
         if (number is null) return Results.NotFound();
-        return Results.Ok(relay.ReadCard(number) ?? new MembershipWalletCardInfo(number, null, null));
+        return Results.Ok(passkeys.CardInfo(number) ?? relay.ReadCard(number) ?? new MembershipWalletCardInfo(number, null, null));
     }
 
     private static IResult ReadWalletCard(string number, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay)
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
-        var card = relay.ReadCard(number);
+        var card = http.RequestServices.GetRequiredService<MembershipPasskeyStore>().CardInfo(number) ?? relay.ReadCard(number);
         return card is null ? Results.NotFound() : Results.Ok(card);
     }
 
@@ -179,7 +233,9 @@ public static class BranchAgentEndpoints
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
         var view = relay.ReadCounter(token, DateTime.UtcNow);
-        return view is null ? Results.NotFound() : Results.Ok(view);
+        if (view is null) return Results.NotFound();
+        var waiting = http.RequestServices.GetRequiredService<MembershipUpgrades>().Take(relay.CounterBusiness(token));
+        return Results.Ok(waiting.Count == 0 ? view : view with { Upgrades = waiting });
     }
 
     private static IResult ConsumePublishedCounter(string token, HttpContext http, BranchAgentRegistry registry, MembershipRelay relay)

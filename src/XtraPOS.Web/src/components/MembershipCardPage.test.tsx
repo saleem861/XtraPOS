@@ -9,6 +9,7 @@ describe("MembershipCardPage", () => {
     cleanup();
     vi.unstubAllGlobals();
     localStorage.clear();
+    sessionStorage.clear();
     window.history.replaceState(null, "", "/");
   });
 
@@ -135,6 +136,32 @@ describe("MembershipCardPage", () => {
     expect(get).toHaveBeenCalledTimes(1);
     expect(screen.getByText("أحمد خليل")).toBeTruthy();
     expect(screen.getByText(/صالح دقيقة واحدة ولمسح واحد/)).toBeTruthy();
+  });
+
+  it("shows a card just made by an old member without a second fingerprint, with the shop icon and a signed code", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const get = vi.fn();
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    vi.stubGlobal("fetch", vi.fn());
+    const manifest = document.createElement("link");
+    manifest.rel = "manifest";
+    manifest.href = "/manifest.webmanifest";
+    document.head.append(manifest);
+    const signed = "9946" + "030412345" + "12345678901" + "0123456789";
+    sessionStorage.setItem("vellpos-card-opened", JSON.stringify({ ticket: "ticket-u", session: "session-u", code: signed, otp: "5521", seconds: 60, passkey: true, card, business: "11111111-1111-1111-1111-111111111111", icon: "0123456789abcdef" }));
+    render(<MembershipCardPage pathname="/membership/card" />);
+
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    expect(get).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("vellpos-card-opened")).toBeNull();
+    expect(localStorage.getItem(walletTicketKey)).toBe("ticket-u");
+    expect(screen.getByLabelText("رقم الإدخال 5521")).toBeTruthy();
+    // الرمز الموقّع أطول من باركود يُقرأ على هاتف: QR والخانات الأربع فقط.
+    expect(screen.queryByRole("button", { name: /أظهر باركود/ })).toBeNull();
+    // أيقونة الشاشة الرئيسية من أيقونة الشركة المرفوعة.
+    expect(manifest.getAttribute("href")).toContain("business=11111111-1111-1111-1111-111111111111&v=0123456789abcdef");
+    manifest.remove();
   });
 
   it("refuses a second card from a code already used for this customer", async () => {
