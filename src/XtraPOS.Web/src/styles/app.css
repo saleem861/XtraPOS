@@ -5332,6 +5332,20 @@ html.pos-pro-shell .topbar {
     .pos-quick-grid button.pos-link-offer { animation: none; }
   }
 
+  /* «إدخال OTP»: لون ثابت مميز ما دامت النقطة متصلة والزبون لم يتحقق بعد. */
+  .pos-quick-grid button.pos-otp-live {
+    border-color: #1b4fa3;
+    background: linear-gradient(135deg, #2f7de1, #1b4fa3);
+    color: #fff;
+    box-shadow: 0 4px 12px rgba(27, 79, 163, 0.35);
+  }
+
+  .pos-quick-grid button.pos-otp-live:hover:not(:disabled),
+  .pos-quick-grid button.pos-otp-live:active:not(:disabled) {
+    border-color: #153f85;
+    background: linear-gradient(135deg, #2a70cc, #153f85);
+  }
+
   .pos-pad-card {
     flex: 1 1 auto;
     min-height: 0;

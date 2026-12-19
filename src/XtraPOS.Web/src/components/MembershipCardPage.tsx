@@ -5,6 +5,7 @@ import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
 import { cacheCardShell, confirmOwner, offlineCode, offlineCodeSeconds, readOfflineCard, saveOfflineCard } from "../membership/offlineCard";
+import { cameraSupported, parseDisplayCode, startDisplayScan } from "../membership/displayScan";
 
 /** بطاقة هذا الهاتف (مشفّرة من الخادم): مسح الرمز مرة أخرى يعيد البطاقة نفسها بدل إنشاء بطاقة جديدة. */
 export const walletTicketKey = "vellpos-wallet-card";
@@ -16,6 +17,8 @@ interface Context {
   hasCard?: boolean;
   card?: WalletCardFace;
   message?: string;
+  /** ختم الرمز قديم (رابط محفوظ أو صورة): يمسح الزبون الرمز الظاهر الآن على شاشة المحل. */
+  stale?: boolean;
 }
 
 interface Issued {
@@ -75,7 +78,7 @@ function takeOpened(): Issued | null {
 type View =
   | { kind: "loading" }
   | { kind: "form"; context: Context }
-  | { kind: "open" }
+  | { kind: "open"; context?: Context }
   | { kind: "card"; issued: Issued }
   | { kind: "error"; text: string };
 
@@ -140,6 +143,64 @@ function useCardApp(card: WalletCardFace | undefined, business?: string | null, 
       if (touch && previousTouch) touch.setAttribute("href", previousTouch);
     };
   }, [card?.title, card?.background, business, icon]);
+}
+
+/**
+ * «مسح الرمز»: الزبون فتح بطاقته ببصمته، فيمسح بكاميرا هاتفه رمز شاشة الزبون وتصل بطاقته الكاشير بجلسته نفسها.
+ * يعمل في المتصفح وفي الأيقونة المثبتة، على iPhone كذلك.
+ */
+function DisplayScanner({ session, onDelivered, onExpired, onClose }: { session: string; onDelivered: () => void; onExpired: () => void; onClose: () => void }) {
+  const video = useRef<HTMLVideoElement | null>(null);
+  const sending = useRef(false);
+  const [note, setNote] = useState("وجّه الكاميرا إلى رمز العضوية على شاشة المحل.");
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let stop: (() => void) | null = null;
+    let closed = false;
+    const element = video.current;
+    if (!element) return undefined;
+    void startDisplayScan(element, (text) => {
+      const code = parseDisplayCode(text);
+      if (!code) {
+        setNote("هذا ليس رمز العضوية. وجّه الكاميرا إلى رمز «بطاقة العضوية» على شاشة المحل.");
+        return;
+      }
+      if (sending.current) return;
+      sending.current = true;
+      setNote("جارٍ إرسال بطاقتك للبائع…");
+      void post<{ delivered?: boolean }>("/api/membership/my-card/deliver", { session, token: code.token, stamp: code.stamp }, 8000)
+        .then((result) => {
+          if (closed) return;
+          if (result.status === 401) onExpired();
+          else if (result.ok && result.body.delivered) onDelivered();
+          else setNote("الرمز انتهى أو ليس لهذا المحل. امسح الرمز الظاهر الآن على شاشة المحل، أو أظهر رمز بطاقتك للبائع.");
+        })
+        .catch(() => { if (!closed) setNote("تعذر الاتصال. تحقق من الإنترنت، أو أظهر رمز بطاقتك للبائع ليمسحه."); })
+        .finally(() => { sending.current = false; });
+    }).then((halt) => {
+      if (closed) halt();
+      else stop = halt;
+    }).catch(() => {
+      if (closed) return;
+      setFailed(true);
+      setNote("تعذر فتح الكاميرا. اسمح للصفحة باستخدام الكاميرا من إعدادات الهاتف، أو أظهر رمز بطاقتك للبائع ليمسحه.");
+    });
+    return () => {
+      closed = true;
+      stop?.();
+    };
+  }, [session, onDelivered, onExpired]);
+
+  return (
+    <div className="mcp-scan" role="dialog" aria-modal="true" aria-label="مسح رمز شاشة المحل">
+      <div className="mcp-scan-frame">
+        <video ref={video} muted playsInline hidden={failed} />
+      </div>
+      <p className="mcp-scan-note" role="status">{note}</p>
+      <button type="button" className="mp-button" onClick={onClose}>إغلاق</button>
+    </div>
+  );
 }
 
 /** الرمز المتغير: QR (أو باركود لقارئ لا يقرأ QR) مع عدّاد، يتجدد تلقائياً قبل انتهائه. */
@@ -228,6 +289,10 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const parts = pathname.split("/").filter(Boolean);
   const token = parts.length > 2 ? parts[parts.length - 1] : "";
   const resource = `/api/membership/card/${encodeURIComponent(token)}`;
+  // ختم الدقيقة من رمز شاشة الزبون (‎?s=‎): الموقع يرفض رابطاً محفوظاً أو صورة قديمة للرمز.
+  const [stamp] = useState(() => { try { return new URLSearchParams(window.location.search).get("s") ?? ""; } catch { return ""; } });
+  const [scanning, setScanning] = useState(false);
+  const [sent, setSent] = useState(false);
   const [view, setView] = useState<View>({ kind: "loading" });
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -266,7 +331,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     setBusy(true);
     setError("");
     try {
-      const result = await post<Issued>(resource, body);
+      const result = await post<Issued>(resource, stamp ? { ...body, stamp } : body);
       if (!result.ok || !result.body.card || !result.body.ticket) {
         return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       }
@@ -284,7 +349,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     setBusy(true);
     setError("");
     try {
-      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ...body, ticket: readTicket() });
+      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ...body, ticket: readTicket(), ...(stamp ? { stamp } : {}) });
       if (!options.ok || !options.body.publicKey || !options.body.state) return options.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       let created: Awaited<ReturnType<typeof createPasskey>>;
       try {
@@ -362,7 +427,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       credential.current = read.id;
       let result: Awaited<ReturnType<typeof post<Issued>>>;
       try {
-        result = await post<Issued>("/api/membership/my-card/open", { ...read, state: options.body.state }, 8000);
+        // فُتحت من رمز شاشة الزبون: الرمز وختمه يذهبان مع البصمة، فتصل البطاقة ذلك الكاشير ويدخل الزبون البيع تلقائياً.
+        result = await post<Issued>("/api/membership/my-card/open", { ...read, state: options.body.state, ...(token ? { token, stamp } : {}) }, 8000);
       } catch {
         // انقطع الاتصال بعد البصمة: البصمة تمّت للتو، فتظهر البطاقة المحفوظة برمز يولّده الهاتف.
         unreachable.current = true;
@@ -415,14 +481,25 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     }
     const ticket = readTicket();
     void (async () => {
-      const response = await fetch(`${resource}${ticket ? `?ticket=${encodeURIComponent(ticket)}` : ""}`, { credentials: "same-origin" });
+      const query = new URLSearchParams();
+      if (ticket) query.set("ticket", ticket);
+      if (stamp) query.set("s", stamp);
+      const response = await fetch(`${resource}${query.toString() ? `?${query.toString()}` : ""}`, { credentials: "same-origin" });
       const context = await response.json().catch(() => ({})) as Context;
       if (!response.ok) {
         setView({ kind: "error", text: context.message || "الرمز غير معروف. امسح الرمز الظاهر على شاشة المحل مرة أخرى." });
         return;
       }
       if (context.kind === "Expired") {
-        setView({ kind: "error", text: "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً." });
+        setView({ kind: "error", text: context.stale
+          ? "هذا الرمز قديم. الرمز على شاشة المحل يتجدد كل دقيقة: امسح الرمز الظاهر الآن على الشاشة."
+          : "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً." });
+        return;
+      }
+      // لهذا الهاتف بطاقة مفعّلة بالبصمة: يبصم فتُفتح بطاقته نفسها وتصل الكاشير، بلا تسجيل جديد.
+      if (passkeys && readOfflineCard()) {
+        setView({ kind: "open", context });
+        void open(true);
         return;
       }
       if (context.kind === "Used") {
@@ -473,6 +550,9 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
             <p className="mp-text">المس البصمة لتظهر بطاقتك ورمزها، ثم أظهر الرمز للبائع.</p>
             {error ? <p className="mcp-error" role="alert">{error}</p> : null}
             <div className="mp-actions"><button type="button" className="mp-button" disabled={busy} onClick={() => void open()}>{busy ? "جارٍ الفتح…" : "افتح بطاقتي بالبصمة"}</button></div>
+            {view.context && view.context.kind !== "Used" ? (
+              <div className="mp-actions"><button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button></div>
+            ) : null}
           </>
         ) : (
           <p className="mp-text">هذا المتصفح لا يدعم البصمة. امسح رمز العضوية على شاشة المحل لتظهر بطاقتك.</p>
@@ -509,6 +589,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
           <button type="submit" className="mp-button" disabled={busy || (!known && name.trim().length < 2)}>
             {busy ? "جارٍ الإنشاء…" : passkeys ? "تفعيل العضوية بالبصمة" : "أنشئ بطاقتي"}
           </button>
+          {passkeys ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
         </form>
       </MembershipPhoneShell>
     );
@@ -518,6 +599,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const card = issued.card!;
   const apple = isApplePhone();
   const live = Boolean(issued.passkey && issued.code && (issued.session || issued.offline));
+  // «مسح الرمز» يحتاج جلسة مفتوحة بالبصمة وإنترنت (البطاقة المفتوحة بلا إنترنت يمسحها البائع).
+  const canScan = live && Boolean(issued.session) && !issued.offline && cameraSupported();
   return (
     <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
       {/* زر التثبيت أعلى الصفحة: يظهر بلا تمرير. المتصفح لا يفتح نافذة التثبيت إلا بلمسة من الزبون. */}
@@ -544,8 +627,23 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       ) : null}
       <MembershipCardFace card={card} live={live ? <LiveCode key={issued.offline ? "offline" : issued.session} issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
       {!live ? <p className="mcp-hint">صوّر الشاشة أو احتفظ بهذه الصفحة، وأظهر الباركود للبائع في زيارتك القادمة.</p> : null}
-      {issued.delivered ? (
+      {canScan ? (
+        <div className="mp-actions"><button type="button" className="mcp-scan-button" onClick={() => { setSent(false); setScanning(true); }}>مسح رمز شاشة المحل</button></div>
+      ) : null}
+      {scanning && issued.session ? (
+        <DisplayScanner
+          session={issued.session}
+          onDelivered={() => { setScanning(false); setSent(true); }}
+          onExpired={() => { setScanning(false); setError(""); setView({ kind: "open" }); }}
+          onClose={() => setScanning(false)}
+        />
+      ) : null}
+      {sent ? (
+        <p className="mcp-hint mcp-sent" role="status">وصلت بطاقتك للبائع ✓</p>
+      ) : issued.delivered ? (
         <p className="mcp-hint">{issued.kind === "Enrollment" ? "وصلت بطاقتك للبائع، وهو يربطها بحسابك الآن." : "وصلت بطاقتك للبائع الآن."}</p>
+      ) : live && issued.delivered === false ? (
+        <p className="mcp-hint">لم تصل بطاقتك للبائع تلقائياً. أظهر هذا الرمز للبائع ليمسحه، أو أعطه الرقم القصير.</p>
       ) : live && issued.offline ? (
         <p className="mcp-hint">بطاقتك تعمل بلا إنترنت. الرمز يتجدد كل دقيقة ولمسح واحد.</p>
       ) : live ? (

@@ -24,7 +24,7 @@ public static class MembershipRoutingEndpoints
         var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         var set = await routing.RulesAsync(caller.Context!.BusinessId, cancellationToken);
-        return Results.Ok(new { rules = set.Rules, excluded = set.Excluded ?? [], allMembers = set.AllMembers, set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
+        return Results.Ok(new { rules = set.Rules, excluded = set.Excluded ?? [], allMembers = set.AllMembers, continueWithDiscount = set.ContinueWithDiscount, set.IsDefault, set.UpdatedAt, set.UpdatedByName, canManage = caller.CanManage, maxRules = MembershipRoutingRules.MaxRules });
     }
 
     private static async Task<IResult> SaveAsync(RulesBody? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipRoutingService routing, CancellationToken cancellationToken)
@@ -34,7 +34,7 @@ public static class MembershipRoutingEndpoints
         if (body is null) return Results.Json(new { message = "الطلب فارغ." }, statusCode: StatusCodes.Status400BadRequest);
         try
         {
-            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], body.Excluded, body.AllMembers ?? true, cancellationToken));
+            return Results.Ok(await routing.SaveAsync(caller.Context!, body.Rules ?? [], body.Excluded, body.AllMembers ?? true, cancellationToken, body.ContinueWithDiscount ?? true));
         }
         catch (MembershipRoutingException exception)
         {
@@ -97,7 +97,8 @@ public static class MembershipRoutingEndpoints
         var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         var decision = await routing.DecideAsync(caller.Context!.BusinessId, customerId, cancellationToken);
-        return Results.Ok(new { action = decision.Action, required = decision.Required, ruleName = decision.RuleName, hasMembership = decision.HasMembership });
+        var continueWithDiscount = await routing.ContinueWithDiscountAsync(caller.Context!.BusinessId, cancellationToken);
+        return Results.Ok(new { action = decision.Action, required = decision.Required, ruleName = decision.RuleName, hasMembership = decision.HasMembership, continueWithDiscount });
     }
 
     private static async Task<(IResult? Result, PosDeviceContext? Context, bool CanManage)> CallerAsync(
@@ -123,5 +124,6 @@ public static class MembershipRoutingEndpoints
         public List<MembershipRoutingRule>? Rules { get; set; }
         public List<Guid>? Excluded { get; set; }
         public bool? AllMembers { get; set; }
+        public bool? ContinueWithDiscount { get; set; }
     }
 }

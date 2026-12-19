@@ -31,6 +31,7 @@ describe("membership routing settings", () => {
     }));
     const manager = userEvent.setup();
     render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    await manager.click(await screen.findByRole("button", { name: /المسار القديم/ }));
     await manager.click(await screen.findByRole("button", { name: "إضافة قاعدة" }));
     await manager.click(screen.getByRole("radio", { name: "ليست لهم عضوية (إضافة)" }));
     await manager.click(screen.getByRole("checkbox", { name: /متوسط قيمة الفاتورة/ }));
@@ -48,6 +49,7 @@ describe("membership routing settings", () => {
       }],
       excluded: [],
       allMembers: true,
+      continueWithDiscount: true,
     });
     expect(await screen.findByText(/ووصلت إلى الإدارة المركزية/)).toBeTruthy();
   });
@@ -64,6 +66,7 @@ describe("membership routing settings", () => {
     }));
     const manager = userEvent.setup();
     render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    await manager.click(await screen.findByRole("button", { name: /المسار القديم/ }));
     await manager.click(await screen.findByRole("button", { name: "إضافة قاعدة" }));
     await manager.click(screen.getByRole("checkbox", { name: /نوع الزبون/ }));
     expect(screen.getByRole("button", { name: "حفظ القواعد" })).toHaveProperty("disabled", true);
@@ -107,6 +110,7 @@ describe("membership routing settings", () => {
     }));
     const manager = userEvent.setup();
     render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    await manager.click(await screen.findByRole("button", { name: /المسار القديم/ }));
     expect(await screen.findByText(/مجموع مشترياته 1,000 ₪ أو أكثر خلال آخر 90 يوماً/)).toBeTruthy();
     await manager.click(screen.getByRole("button", { name: "استعراض الزبائن" }));
     expect(await screen.findByText("سامي خليل")).toBeTruthy();
@@ -117,5 +121,31 @@ describe("membership routing settings", () => {
     await manager.click(screen.getByRole("button", { name: "حفظ القواعد" }));
     await waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0].excluded).toEqual(["b"]);
+  });
+
+  it("turns off continuing the sale with the discount from the verification card", async () => {
+    const saved: { continueWithDiscount?: boolean; rules: unknown[] }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        saved.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ ruleSetId: "x", relayed: true, message: "تم الحفظ." }), { headers: { "Content-Type": "application/json" } });
+      }
+      if (url === "/api/customers/price-types") return new Response(JSON.stringify(priceTypes), { headers: { "Content-Type": "application/json" } });
+      return new Response(JSON.stringify({
+        rules: [], isDefault: true, updatedAt: null, updatedByName: null, canManage: true, maxRules: 5,
+        continueWithDiscount: saved.length ? saved[saved.length - 1].continueWithDiscount : true,
+      }), { headers: { "Content-Type": "application/json" } });
+    }));
+    const manager = userEvent.setup();
+    render(<MembershipRoutingSettingsScreen session={session} onBack={() => undefined} />);
+    await manager.click(await screen.findByRole("button", { name: /التقيد بالتحقق/ }));
+    const box = screen.getByRole("checkbox", { name: /متابعة البيع بالخصم/ }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await manager.click(box);
+    await manager.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0].continueWithDiscount).toBe(false);
+    expect(saved[0].rules).toEqual([]);
+    expect((screen.getByRole("checkbox", { name: /متابعة البيع بالخصم/ }) as HTMLInputElement).checked).toBe(false);
   });
 });

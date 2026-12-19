@@ -50,7 +50,8 @@ export function ApplicationRoot({
     return <MyLogPage />;
   }
 
-  if (pathname.startsWith("/membership/card/") || pathname === "/membership/card") {
+  // قرار المالك 19 ديسمبر 2026: العضوية بالبطاقة فقط. رمز قديم لصفحة حساب Google/Apple يفتح صفحة البطاقة.
+  if (pathname.startsWith("/membership/card/") || pathname === "/membership/card" || pathname.startsWith("/membership/counter/")) {
     return <MembershipCardPage pathname={pathname} />;
   }
 
@@ -58,7 +59,7 @@ export function ApplicationRoot({
     return <MembershipEnrollPage pathname={pathname} />;
   }
 
-  if (pathname.startsWith("/membership/verify/") || pathname.startsWith("/membership/counter/")) {
+  if (pathname.startsWith("/membership/verify/")) {
     return <MembershipPhonePage pathname={pathname} />;
   }
 

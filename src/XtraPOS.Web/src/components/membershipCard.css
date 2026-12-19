@@ -55,3 +55,12 @@
 
 .mcp-back { width: 100%; min-height: 48px; border-radius: 14px; border: 1.5px solid #0b3f6b; background: #fff; color: #0b3f6b; font: inherit; font-size: 16px; font-weight: 700; }
 .mcp-in-app { margin: 0; padding: 12px 14px; border-radius: 14px; background: #e6f6ee; color: #0d5c3a; font-size: 15px; font-weight: 700; line-height: 1.7; text-align: center; }
+
+/* «مسح رمز شاشة المحل»: زر ثانوي تحت البطاقة، وكاميرا تملأ الشاشة عند المسح. */
+.mcp-scan-button { min-height: 52px; width: 100%; border: 2px solid #0b3f6b; border-radius: 999px; background: #fff; color: #0b3f6b; font: inherit; font-size: 17px; font-weight: 700; }
+.mcp-sent { color: #0f7a4a; font-weight: 700; }
+.mcp-scan { position: fixed; inset: 0; z-index: 50; display: grid; grid-template-rows: 1fr auto auto; gap: 14px; padding: calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)); background: #06121f; }
+.mcp-scan-frame { position: relative; min-height: 0; border-radius: 18px; overflow: hidden; background: #000; }
+.mcp-scan-frame::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: min(62vw, 260px); aspect-ratio: 1; transform: translate(-50%, -50%); border: 3px solid rgb(255 255 255 / 85%); border-radius: 18px; box-shadow: 0 0 0 100vmax rgb(0 0 0 / 35%); pointer-events: none; }
+.mcp-scan-frame video { width: 100%; height: 100%; object-fit: cover; }
+.mcp-scan-note { margin: 0; color: #fff; font-size: 16px; line-height: 1.6; text-align: center; }

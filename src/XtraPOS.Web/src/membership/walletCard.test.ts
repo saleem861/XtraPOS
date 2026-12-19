@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { iconPlacement } from "./cardIcon";
-import { code128Bars, code128Symbols, readableOn, spacedCardNumber, walletCardNumber, walletCardUrl } from "./walletCard";
+import { code128Bars, code128Symbols, readableOn, spacedCardNumber, stampedCardUrl, walletCardNumber, walletCardUrl } from "./walletCard";
 
 describe("wallet membership card", () => {
   it("recognises a card number and nothing else", () => {
@@ -39,6 +39,8 @@ describe("wallet membership card", () => {
 
   it("points the customer screen code at the card page of the same counter", () => {
     expect(walletCardUrl("https://app.vellpos.com/membership/counter/abc")).toBe("https://app.vellpos.com/membership/card/abc");
+    expect(stampedCardUrl("https://app.vellpos.com/membership/card/abc", "0a1b2c3d4e")).toBe("https://app.vellpos.com/membership/card/abc?s=0a1b2c3d4e");
+    expect(stampedCardUrl("https://app.vellpos.com/membership/card/abc", null)).toBe("https://app.vellpos.com/membership/card/abc");
   });
 
   it("encodes digits as Code 128 set C", () => {

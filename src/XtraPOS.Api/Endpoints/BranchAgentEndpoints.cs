@@ -156,7 +156,7 @@ public static class BranchAgentEndpoints
             return Results.BadRequest(new { message = "رمز الكاونتر غير مكتمل." });
         }
 
-        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card, request.Customer, request.BusinessId);
+        relay.TouchCounter(token, DateTime.UtcNow, request.ShopName, request.BranchName, request.Card, request.Customer, request.BusinessId, request.Stamps);
         if (request.BusinessId is not Guid business || business == Guid.Empty) return Results.NoContent();
         // IconVersion يرسله البرنامج الذي يعرف الرمز الموقّع والأيقونة؛ النسخ الأقدم لا ترسله.
         secrets.MarkBranch(business, request.IconVersion is not null, DateTime.UtcNow);
@@ -170,7 +170,9 @@ public static class BranchAgentEndpoints
         {
             needIcon = icons.Version(business) != request.IconVersion;
         }
-        return Results.Ok(new SharedCounterPublished(Convert.ToBase64String(secrets.GetOrCreate(business)!), needIcon));
+        var secret = secrets.GetOrCreate(business)!;
+        // الختم بساعة الموقع وحده: فرق ساعة جهاز الفرع لا يُبطله.
+        return Results.Ok(new SharedCounterPublished(Convert.ToBase64String(secret), needIcon, request.Stamps == true ? MembershipCounterStamp.Create(secret, token, DateTime.UtcNow) : null));
     }
 
     private static IResult PublishCardIcon(HttpContext http, SharedCardIconPublish? request, BranchAgentRegistry registry, MembershipCardIconStore icons)

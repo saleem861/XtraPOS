@@ -33,6 +33,8 @@ export interface RoutingRuleSet {
   excluded: string[];
   /** كل من له عضوية مسجلة يمسح الرمز إجبارياً، ولا يأخذ خصمه قبل المسح. */
   allMembers: boolean;
+  /** «متابعة البيع بالخصم»: الزبون المُدخل رقمه يأخذ خصمه ولو لم يتحقق. الافتراضي نعم. */
+  continueWithDiscount?: boolean;
   isDefault: boolean;
   updatedAt: string | null;
   updatedByName: string | null;
@@ -88,6 +90,8 @@ export interface RoutingDecision {
   required: boolean;
   ruleName: string | null;
   hasMembership: boolean | null;
+  /** «التقيد بالتحقق»: false = لا خصم للزبون إلا بعد التحقق ببطاقة عضويته. غير مذكور (برنامج أقدم) = يتابع بالخصم. */
+  continueWithDiscount?: boolean;
 }
 
 export const customerTypeLabel = "نوع الزبون";
@@ -253,11 +257,11 @@ export function createMembershipRoutingClient(session: DeviceSession) {
       const response = await fetch("/api/customers/membership-routing", { headers });
       return readJson<RoutingRuleSet>(response, "تعذر قراءة قواعد توجيه التحقق.");
     },
-    async save(rules: RoutingRule[], excluded: string[] = [], allMembers = true) {
+    async save(rules: RoutingRule[], excluded: string[] = [], allMembers = true, continueWithDiscount = true) {
       const response = await fetch("/api/customers/membership-routing", {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify({ rules, excluded, allMembers }),
+        body: JSON.stringify({ rules, excluded, allMembers, continueWithDiscount }),
       });
       return readJson<{ ruleSetId: string; relayed: boolean; message: string }>(response, "تعذر حفظ قواعد توجيه التحقق.");
     },

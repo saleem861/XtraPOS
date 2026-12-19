@@ -102,6 +102,37 @@ public static class MembershipSignedCode
 }
 
 /// <summary>
+/// «ختم رمز شاشة الزبون» (المالك، 19 ديسمبر 2026: «الخوف أن الزبون يبصم من بيته فيدخل لشاشة البيع»): رمز النقطة
+/// ثابت طوال اليوم، فمن صوّره أو حفظ رابطه كان يستطيع فتحه لاحقاً من أي مكان. الآن يحمل الرمز المعروض ختماً يصدره
+/// الموقع ويتجدد كل دقيقة، ولا يُقبل بعد خمس دقائق: من ليس أمام الشاشة الآن لا يدخل شاشة البيع ولا يربط بطاقة.
+/// </summary>
+public static class MembershipCounterStamp
+{
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
+
+    public static string? Create(byte[]? secret, string? token, DateTime utcNow) =>
+        secret is { Length: >= 16 } && !string.IsNullOrWhiteSpace(token) ? Of(secret, token, Window(utcNow)) : null;
+
+    public static bool Valid(byte[]? secret, string? token, string? stamp, DateTime utcNow)
+    {
+        if (secret is not { Length: >= 16 } || string.IsNullOrWhiteSpace(token) || stamp is not { Length: 10 }) return false;
+        var now = Window(utcNow);
+        var given = Encoding.ASCII.GetBytes(stamp.ToLowerInvariant());
+        // دقيقة الإصدار وما قبلها حتى خمس دقائق، ودقيقة بعدها لفرق جزء من الثانية بين طلبين.
+        for (var window = now + 1; window >= now - (long)Lifetime.TotalMinutes; window--)
+        {
+            if (CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Of(secret, token, window)), given)) return true;
+        }
+        return false;
+    }
+
+    private static long Window(DateTime utcNow) => new DateTimeOffset(DateTime.SpecifyKind(utcNow, DateTimeKind.Utc)).ToUnixTimeSeconds() / 60;
+
+    private static string Of(byte[] secret, string token, long window) =>
+        Convert.ToHexString(HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes($"counter:{token}:{window}")), 0, 5).ToLowerInvariant();
+}
+
+/// <summary>
 /// المفتاح السري لكل شركة. الموقع العام يولّده ويحفظه، وجهاز الفرع يحفظ نسخته حين يستلمها مع نشر رمز النقطة،
 /// فيبقى قادراً على التحقق والإنترنت مقطوع. الملف في App_Data (دائم بين الإصدارات).
 /// </summary>

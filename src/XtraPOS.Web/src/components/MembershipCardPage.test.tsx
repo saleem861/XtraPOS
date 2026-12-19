@@ -3,6 +3,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MembershipCardPage, walletTicketKey } from "./MembershipCardPage";
 import { offlineCardKey, offlineCode } from "../membership/offlineCard";
 
+// الكاميرا لا تعمل في بيئة الفحص: «مسح الرمز» يسلّم النص الممسوح مباشرة.
+const scanned = { text: "" };
+vi.mock("../membership/displayScan", async (original) => ({
+  ...(await original<typeof import("../membership/displayScan")>()),
+  cameraSupported: () => true,
+  startDisplayScan: async (_video: HTMLVideoElement, onText: (text: string) => void) => {
+    window.setTimeout(() => onText(scanned.text), 0);
+    return () => undefined;
+  },
+}));
+
 const card = { number: "9944000000000000", spaced: "9944 0000 0000 0000", name: "أحمد خليل", title: "عالم المدخن", subtitle: "بطاقة عضوية", address: null, background: "#1F3A5F", tier: "عضو" };
 
 describe("MembershipCardPage", () => {
@@ -269,5 +280,66 @@ describe("MembershipCardPage", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ kind: "Expired" }) })));
     render(<MembershipCardPage pathname="/membership/card/old-token" />);
     await waitFor(() => expect(screen.getByText("انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً.")).toBeTruthy());
+  });
+
+  it("tells the customer to scan the code now on the shop screen when the link is an old one", async () => {
+    window.history.replaceState(null, "", "/membership/card/counter-token?s=0a1b2c3d4e");
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ kind: "Expired", stale: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+    await waitFor(() => expect(screen.getByText(/امسح الرمز الظاهر الآن على الشاشة/)).toBeTruthy());
+    expect(String((fetchMock.mock.calls[0] as unknown as [string])[0])).toContain("s=0a1b2c3d4e");
+  });
+
+  it("opens a returning member's own card from the shop screen code and sends it to that till", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const get = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), authenticatorData: bytes("auth"), signature: bytes("sig") } }));
+    const create = vi.fn();
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create, get } });
+    localStorage.setItem(offlineCardKey, JSON.stringify({ key: "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", card, business: null, icon: null, credential: "Y3JlZA" }));
+    window.history.replaceState(null, "", "/membership/card/counter-token?s=0a1b2c3d4e");
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") posts.push({ url, body: JSON.parse(String(init.body)) });
+      if (url.endsWith("/my-card/options")) return { ok: true, status: 200, json: async () => ({ state: "state-2", publicKey: { challenge: "Y2hhbGxlbmdl", rpId: "localhost", userVerification: "required", timeout: 1000 } }) };
+      if (url.endsWith("/my-card/open")) return { ok: true, status: 200, json: async () => ({ kind: "Counter", delivered: true, ticket: "ticket-o", session: "session-2", code: "9945000000000009", seconds: 60, passkey: true, card }) };
+      return { ok: true, status: 200, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false }) };
+    }));
+    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+
+    await waitFor(() => expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy());
+    // بطاقته نفسها بالبصمة: لا تسجيل جديد، والرمز وختمه يذهبان مع البصمة.
+    expect(create).not.toHaveBeenCalled();
+    const open = posts.find((post) => post.url.endsWith("/my-card/open"))!;
+    expect(open.body.token).toBe("counter-token");
+    expect(open.body.stamp).toBe("0a1b2c3d4e");
+    expect(window.location.pathname).toBe("/membership/card");
+  });
+
+  it("scans the shop screen from the opened card and reaches the till without a second fingerprint", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const get = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), authenticatorData: bytes("auth"), signature: bytes("sig") } }));
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "iPhone", credentials: { create: vi.fn(), get } });
+    const delivers: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/my-card/options")) return { ok: true, status: 200, json: async () => ({ state: "state-2", publicKey: { challenge: "Y2hhbGxlbmdl", rpId: "localhost", userVerification: "required", timeout: 1000 } }) };
+      if (url.endsWith("/my-card/deliver")) {
+        delivers.push(JSON.parse(String(init?.body)));
+        return { ok: true, status: 200, json: async () => ({ delivered: true }) };
+      }
+      return { ok: true, status: 200, json: async () => ({ session: "session-2", code: "9945000000000009", seconds: 60, passkey: true, card }) };
+    }));
+    scanned.text = "https://app.example.com/membership/card/till-token-1?s=0a1b2c3d4e";
+    render(<MembershipCardPage pathname="/membership/card" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "مسح رمز شاشة المحل" }));
+    await waitFor(() => expect(screen.getByText("وصلت بطاقتك للبائع ✓")).toBeTruthy());
+    expect(delivers).toEqual([{ session: "session-2", token: "till-token-1", stamp: "0a1b2c3d4e" }]);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog", { name: "مسح رمز شاشة المحل" })).toBeNull();
   });
 });

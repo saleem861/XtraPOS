@@ -51,6 +51,11 @@ export function walletCardUrl(counterPage: string) {
   return counterPage.replace("/membership/counter/", "/membership/card/");
 }
 
+/** رابط البطاقة مع ختم الدقيقة الذي يصدره الموقع (19 ديسمبر 2026)؛ بلا ختم يبقى الرابط كما هو. */
+export function stampedCardUrl(cardUrl: string, stamp: string | null | undefined) {
+  return stamp ? `${cardUrl}?s=${encodeURIComponent(stamp)}` : cardUrl;
+}
+
 // Code 128 (المجموعة C: كل رمز رقمان). أعرض الخطوط والفراغات لكل رمز، من جدول المعيار.
 const patterns = [
   "212222", "222122", "222221", "121223", "121322", "131222", "122213", "122312", "132212", "221213",

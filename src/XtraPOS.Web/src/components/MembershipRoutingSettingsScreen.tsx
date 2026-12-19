@@ -65,6 +65,9 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
   const [priceTypes, setPriceTypes] = useState<PriceType[]>([]);
   const [excluded, setExcluded] = useState<string[]>([]);
   const [allMembers, setAllMembers] = useState(true);
+  // قرار المالك 19 ديسمبر 2026: الشاشة بطاقتان، «المسار القديم» (القواعد) و«التقيد بالتحقق» (متابعة البيع بالخصم).
+  const [section, setSection] = useState<"menu" | "rules" | "strict">("menu");
+  const [continueWithDiscount, setContinueWithDiscount] = useState(true);
   const [preview, setPreview] = useState<RoutingPreview | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState("");
@@ -91,6 +94,7 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
         setDrafts(result.rules.map(toDraft));
         setExcluded(result.excluded ?? []);
         setAllMembers(result.allMembers ?? true);
+        setContinueWithDiscount(result.continueWithDiscount ?? true);
         setUpdated({ at: result.updatedAt, by: result.updatedByName, isDefault: result.isDefault });
         setLoaded(true);
       })
@@ -171,13 +175,14 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
     setError("");
     setMessage("");
     try {
-      const result = await client.save(rules, excluded, allMembers);
+      const result = await client.save(rules, excluded, allMembers, continueWithDiscount);
       setMessage(result.message);
       setExcludedChanged(false);
       const fresh = await client.rules();
       setDrafts(fresh.rules.map(toDraft));
       setExcluded(fresh.excluded ?? []);
       setAllMembers(fresh.allMembers ?? true);
+      setContinueWithDiscount(fresh.continueWithDiscount ?? true);
       setUpdated({ at: fresh.updatedAt, by: fresh.updatedByName, isDefault: fresh.isDefault });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "تعذر حفظ القواعد.");
@@ -188,9 +193,41 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
 
   return (
     <section className="card settings-screen routing-settings" style={{ position: "relative" }}>
-      <ScreenHeader title="توجيه التحقق" onBack={onBack} />
+      <ScreenHeader
+        title={section === "rules" ? "توجيه التحقق · المسار القديم" : section === "strict" ? "توجيه التحقق · التقيد بالتحقق" : "توجيه التحقق"}
+        onBack={section === "menu" ? onBack : () => { setError(""); setMessage(""); setSection("menu"); }}
+      />
       {!loaded && !error ? <Waiting label="جاري قراءة القواعد…" /> : null}
-      {loaded ? (
+      {loaded && section === "menu" ? (
+        <div className="routing-menu">
+          <button type="button" className="routing-menu-card" onClick={() => setSection("rules")}>
+            <strong>المسار القديم</strong>
+            <small>قواعد تطلب من البائع التحقق من عضوية الزبون أو إضافة عضوية له، والمستثنون منها.</small>
+          </button>
+          <button type="button" className="routing-menu-card" onClick={() => setSection("strict")}>
+            <strong>التقيد بالتحقق</strong>
+            <small>{continueWithDiscount ? "متابعة البيع بالخصم مفعّلة: الزبون يأخذ خصمه ولو لم يتحقق." : "متابعة البيع بالخصم ملغاة: لا خصم إلا بعد التحقق ببطاقة العضوية."}</small>
+          </button>
+        </div>
+      ) : null}
+      {loaded && section === "strict" ? (
+        <form className="routing-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <p className="routing-hint">
+            حين لا يستطيع الزبون التحقق ببطاقة عضويته (لا إنترنت عنده أو عند الكاشير، أو لم يفعّل بطاقته بعد)، هل يتابع البائع البيع بخصم الزبون؟
+          </p>
+          <label className={`routing-all-members${continueWithDiscount ? " is-on" : ""}`}>
+            <input type="checkbox" checked={continueWithDiscount} disabled={locked} onChange={(event) => { setMessage(""); setContinueWithDiscount(event.target.checked); }} />
+            <span>
+              <b>متابعة البيع بالخصم</b>
+              <small>مفعّل: الزبون المُدخل رقمه يأخذ خصمه ولو لم يتحقق. ملغى: يُباع له بالسعر العادي حتى يتحقق ببطاقته (مسح رمز بطاقته، أو OTP، أو مسحه رمز شاشة الزبون وبصمته).</small>
+            </span>
+          </label>
+          {error ? <p className="routing-error" role="alert">{error}</p> : null}
+          {message ? <p className="routing-message" role="status">{message}</p> : null}
+          {canManage ? <div className="routing-actions"><button type="submit" className="primary-button" disabled={pending}>{pending ? "جاري الحفظ…" : "حفظ"}</button></div> : null}
+        </form>
+      ) : null}
+      {loaded && section === "rules" ? (
         <form className="routing-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
           <p className="routing-hint">
             حين يُدخل البائع رقم زبون تنطبق عليه قاعدة، تظهر له شاشة: <b>يجب التحقق</b> من عضوية الزبون إن كانت له عضوية، أو <b>يجب إضافة عضوية</b> إن لم تكن.
@@ -203,8 +240,8 @@ export function MembershipRoutingSettingsScreen({ session, onBack }: { session: 
           <label className={`routing-all-members${allMembers ? " is-on" : ""}`}>
             <input type="checkbox" checked={allMembers} disabled={locked} onChange={(event) => { setMessage(""); setAllMembers(event.target.checked); }} />
             <span>
-              <b>كل من لهم عضوية مسجلة (حساب جيميل): تحقق إجباري</b>
-              <small>إذا أدخل البائع رقم الزبون يدوياً لا يأخذ خصمه حتى يمسح الرمز ويثبت أنه صاحب العضوية؛ قبل ذلك يُسعَّر أقل بدرجة دون إبلاغه. إن مسح حساباً غير حساب عضويته يبقى السعر أقل بدرجة.</small>
+              <b>كل من لهم بطاقة عضوية: تحقق إجباري</b>
+              <small>إذا أدخل البائع رقم الزبون يدوياً لا يأخذ خصمه حتى يثبت ببطاقته أنه صاحب العضوية؛ قبل ذلك يُسعَّر أقل بدرجة دون إبلاغه. إن ظهرت بطاقة غير بطاقته يبقى السعر أقل بدرجة.</small>
             </span>
           </label>
           {updated.isDefault ? <p className="routing-hint">لا قواعد محفوظة بعد.</p> : (

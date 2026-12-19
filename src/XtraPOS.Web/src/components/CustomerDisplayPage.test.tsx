@@ -38,4 +38,18 @@ describe("customer display page", () => {
     expect(offer.textContent).toContain("Shop-Guest");
     pos.close();
   });
+
+  it("always shows one membership card code with the internet code, and a success mark once verified", async () => {
+    render(<CustomerDisplayPage />);
+    const pos = new BroadcastChannel(customerDisplayChannel);
+    pos.postMessage({ type: "wifi", qr: "data:image/png;base64,wifi", ssid: "Shop-Guest" });
+    pos.postMessage({ type: "member", qr: "data:image/png;base64,member", card: "data:image/png;base64,card", link: false, verified: false });
+    expect(await screen.findByText("امسح الرمز وابصم لفتح بطاقتك")).toBeTruthy();
+    // رمز واحد للعضوية (البطاقة)، لا رمز ثانٍ لحساب Google/Apple، ومعه رمز الإنترنت.
+    expect(screen.getAllByRole("img", { name: "رمز بطاقة العضوية" }).length).toBe(1);
+    expect(screen.getByRole("img", { name: "رمز الاتصال بالإنترنت" })).toBeTruthy();
+    pos.postMessage({ type: "member", qr: "data:image/png;base64,member", card: "data:image/png;base64,card", link: false, verified: true });
+    expect(await screen.findByText("تم التحقق ✓")).toBeTruthy();
+    pos.close();
+  });
 });

@@ -76,7 +76,7 @@ import { DebtRepaymentScreen } from "./DebtRepaymentScreen";
 import { deviceHeaders } from "../api/client";
 import { membershipPricingCustomer } from "../membership/membershipPricing";
 import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
-import { walletCardNumber, walletCardUrl } from "../membership/walletCard";
+import { stampedCardUrl, walletCardNumber, walletCardUrl } from "../membership/walletCard";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
 import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
@@ -348,7 +348,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const memberAddRef = useRef("");
   memberAddRef.current = memberAdd;
   const [membershipVerifiedFor, setMembershipVerifiedFor] = useState<string | null>(null);
-  const [membershipRestrict, setMembershipRestrict] = useState(false);
+  const [configRestrict, setMembershipRestrict] = useState(false);
+  // «التقيد بالتحقق» (19 ديسمبر 2026): إن ألغى المدير «متابعة البيع بالخصم» فلا خصم لزبون أُدخل رقمه حتى يتحقق ببطاقته.
+  const [strictVerify, setStrictVerify] = useState(false);
+  const membershipRestrict = configRestrict || strictVerify;
+  // الموقع يجيب هذه النقطة (وصل ختم الرمز): «إدخال OTP» يعمل، فيتلون الزر باستمرار حتى يتحقق الزبون.
+  const [cardOnline, setCardOnline] = useState(false);
   const [membershipMark, setMembershipMark] = useState<"ok" | "bad" | null>(null);
   const membershipHadCustomer = useRef(false);
   const membershipSettled = useRef(false);
@@ -1624,25 +1629,33 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   useEffect(() => {
     let stop = false;
     let shownDay = "";
+    let shownAt = 0;
     let loadingQr = false;
     const loadCounterQr = () => {
       if (loadingQr) return;
       loadingQr = true;
       void fetch("/api/pos/membership-counter", { headers: deviceHeaders(session), credentials: "same-origin" }).finally(() => { loadingQr = false; }).then(async (response) => {
-        const body = await response.json().catch(() => ({})) as { token?: string; phoneUrl?: string };
+        const body = await response.json().catch(() => ({})) as { token?: string; phoneUrl?: string; stamp?: string | null };
         const page = phoneMembershipUrl(body.phoneUrl);
+        if (!stop) setCardOnline(response.ok && Boolean(body.stamp));
         if (!response.ok || stop || !body.token || !page) return;
         shownDay = hebronToday();
-        if (body.token === counterTokenRef.current) return;
-        counterTokenRef.current = body.token;
-        const image = await QRCode.toDataURL(page, { margin: 0, width: 220 });
-        const cardImage = await QRCode.toDataURL(walletCardUrl(page), { margin: 0, width: 440 });
+        shownAt = Date.now();
+        // قرار المالك 19 ديسمبر 2026: العضوية بالبطاقة فقط. الرمز الوحيد هو رمز البطاقة، ومعه ختم يتجدد كل دقيقة
+        // يصدره الموقع، فلا ينفع رابط محفوظ أو صورة قديمة للرمز من خارج المحل.
+        const key = `${body.token}:${body.stamp ?? ""}`;
+        if (key === counterTokenRef.current) return;
+        counterTokenRef.current = key;
+        const link = stampedCardUrl(walletCardUrl(page), body.stamp);
+        const image = await QRCode.toDataURL(link, { margin: 0, width: 220 });
+        const cardImage = await QRCode.toDataURL(link, { margin: 0, width: 440 });
         if (!stop) {
           setCounterQr(image);
           setCardQr(cardImage);
         }
-      }).catch(() => undefined);
+      }).catch(() => { if (!stop) { shownAt = Date.now(); setCardOnline(false); } });
     };
+    void routingClient.rules().then((set) => { if (!stop) setStrictVerify(set.continueWithDiscount === false); }).catch(() => undefined);
     void fetch("/api/membership/config").then(async (response) => {
       if (!response.ok || stop) return;
       const body = await response.json() as { requireVerificationForSpecialPrices?: boolean };
@@ -1654,7 +1667,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     let watching = false;
     let reading = false;
     const timer = window.setInterval(() => {
-      if (!counterTokenRef.current || shownDay !== hebronToday()) loadCounterQr();
+      if (!counterTokenRef.current || shownDay !== hebronToday() || Date.now() - shownAt >= 60_000) loadCounterQr();
       const saleId = cartIdRef.current;
       if (!saleId || counterPausedRef.current) return;
       if (!watching) {
@@ -1684,7 +1697,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       stop = true;
       window.clearInterval(timer);
     };
-  }, [session]);
+  }, [session, routingClient]);
+  const otpLive = cardOnline && Boolean(cart) && membershipMark !== "ok";
 
   // «توجيه التحقق»: عند إدخال زبون في البيع تُسأل القواعد مرة لكل فاتورة وزبون.
   const routingCustomerId = saleCustomer?.customerId ?? null;
@@ -1996,12 +2010,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
             {memberAdd && memberAdd === routing.customerId
               ? (cardQr ? <img src={cardQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)
-              : (counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>)}
+              : (counterQr ? <img src={counterQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)}
             <p>{memberAdd && memberAdd === routing.customerId
               ? "حساب آخر لهذا الزبون (ابنه، زوجته…): يمسح صاحب الهاتف الجديد هذا الرمز ويفعّل بطاقته بالبصمة، فتُربط بهذا الزبون. الرمز يعمل لبطاقة واحدة."
               : routing.decision.action === "Enroll"
-              ? "اطلب من الزبون مسح الرمز بهاتفه وتسجيل الدخول بحسابه، فتُضاف عضويته لهذا الزبون وتختفي هذه الشاشة تلقائياً."
-              : "اطلب من الزبون مسح الرمز بهاتفه، فتتم مطابقة عضويته (أو إضافة حسابه الجديد له) وتختفي هذه الشاشة تلقائياً."}</p>
+              ? "اطلب من الزبون مسح الرمز بهاتفه وتفعيل بطاقته بالبصمة، فتُربط بطاقته بهذا الزبون وتختفي هذه الشاشة تلقائياً."
+              : "اطلب من الزبون فتح بطاقته: يمسح الرمز بهاتفه ويبصم، أو تمسح أنت رمز بطاقته، أو تُدخل رقم OTP الظاهر تحته. تختفي هذه الشاشة تلقائياً."}</p>
             <div className="routing-dialog-actions">
               {memberMismatch(routing.customerId)
                 ? <button type="button" className="ghost-button" onClick={() => setMemberAdd((value) => value === routing.customerId ? "" : routing.customerId)}>{memberAdd === routing.customerId ? "رجوع للتحقق" : "إضافة حساب آخر"}</button>
@@ -2030,9 +2044,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز التحقق">
-            <h2>امسح رمز التحقق</h2>
-            {counterQr ? <img src={counterQr} alt="رمز التحقق" width={220} height={220} /> : <p>جاري إظهار رمز التحقق…</p>}
-            <p>الزبون يمسح الرمز بهاتفه ويسجّل الدخول بحسابه، فيدخل الفاتورة تلقائياً.</p>
+            <h2>رمز بطاقة العضوية</h2>
+            {counterQr ? <img src={counterQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>}
+            <p>الزبون يمسح الرمز بهاتفه ويبصم، فيدخل الفاتورة تلقائياً. أول مرة يفعّل بطاقته بالبصمة. الرمز يتجدد كل دقيقة.</p>
             <div>
               {/* لاحقاً: طباعة الرمز الثابت على طابعة الوصولات. */}
               <button type="button" disabled title="قريباً">طباعة رمز التحقق</button>
@@ -2175,7 +2189,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 setLinkDialog(true);
               }}
             ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
-            <button type="button" title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
+            <button type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
