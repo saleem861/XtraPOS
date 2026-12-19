@@ -18,6 +18,9 @@ public static class InventoryEndpoints
         group.MapGet("/branches", BranchesAsync);
         group.MapGet("/branch-locations", BranchLocationsAsync);
         group.MapPut("/branch-locations/{branchId:guid}", SaveBranchLocationAsync);
+        group.MapGet("/secret-items", SecretItemsAsync);
+        group.MapPut("/secret-items", SaveSecretItemsAsync);
+        group.MapGet("/secret-items/alerts", SecretItemAlertsAsync);
         group.MapGet("/configuration", ConfigurationAsync);
         group.MapGet("/sessions/open", OpenAsync);
         group.MapPost("/sessions", StartAsync);
@@ -59,6 +62,45 @@ public static class InventoryEndpoints
         var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         if (context is null) return Results.Unauthorized();
         return await RunAsync(() => locations.SaveAsync(context, branchId, body?.Latitude, body?.Longitude, cancellationToken));
+    }
+
+    /// <summary>«تحديد جرد الأصناف السرية»: لمن يملك «تحديد جرد» (Inventory.Define).</summary>
+    private static async Task<IResult> SecretItemsAsync(HttpContext http, AuthService auth, PermissionService permissions, SecretItemsService secrets, CancellationToken cancellationToken)
+    {
+        var context = await DefinerAsync(http, auth, permissions, cancellationToken);
+        if (context.Result is not null) return context.Result;
+        return await RunAsync(() => secrets.GetAsync(context.Context!, cancellationToken));
+    }
+
+    private static async Task<IResult> SaveSecretItemsAsync(SecretItemsService.SaveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SecretItemsService secrets, CancellationToken cancellationToken)
+    {
+        var context = await DefinerAsync(http, auth, permissions, cancellationToken);
+        if (context.Result is not null) return context.Result;
+        return await RunAsync(() => secrets.SaveAsync(context.Context!, body ?? new(), cancellationToken));
+    }
+
+    /// <summary>إنذار الأصناف السرية في الهيدر: لكل مستخدم مسجّل (فرعه، أو كل الفروع لنقطة المخزن).</summary>
+    private static async Task<IResult> SecretItemAlertsAsync(HttpContext http, AuthService auth, SecretItemsService secrets, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null || current.MustChangePassword) return Results.Unauthorized();
+        var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        if (context is null) return Results.Unauthorized();
+        return await RunAsync(() => secrets.AlertsAsync(context, cancellationToken));
+    }
+
+    private static async Task<(IResult? Result, PosDeviceContext? Context)> DefinerAsync(HttpContext http, AuthService auth, PermissionService permissions, CancellationToken cancellationToken)
+    {
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        if (current is null || current.MustChangePassword) return (Results.Unauthorized(), null);
+        var codes = await permissions.GetPermissionCodesAsync(current.UserId, cancellationToken);
+        if (!codes.Contains(PermissionCodes.SystemAdminister) && !codes.Contains("Inventory.Define"))
+        {
+            return (Results.Json(new { message = "تحديد الأصناف السرية لمن يملك صلاحية «تحديد جرد»." }, statusCode: StatusCodes.Status403Forbidden), null);
+        }
+
+        var context = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        return context is null ? (Results.Unauthorized(), null) : (null, context);
     }
 
     private static async Task<IResult> ConfigurationAsync(Guid? branchId, HttpContext http, AuthService auth, PermissionService permissions, InventoryCountService inventory, CancellationToken cancellationToken)

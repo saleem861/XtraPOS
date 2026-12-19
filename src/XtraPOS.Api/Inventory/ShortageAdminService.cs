@@ -71,6 +71,8 @@ public sealed class ShortageAdminService(ShortageService shortages)
                         THEN 1 ELSE 0 END
             FROM dbo.CustomInventories AS inventory
             WHERE inventory.BusinessID = @business
+              -- «الأصناف السرية» (المعرّف = النشاط) لها شاشتها، فلا تظهر في الجرود المحددة.
+              AND inventory.CustomInventoryID <> inventory.BusinessID
               -- «حذف» جرد مستعمل = إيقافه وفك فروعه، فيختفي من القائمة وتبقى تقاريره.
               AND EXISTS (SELECT 1 FROM dbo.CustomInventoryBranches AS target WHERE target.CustomInventoryID = inventory.CustomInventoryID)
             ORDER BY inventory.IsActive DESC, inventory.InventoryName;
@@ -325,6 +327,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
     /// <summary>تفعيل أو توقيف جرد مخصص. الفروع تسحب الحالة خلال دقيقة.</summary>
     public async Task<object> SetCustomInventoryActiveAsync(PosDeviceContext actor, Guid id, bool active, CancellationToken cancellationToken)
     {
+        if (SecretItemRules.IsSecret(id, actor.BusinessId)) throw new InventoryException("«الأصناف السرية» تُدار من «تحديد جرد ← تحديد جرد الأصناف السرية».");
         await using var central = await shortages.CentralAsync(cancellationToken);
         await using var command = new SqlCommand(
             """
@@ -350,6 +353,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
     /// </summary>
     public async Task<object> DeleteCustomInventoryAsync(PosDeviceContext actor, Guid id, CancellationToken cancellationToken)
     {
+        if (SecretItemRules.IsSecret(id, actor.BusinessId)) throw new InventoryException("«الأصناف السرية» تُدار من «تحديد جرد ← تحديد جرد الأصناف السرية».");
         await using var central = await shortages.CentralAsync(cancellationToken);
         await using var command = new SqlCommand(
             """
@@ -428,6 +432,7 @@ public sealed class ShortageAdminService(ShortageService shortages)
         if (missing.Count > 0) throw new InventoryException($"أصناف غير موجودة: {string.Join("، ", missing.Take(10))}");
 
         var id = request.CustomInventoryId ?? Guid.NewGuid();
+        if (SecretItemRules.IsSecret(id, actor.BusinessId)) throw new InventoryException("«الأصناف السرية» تُدار من «تحديد جرد ← تحديد جرد الأصناف السرية».");
         await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
         try
         {

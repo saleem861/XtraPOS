@@ -37,6 +37,8 @@ public static class CustomInventoryExpiry
                         THEN 1 ELSE 0 END
             FROM dbo.CustomInventories AS inventory WITH (UPDLOCK, HOLDLOCK)
             WHERE inventory.CreatedAt <= DATEADD(DAY, -@days, SYSUTCDATETIME())
+              -- «الأصناف السرية» (المعرّف = النشاط) تُجرد يومياً ولا تزول.
+              AND inventory.CustomInventoryID <> inventory.BusinessID
               AND (inventory.IsActive = 1
                    OR EXISTS (SELECT 1 FROM dbo.CustomInventoryBranches AS target WHERE target.CustomInventoryID = inventory.CustomInventoryID))
               AND NOT EXISTS (SELECT 1 FROM dbo.InventorySessions AS running

@@ -440,6 +440,8 @@ describe("define inventory", () => {
     }));
     render(<InventoryScreen session={device} permissions={["Inventory.Count", "Inventory.Define"]} onBack={() => undefined} />);
     await userEvent.click(screen.getByRole("button", { name: /^تحديد جرد/ }));
+    // المالك 19 ديسمبر 2026: «تحديد جرد» يفتح بطاقتين؛ «تحديد الجرد» كالمعتاد.
+    await userEvent.click(await screen.findByRole("button", { name: /^تحديد الجرد/ }));
     // تسلسل النظام القديم: اختيار الفروع ← التالي ← اختيار الأصناف ← تثبيت ← اسم الجرد.
     const branchStep = await screen.findByRole("region", { name: "اختيار الفروع" });
     expect((within(branchStep).getByRole("button", { name: "التالي" }) as HTMLButtonElement).disabled).toBe(true);

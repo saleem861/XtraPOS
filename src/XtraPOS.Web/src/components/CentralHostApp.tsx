@@ -35,6 +35,7 @@ import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { HomeScreen } from "./HomeScreen";
 import { IncomingCashBadge } from "./IncomingCashBadge";
+import { SecretItemsAlarm } from "./SecretItems";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
@@ -173,6 +174,7 @@ export function CentralHostApp({
           <span className="topbar-title-fallback">المركز</span>
         </h1>
         <div className="topbar-actions">
+          {view.kind === "home" ? <SecretItemsAlarm session={view.session} /> : null}
           {view.kind === "home" ? <IncomingCashBadge session={view.session} /> : null}
           {view.kind === "home" && phoneHome ? (
             <button

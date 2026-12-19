@@ -81,6 +81,7 @@ public sealed class ShortageService(InventoryCountService counting)
                     customInventoryId = row.Id,
                     name = row.Name,
                     items = row.Items,
+                    secret = SecretItemRules.IsSecret(row.Id, actor.BusinessId),
                     branches = branchesByInventory.TryGetValue(row.Id, out var assigned) ? assigned : new List<object>(),
                 });
             }
