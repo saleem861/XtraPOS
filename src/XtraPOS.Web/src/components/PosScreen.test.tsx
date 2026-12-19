@@ -588,11 +588,26 @@ describe("POS cashier screen", () => {
     expect(history.nextElementSibling?.className).toBe("pos-customer-clear");
     await cashier.click(screen.getByRole("button", { name: "حذف الزبون" }));
     await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("زبون عادي"));
+    // بعد النقر يعود التركيز إلى خانة رقم الصنف فتعمل Backspace (كان الزر المعطّل يحتفظ بالتركيز).
+    const entry = screen.getByLabelText("رقم الصنف", { selector: "input" }) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(entry));
+    await cashier.keyboard("123{Backspace}");
+    await waitFor(() => expect(entry.value).toBe("12"));
+    // حتى لو بقي التركيز على الصفحة، Backspace يحذف من خانة رقم الصنف ويعيد التركيز إليها.
+    entry.blur();
+    await cashier.keyboard("{Backspace}");
+    await waitFor(() => expect(entry.value).toBe("1"));
+    expect(document.activeElement).toBe(entry);
+    await cashier.clear(entry);
 
     await pick();
     await cashier.keyboard("{F4}");
     await waitFor(() => expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("زبون عادي"));
     expect((screen.getByRole("button", { name: "حذف الزبون" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(entry));
+    // أي فقدان للتركيز على شاشة البيع يعيد المؤشر إلى خانة رقم الصنف.
+    entry.blur();
+    await waitFor(() => expect(document.activeElement).toBe(entry));
   });
 
   it("opens the item search with F2", async () => {
