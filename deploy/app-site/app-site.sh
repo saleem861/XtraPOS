@@ -107,7 +107,6 @@ Passkey__Origins__0='https://$app'
 Membership__PublicOrigin='https://$app'
 CreditSales__Enabled='true'
 CreditCollections__Enabled='true'
-CreditReversals__Enabled='true'
 EOF
   chmod 600 "$ENV_FILE"
   umask 022
