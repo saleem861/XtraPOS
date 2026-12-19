@@ -85,12 +85,15 @@
 
 /* 8 ديسمبر: بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط (أسفل عمود المطلوب، أو تحت الترحيب). */
 .cd-codes { flex: 0 0 auto; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 1vw; }
-.cd-code { min-width: 0; display: flex; align-items: center; gap: 0.9vw; padding: 1.3vh 1vw; border: 1px solid #c9d7e8; border-radius: 2vh; background: #fff; color: #142433; }
+.cd-code { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.9vh 0.9vw; padding: 1.3vh 1vw; border: 1px solid #c9d7e8; border-radius: 2vh; background: #fff; color: #142433; }
 .cd-code img { flex: none; width: 14vh; height: 14vh; }
-.cd-code > div { min-width: 0; display: flex; flex-direction: column; gap: 0.5vh; }
-.cd-code strong { font-size: 2.6vh; font-weight: 800; color: #0b3f6b; }
+.cd-code > div { flex: 1 1 18vh; min-width: 0; display: flex; flex-direction: column; gap: 0.5vh; overflow-wrap: anywhere; }
+.cd-code strong { font-size: 2.6vh; line-height: 1.25; font-weight: 800; color: #0b3f6b; }
 .cd-code span { font-size: 1.9vh; line-height: 1.35; color: #5c6d7c; }
 .cd-code .cd-code-ssid { font-size: 2.2vh; font-weight: 700; color: #142433; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* بطاقة ضيقة: الرمز فوق والنص تحته في الوسط، بدل أن يتداخل العنوان مع الرمز (19 ديسمبر 2026) */
+.cd-codes:not(.is-large) .cd-code { container-type: inline-size; }
+@container (max-width: 36vh) { .cd-code > div { align-items: center; text-align: center; } }
 .cd-code.is-wifi strong { color: #0e7c73; }
 .cd-code.is-card strong { color: #8a5a00; }
 .cd-code.is-card { border-color: #e8cf8f; background: #fffaf0; }
@@ -102,6 +105,7 @@
 .cd-codes.is-large { margin-top: 2.5vh; gap: 2vw; grid-auto-columns: max-content; justify-content: center; }
 .cd-codes.is-large .cd-code { padding: 2vh 1.6vw; gap: 1.4vw; }
 .cd-codes.is-large .cd-code img { width: 22vh; height: 22vh; }
+.cd-codes.is-large .cd-code { flex-wrap: nowrap; }
 .cd-codes.is-large .cd-code strong { font-size: 3.4vh; }
 .cd-codes.is-large .cd-code span { font-size: 2.4vh; }
 
