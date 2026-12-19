@@ -4976,7 +4976,7 @@ html.pos-pro-shell .topbar {
 
   .pos-info.pos-pro {
     display: grid;
-    grid-template-columns: minmax(210px, 1fr) minmax(200px, 1fr) 1.6fr 0.5fr 0.5fr 0.58fr 1.15fr 0.4fr;
+    grid-template-columns: minmax(200px, 1fr) minmax(240px, 1.15fr) 1.05fr 0.5fr 0.5fr 0.58fr 0.8fr 0.4fr;
     gap: 8px;
     width: 100%;
     margin-top: 8px;
@@ -9080,6 +9080,89 @@ html.is-phone .pos-special-badge { margin-inline-start: 0; font-size: 15px; }
 .pos-customer-clear:disabled .pos-key-hint.pos-key-hint-f4 {
   background: #a9b6c1;
 }
+
+/* «مشتريات الزبون» بين «رقم الزبون» و«حذف الزبون» (19 ديسمبر 2026). */
+.pos-info.pos-pro > div.pos-customer-cell > button.pos-customer-history {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-width: 44px;
+  height: auto;
+  padding: 0 8px;
+  border: 1px solid #b9d3f0;
+  border-radius: 8px;
+  background: #e8f1fc;
+  color: #0d63d8;
+  cursor: pointer;
+}
+
+.pos-info.pos-pro > div.pos-customer-cell > button.pos-customer-history:hover:not(:disabled) {
+  background: #d3e5fa;
+}
+
+.pos-info.pos-pro > div.pos-customer-cell > button.pos-customer-history:disabled {
+  border-color: #dce7ec;
+  background: transparent;
+  color: #a9b6c1;
+  cursor: default;
+}
+
+.pos-customer-history svg {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
+}
+
+/* اسم الزبون واسم الموظف: المقدمة والاسم على سطر واحد، والاسم الطويل يلتف إلى سطر ثانٍ بالخط نفسه بدل أن يوسّع الخانة. */
+.pos-info.pos-pro > div.pos-name-cell {
+  display: flex;
+  align-items: center;
+}
+
+.pos-info.pos-pro > div.pos-name-cell > button,
+.pos-info.pos-pro > div.pos-name-cell > p {
+  display: -webkit-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.pos-info.pos-pro > div.pos-name-cell .pos-name-label {
+  display: inline;
+  white-space: nowrap;
+}
+
+.pos-info.pos-pro > div.pos-name-cell strong {
+  display: inline;
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+}
+
+html.is-phone .pos-phone-customer-history {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1.5px solid rgb(255 255 255 / 70%);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+}
+
+html.is-phone .pos-phone-customer-history svg { width: 20px; height: 20px; }
 
 /* «فتح بنافذة جديدة»: قائمة الزر الأيمن على بطاقات الشاشات (19 ديسمبر 2026). تبقى داخل الشاشة على الموبايل والعريضة. */
 .new-window-menu {

@@ -1,4 +1,4 @@
-import { ChartNoAxesCombined, RefreshCw, Search, TrendingDown, TrendingUp, UserRound } from "lucide-react";
+import { ChartNoAxesCombined, Cloud, HardDrive, RefreshCw, Search, Star, TrendingDown, TrendingUp, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import type { CustomerListItem } from "../api/customers";
@@ -63,6 +63,12 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   const [order, setOrder] = useState<DebtDocument | null>(null);
   const request = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
+  const itemInput = useRef<HTMLInputElement>(null);
+
+  // رقم الصنف جاهز للكتابة فوراً، حتى أثناء تحميل المشتريات.
+  useEffect(() => {
+    if (customer && !searching) itemInput.current?.focus();
+  }, [customer, searching]);
 
   const load = useCallback(async (target: PurchaseCustomerSeed, next: PurchaseFilters) => {
     const id = request.current + 1;
@@ -154,6 +160,12 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
               <div>
                 <strong>{shown.name || "زبون"}</strong>
                 <small>{[shown.customerNumber ? `رقم ${shown.customerNumber}` : null, shown.phone].filter(Boolean).join(" — ")}</small>
+                {page ? (
+                  <span className={`customer-purchases-source is-${page.source}`}>
+                    {page.source === "central" ? <Cloud aria-hidden="true" /> : <HardDrive aria-hidden="true" />}
+                    {page.source === "central" ? "من المركز: كل الفروع" : "من هذا الفرع فقط"}
+                  </span>
+                ) : null}
               </div>
             ) : <div><strong>لم يُختر زبون</strong><small>اختر زبوناً لعرض مشترياته</small></div>}
             <button type="button" onClick={() => setSearching(true)}><Search aria-hidden="true" />{shown ? "تغيير الزبون" : "اختيار زبون"}</button>
@@ -172,15 +184,22 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
               </small>
               {stars.thresholdsAreDefault ? <small className="customer-stars-default">حدود افتراضية؛ يحددها المدير من الإعدادات ← نجوم الزبائن.</small> : null}
             </div>
+          ) : customer && loading ? (
+            <div className="customer-stars is-loading" aria-label="جاري حساب النجوم">
+              <span className="customer-stars-glyphs" aria-hidden="true"><Star /><Star /><Star /><Star /><Star /></span>
+              <small>جاري حساب النجوم…</small>
+            </div>
           ) : null}
         </div>
 
         <div className="customer-purchases-filters">
-          <label>من<DateInput value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
-          <label>إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
-          <label>رقم الصنف<input value={filters.item} inputMode="search" placeholder="اختياري" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></label>
-          <button type="button" onClick={() => setFilters({ from: "", to: "", item: "" })}>كل الفترات</button>
-          <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters)}><RefreshCw aria-hidden="true" />تحديث</button>
+          <label className="customer-purchases-item">رقم الصنف<input ref={itemInput} value={filters.item} inputMode="search" enterKeyHint="search" placeholder="كل الأصناف" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></label>
+          <label className="customer-purchases-date">من<DateInput value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
+          <label className="customer-purchases-date">إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
+          <div className="customer-purchases-filter-actions">
+            <button type="button" onClick={() => setFilters({ from: "", to: "", item: "" })}>مسح الفلترة</button>
+            <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters)}><RefreshCw aria-hidden="true" />تحديث</button>
+          </div>
         </div>
 
         {page?.notice ? <p className="cash-errors-notice customer-purchases-notice">{page.notice}</p> : null}
@@ -228,15 +247,15 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
                     <tr><td colSpan={9} className="cash-errors-empty">لا توجد مشتريات مطابقة.</td></tr>
                   ) : lines.map((line) => (
                     <tr key={line.saleId} onClick={() => void openOrder(line)} title="فتح الفاتورة">
-                      <td>{stamp(line.completedAt)}</td>
-                      <td>{line.saleNumber}</td>
-                      <td>{line.branchName ?? "—"}</td>
-                      <td>{line.stationNumber != null ? `${line.stationNumber} ${line.stationName ?? ""}` : "—"}</td>
-                      <td>{line.cashier || "—"}</td>
-                      <td>{line.lineCount}</td>
-                      {showItem ? <td>{line.itemQuantity ?? 0}</td> : null}
-                      <td className="cash-errors-amount">{money(line.total)}</td>
-                      {page.seeTotals && page.totals.earnTotal != null ? <td className="cash-errors-amount">{money(line.earn)}</td> : null}
+                      <td className="cp-date" data-label="التاريخ">{stamp(line.completedAt)}</td>
+                      <td className="cp-number" data-label="رقم الفاتورة">{line.saleNumber}</td>
+                      <td className="cp-branch" data-label="الفرع">{line.branchName ?? "—"}</td>
+                      <td data-label="النقطة">{line.stationNumber != null ? `${line.stationNumber} ${line.stationName ?? ""}` : "—"}</td>
+                      <td data-label="البائع">{line.cashier || "—"}</td>
+                      <td data-label="الأصناف">{line.lineCount}</td>
+                      {showItem ? <td className="cp-item" data-label="كمية الصنف">{line.itemQuantity ?? 0}</td> : null}
+                      <td className="cash-errors-amount cp-total" data-label="الإجمالي">{money(line.total)}</td>
+                      {page.seeTotals && page.totals.earnTotal != null ? <td className="cash-errors-amount" data-label="الربح">{money(line.earn)}</td> : null}
                     </tr>
                   ))}
                 </tbody>

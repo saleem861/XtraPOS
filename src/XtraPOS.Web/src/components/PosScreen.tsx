@@ -22,6 +22,7 @@ import {
   Save,
   Search,
   ShoppingBag,
+  ShoppingBasket,
   ShoppingCart,
   Store,
   Tag,
@@ -1995,12 +1996,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div className="pos-customer-cell"><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}{membershipMark === "ok" && saleCustomer ? <small className="pos-member-ok-text">نجح التحقق</small> : null}</strong></button><button type="button" className="pos-customer-clear" aria-label="حذف الزبون" title={phone ? "حذف الزبون" : "حذف الزبون (F4)"} aria-keyshortcuts={phone ? undefined : "F4"} disabled={!saleCustomer && !cart.customerId} onClick={setWalkInCustomer}><UserRoundX aria-hidden="true" />{phone ? null : <kbd className="pos-key-hint pos-key-hint-f4" aria-hidden="true">F4</kbd>}</button></div>
-        <div><button type="button" onClick={openCustomerSearch}><span>اسم الزبون</span><strong title={saleCustomer?.name ?? "زبون عادي"}>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
+        <div className="pos-customer-cell"><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}{membershipMark === "ok" && saleCustomer ? <small className="pos-member-ok-text">نجح التحقق</small> : null}</strong></button><button type="button" className="pos-customer-history" aria-label="مشتريات الزبون السابقة" title="مشتريات الزبون السابقة في كل الفروع" disabled={!saleCustomer || saleCustomer.customerNumber === "1" || saleCustomer.customerNumber === "*"} onClick={() => setPurchasesOpen(true)}><ShoppingBasket aria-hidden="true" /></button><button type="button" className="pos-customer-clear" aria-label="حذف الزبون" title={phone ? "حذف الزبون" : "حذف الزبون (F4)"} aria-keyshortcuts={phone ? undefined : "F4"} disabled={!saleCustomer && !cart.customerId} onClick={setWalkInCustomer}><UserRoundX aria-hidden="true" />{phone ? null : <kbd className="pos-key-hint pos-key-hint-f4" aria-hidden="true">F4</kbd>}</button></div>
+        <div className="pos-name-cell"><button type="button" onClick={openCustomerSearch} title={saleCustomer?.name ?? "زبون عادي"}><span className="pos-name-label">اسم الزبون:</span> <strong>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : cart.pricingStepDown && cart.customerId ? (priceTier || "—") : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
         <div><span><Store className="pos-pro-icon" aria-hidden="true" />النقطة</span><strong title={session.stationName}>{session.stationName || "—"}</strong></div>
-        <div><span><UserRound className="pos-pro-icon" aria-hidden="true" />اسم الموظف</span><strong title={user.displayName}>{user.displayName}</strong></div>
+        <div className="pos-name-cell" title={user.displayName}><p><span className="pos-name-label">اسم الموظف:</span> <strong>{user.displayName}</strong></p></div>
         <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : cart.pricingStepDown && cart.customerId ? "أقل بدرجة" : saleCustomer.variableValueDiscountPercent}</strong></div>
       </div>
       {routingPending && routing.open && !membershipOpen ? (
@@ -2074,7 +2075,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             </div>
           </section>
         ) : phone ? (
-          <button type="button" className="pos-phone-customer" onClick={openCustomerSearch}><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</button>
+          <>
+            <button type="button" className="pos-phone-customer" onClick={openCustomerSearch}><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</button>
+            {saleCustomer && saleCustomer.customerNumber !== "1" && saleCustomer.customerNumber !== "*" ? (
+              <button type="button" className="pos-phone-customer-history" aria-label="مشتريات الزبون السابقة" title="مشتريات الزبون السابقة في كل الفروع" onClick={() => setPurchasesOpen(true)}><ShoppingBasket aria-hidden="true" /></button>
+            ) : null}
+          </>
         ) : <span><UserRound className="pos-pro-icon" aria-hidden="true" />{saleCustomer?.name ?? "زبون عادي"}</span>}
       </div>
       <div className="pos-cart pos-cart-region" role="table" onScroll={onCartScroll}>
