@@ -161,7 +161,7 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
   }
 
   if (document) {
-    return <OrderDetailsScreen title={documentTitle} document={document} onClose={() => setDocument(null)} />;
+    return <OrderDetailsScreen session={session} title={documentTitle} document={document} onClose={() => setDocument(null)} />;
   }
 
   const pending = state === "PendingCentral";

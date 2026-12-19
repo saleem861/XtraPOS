@@ -52,3 +52,5 @@
   .debt-screen.is-printing-a4 .invoice-preview,
   .debt-screen.is-printing-a4 .invoice-preview * { visibility: visible; }
 }
+.debt-print:disabled { opacity: .6; cursor: progress; }
+.debt-print-status { margin: 8px 0 0; text-align: center; font-weight: 700; color: #1d4ed8; }

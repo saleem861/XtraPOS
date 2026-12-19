@@ -15,7 +15,9 @@ export interface StarStanding {
   thresholdsAreDefault: boolean;
 }
 
+/** سطر صنف واحد من فواتير الزبون؛ النقر المزدوج عليه يفتح فاتورته. */
 export interface PurchaseLine {
+  lineId: string;
   saleId: string;
   saleNumber: number;
   completedAt: string | null;
@@ -23,11 +25,12 @@ export interface PurchaseLine {
   stationNumber: number | null;
   stationName: string | null;
   cashier: string;
+  itemNumber: string;
+  itemName: string;
+  quantity: number;
+  unitPrice: number;
   total: number;
-  lineCount: number;
   earn: number | null;
-  itemQuantity: number | null;
-  itemTotal: number | null;
 }
 
 export interface PurchasesPage {
@@ -37,6 +40,8 @@ export interface PurchasesPage {
   seeTotals: boolean;
   totals: {
     count: number;
+    /** عدد أسطر الأصناف المطابقة (الصفحات تُعدّ بها). */
+    lineCount: number;
     salesTotal: number | null;
     earnTotal: number | null;
     itemNumber: string | null;
@@ -126,8 +131,11 @@ export function trendText(standing: StarStanding) {
   }
 }
 
-/** يدمج صفحة جديدة دون تكرار الفاتورة نفسها. */
+/** يدمج صفحة جديدة دون تكرار السطر نفسه. */
 export function appendPage(current: PurchaseLine[], next: PurchaseLine[]) {
-  const seen = new Set(current.map((line) => line.saleId));
-  return [...current, ...next.filter((line) => !seen.has(line.saleId))];
+  const seen = new Set(current.map((line) => line.lineId));
+  return [...current, ...next.filter((line) => !seen.has(line.lineId))];
 }
+
+/** نقرتان على السطر نفسه خلال هذه المدة = نقر مزدوج (يعمل باللمس على الموبايل أيضاً). */
+export const DOUBLE_TAP_MS = 450;

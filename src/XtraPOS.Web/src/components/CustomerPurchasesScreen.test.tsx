@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendPage, starGlyphs, type PurchaseLine, type PurchasesPage } from "../api/customerPurchases";
@@ -23,8 +23,8 @@ const user = {
 
 function line(n: number): PurchaseLine {
   return {
-    saleId: `s${n}`, saleNumber: 1000 + n, completedAt: "2026-11-20T10:00:00Z", branchName: "Labtop", stationNumber: 1, stationName: "كاونتر 1",
-    cashier: "أمين", total: 10, lineCount: 2, earn: null, itemQuantity: null, itemTotal: null,
+    lineId: `l${n}`, saleId: `s${Math.floor(n / 2)}`, saleNumber: 1000 + Math.floor(n / 2), completedAt: "2026-11-20T10:00:00Z", branchName: "Labtop", stationNumber: 1, stationName: "كاونتر 1",
+    cashier: "أمين", itemNumber: `i${n}`, itemName: `صنف ${n}`, quantity: 2, unitPrice: 5, total: 10, earn: null,
   };
 }
 
@@ -34,7 +34,7 @@ function page(skip: number, count: number, hasMore: boolean): PurchasesPage {
     notice: null,
     customer: { customerId: "c1", customerNumber: "55", name: "سعاد", phone: "0599" },
     seeTotals: false,
-    totals: { count: 75, salesTotal: null, earnTotal: null, itemNumber: null, itemName: null, itemQuantity: null, itemTotal: null },
+    totals: { count: 38, lineCount: 75, salesTotal: null, earnTotal: null, itemNumber: null, itemName: null, itemQuantity: null, itemTotal: null },
     stars: skip === 0
       ? { stars: 3, windowDays: 90, windowTotal: 0, previousTotal: 0, trend: "Up", changePercent: 25, nextStarAt: null, neededForNext: null, thresholdsAreDefault: true }
       : null,
@@ -61,8 +61,28 @@ describe("CustomerPurchasesScreen", () => {
     expect(screen.queryByText("مجموع المشتريات")).toBeNull();
 
     await userEvent.click(await screen.findByRole("button", { name: /عرض المزيد/ }));
-    await waitFor(() => expect(screen.getByText("75 فاتورة")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("75 سطر")).toBeTruthy());
     expect(calls.some((url) => url.includes("skip=50"))).toBe(true);
+  });
+
+  it("lists item lines and opens the invoice only on a double click", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      if (url.includes("/sales-inquiry/")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ saleNumber: "1001", customerName: "سعاد", lines: [{ number: 1, itemNumber: "i2", name: "صنف 2", quantity: 2, unitPrice: 5, total: 10 }], total: 10 }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => page(0, 4, false) });
+    }));
+
+    render(<CustomerPurchasesScreen session={session} user={user} initialCustomer={{ customerId: "c1", customerNumber: "55", name: "سعاد" }} onBack={() => {}} />);
+    const cell = await screen.findByText("صنف 2");
+    expect(screen.getByText("صنف 3")).toBeTruthy();
+    fireEvent.click(cell);
+    expect(calls.some((url) => url.includes("/sales-inquiry/"))).toBe(false);
+    fireEvent.click(cell);
+    expect(await screen.findByRole("button", { name: /طباعة وصل/ })).toBeTruthy();
+    expect(calls.some((url) => url.includes("/api/pos/sales-inquiry/s1?"))).toBe(true);
   });
 
   it("does not open purchases for the general customer", () => {
@@ -75,7 +95,7 @@ describe("CustomerPurchasesScreen", () => {
 describe("customer star helpers", () => {
   it("draws five stars, merges pages without repeats and checks the thresholds", () => {
     expect(starGlyphs(3)).toBe("★★★☆☆");
-    expect(appendPage([line(1), line(2)], [line(2), line(3)]).map((row) => row.saleId)).toEqual(["s1", "s2", "s3"]);
+    expect(appendPage([line(1), line(2)], [line(2), line(3)]).map((row) => row.lineId)).toEqual(["l1", "l2", "l3"]);
     expect(thresholdsProblem(90, { oneStar: 100, twoStars: 500, threeStars: 1500, fourStars: 3000, fiveStars: 6000 })).toBe("");
     expect(thresholdsProblem(3, { oneStar: 100, twoStars: 500, threeStars: 1500, fourStars: 3000, fiveStars: 6000 })).toContain("7");
     expect(thresholdsProblem(90, { oneStar: 100, twoStars: 50, threeStars: 1500, fourStars: 3000, fiveStars: 6000 })).toContain("نجمتان");

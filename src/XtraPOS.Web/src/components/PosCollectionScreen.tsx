@@ -218,7 +218,7 @@ export function PosCollectionScreen({ session, initialCustomerId, initialNumber,
     setMovementDocument(await response.json() as DebtDocument);
   }
 
-  if (movementDocument) return <OrderDetailsScreen title="تفاصيل الحركة" document={movementDocument} onClose={() => setMovementDocument(null)} />;
+  if (movementDocument) return <OrderDetailsScreen session={session} title="تفاصيل الحركة" document={movementDocument} onClose={() => setMovementDocument(null)} />;
 
   return (
     <section className="new-customer debt-screen" dir="rtl" aria-label="تسديد دين">

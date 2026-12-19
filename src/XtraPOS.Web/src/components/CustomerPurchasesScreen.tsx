@@ -5,6 +5,7 @@ import type { CustomerListItem } from "../api/customers";
 import {
   appendPage,
   createCustomerPurchasesClient,
+  DOUBLE_TAP_MS,
   starGlyphs,
   trendText,
   type PurchaseFilters,
@@ -29,6 +30,10 @@ export interface PurchaseCustomerSeed {
 
 function money(value: number | null | undefined) {
   return value == null ? "—" : value.toFixed(2);
+}
+
+function qty(value: number) {
+  return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(3)));
 }
 
 function stamp(value: string | null) {
@@ -61,9 +66,11 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [order, setOrder] = useState<DebtDocument | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const request = useRef(0);
   const sentinel = useRef<HTMLDivElement>(null);
   const itemInput = useRef<HTMLInputElement>(null);
+  const lastTap = useRef<{ lineId: string; at: number } | null>(null);
 
   // رقم الصنف جاهز للكتابة فوراً، حتى أثناء تحميل المشتريات.
   useEffect(() => {
@@ -114,7 +121,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
     return () => window.clearTimeout(timer);
   }, [customer, filters, load]);
 
-  // التمرير إلى آخر الجدول يجلب الصفحة التالية؛ 50 فاتورة في كل مرة، فلا يتأخر العرض مهما كثرت.
+  // التمرير إلى آخر الجدول يجلب الصفحة التالية؛ 50 سطراً في كل مرة، فلا يتأخر العرض مهما كثرت.
   useEffect(() => {
     const node = sentinel.current;
     if (!node || typeof IntersectionObserver !== "function") return undefined;
@@ -124,6 +131,19 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
     observer.observe(node);
     return () => observer.disconnect();
   }, [loadMore, lines.length]);
+
+  /** النقر مرة يحدد السطر، والنقر مرتين على السطر نفسه يفتح الفاتورة (فأرة أو لمس). */
+  function tapLine(line: PurchaseLine) {
+    const now = Date.now();
+    const previous = lastTap.current;
+    if (previous && previous.lineId === line.lineId && now - previous.at <= DOUBLE_TAP_MS) {
+      lastTap.current = null;
+      void openOrder(line);
+      return;
+    }
+    lastTap.current = { lineId: line.lineId, at: now };
+    setSelected(line.lineId);
+  }
 
   async function openOrder(line: PurchaseLine) {
     const response = await fetch(`/api/pos/sales-inquiry/${line.saleId}?central=${page?.source === "central"}`, { headers: deviceHeaders(session) });
@@ -139,7 +159,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
       <section className="new-customer sales-review customer-purchases" dir="rtl" aria-label="تفاصيل الفاتورة">
         <ScreenHeader title="تفاصيل الفاتورة" onBack={() => setOrder(null)} />
         <div className="customer-purchases-order">
-          <OrderDetailsScreen embedded title="تفاصيل الفاتورة" document={order} onClose={() => setOrder(null)} />
+          <OrderDetailsScreen embedded session={session} title="تفاصيل الفاتورة" document={order} onClose={() => setOrder(null)} />
         </div>
       </section>
     );
@@ -148,6 +168,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   const shown = page?.customer ?? (customer ? { customerId: customer.customerId, customerNumber: customer.customerNumber ?? null, name: customer.name ?? "", phone: null } : null);
   const stars = page?.stars ?? null;
   const showItem = Boolean(page?.totals.itemNumber);
+  const showEarn = Boolean(page?.seeTotals && page.totals.earnTotal != null);
 
   return (
     <section className="new-customer sales-review customer-purchases" dir="rtl" aria-label="مشتريات الزبون">
@@ -207,6 +228,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
         {page ? (
           <div className="customer-purchases-cards">
             <article><span>الفواتير</span><strong>{page.totals.count}</strong></article>
+            <article><span>أسطر الأصناف</span><strong>{page.totals.lineCount ?? lines.length}</strong></article>
             {page.seeTotals ? <article><span>مجموع المشتريات</span><strong>{money(page.totals.salesTotal)}</strong></article> : null}
             {page.seeTotals && page.totals.earnTotal != null ? <article className="is-earn"><span>الأرباح</span><strong>{money(page.totals.earnTotal)}</strong></article> : null}
             {showItem ? (
@@ -228,42 +250,53 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
           ) : null}
           {page ? (
             <div className="cash-errors-table customer-purchases-table">
+              <p className="customer-purchases-hint">انقر على السطر مرتين لفتح تفاصيل الفاتورة.</p>
               <table>
                 <thead>
                   <tr>
                     <th>التاريخ</th>
                     <th>رقم الفاتورة</th>
-                    <th>الفرع</th>
-                    <th>النقطة</th>
-                    <th>البائع</th>
-                    <th>الأصناف</th>
-                    {showItem ? <th>كمية الصنف</th> : null}
+                    <th>رقم الصنف</th>
+                    <th>الصنف</th>
+                    <th>الكمية</th>
+                    <th>السعر</th>
                     <th>الإجمالي</th>
-                    {page.seeTotals && page.totals.earnTotal != null ? <th>الربح</th> : null}
+                    {showEarn ? <th>الربح</th> : null}
+                    <th>الفرع</th>
+                    <th>البائع</th>
                   </tr>
                 </thead>
                 <tbody>
                   {lines.length === 0 ? (
-                    <tr><td colSpan={9} className="cash-errors-empty">لا توجد مشتريات مطابقة.</td></tr>
+                    <tr><td colSpan={10} className="cash-errors-empty">لا توجد مشتريات مطابقة.</td></tr>
                   ) : lines.map((line) => (
-                    <tr key={line.saleId} onClick={() => void openOrder(line)} title="فتح الفاتورة">
+                    <tr
+                      key={line.lineId}
+                      className={selected === line.lineId ? "is-selected" : undefined}
+                      tabIndex={0}
+                      aria-selected={selected === line.lineId}
+                      onClick={() => tapLine(line)}
+                      onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void openOrder(line); } }}
+                      title="انقر مرتين لفتح الفاتورة"
+                    >
                       <td className="cp-date" data-label="التاريخ">{stamp(line.completedAt)}</td>
                       <td className="cp-number" data-label="رقم الفاتورة">{line.saleNumber}</td>
-                      <td className="cp-branch" data-label="الفرع">{line.branchName ?? "—"}</td>
-                      <td data-label="النقطة">{line.stationNumber != null ? `${line.stationNumber} ${line.stationName ?? ""}` : "—"}</td>
+                      <td className="cp-item-number" data-label="رقم الصنف">{line.itemNumber}</td>
+                      <td className="cp-item-name" data-label="الصنف">{line.itemName}</td>
+                      <td className="cp-qty" data-label="الكمية"><bdi dir="ltr">{qty(line.quantity)}</bdi></td>
+                      <td className="cash-errors-amount" data-label="السعر">{money(line.unitPrice)}</td>
+                      <td className="cash-errors-amount cp-total" data-label="الإجمالي"><bdi dir="ltr">{money(line.total)}</bdi></td>
+                      {showEarn ? <td className="cash-errors-amount" data-label="الربح">{money(line.earn)}</td> : null}
+                      <td className="cp-branch" data-label="الفرع">{line.branchName ?? "—"}{line.stationNumber != null ? ` · نقطة ${line.stationNumber}` : ""}</td>
                       <td data-label="البائع">{line.cashier || "—"}</td>
-                      <td data-label="الأصناف">{line.lineCount}</td>
-                      {showItem ? <td className="cp-item" data-label="كمية الصنف">{line.itemQuantity ?? 0}</td> : null}
-                      <td className="cash-errors-amount cp-total" data-label="الإجمالي">{money(line.total)}</td>
-                      {page.seeTotals && page.totals.earnTotal != null ? <td className="cash-errors-amount" data-label="الربح">{money(line.earn)}</td> : null}
                     </tr>
                   ))}
                 </tbody>
               </table>
               <div ref={sentinel} className="customer-purchases-more">
                 {loadingMore ? <Waiting compact label="جاري تحميل المزيد…" /> : null}
-                {page.hasMore && !loadingMore ? <button type="button" onClick={() => void loadMore()}>عرض المزيد ({lines.length} من {page.totals.count})</button> : null}
-                {!page.hasMore && lines.length > 0 ? <small>{lines.length} فاتورة</small> : null}
+                {page.hasMore && !loadingMore ? <button type="button" onClick={() => void loadMore()}>عرض المزيد ({lines.length} من {page.totals.lineCount ?? lines.length})</button> : null}
+                {!page.hasMore && lines.length > 0 ? <small>{lines.length} سطر</small> : null}
               </div>
             </div>
           ) : null}

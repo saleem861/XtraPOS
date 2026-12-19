@@ -494,7 +494,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
       {desktop && keyboardOpen ? <FullKeyboard onEnter={applyFilters} /> : null}
       {openedOrder ? (
         <div className="sales-review-details">
-          <OrderDetailsScreen embedded title="تفاصيل الطلبية" document={openedOrder} onClose={() => setOpenedOrder(null)} />
+          <OrderDetailsScreen embedded session={session} title="تفاصيل الطلبية" document={openedOrder} onClose={() => setOpenedOrder(null)} />
         </div>
       ) : null}
     </section>
