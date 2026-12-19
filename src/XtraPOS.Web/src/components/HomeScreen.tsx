@@ -855,7 +855,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
       </div>
-      <HomeShortcutsDock shortcuts={activeShortcuts} />
+      <HomeShortcutsDock shortcuts={activeShortcuts} onEdit={canOpenSettings ? () => setShowUiSettings(true) : undefined} />
     </section>
   );
 }

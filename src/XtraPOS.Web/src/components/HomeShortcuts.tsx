@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from "react";
-import { ChevronUp, LayoutGrid } from "lucide-react";
+import { ChevronUp, LayoutGrid, PencilLine } from "lucide-react";
 import { ScreenHeader } from "./ScreenHeader";
 
 /**
@@ -118,13 +118,15 @@ export function HomeShortcutsSettingsScreen({ shortcuts, selected, context, onCh
 
 interface DockProps {
   shortcuts: HomeShortcut[];
+  /** زر «تعديل» في رأس اللوحة: يفتح «تنظيم الواجهة» لإضافة اختصار أو إزالته. */
+  onEdit?: () => void;
 }
 
 const DRAG_THRESHOLD = 48;
 const TAP_SLOP = 6;
 
 /** زر «اختصارات» العائم ولوحة البطاقات التي تنسحب من الأسفل. */
-export function HomeShortcutsDock({ shortcuts }: DockProps) {
+export function HomeShortcutsDock({ shortcuts, onEdit }: DockProps) {
   const [open, setOpen] = useState(false);
   const [drag, setDrag] = useState<number | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -218,6 +220,22 @@ export function HomeShortcutsDock({ shortcuts }: DockProps) {
         >
           <span className="shortcuts-grip" aria-hidden="true" />
           <strong>اختصارات</strong>
+          {onEdit ? (
+            <button
+              type="button"
+              className="shortcuts-edit"
+              title="تعديل الاختصارات"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpen(false);
+                onEdit();
+              }}
+            >
+              <PencilLine aria-hidden="true" />
+              <span>تعديل</span>
+            </button>
+          ) : null}
         </div>
         <div className="shortcuts-grid">
           {shortcuts.map((shortcut) => {
