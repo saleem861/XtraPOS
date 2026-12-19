@@ -117,6 +117,9 @@ public sealed record CentralFollowerRoute(
             "/api/cash-budgets",
             // «تقييم الموظفين»: الفحوص والاعتماد على المركز أصلاً.
             "/api/staff-audit",
+            // «أهداف البائعين» و«ملاحظات الزبائن»: على المركز أصلاً (الترحيل 088).
+            "/api/seller-targets",
+            "/api/customer-feedback",
             // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
             "/api/pos/credit-sales",
             "/api/pos/credit-collections",

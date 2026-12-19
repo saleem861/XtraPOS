@@ -36,6 +36,7 @@ import { GlobalWaiting } from "./GlobalWaiting";
 import { HomeScreen } from "./HomeScreen";
 import { IncomingCashBadge } from "./IncomingCashBadge";
 import { SecretItemsAlarm } from "./SecretItems";
+import { ComplaintsBadge } from "./CustomerFeedback";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
@@ -175,6 +176,7 @@ export function CentralHostApp({
         </h1>
         <div className="topbar-actions">
           {view.kind === "home" ? <SecretItemsAlarm session={view.session} /> : null}
+            {view.kind === "home" ? <ComplaintsBadge session={view.session} /> : null}
           {view.kind === "home" ? <IncomingCashBadge session={view.session} /> : null}
           {view.kind === "home" && phoneHome ? (
             <button

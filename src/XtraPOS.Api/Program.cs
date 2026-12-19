@@ -324,6 +324,7 @@ builder.Services.AddSingleton<XtraPOS.Api.Inventory.InventoryFinalizeSignal>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryCountService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.BranchLocationService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.SecretItemsService>();
+builder.Services.AddScoped<XtraPOS.Api.Targets.SalesTargetsService>();
 builder.Services.AddHostedService<XtraPOS.Api.Inventory.InventoryFinalizeWorker>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryReviewService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryRelayService>();
@@ -1560,6 +1561,7 @@ if (isCentralHost)
     app.MapInventoryEndpoints();
     app.MapInventoryReviewEndpoints();
     app.MapShortageEndpoints();
+    app.MapSalesTargetEndpoints();
     var hostIndex = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html");
     if (File.Exists(hostIndex))
     {
@@ -1614,6 +1616,7 @@ app.MapCashDrawerMovementsEndpoints();
 app.MapCustomerPurchasesEndpoints();
 app.MapMembershipRoutingEndpoints();
 app.MapQuickItemsEndpoints();
+app.MapSalesTargetEndpoints();
 app.MapInventoryEndpoints();
 app.MapInventoryReviewEndpoints();
 app.MapShortageEndpoints();

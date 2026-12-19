@@ -42,6 +42,7 @@ import {
   KeyboardOff,
   Zap,
   ZapOff,
+  MessageSquareWarning,
 } from "lucide-react";
 import { isPhoneUi } from "../centralHost/mobile";
 import { InvoicePreview } from "./SaleA4Sheet";
@@ -86,6 +87,8 @@ import { readGrowthConfig, type GrowthConfig } from "../api/salesGrowth";
 import { buildDisplayState, customerDisplayChannel, isSpecialPriceLine, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { Waiting } from "./Waiting";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
+import { CustomerFeedbackDialog } from "./CustomerFeedback";
+import { SalesTargetsGauge } from "./SalesTargets";
 import { InventoryScreen } from "./InventoryScreen";
 import { canOpenInventory } from "../inventory/inventoryRules";
 import { QuickItemsStrip } from "./QuickItemsStrip";
@@ -279,6 +282,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [collectOpen, setCollectOpen] = useState(false);
   const [salesOpen, setSalesOpen] = useState(false);
   const [purchasesOpen, setPurchasesOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [inventoryOpen, setInventoryOpen] = useState(false);
   /** شاشة الجرار المفتوحة: عد الجرار أو النفقات أو الميزانية (false = مغلقة). */
   const [drawerOpen, setDrawerOpen] = useState<false | "count" | "expense" | "budget">(false);
@@ -2251,10 +2255,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 {phoneQuickItems ? <ZapOff aria-hidden="true" /> : <Zap aria-hidden="true" />}<span>{phoneQuickItems ? "إخفاء الاختصارات" : "إظهار الاختصارات"}</span>
               </button>
             ) : null}
+            <button type="button" className="pos-feedback-action" title="ملاحظة زبون على الجودة أو السعر" data-screen="pos.feedback" onClick={() => setFeedbackOpen(true)}><MessageSquareWarning aria-hidden="true" /><span>ملاحظات الزبائن</span></button>
             <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} data-screen="pos.inventory" onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
         </section>
         {growthConfig && !phone ? <SalesGrowthGauges session={session} config={growthConfig} refreshKey={growthRefresh} /> : null}
+        <SalesTargetsGauge session={session} refreshKey={growthRefresh} />
         <PosPadCard
           onKey={pressPad}
           extra={finePointerShell ? (
@@ -2327,6 +2333,15 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       ) : null}
       {salesOpen ? <SalesInquiryScreen session={session} onBack={() => setSalesOpen(false)} /> : null}
       {inventoryOpen ? <InventoryScreen session={session} permissions={user.permissions} onBack={() => setInventoryOpen(false)} /> : null}
+      {feedbackOpen ? (
+        <CustomerFeedbackDialog
+          session={session}
+          customer={saleCustomer
+            ? { customerId: saleCustomer.customerId, customerNumber: saleCustomer.customerNumber, name: saleCustomer.name }
+            : null}
+          onClose={() => setFeedbackOpen(false)}
+        />
+      ) : null}
       {purchasesOpen ? (
         <CustomerPurchasesScreen
           session={session}
