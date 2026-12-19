@@ -682,15 +682,64 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         void submitEntry(entryValueRef.current);
         return;
       }
+      const dialogOpen = document.querySelector(".pos-overlay, .pos-drawer, [role='dialog'], [aria-modal='true']") !== null;
+      if (event.key === "Backspace" || event.key === "Delete") {
+        if (dialogOpen) return;
+        // التركيز خارج خانة رقم الصنف (مثلاً على زر صار معطّلاً): نحذف آخر رقم ونعيد التركيز إليها.
+        event.preventDefault();
+        const field = entryRef.current;
+        if (event.key === "Backspace") {
+          const next = entryValueRef.current.slice(0, -1);
+          entryValueRef.current = next;
+          entryCaretPin.current = true;
+          setEntry(next);
+        }
+        if (field) field.focus({ preventScroll: true });
+        return;
+      }
       if (event.key.length !== 1) return;
       event.preventDefault();
       const next = entryValueRef.current + event.key;
       entryValueRef.current = next;
+      entryCaretPin.current = true;
       setEntry(next);
+      if (!dialogOpen) entryRef.current?.focus({ preventScroll: true });
     }
     window.addEventListener("keydown", routeScanner);
     return () => window.removeEventListener("keydown", routeScanner);
   }, [surfaceOpen, cart]);
+
+  // مؤشر الكتابة يبقى دائماً في خانة رقم الصنف على الحاسوب: بعد أي نقرة أو فقدان تركيز (زر صار معطّلاً،
+  // زر أُزيل من الصفحة، نقرة على زر عادي) نعيد التركيز إليها، ما لم تكن شاشة أو نافذة أخرى مفتوحة
+  // أو كان التركيز في خانة كتابة أخرى.
+  const keepEntryBlocked = useRef(false);
+  keepEntryBlocked.current = surfaceOpen || creditOpen || registerOpen || membershipOpen || heldOpen || Boolean(printSheet) || Boolean(debtCustomer);
+  useEffect(() => {
+    if (phone) return;
+    let frame = 0;
+    const reclaim = () => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        const field = entryRef.current;
+        if (!field || !field.isConnected || keepEntryBlocked.current || suppressEntryFocus.current) return;
+        const active = document.activeElement;
+        if (active === field) return;
+        if (active instanceof Element && active !== document.body
+          && active.closest("input, textarea, select, [contenteditable='true'], [role='dialog'], [aria-modal='true'], .pos-overlay, .pos-drawer")) return;
+        if (document.querySelector(".pos-overlay, .pos-drawer, [role='dialog'], [aria-modal='true']") !== null) return;
+        if (active instanceof HTMLElement && active !== document.body && !field.closest(".pos-screen")?.contains(active)) return;
+        field.focus({ preventScroll: true });
+        placeEntryCaret(field);
+      });
+    };
+    document.addEventListener("click", reclaim);
+    document.addEventListener("focusout", reclaim);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener("click", reclaim);
+      document.removeEventListener("focusout", reclaim);
+    };
+  }, [phone]);
 
   const entryReady = cartRestore === "ready" && cart !== null;
   useEffect(() => {
@@ -1135,6 +1184,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     setCustomerOpen(false);
     cancelMembershipSale(cart?.cartId);
     void changeCustomer(null);
+    // زر «حذف الزبون» يصبح معطّلاً بعد النقر فيفقد التركيز إلى الصفحة، فتصل الأرقام إلى خانة رقم الصنف
+    // عبر موجّه القارئ لكن Backspace وDelete لا تعمل؛ نعيد التركيز إلى خانة رقم الصنف.
+    requestAnimationFrame(() => focusEntry());
   }
 
   const showCheckoutKeypad = payMethod !== "Card";
