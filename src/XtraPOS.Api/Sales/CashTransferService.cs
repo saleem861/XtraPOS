@@ -30,6 +30,10 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         "ToStationID, ToStationNumber, ToStationName, Status, ReceivedByUserID, ReceivedByName, ReceivedDeviceID, ReceiverCashSessionID, " +
         "ReceivedAt, RejectReason, UpdatedAt";
 
+    /// <summary>ملاحظة التحويل الأصلي للمرتجع (لزر «إعادة إرسال»)؛ العمود 31 بعد RelayedAt.</summary>
+    private const string OriginalNoteColumn =
+        "(SELECT original.Note FROM dbo.CashTransfers AS original WHERE original.TransferID = dbo.CashTransfers.ReturnOfTransferID) AS OriginalNote";
+
     private const string EventColumns =
         "EventID, TransferID, EventType, Amount, BranchID, StationID, DeviceID, UserID, UserName, Note, OccurredAt";
 
@@ -1395,7 +1399,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
     private static async Task<TransferRow?> ReadRowAsync(SqlConnection connection, Guid transferId, CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt FROM dbo.CashTransfers WHERE TransferID = @id;", connection);
+        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn} FROM dbo.CashTransfers WHERE TransferID = @id;", connection);
         command.Parameters.AddWithValue("@id", transferId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? TransferRow.Read(reader) : null;
@@ -1403,7 +1407,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
     private static async Task<IReadOnlyList<object>> ReadRowsAsync(SqlConnection connection, string tail, PosDeviceContext actor, int stationNumber, CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt FROM dbo.CashTransfers {tail};", connection);
+        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn} FROM dbo.CashTransfers {tail};", connection);
         command.Parameters.AddWithValue("@station", actor.StationId);
         command.Parameters.AddWithValue("@branch", actor.BranchId);
         command.Parameters.AddWithValue("@number", stationNumber);
@@ -1560,9 +1564,10 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         Guid? ReceiverCashSessionId,
         DateTime? ReceivedAt,
         string? RejectReason,
-        DateTime? RelayedAt)
+        DateTime? RelayedAt,
+        string? OriginalNote = null)
     {
-        // Column order = TransferColumns + RelayedAt.
+        // Column order = TransferColumns + RelayedAt (+ OriginalNote).
         public static TransferRow Read(SqlDataReader reader) => new(
             reader.GetGuid(0),
             reader.GetString(1),
@@ -1591,7 +1596,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             reader.IsDBNull(26) ? null : reader.GetGuid(26),
             reader.IsDBNull(27) ? null : Utc(reader.GetDateTime(27)),
             reader.IsDBNull(28) ? null : reader.GetString(28),
-            reader.IsDBNull(30) ? null : Utc(reader.GetDateTime(30)));
+            reader.IsDBNull(30) ? null : Utc(reader.GetDateTime(30)),
+            reader.FieldCount > 31 && !reader.IsDBNull(31) ? reader.GetString(31) : null);
 
         public object ToView(Guid stationId)
         {
@@ -1604,6 +1610,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 direction = outgoing ? "out" : "in",
                 amount = Amount,
                 note = Note,
+                originalNote = OriginalNote,
                 fromBranch = FromBranchName,
                 fromStation = FromStationNumber,
                 fromStationName = FromStationName,

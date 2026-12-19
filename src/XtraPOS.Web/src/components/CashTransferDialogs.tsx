@@ -15,6 +15,8 @@ export interface CashTransferView {
   direction: "out" | "in";
   amount: number;
   note: string | null;
+  /** ملاحظة التحويل الأصلي إن كان هذا مرتجعاً (لزر «إعادة إرسال»). */
+  originalNote?: string | null;
   fromBranch: string;
   fromStation: number;
   fromStationName: string;
@@ -79,6 +81,64 @@ export function drawerSign(item: Pick<CashTransferView, "direction" | "kind" | "
   return item.status === "Accepted" ? "+" : "";
 }
 
+/** الملاحظة التي تنتقل مع «إعادة إرسال»: ملاحظة التحويل الأصلي كما هي، وإلا ملاحظة المرتجع. */
+export function resendNote(item: Pick<CashTransferView, "note" | "originalNote">): string {
+  return (item.originalNote ?? "").trim() || (item.note ?? "").trim();
+}
+
+/**
+ * اختيار نقطة الوجهة: بطاقات كبيرة مجمعة حسب الفرع، تلتف تلقائياً (عمودان على الموبايل الطولي
+ * وعدة أعمدة على الشاشات العرضية) بدل القائمة المنسدلة الصغيرة.
+ */
+function PointPicker({ destinations, value, onChange, rejectedBy }: {
+  destinations: Destination[] | null;
+  value: string;
+  onChange: (stationId: string) => void;
+  rejectedBy?: { branch: string; station: number } | null;
+}) {
+  const groups = useMemo(() => {
+    const map = new Map<string, Destination[]>();
+    for (const item of destinations ?? []) {
+      const list = map.get(item.branchName) ?? [];
+      list.push(item);
+      map.set(item.branchName, list);
+    }
+    return [...map.entries()];
+  }, [destinations]);
+
+  if (destinations === null) return <p className="cash-transfer-muted">جاري تحميل النقاط…</p>;
+  if (destinations.length === 0) return <p className="cash-transfer-empty">لا توجد نقاط مفعّلة للاستقبال.</p>;
+  return (
+    <div className="cash-transfer-points" role="radiogroup" aria-label="وجهة التحويل">
+      {groups.map(([branch, items]) => (
+        <section key={branch} className="cash-transfer-point-group">
+          <h3>{branch}</h3>
+          <div className="cash-transfer-point-grid">
+            {items.map((item) => {
+              const selected = item.stationId === value;
+              const rejected = rejectedBy != null && rejectedBy.branch === item.branchName && rejectedBy.station === item.stationNumber;
+              return (
+                <button
+                  key={item.stationId}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={`cash-transfer-point${selected ? " is-selected" : ""}${rejected ? " is-rejecter" : ""}`}
+                  onClick={() => onChange(item.stationId)}
+                >
+                  <strong>نقطة {item.stationNumber}</strong>
+                  {item.stationName ? <span>{item.stationName}</span> : null}
+                  {rejected ? <small>رفضت هذا المبلغ</small> : null}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 function place(branch: string, station: number, name: string) {
   return `${branch} — نقطة ${station}${name ? ` (${name})` : ""}`;
 }
@@ -107,12 +167,21 @@ export function ReceiveIcon() {
   );
 }
 
-export function CashTransferSendDialog({ session, onClose, onSent }: { session: DeviceSession; onClose: () => void; onSent: () => void }) {
+/**
+ * شاشة الإرسال. مع resend (مبلغ مُرجَع): المبلغ ثابت والملاحظات تنتقل كما هي، ويختار المستخدم نقطة جديدة؛
+ * عند «إعادة إرسال» يُرسل التحويل الجديد ثم يُستلم المرتجع فيختفي من «استقبال مبلغ» (أثرهما على الجرار صفر).
+ */
+export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
+  session: DeviceSession;
+  onClose: () => void;
+  onSent: () => void;
+  resend?: CashTransferView | null;
+}) {
   const [destinations, setDestinations] = useState<Destination[] | null>(null);
   const [stationId, setStationId] = useState("");
-  const [amount, setAmount] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [note, setNote] = useState("");
+  const [amount, setAmount] = useState(() => (resend ? String(resend.amount) : ""));
+  const [confirm, setConfirm] = useState(() => (resend ? String(resend.amount) : ""));
+  const [note, setNote] = useState(() => (resend ? resendNote(resend) : ""));
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const [requestId, setRequestId] = useState(newRequestId);
@@ -133,16 +202,6 @@ export function CashTransferSendDialog({ session, onClose, onSent }: { session: 
       });
     return () => { alive = false; };
   }, [session]);
-
-  const groups = useMemo(() => {
-    const map = new Map<string, Destination[]>();
-    for (const item of destinations ?? []) {
-      const list = map.get(item.branchName) ?? [];
-      list.push(item);
-      map.set(item.branchName, list);
-    }
-    return [...map.entries()];
-  }, [destinations]);
 
   const target = destinations?.find((item) => item.stationId === stationId) ?? null;
   const problem = amountProblem(amount, confirm);
@@ -170,12 +229,26 @@ export function CashTransferSendDialog({ session, onClose, onSent }: { session: 
         setMessage(payload.message || "تعذر حفظ التحويل. حاول مرة أخرى.");
         return;
       }
+      if (resend) {
+        // المرتجع يُستلم بعد نجاح الإرسال فقط؛ الاستلام آمن للتكرار، ونفس رقم الطلب لا يرسل مرتين.
+        const accept = await fetch(`/api/cash-transfers/${resend.transferId}/accept`, {
+          method: "POST",
+          headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!accept.ok) {
+          const failed = await readJson<object>(accept);
+          setMessage(`أُرسل المبلغ للنقطة الجديدة، لكن تعذر إغلاق المبلغ المُرجَع: ${failed.message || "حاول مرة أخرى"}. اضغط «إعادة إرسال» مرة أخرى؛ لن يُرسل مرتين.`);
+          return;
+        }
+        window.dispatchEvent(new Event("xtrapos-incoming-cash-changed"));
+      }
       setDone(payload.transfer);
       setRequestId(newRequestId());
       onSent();
     } catch {
       // نفس رقم الطلب يبقى: إعادة المحاولة لا تخصم مرتين.
-      setMessage("انقطع الاتصال. اضغط «تحويل» مرة أخرى؛ لن يُخصم المبلغ مرتين.");
+      setMessage(`انقطع الاتصال. اضغط «${resend ? "إعادة إرسال" : "تحويل"}» مرة أخرى؛ لن يُخصم المبلغ مرتين.`);
     } finally {
       setPending(false);
     }
@@ -183,40 +256,46 @@ export function CashTransferSendDialog({ session, onClose, onSent }: { session: 
 
   return (
     <div className="modal-backdrop cash-transfer-backdrop" role="presentation">
-      <div className="modal-card cash-transfer-dialog" role="dialog" aria-modal="true" aria-label="تحويل مبلغ" dir="rtl">
+      <div className="modal-card cash-transfer-dialog is-send" role="dialog" aria-modal="true" aria-label={resend ? "إعادة إرسال مبلغ" : "تحويل مبلغ"} dir="rtl">
         <header className="cash-transfer-head is-send">
           <span className="cash-transfer-head-icon"><SendIcon /></span>
           <div>
-            <h2>تحويل مبلغ</h2>
-            <p>يُخصم المبلغ من هذا الجرار فوراً ويصل للنقطة المختارة لتستلمه.</p>
+            <h2>{resend ? "إعادة إرسال مبلغ" : "تحويل مبلغ"}</h2>
+            <p>{resend
+              ? `المبلغ المُرجَع من ${place(resend.fromBranch, resend.fromStation, resend.fromStationName)}. اختر النقطة الجديدة.`
+              : "يُخصم المبلغ من هذا الجرار فوراً ويصل للنقطة المختارة لتستلمه."}</p>
           </div>
         </header>
         {done ? (
           <div className="cash-transfer-done" role="status">
             <strong>تم التحويل</strong>
             <span className="cash-transfer-amount">₪ {money(done.amount)}</span>
+            {resend ? <span>أُغلق المبلغ المُرجَع وأُرسل من جديد.</span> : null}
             <span>إلى {place(done.toBranch, done.toStation, done.toStationName)}</span>
             <span className="cash-transfer-muted">رقم التحويل {done.reference}</span>
             <span className="cash-transfer-muted">{done.relayed ? "وصل إلى المركز." : "سيُرحَّل إلى المركز عند توفر الاتصال."}</span>
             <div className="cash-transfer-actions">
-              <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setNote(""); }}>تحويل آخر</button>
+              {resend ? null : <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setNote(""); }}>تحويل آخر</button>}
               <button className="primary-button" type="button" onClick={onClose}>إغلاق</button>
             </div>
           </div>
         ) : (
           <form className="cash-transfer-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
-            <label>وجهة التحويل
-              <select value={stationId} onChange={(event) => setStationId(event.target.value)} disabled={destinations === null} aria-label="وجهة التحويل">
-                <option value="">{destinations === null ? "جاري التحميل…" : destinations.length === 0 ? "لا توجد نقاط مفعّلة للاستقبال" : "اختر النقطة"}</option>
-                {groups.map(([branch, items]) => (
-                  <optgroup key={branch} label={branch}>
-                    {items.map((item) => (
-                      <option key={item.stationId} value={item.stationId}>نقطة {item.stationNumber}{item.stationName ? ` — ${item.stationName}` : ""}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </label>
+            <div className="cash-transfer-field">
+              <span className="cash-transfer-label">{resend ? "النقطة الجديدة" : "وجهة التحويل"}</span>
+              <PointPicker
+                destinations={destinations}
+                value={stationId}
+                onChange={setStationId}
+                rejectedBy={resend ? { branch: resend.fromBranch, station: resend.fromStation } : null}
+              />
+            </div>
+            {resend ? (
+              <div className="cash-transfer-fixed">
+                <span>المبلغ</span>
+                <strong className="cash-transfer-amount">₪ {money(resend.amount)}</strong>
+              </div>
+            ) : (
             <div className="cash-transfer-pair">
               <label>المبلغ
                 <input inputMode="decimal" autoComplete="off" aria-label="المبلغ" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
@@ -225,17 +304,20 @@ export function CashTransferSendDialog({ session, onClose, onSent }: { session: 
                 <input inputMode="decimal" autoComplete="off" aria-label="كرر المبلغ" className={mismatch ? "is-mismatch" : undefined} value={confirm} onChange={(event) => setConfirm(cleanAmount(event.target.value))} />
               </label>
             </div>
+            )}
             {mismatch ? <p className="form-error">المبلغان غير متطابقين.</p> : null}
-            <label>توضيح
+            <label>{resend ? "الملاحظات" : "توضيح"}
               <input maxLength={300} aria-label="توضيح" value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
             </label>
-            {target && !problem ? (
+            {target && !problem && resend ? (
+              <p className="cash-transfer-summary">سيُغلق المبلغ المُرجَع ويُرسل <strong>₪ {money(Number(amount))}</strong> إلى {place(target.branchName, target.stationNumber, target.stationName)}. لا يتغير رصيد الجرار.</p>
+            ) : target && !problem ? (
               <p className="cash-transfer-summary">سيُخصم <strong>₪ {money(Number(amount))}</strong> من الجرار ويُرسل إلى {place(target.branchName, target.stationNumber, target.stationName)}.</p>
             ) : null}
             {message ? <p className="form-error">{message}</p> : null}
             <div className="cash-transfer-actions">
               <button className="ghost-button" type="button" onClick={onClose} disabled={pending}>إغلاق</button>
-              <button className="primary-button" type="submit" disabled={pending || !target || problem !== null}>{pending ? "جاري التحويل…" : "تحويل"}</button>
+              <button className="primary-button" type="submit" disabled={pending || !target || problem !== null}>{pending ? (resend ? "جاري الإرسال…" : "جاري التحويل…") : resend ? "إعادة إرسال" : "تحويل"}</button>
             </div>
           </form>
         )}
@@ -253,6 +335,7 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
   const [confirming, setConfirming] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
+  const [resending, setResending] = useState<CashTransferView | null>(null);
 
   async function load() {
     try {
@@ -345,6 +428,9 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
                 </div>
               ) : (
                 <div className="cash-transfer-actions">
+                  {item.kind === "Return" && item.direction === "in" ? (
+                    <button className="ghost-button cash-transfer-resend-button" type="button" onClick={() => { setConfirming(null); setRejecting(null); setResending(item); }} disabled={busy !== null}>إعادة إرسال</button>
+                  ) : null}
                   {item.canReject ? (
                     <button className="ghost-button cash-transfer-reject-button" type="button" onClick={() => { setConfirming(null); setRejecting(item.transferId); setReason(""); }} disabled={busy !== null}>رفض</button>
                   ) : null}
@@ -381,6 +467,14 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
           <button className="primary-button" type="button" onClick={onClose}>إغلاق</button>
         </div>
       </div>
+      {resending ? (
+        <CashTransferSendDialog
+          session={session}
+          resend={resending}
+          onClose={() => { setResending(null); void load(); }}
+          onSent={() => { onChanged(); void load(); }}
+        />
+      ) : null}
     </div>
   );
 }

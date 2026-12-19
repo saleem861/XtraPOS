@@ -1,8 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { DrawerActionsMenu } from "./DrawerActionsMenu";
-import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cleanAmount, drawerSign, newRequestId } from "./CashTransferDialogs";
+import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cleanAmount, drawerSign, newRequestId, resendNote } from "./CashTransferDialogs";
 import { CashDrawerScreen } from "./CashDrawerScreen";
 
 const session = {
@@ -105,8 +105,7 @@ describe("send dialog", () => {
     }));
     const sent = vi.fn();
     render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={sent} />);
-    await screen.findByRole("option", { name: /نقطة 2/ });
-    fireEvent.change(screen.getByLabelText("وجهة التحويل"), { target: { value: "s2" } });
+    fireEvent.click(await screen.findByRole("radio", { name: /نقطة 2/ }));
     fireEvent.change(screen.getByLabelText("المبلغ"), { target: { value: "150" } });
     fireEvent.change(screen.getByLabelText("كرر المبلغ"), { target: { value: "15" } });
     expect(screen.getByText("المبلغان غير متطابقين.")).toBeTruthy();
@@ -157,5 +156,48 @@ describe("receive dialog", () => {
     expect(await screen.findByText("مبلغ مُرجَع")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "رفض" })).toBeNull();
     expect(screen.getByRole("button", { name: "استلام" })).toBeTruthy();
+  });
+
+  it("resends returned money: new point, same amount and notes, then closes the return", async () => {
+    const calls: { url: string; body: Record<string, unknown> | null }[] = [];
+    let accepted = false;
+    const returned = { ...incoming, transferId: "r1", kind: "Return" as const, canReject: false, amount: 40, fromBranch: "المخزن", fromStation: 14, fromStationName: "موبايل طارق", note: "إرجاع تحويل مرفوض: أعد إرسالها", originalNote: "دفعة الصباح" };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : null;
+      if (init?.method === "POST") calls.push({ url: String(url), body });
+      if (String(url).endsWith("/destinations")) {
+        return Promise.resolve({ ok: true, json: async () => ([
+          { stationId: "s14", stationNumber: 14, stationName: "موبايل طارق", branchId: "b4", branchName: "المخزن", sameBranch: false },
+          { stationId: "s3", stationNumber: 3, stationName: "جرار 3", branchId: "b4", branchName: "المخزن", sameBranch: false },
+        ]) });
+      }
+      if (String(url).endsWith("/r1/accept")) {
+        accepted = true;
+        return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...returned, status: "Accepted" } }) });
+      }
+      if (init?.method === "POST") {
+        return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...returned, transferId: "n1", kind: "Transfer", direction: "out", toBranch: "المخزن", toStation: 3 } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ incoming: accepted ? [] : [returned], recent: [] }) });
+    }));
+    const changed = vi.fn();
+    render(<CashTransferReceiveDialog session={session} onClose={() => undefined} onChanged={changed} />);
+    fireEvent.click(await screen.findByRole("button", { name: "إعادة إرسال" }));
+    expect(await screen.findByText("رفضت هذا المبلغ")).toBeTruthy();
+    expect((screen.getByLabelText("توضيح") as HTMLInputElement).value).toBe("دفعة الصباح");
+    expect(screen.queryByLabelText("كرر المبلغ")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /نقطة 3/ }));
+    const dialog = screen.getByRole("dialog", { name: "إعادة إرسال مبلغ" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "إعادة إرسال" }));
+    expect(await screen.findByText("أُغلق المبلغ المُرجَع وأُرسل من جديد.")).toBeTruthy();
+    expect(calls.map((call) => call.url)).toEqual(["/api/cash-transfers", "/api/cash-transfers/r1/accept"]);
+    expect(calls[0].body).toMatchObject({ toStationId: "s3", amount: 40, confirmAmount: 40, note: "دفعة الصباح" });
+    expect(changed).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByText("مبلغ مُرجَع")).toBeNull());
+  });
+
+  it("carries the return note when the original transfer had none", () => {
+    expect(resendNote({ note: "إرجاع تحويل مرفوض: x", originalNote: null })).toBe("إرجاع تحويل مرفوض: x");
+    expect(resendNote({ note: "إرجاع", originalNote: " أصل " })).toBe("أصل");
   });
 });
