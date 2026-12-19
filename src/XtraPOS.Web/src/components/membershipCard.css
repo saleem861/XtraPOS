@@ -52,3 +52,6 @@
 .mc-live-otp { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .mc-live-otp small { font-size: 13px; color: #3b5470; }
 .mc-live-otp strong { font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: 2px; font-variant-numeric: tabular-nums; color: #14181f; }
+
+.mcp-back { width: 100%; min-height: 48px; border-radius: 14px; border: 1.5px solid #0b3f6b; background: #fff; color: #0b3f6b; font: inherit; font-size: 16px; font-weight: 700; }
+.mcp-in-app { margin: 0; padding: 12px 14px; border-radius: 14px; background: #e6f6ee; color: #0d5c3a; font-size: 15px; font-weight: 700; line-height: 1.7; text-align: center; }

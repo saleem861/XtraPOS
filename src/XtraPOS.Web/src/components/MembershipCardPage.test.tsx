@@ -206,6 +206,33 @@ describe("MembershipCardPage", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
+  it("tells an employee whose phone has the app that the card is in the app, and offers the way back when opened from it", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const get = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), authenticatorData: bytes("auth"), signature: bytes("sig") } }));
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/my-card/options")) return { ok: true, status: 200, json: async () => ({ state: "state-2", publicKey: { challenge: "Y2hhbGxlbmdl", rpId: "localhost", userVerification: "required", timeout: 1000 } }) };
+      return { ok: true, status: 200, json: async () => ({ session: "session-2", code: "9945000000000009", seconds: 60, passkey: true, card }) };
+    }));
+    // هاتف موظف مربوط بالتطبيق، فتح البطاقة من المتصفح بعد مسح رمز المحل.
+    localStorage.setItem("xtrapos.centralHost.device", "{}");
+    const first = render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText(/تم تثبيت بطاقة العضوية في تطبيقك/)).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "تثبيت العضوية على الشاشة الرئيسية" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "العودة إلى التطبيق" })).toBeNull();
+    first.unmount();
+
+    // من بطاقة «العضوية» في التطبيق: زر العودة، بلا رسالة التثبيت.
+    window.history.replaceState(null, "", "/membership/card?app=1");
+    render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "العودة إلى التطبيق" })).toBeTruthy();
+    expect(screen.queryByText(/تم تثبيت بطاقة العضوية في تطبيقك/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "تثبيت العضوية على الشاشة الرئيسية" })).toBeNull();
+  });
+
   it("shows a card just made by an old member without a second fingerprint, with the shop icon and a signed code", async () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
