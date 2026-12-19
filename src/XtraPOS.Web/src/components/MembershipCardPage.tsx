@@ -410,7 +410,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const live = Boolean(issued.passkey && issued.code && issued.session);
   return (
     <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
-      <MembershipCardFace card={card} live={live ? <LiveCode issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
+      {/* زر التثبيت أعلى الصفحة: يظهر بلا تمرير. المتصفح لا يفتح نافذة التثبيت إلا بلمسة من الزبون. */}
       {live && !installed ? (
         <>
           <button
@@ -430,6 +430,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
           ) : null}
         </>
       ) : null}
+      <MembershipCardFace card={card} live={live ? <LiveCode issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
       {!live ? <p className="mcp-hint">صوّر الشاشة أو احتفظ بهذه الصفحة، وأظهر الباركود للبائع في زيارتك القادمة.</p> : null}
       {issued.delivered ? (
         <p className="mcp-hint">{issued.kind === "Enrollment" ? "وصلت بطاقتك للبائع، وهو يربطها بحسابك الآن." : "وصلت بطاقتك للبائع الآن."}</p>
