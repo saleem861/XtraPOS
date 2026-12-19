@@ -42,6 +42,7 @@ import {
   ShortageReportPanel,
 } from "./ShortagePanels";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { SECRET_ITEMS_CHANGED, SecretItemsPanel } from "./SecretItems";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { isMobileDevice } from "../centralHost/mobile";
@@ -56,13 +57,15 @@ import "./inventory.css";
  *   اليدوي: جرد يدوي، أو الجرد المخصص ← «اختيار اسم الجرد» مع حالة كل فرع.
  */
 type Step = "menu" | "branch" | "branchConfirmed" | "type" | "typeCard" | "pages" | "manual" | "custom" | "count" | "done"
-  | "report" | "items" | "define" | "shortages" | "followUp" | "audit" | "efficiency" | "shortageReport";
+  | "report" | "items" | "define" | "defineCustom" | "secretDefine" | "shortages" | "followUp" | "audit" | "efficiency" | "shortageReport";
 
 /** بطاقات تفتح لوحة كاملة، وعنوان كل لوحة. */
 const PANEL_TITLES: Partial<Record<Step, string>> = {
   report: "تقرير الجرد",
   items: "معالجة الأصناف",
   define: "تحديد جرد",
+  defineCustom: "تحديد جرد",
+  secretDefine: "تحديد جرد الأصناف السرية",
   shortages: "معالجة النواقص",
   followUp: "متابعة النواقص",
   audit: "التدقيق",
@@ -142,7 +145,11 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   }, [session]);
   const [busy, setBusy] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const customInventories = useMemo(() => distinctBy(config?.customInventories, (custom) => custom.name), [config]);
+  // «الأصناف السرية» أولاً ومميزة: جرد يومي (المالك 19 ديسمبر 2026).
+  const customInventories = useMemo(
+    () => distinctBy(config?.customInventories, (custom) => custom.name).sort((a, b) => Number(Boolean(b.secret)) - Number(Boolean(a.secret))),
+    [config],
+  );
   const canFollowUp = hasPermission(permissions, "Shortages.FollowUp");
   const [openTasks, setOpenTasks] = useState<number | null>(null);
 
@@ -193,6 +200,12 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   function back() {
     setMessage("");
     if (step === "menu" || step === "done") { onBack(); return; }
+    if (step === "defineCustom" || step === "secretDefine") {
+      if (panelBack.current?.()) return;
+      panelBack.current = null;
+      setStep("define");
+      return;
+    }
     if (PANEL_TITLES[step]) {
       if (panelBack.current?.()) return;
       setStep("menu");
@@ -533,9 +546,9 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
           <div className="inventory-menu">
             {phone && customInventories.length > 0 ? null : <p className="inventory-hint">{customInventories.length > 0 ? "اختر اسم الجرد" : "لا يوجد جرد مخصص لهذا الفرع. يُحدَّد من «تحديد جرد»."}</p>}
             {customInventories.map((custom) => (
-              <button key={custom.customInventoryId} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseCustom(custom.customInventoryId)}>
+              <button key={custom.customInventoryId} type="button" className={custom.secret ? "inventory-card is-secret" : "inventory-card"} disabled={Boolean(busy)} onClick={() => chooseCustom(custom.customInventoryId)}>
                 <strong>{custom.name}</strong>
-                <small>{custom.items} صنف</small>
+                <small>{custom.secret ? `جرد يومي · ${custom.items} صنف` : `${custom.items} صنف`}</small>
                 {custom.branches?.length ? (
                   <span className="inventory-custom-branches">
                     الفروع: {distinctBy(custom.branches, (entry) => entry.branchName)
@@ -597,7 +610,17 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
             onMessage={setMessage}
             onConfirm={setConfirmation}
             onSaveAndExit={() => back()}
-            onFinished={(result) => { setConfirmation(null); setFinished(result); setActive(null); setStep("done"); }}
+            onFinished={(result) => {
+              setConfirmation(null);
+              setFinished(result);
+              setActive(null);
+              setStep("done");
+              // جرد الأصناف السرية: يتحدث الإنذار فوراً، ثم بعد دقيقة حين يصل جرد الفرع المحلي إلى المركز.
+              if (customInventories.some((custom) => custom.secret && custom.customInventoryId === customId)) {
+                window.dispatchEvent(new Event(SECRET_ITEMS_CHANGED));
+                window.setTimeout(() => window.dispatchEvent(new Event(SECRET_ITEMS_CHANGED)), 75000);
+              }
+            }}
           />
         ) : null}
 
@@ -625,7 +648,25 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
         ) : null}
 
         {step === "define" ? (
+          <div className="inventory-menu" aria-label="تحديد جرد">
+            {/* المالك 19 ديسمبر 2026: بطاقتان، «تحديد الجرد» كالمعتاد، و«تحديد جرد الأصناف السرية». */}
+            <button type="button" className="inventory-card" onClick={() => { setMessage(""); setStep("defineCustom"); }}>
+              <strong>تحديد الجرد</strong>
+              {phone ? null : <small>جرد مخصص: فروع وأصناف</small>}
+            </button>
+            <button type="button" className="inventory-card is-secret" onClick={() => { setMessage(""); setStep("secretDefine"); }}>
+              <strong>تحديد جرد الأصناف السرية</strong>
+              <small>جرد يومي وكمية قصوى لكل صنف</small>
+            </button>
+          </div>
+        ) : null}
+
+        {step === "defineCustom" ? (
           <DefineInventoryPanel client={shortageClient} onMessage={setMessage} onBusy={setBusy} onConfirm={setConfirmation} onRegisterBack={registerBack} />
+        ) : null}
+
+        {step === "secretDefine" ? (
+          <SecretItemsPanel session={session} shortageClient={shortageClient} onMessage={setMessage} onBusy={setBusy} />
         ) : null}
 
         {step === "shortages" ? (

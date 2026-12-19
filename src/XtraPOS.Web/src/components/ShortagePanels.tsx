@@ -281,6 +281,19 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
               <strong>{option.label}</strong>
             </button>
           ))}
+          {/* المالك 19 ديسمبر 2026: «جرد الأصناف السرية» بجانب الدوري والمهمة والمخصص، ويُعالج كبقية الأصناف.
+              يُجرد يومياً، فلا يُشترط اكتماله في كل الفروع المختارة كالجرد المخصص. */}
+          {options.customInventories.filter((custom) => custom.secret).map((custom) => (
+            <button
+              key={custom.customInventoryId}
+              type="button"
+              className="inventory-card is-secret"
+              onClick={() => { setType("Custom"); setCustomId(custom.customInventoryId); go("days"); }}
+            >
+              <strong>جرد الأصناف السرية</strong>
+              <small>{custom.items} صنف</small>
+            </button>
+          ))}
         </div>
       ) : null}
 
@@ -318,15 +331,15 @@ function ShortageSetup({ client, options, backRef, onConfirm, onMessage, onResum
           </button>
           <button type="button" className="inventory-card" onClick={() => { setType("Custom"); go("custom"); }}>
             <strong>الجرد المخصص</strong>
-            <small>{options.customInventories.length} جرد</small>
+            <small>{options.customInventories.filter((custom) => !custom.secret).length} جرد</small>
           </button>
         </div>
       ) : null}
 
       {step === "custom" ? (
         <div className="inventory-menu" aria-label="الجرد المخصص">
-          <p className="inventory-hint">{options.customInventories.length > 0 ? "اختيار اسم الجرد" : "لا يوجد جرد مخصص."}</p>
-          {options.customInventories.map((custom) => (
+          <p className="inventory-hint">{options.customInventories.some((custom) => !custom.secret) ? "اختيار اسم الجرد" : "لا يوجد جرد مخصص."}</p>
+          {options.customInventories.filter((custom) => !custom.secret).map((custom) => (
             <button
               key={custom.customInventoryId}
               type="button"

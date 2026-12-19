@@ -123,6 +123,8 @@ public sealed class InventoryCountService(
                 customInventoryId = row.Id,
                 name = row.Name,
                 items = row.Items,
+                // «الأصناف السرية»: جرد يومي، يظهر أولاً ومميزاً.
+                secret = target.Actor is not null && SecretItemRules.IsSecret(row.Id, target.Actor.BusinessId),
                 branches = customBranches.TryGetValue(row.Id, out var assignedBranches) ? assignedBranches : new List<object>(),
             })
             .ToList();

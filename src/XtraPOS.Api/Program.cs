@@ -322,6 +322,7 @@ builder.Services.AddScoped<XtraPOS.Api.Catalog.QuickItemsService>();
 builder.Services.AddSingleton<XtraPOS.Api.Inventory.InventoryFinalizeSignal>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryCountService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.BranchLocationService>();
+builder.Services.AddScoped<XtraPOS.Api.Inventory.SecretItemsService>();
 builder.Services.AddHostedService<XtraPOS.Api.Inventory.InventoryFinalizeWorker>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryReviewService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryRelayService>();
