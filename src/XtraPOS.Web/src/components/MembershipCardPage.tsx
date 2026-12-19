@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
-import { createPasskey, passkeysSupported, readPasskey } from "../membership/passkey";
-import { spacedCardNumber } from "../membership/walletCard";
+import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
+import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
 
 /** بطاقة هذا الهاتف (مشفّرة من الخادم): مسح الرمز مرة أخرى يعيد البطاقة نفسها بدل إنشاء بطاقة جديدة. */
 export const walletTicketKey = "vellpos-wallet-card";
@@ -30,6 +30,21 @@ interface Issued {
   /** أربع خانات يكتبها البائع بيده («إدخال OTP») إن لم يكن عنده قارئ يقرأ من الشاشة. */
   otp?: string | null;
   seconds?: number;
+  /** الشركة ونسخة أيقونتها المرفوعة في «تصميم بطاقة العضوية»: أيقونة الشاشة الرئيسية. */
+  business?: string | null;
+  icon?: string | null;
+}
+
+function takeOpened(): Issued | null {
+  try {
+    const text = sessionStorage.getItem(walletOpenedKey);
+    if (!text) return null;
+    sessionStorage.removeItem(walletOpenedKey);
+    const issued = JSON.parse(text) as Issued;
+    return issued?.card && issued.session && issued.code ? issued : null;
+  } catch {
+    return null;
+  }
 }
 
 type View =
@@ -77,23 +92,28 @@ async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; statu
   return { ok: response.ok, status: response.status, body: await response.json().catch(() => ({})) as T };
 }
 
-/** أيقونة الشاشة الرئيسية تحمل اسم الشركة من تصميم البطاقة. */
-function useCardApp(card: WalletCardFace | undefined) {
+/** أيقونة الشاشة الرئيسية تحمل اسم الشركة من تصميم البطاقة، وصورتها إن رفع المالك أيقونة. */
+function useCardApp(card: WalletCardFace | undefined, business?: string | null, icon?: string | null) {
   useEffect(() => {
     const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     const previous = link?.getAttribute("href") ?? null;
     const title = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
     const previousTitle = title?.getAttribute("content") ?? null;
+    const touch = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    const previousTouch = touch?.getAttribute("href") ?? null;
     const name = card?.title?.trim();
+    const own = business && icon ? `&business=${encodeURIComponent(business)}&v=${encodeURIComponent(icon)}` : "";
     link?.setAttribute("href", name
-      ? `/api/membership/card-app.webmanifest?name=${encodeURIComponent(name)}&color=${encodeURIComponent(card?.background ?? "")}`
+      ? `/api/membership/card-app.webmanifest?name=${encodeURIComponent(name)}&color=${encodeURIComponent(card?.background ?? "")}${own}`
       : "/membership-card.webmanifest");
     title?.setAttribute("content", name || "عضويتي");
+    if (own && touch) touch.setAttribute("href", `/api/membership/card-icon/${encodeURIComponent(business!)}/192?v=${encodeURIComponent(icon!)}`);
     return () => {
       if (link && previous) link.setAttribute("href", previous);
       if (title && previousTitle) title.setAttribute("content", previousTitle);
+      if (touch && previousTouch) touch.setAttribute("href", previousTouch);
     };
-  }, [card?.title, card?.background]);
+  }, [card?.title, card?.background, business, icon]);
 }
 
 /** الرمز المتغير: QR (أو باركود لقارئ لا يقرأ QR) مع عدّاد، يتجدد تلقائياً قبل انتهائه. */
@@ -105,6 +125,8 @@ function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void
   const [image, setImage] = useState("");
   const [bars, setBars] = useState(false);
   const renewing = useRef(false);
+  // الرمز الموقّع (34 رقماً) أطول من أن يُقرأ كباركود على شاشة هاتف: له QR والخانات الأربع فقط.
+  const barcode = code.length === walletCardLength;
 
   useEffect(() => {
     let stop = false;
@@ -142,12 +164,12 @@ function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void
 
   return (
     <div className="mc-live">
-      {bars ? <CardBarcode number={code} /> : image ? <img src={image} alt="رمز العضوية" /> : null}
-      {bars ? <span className="mc-number" dir="ltr">{spacedCardNumber(code)}</span> : null}
+      {bars && barcode ? <CardBarcode number={code} /> : image ? <img src={image} alt="رمز العضوية" /> : null}
+      {bars && barcode ? <span className="mc-number" dir="ltr">{spacedCardNumber(code)}</span> : null}
       {otp ? <span className="mc-live-otp"><small>أو أعطِ البائع هذا الرقم</small><strong dir="ltr" aria-label={`رقم الإدخال ${otp}`}>{otp.split("").join(" ")}</strong></span> : null}
       <div className="mc-live-bar" aria-hidden="true"><span style={{ width: `${Math.round((left / Math.max(total, 1)) * 100)}%` }} /></div>
       <span className="mc-live-note">{left > 0 ? `الرمز يتجدد تلقائياً · ${left} ث` : "جارٍ تجديد الرمز…"}</span>
-      <button type="button" className="mc-live-switch" onClick={() => setBars((value) => !value)}>{bars ? "إظهار رمز QR" : "القارئ لا يقرأ QR؟ أظهر باركود"}</button>
+      {barcode ? <button type="button" className="mc-live-switch" onClick={() => setBars((value) => !value)}>{bars ? "إظهار رمز QR" : "القارئ لا يقرأ QR؟ أظهر باركود"}</button> : null}
     </div>
   );
 }
@@ -172,7 +194,11 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [installed, setInstalled] = useState(() => isInstalled());
   const started = useRef(false);
   const passkeys = passkeysSupported();
-  useCardApp(view.kind === "card" ? view.issued.card : view.kind === "form" ? view.context.card : undefined);
+  useCardApp(
+    view.kind === "card" ? view.issued.card : view.kind === "form" ? view.context.card : undefined,
+    view.kind === "card" ? view.issued.business : null,
+    view.kind === "card" ? view.issued.icon : null,
+  );
 
   function show(issued: Issued) {
     if (issued.ticket) saveTicket(issued.ticket);
@@ -272,6 +298,11 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     if (started.current) return;
     started.current = true;
     document.title = "بطاقة العضوية";
+    const opened = token ? null : takeOpened();
+    if (opened) {
+      show(opened);
+      return;
+    }
     if (!token) {
       // الأيقونة المثبتة: تُطلب البصمة فوراً إن سمح المتصفح، وإلا يضغط الزبون الزر.
       setView({ kind: "open" });

@@ -27,3 +27,14 @@
   .card-design-actions { flex-direction: column-reverse; }
   .card-design-actions button { width: 100%; min-width: 0; }
 }
+
+/* أيقونة البطاقة على هاتف الزبون + عدّاد تحويل القدامى. */
+.card-design-icon { margin: 0; padding: 12px; border: 1px solid #d9e4ea; border-radius: 12px; display: flex; flex-direction: column; gap: 8px; }
+.card-design-icon legend { padding: 0 6px; font-weight: 700; }
+.card-design-icon > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.card-design-icon img, .card-design-icon-empty { width: 64px; height: 64px; border-radius: 14px; border: 1px solid #d9e4ea; background: #fff; object-fit: contain; }
+.card-design-icon-empty { display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: #6b7c8c; }
+.card-design-icon input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.card-design-icon label.ghost-button { position: relative; cursor: pointer; }
+.card-design-icon small { color: #5c6d7c; line-height: 1.6; }
+.card-design-legacy { margin: 0; padding: 10px 12px; border-radius: 10px; background: #eef6ff; color: #17324d; line-height: 1.7; }

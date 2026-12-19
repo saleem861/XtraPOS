@@ -1,6 +1,9 @@
 // «العضوية بالبصمة» (18 ديسمبر 2026): طلب البصمة من المتصفح (WebAuthn) وتحويل ردّه إلى نص للخادم.
 // المطابق في الخادم: MembershipPasskeys.cs.
 
+/** بطاقة أُنشئت للتو في صفحة التحقق (ترقية عضو قديم): صفحة «بطاقتي» تعرضها بلا بصمة ثانية. */
+export const walletOpenedKey = "vellpos-card-opened";
+
 export function toBase64Url(buffer: ArrayBuffer | null | undefined) {
   if (!buffer) return "";
   let text = "";

@@ -234,6 +234,8 @@ public sealed class CentralMigrationRunner
     // «بطاقة العضوية في المحفظة»: مزوّد Wallet + جدول تصميم البطاقة. Same SQL file as branch 083. Additive.
     public const string MembershipWalletCardsMigrationId = "082_CentralMembershipWalletCards";
     public const string MembershipWalletCardsMigrationName = "Membership wallet cards";
+    public const string MembershipCardIconsMigrationId = "083_CentralMembershipCardIcons";
+    public const string MembershipCardIconsMigrationName = "Membership card icons";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -320,6 +322,7 @@ public sealed class CentralMigrationRunner
         (UserPermissionOverridesMigrationId, UserPermissionOverridesMigrationName, "XtraPOS.Api.Data.Shared.UserPermissionOverrides.sql"),
         (CashTransferPointsMigrationId, CashTransferPointsMigrationName, "XtraPOS.Api.Data.Central.Migrations.081_CentralCashTransferPoints.sql"),
         (MembershipWalletCardsMigrationId, MembershipWalletCardsMigrationName, "XtraPOS.Api.Data.Shared.MembershipWalletCards.sql"),
+        (MembershipCardIconsMigrationId, MembershipCardIconsMigrationName, "XtraPOS.Api.Data.Shared.MembershipCardIcons.sql"),
     ];
 
     private static readonly string ApplicationVersion =

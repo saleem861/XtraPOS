@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { MembershipPhoneShell, MembershipProviderButtons, type MembershipShop, type MembershipTone } from "./MembershipPhoneShell";
+import { MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
+import { createPasskey, passkeysSupported, walletOpenedKey } from "../membership/passkey";
 
 const messages: Record<string, string> = {
   MEMBERSHIP_QR_EXPIRED: "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً.",
@@ -93,6 +95,75 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
     return () => { stop = true; };
   }, [resource, unlinked, verifiedNow, counter, googleStart]);
 
+  // «ترقية القدامى» (19 ديسمبر 2026): عضو مربوط بحساب Google/Apple تحقق للتو. إن عرف الموقع اسمه من الفرع يعرض
+  // عليه «فعّل البصمة وثبّت بطاقتك»: بطاقته الجديدة تُربط بزبونه نفسه بلا تدخل البائع. تجاهلها لا يغيّر شيئاً.
+  const [offer, setOffer] = useState<WalletCardFace | null>(null);
+  const [upgrading, setUpgrading] = useState(false);
+  const [upgradeError, setUpgradeError] = useState("");
+  const verified = view.kind === "verified";
+  useEffect(() => {
+    if (!verified || !counter || !passkeysSupported()) return undefined;
+    let stop = false;
+    let tries = 0;
+    let timer = 0;
+    const ask = () => {
+      tries += 1;
+      void fetch("/api/membership/upgrade", { credentials: "same-origin" })
+        .then(async (response) => (response.ok ? await response.json() as { offer?: boolean; card?: WalletCardFace } : {}))
+        .catch(() => ({} as { offer?: boolean; card?: WalletCardFace }))
+        .then((body) => {
+          if (stop) return;
+          if (body.offer && body.card) setOffer(body.card);
+          // الفرع ينشر اسم العضو بعد ثانية أو اثنتين من المسح: نسأل حتى 20 ثانية ثم نكفّ.
+          else if (tries < 12) timer = window.setTimeout(ask, 1600);
+        });
+    };
+    timer = window.setTimeout(ask, 900);
+    return () => { stop = true; window.clearTimeout(timer); };
+  }, [verified, counter]);
+
+  const upgrade = async () => {
+    if (upgrading) return;
+    setUpgrading(true);
+    setUpgradeError("");
+    const send = async (url: string, body: unknown) => {
+      const response = await fetch(url, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      return { ok: response.ok, body: await response.json().catch(() => ({})) as Record<string, unknown> };
+    };
+    try {
+      const options = await send("/api/membership/upgrade/options", {});
+      if (!options.ok || !options.body.publicKey || !options.body.state) {
+        setUpgradeError(typeof options.body.message === "string" ? options.body.message : "تعذر تفعيل البطاقة الآن. حاول في زيارتك القادمة.");
+        return;
+      }
+      let created: Awaited<ReturnType<typeof createPasskey>>;
+      try {
+        created = await createPasskey(options.body.publicKey as Parameters<typeof createPasskey>[0]);
+      } catch {
+        created = null;
+      }
+      if (!created) {
+        setUpgradeError("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
+        return;
+      }
+      const result = await send("/api/membership/upgrade/passkey", { ...created, state: options.body.state });
+      if (!result.ok || !result.body.card) {
+        setUpgradeError(typeof result.body.message === "string" ? result.body.message : "تعذر تفعيل البطاقة الآن. حاول في زيارتك القادمة.");
+        return;
+      }
+      try {
+        sessionStorage.setItem(walletOpenedKey, JSON.stringify(result.body));
+      } catch {
+        // بلا تخزين: صفحة «بطاقتي» تطلب البصمة مرة أخرى وتعرض البطاقة نفسها.
+      }
+      phoneNavigation.go("/membership/card");
+    } catch {
+      setUpgradeError("تعذر الاتصال. تحقق من الإنترنت ثم حاول مجدداً.");
+    } finally {
+      setUpgrading(false);
+    }
+  };
+
   const notMe = () => {
     void fetch("/api/membership/forget", { method: "POST", credentials: "same-origin" })
       .catch(() => undefined)
@@ -117,6 +188,15 @@ export function MembershipPhonePage({ pathname }: { pathname: string }) {
       <>
         <span className="mp-pill">عضو موثّق ✓</span>
         <p className="mp-text">{counter ? "البائع يكمل فاتورتك الآن. يمكنك إغلاق هذه الصفحة." : "يمكنك إغلاق هذه الصفحة."}</p>
+        {offer ? (
+          <section className="mp-upgrade" aria-label="بطاقة العضوية بالبصمة">
+            <h2>جديد: بطاقتك على هاتفك</h2>
+            <MembershipCardFace card={offer} />
+            <p className="mp-text">في زيارتك القادمة افتحها بالبصمة وأظهر رمزها للبائع، بلا تسجيل دخول.</p>
+            {upgradeError ? <p className="mcp-error" role="alert">{upgradeError}</p> : null}
+            <div className="mp-actions"><button type="button" className="mp-button" disabled={upgrading} onClick={() => void upgrade()}>{upgrading ? "جارٍ التفعيل…" : "فعّل البصمة وثبّت بطاقتك"}</button></div>
+          </section>
+        ) : null}
         {counter ? <div className="mp-actions"><button type="button" className="mp-button is-quiet" onClick={notMe}>لست أنا؟ اختر حساباً آخر</button></div> : null}
       </>
     ), "عضويتك لدى");

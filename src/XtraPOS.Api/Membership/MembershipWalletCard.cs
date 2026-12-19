@@ -65,6 +65,14 @@ public static partial class MembershipWalletCard
         return IsNumber(number, prefix) ? number : null;
     }
 
+    /// <summary>رقم البطاقة من خاناته الإحدى عشرة العشوائية (كما يحملها الرمز الموقّع).</summary>
+    public static string? FromBody(string? body)
+    {
+        if (body is not { Length: Length - 5 } || body.Any(item => item is < '0' or > '9')) return null;
+        var payload = Prefix + body;
+        return payload + CheckDigit(payload);
+    }
+
     private static char CheckDigit(ReadOnlySpan<char> payload)
     {
         var sum = 0;

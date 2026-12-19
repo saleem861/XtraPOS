@@ -278,6 +278,15 @@ public sealed class MembershipRelay
         }
     }
 
+    public Guid? CounterBusiness(string token)
+    {
+        if (!MembershipLinks.IsEnrollmentToken(token)) return null;
+        lock (_gate)
+        {
+            return FindCounter(token)?.BusinessId;
+        }
+    }
+
     public bool KnowsFreshCounter(string? token, DateTime utcNow)
     {
         if (!MembershipLinks.IsEnrollmentToken(token)) return false;

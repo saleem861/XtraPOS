@@ -25,6 +25,12 @@ public static class MembershipWalletEndpoints
         app.MapPost("/api/membership/my-card/open", PasskeyOpen);
         app.MapPost("/api/membership/my-card/code", PasskeyCode);
         app.MapGet("/api/membership/card-app.webmanifest", CardApp);
+        app.MapGet("/api/membership/card-icon/{business:guid}/{size:int}", CardIcon);
+        app.MapGet("/api/membership/upgrade", UpgradeOfferAsync);
+        app.MapPost("/api/membership/upgrade/options", UpgradeOptionsAsync);
+        app.MapPost("/api/membership/upgrade/passkey", UpgradeRegisterAsync);
+        app.MapPut("/api/customers/membership-card-icon", SaveIconAsync);
+        app.MapDelete("/api/customers/membership-card-icon", DeleteIconAsync);
         app.MapPost("/api/pos/membership-counter/card", ScanAsync);
         app.MapGet("/api/customers/membership-card-design", ReadDesignAsync);
         app.MapPut("/api/customers/membership-card-design", SaveDesignAsync);
@@ -128,6 +134,64 @@ public static class MembershipWalletEndpoints
         seconds = opened.Seconds,
         passkey = true,
         card = Face(opened.Face),
+        business = opened.BusinessId,
+        icon = opened.IconVersion,
+    };
+
+    // ---------------------------------------------------------------- ترقية أعضاء Google/Apple القدامى
+
+    private static MembershipRememberedIdentity? Remembered(HttpContext http)
+    {
+        http.Request.Cookies.TryGetValue(MembershipRememberCookie.Name, out var cookie);
+        return MembershipRememberCookie.Unprotect(http.RequestServices.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), cookie);
+    }
+
+    /// <summary>صفحة التحقق على هاتف عضو قديم تسأل بعد ✓: هل أعرض «فعّل البصمة وثبّت بطاقتك»؟</summary>
+    private static async Task<IResult> UpgradeOfferAsync(HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        var offer = await wallet.UpgradeOfferAsync(Remembered(http), cancellationToken);
+        return offer is null ? Results.Ok(new { offer = false }) : Results.Ok(new { offer = true, card = Face(offer.Preview) });
+    }
+
+    private static async Task<IResult> UpgradeOptionsAsync(HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            return Results.Ok(CreateOptions(await wallet.UpgradeCreateOptionsAsync(Remembered(http), own, cancellationToken)));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static async Task<IResult> UpgradeRegisterAsync(PasskeyBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        if (OwnOrigin(http, out var failure) is not string own) return failure!;
+        try
+        {
+            return Results.Ok(OpenedBody(await wallet.UpgradeRegisterAsync(Remembered(http), body?.State, Bytes(body?.ClientDataJson), Bytes(body?.AttestationObject), own, cancellationToken)));
+        }
+        catch (MembershipException exception)
+        {
+            return Failure(exception);
+        }
+    }
+
+    private static object CreateOptions(MembershipPasskeyChallenge challenge) => new
+    {
+        state = challenge.State,
+        publicKey = new
+        {
+            challenge = challenge.Challenge,
+            rp = new { id = challenge.RpId, name = challenge.Title },
+            user = new { id = challenge.UserId, name = challenge.UserName, displayName = challenge.UserName },
+            pubKeyCredParams = new[] { new { type = "public-key", alg = -7 } },
+            authenticatorSelection = new { authenticatorAttachment = "platform", residentKey = "required", requireResidentKey = true, userVerification = "required" },
+            attestation = "none",
+            timeout = 120000,
+        },
     };
 
     private static async Task<IResult> PasskeyCreateOptionsAsync(string token, IssueBody? body, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
@@ -135,21 +199,7 @@ public static class MembershipWalletEndpoints
         if (OwnOrigin(http, out var failure) is not string own) return failure!;
         try
         {
-            var challenge = await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken);
-            return Results.Ok(new
-            {
-                state = challenge.State,
-                publicKey = new
-                {
-                    challenge = challenge.Challenge,
-                    rp = new { id = challenge.RpId, name = challenge.Title },
-                    user = new { id = challenge.UserId, name = challenge.UserName, displayName = challenge.UserName },
-                    pubKeyCredParams = new[] { new { type = "public-key", alg = -7 } },
-                    authenticatorSelection = new { authenticatorAttachment = "platform", residentKey = "required", requireResidentKey = true, userVerification = "required" },
-                    attestation = "none",
-                    timeout = 120000,
-                },
-            });
+            return Results.Ok(CreateOptions(await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken)));
         }
         catch (MembershipException exception)
         {
@@ -208,10 +258,24 @@ public static class MembershipWalletEndpoints
     /// «تثبيت العضوية على الشاشة الرئيسية»: أيقونة باسم الشركة (عنوان البطاقة من «تصميم بطاقة العضوية») تفتح
     /// صفحة «بطاقتي» ملء الشاشة. الاسم واللون يأتيان من الصفحة نفسها، فلا حالة على الخادم.
     /// </summary>
-    private static IResult CardApp(string? name, string? color)
+    private static async Task<IResult> CardApp(string? name, string? color, Guid? business, MembershipWalletService wallet, CancellationToken cancellationToken)
     {
         var title = MembershipShop.Clean(name) is string clean ? (clean.Length <= 40 ? clean : clean[..40]) : "بطاقة العضوية";
         var theme = MembershipCardDesign.Color(color) ?? MembershipCardDesign.DefaultBackground;
+        // أيقونة الشركة المرفوعة في «تصميم بطاقة العضوية»، وإلا أيقونة VellPOS.
+        var own = await wallet.PublicIconVersionAsync(business, cancellationToken);
+        var icons = own is null
+            ? new object[]
+            {
+                new { src = "/icons/icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-512.png", sizes = "512x512", type = "image/png", purpose = "any" },
+                new { src = "/icons/icon-maskable-512.png", sizes = "512x512", type = "image/png", purpose = "maskable" },
+            }
+            : new object[]
+            {
+                new { src = $"/api/membership/card-icon/{business:D}/192?v={own}", sizes = "192x192", type = "image/png", purpose = "any" },
+                new { src = $"/api/membership/card-icon/{business:D}/512?v={own}", sizes = "512x512", type = "image/png", purpose = "any" },
+            };
         return Results.Json(new
         {
             id = "/membership/card",
@@ -225,13 +289,16 @@ public static class MembershipWalletEndpoints
             orientation = "portrait",
             background_color = "#eef4fb",
             theme_color = theme,
-            icons = new object[]
-            {
-                new { src = "/icons/icon-192.png", sizes = "192x192", type = "image/png", purpose = "any" },
-                new { src = "/icons/icon-512.png", sizes = "512x512", type = "image/png", purpose = "any" },
-                new { src = "/icons/icon-maskable-512.png", sizes = "512x512", type = "image/png", purpose = "maskable" },
-            },
+            icons,
         }, contentType: "application/manifest+json");
+    }
+
+    private static async Task<IResult> CardIcon(Guid business, int size, HttpContext http, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        var png = await wallet.PublicIconAsync(business, size == 192 ? 192 : 512, cancellationToken);
+        if (png is null) return Results.Redirect(size == 192 ? "/icons/icon-192.png" : "/icons/icon-512.png");
+        http.Response.Headers.CacheControl = "public, max-age=86400";
+        return Results.File(png, "image/png");
     }
 
     private static IResult ApplePass(string? ticket, MembershipWalletService wallet)
@@ -261,7 +328,8 @@ public static class MembershipWalletEndpoints
                 agent is null ? null : number => agent.ReadWalletCardAsync(number, cancellationToken),
                 cancellationToken,
                 agent is null ? null : code => agent.RedeemWalletCodeAsync(code, device.BusinessId, cancellationToken),
-                body?.Otp == true);
+                body?.Otp == true,
+                agent is null ? null : code => agent.BurnWalletCodeAsync(code, device.BusinessId, cancellationToken));
             if (result.Status == "Expired")
             {
                 return Results.Json(new { message = "انتهى هذا الرمز أو استُعمل. اطلب من الزبون فتح بطاقته من جديد." }, statusCode: StatusCodes.Status409Conflict);
@@ -282,7 +350,7 @@ public static class MembershipWalletEndpoints
         if (caller.Result is not null) return caller.Result;
         try
         {
-            return Results.Ok(DesignBody(await wallet.ReadDesignAsync(caller.Context!.BusinessId, cancellationToken)));
+            return Results.Ok(DesignBody(await wallet.ReadDesignAsync(caller.Context!.BusinessId, cancellationToken, counts: true)));
         }
         catch (Exception exception) when (exception is MembershipException or SqlException)
         {
@@ -313,8 +381,52 @@ public static class MembershipWalletEndpoints
         }
     }
 
+    private static Task<IResult> DeleteIconAsync(HttpContext http, AuthService auth, PermissionService permissions, MembershipWalletService wallet, CancellationToken cancellationToken) =>
+        SaveIconAsync(null, http, auth, permissions, wallet, cancellationToken);
+
+    /// <summary>رفع أيقونة الشركة: الشاشة تصغّر الصورة إلى PNG مربع 192 و512 وترسلهما.</summary>
+    private static async Task<IResult> SaveIconAsync(IconBody? body, HttpContext http, AuthService auth, PermissionService permissions, MembershipWalletService wallet, CancellationToken cancellationToken)
+    {
+        var caller = await ManagerAsync(http, auth, permissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        MembershipCardIcon? icon = null;
+        if (body is not null)
+        {
+            try
+            {
+                icon = MembershipCardIcon.From(Convert.FromBase64String(body.Png192 ?? ""), Convert.FromBase64String(body.Png512 ?? ""));
+            }
+            catch (FormatException)
+            {
+                icon = null;
+            }
+            if (icon is null) return Results.Json(new { message = "صورة الأيقونة غير صالحة. اختر صورة أخرى." }, statusCode: StatusCodes.Status400BadRequest);
+        }
+        try
+        {
+            return Results.Ok(DesignBody(await wallet.SaveIconAsync(caller.Context!.BusinessId, icon, caller.Context.DisplayName, cancellationToken)));
+        }
+        catch (MembershipException exception) when (exception.Code == "MEMBERSHIP_CARD_DESIGN_MIGRATION")
+        {
+            return Results.Json(new { message = MembershipWalletService.DesignMigrationMissing }, statusCode: StatusCodes.Status409Conflict);
+        }
+        catch (Exception exception) when (exception is MembershipException or SqlException)
+        {
+            return Results.Json(new { message = "تعذر حفظ الأيقونة على المركز." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private sealed class IconBody
+    {
+        public string? Png192 { get; set; }
+        public string? Png512 { get; set; }
+    }
+
     private static object DesignBody(MembershipCardDesignView view) => new
     {
+        icon = view.Icon192 is null ? null : "data:image/png;base64," + Convert.ToBase64String(view.Icon192),
+        legacyMembers = view.LegacyMembers,
+        legacyConverted = view.LegacyConverted,
         design = view.Design,
         shopName = view.ShopName,
         updatedAt = view.UpdatedAtUtc,
@@ -373,6 +485,7 @@ public static class MembershipWalletEndpoints
         "MEMBERSHIP_CARD_USED" => "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد.",
         "MEMBERSHIP_PASSKEY_EXPIRED" => "انتهت المهلة. حاول مرة أخرى.",
         "MEMBERSHIP_PASSKEY_INVALID" => "لم يكتمل التحقق بالبصمة. حاول مرة أخرى.",
+        "MEMBERSHIP_UPGRADE_UNAVAILABLE" => "لتفعيل البصمة امسح رمز العضوية عند البائع أولاً.",
         "MEMBERSHIP_PASSKEY_UNKNOWN" => "لا توجد بطاقة لهذه البصمة. اطلب من البائع رمز العضوية.",
         _ => "تعذر إنشاء البطاقة الآن. حاول بعد قليل.",
     };

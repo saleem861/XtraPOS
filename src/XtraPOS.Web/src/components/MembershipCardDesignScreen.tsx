@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { cardBackgrounds, createMembershipCardDesignClient, previewFace, type CardDesign, type CardDesignView } from "../api/membershipCardDesign";
 import type { DeviceSession } from "../types/setup";
 import { formatDateTime } from "../dateFormat";
+import { cardIconPngs } from "../membership/cardIcon";
 import { MembershipCardFace } from "./MembershipCardFace";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
@@ -54,7 +55,25 @@ export function MembershipCardDesignScreen({ session, onBack }: { session: Devic
     }
   }
 
+  /** الأيقونة تُحفظ فور اختيارها (مستقلة عن «حفظ التصميم»)، فلا تضيع تعديلات الحقول غير المحفوظة. */
+  async function changeIcon(file: File | null) {
+    setPending(true);
+    setError("");
+    setMessage("");
+    try {
+      const saved = file ? await client.saveIcon(await cardIconPngs(file)) : await client.deleteIcon();
+      setView(saved);
+      setMessage(file ? "تم حفظ الأيقونة. تظهر لمن يثبّت بطاقته من الآن." : "حُذفت الأيقونة. تعود أيقونة VellPOS.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "تعذر حفظ الأيقونة.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   const face = view ? previewFace(design, view) : null;
+  const legacy = view?.legacyMembers ?? 0;
+  const converted = view?.legacyConverted ?? 0;
   return (
     <section className="card settings-screen card-design" style={{ position: "relative" }}>
       <ScreenHeader title="تصميم بطاقة العضوية" onBack={onBack} />
@@ -110,11 +129,39 @@ export function MembershipCardDesignScreen({ session, onBack }: { session: Devic
                 <input aria-label="التصنيف لمن لم يسجل بعد" maxLength={30} placeholder={view.defaults.tier} value={design.defaultTierText ?? ""} onChange={(event) => change({ defaultTierText: event.target.value })} />
               </label>
             ) : null}
+            <fieldset className="card-design-icon">
+              <legend>أيقونة البطاقة على هاتف الزبون</legend>
+              <div>
+                {view.icon ? <img src={view.icon} alt="أيقونة البطاقة" width={64} height={64} /> : <span className="card-design-icon-empty" aria-hidden="true">VellPOS</span>}
+                <label className="ghost-button">
+                  {view.icon ? "تغيير الصورة" : "رفع صورة"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    aria-label="صورة الأيقونة"
+                    disabled={pending}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0] ?? null;
+                      event.target.value = "";
+                      if (file) void changeIcon(file);
+                    }}
+                  />
+                </label>
+                {view.icon ? <button type="button" className="ghost-button" disabled={pending} onClick={() => void changeIcon(null)}>حذف</button> : null}
+              </div>
+              <small>شعار المحل (مربع أفضل). يظهر مع اسم الشركة حين يثبّت الزبون بطاقته على شاشته الرئيسية. بلا صورة تظهر أيقونة VellPOS.</small>
+            </fieldset>
             <div className="card-design-actions">
               <button type="button" className="ghost-button" disabled={pending} onClick={() => change({ ...empty })}>القيم الافتراضية</button>
               <button className="primary-button" type="submit" disabled={pending}>حفظ التصميم</button>
             </div>
             {view.updatedAt ? <p className="card-design-hint">آخر حفظ: {formatDateTime(view.updatedAt)}{view.updatedByName ? ` · ${view.updatedByName}` : ""}</p> : null}
+            {legacy > 0 ? (
+              <p className="card-design-legacy" role="status">
+                أعضاء حسابات Google/Apple: تحوّل إلى البطاقة <strong>{converted}</strong> من <strong>{legacy}</strong>
+                {legacy > converted ? `، وبقي ${legacy - converted}.` : ". اكتمل التحويل."}
+              </p>
+            ) : null}
             {error ? <p className="form-error">{error}</p> : null}
             {message ? <p className="update-result is-ok" role="status">{message}</p> : null}
           </div>
