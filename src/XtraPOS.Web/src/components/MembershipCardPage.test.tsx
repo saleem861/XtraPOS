@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MembershipCardPage, walletTicketKey } from "./MembershipCardPage";
+import { offlineCardKey, offlineCode } from "../membership/offlineCard";
 
 const card = { number: "9944000000000000", spaced: "9944 0000 0000 0000", name: "أحمد خليل", title: "عالم المدخن", subtitle: "بطاقة عضوية", address: null, background: "#1F3A5F", tier: "عضو" };
 
@@ -136,6 +137,73 @@ describe("MembershipCardPage", () => {
     expect(get).toHaveBeenCalledTimes(1);
     expect(screen.getByText("أحمد خليل")).toBeTruthy();
     expect(screen.getByText(/صالح دقيقة واحدة ولمسح واحد/)).toBeTruthy();
+  });
+
+  it("makes the same offline code as the server for a card key (MembershipPasskeyTests vector)", async () => {
+    // مفتاح الشركة 1..32، البطاقة 9944123456789015، الوقت 19 ديسمبر 2026 10:00 UTC.
+    const code = await offlineCode("9944123456789015", "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", Date.UTC(2026, 11, 19, 10, 0, 0));
+    expect(code).toBe("9947030448800123456789018960231408");
+    expect(await offlineCode("7290001234567", "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", Date.now())).toBe("");
+  });
+
+  it("keeps the card on the phone and opens it by fingerprint with no internet, without the short number", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const verified = new Uint8Array(37);
+    verified[32] = 0x05;
+    const get = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), authenticatorData: verified.buffer, signature: bytes("sig") } }));
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    const own = { ...card, number: "9944123456789015" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.endsWith("/my-card/options")) return { ok: true, status: 200, json: async () => ({ state: "state-2", publicKey: { challenge: "Y2hhbGxlbmdl", rpId: "localhost", userVerification: "required", timeout: 1000 } }) };
+      return { ok: true, status: 200, json: async () => ({ session: "session-2", code: "9945000000000009", otp: "4821", seconds: 60, passkey: true, card: own, offlineKey: "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg" }) };
+    }));
+    const first = render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy());
+    const saved = JSON.parse(localStorage.getItem(offlineCardKey)!);
+    expect(saved.key).toBe("urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg");
+    expect(saved.card.number).toBe("9944123456789015");
+    expect(saved.credential).toBe("Y3JlZA");
+    first.unmount();
+
+    // الزيارة التالية: لا إنترنت. البصمة يتحقق منها الهاتف، والرمز يولّده بنفسه.
+    get.mockClear();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText(/بطاقتك تعمل بلا إنترنت/)).toBeTruthy());
+    expect(get).toHaveBeenCalledTimes(1);
+    const asked = (get.mock.calls[0] as unknown as [{ publicKey: { allowCredentials: { id: ArrayBuffer }[]; userVerification: string } }])[0].publicKey;
+    expect(asked.userVerification).toBe("required");
+    expect(new TextDecoder().decode(asked.allowCredentials[0].id)).toBe("cred");
+    expect(screen.getByText("أحمد خليل")).toBeTruthy();
+    expect(screen.getByText(/الرقم القصير متوقف/)).toBeTruthy();
+    expect(screen.queryByText(/أو أعطِ البائع هذا الرقم/)).toBeNull();
+  });
+
+  it("does not open the saved card offline when the fingerprint was not verified", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    localStorage.setItem(offlineCardKey, JSON.stringify({ key: "urPAM1m0sDqSlqlUiDAta9X_fpnaJmYpDWTbTGsDdcg", card: { ...card, number: "9944123456789015" } }));
+    const get = vi.fn(async () => { throw new DOMException("cancelled", "NotAllowedError"); });
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي بالبصمة" }));
+    await waitFor(() => expect(screen.getByText(/لم تكتمل البصمة/)).toBeTruthy());
+    expect(screen.queryByText(/بطاقتك تعمل بلا إنترنت/)).toBeNull();
+  });
+
+  it("asks for the internet to reactivate the card when nothing is saved on the phone (browsing data cleared)", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const get = vi.fn();
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get } });
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText(/يجب الاتصال بالإنترنت لإعادة تفعيل بطاقة عضويتك/)).toBeTruthy());
+    expect(get).not.toHaveBeenCalled();
   });
 
   it("shows a card just made by an old member without a second fingerprint, with the shop icon and a signed code", async () => {

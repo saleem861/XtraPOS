@@ -15,7 +15,15 @@ namespace XtraPOS.Api.Membership;
 public static class MembershipSignedCode
 {
     public const string Prefix = "9946";
+    /// <summary>
+    /// «البطاقة بلا إنترنت» (المالك، 19 ديسمبر 2026): هاتف الزبون يولّد الرمز بنفسه بعد البصمة، بمفتاح خاص ببطاقته
+    /// (مشتق من مفتاح الشركة ورقم البطاقة) استلمه حين فتح بطاقته والإنترنت متاح. الصيغة نفسها ببادئة 9947،
+    /// ووقت الإصدار من ساعة الهاتف. جهاز الفرع يشتق مفتاح البطاقة ويتحقق بلا شبكة. الرقم القصير (OTP) لا يعمل معه.
+    /// </summary>
+    public const string OfflinePrefix = "9947";
     public const int Length = 34;
+    /// <summary>فرق مقبول بين ساعة هاتف الزبون وساعة الجهاز الذي يتحقق من الرمز المولَّد على الهاتف.</summary>
+    public static readonly TimeSpan OfflineWindow = TimeSpan.FromMinutes(5);
     private static readonly DateTime Epoch = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
     public static string? Create(string? cardNumber, DateTime utcNow, byte[]? secret)
@@ -45,13 +53,41 @@ public static class MembershipSignedCode
             if (digit == '\0' || digits.Length == Length) return null;
             digits.Append(digit);
         }
-        return digits.Length == Length && digits.ToString().StartsWith(Prefix, StringComparison.Ordinal) ? digits.ToString() : null;
+        var text = digits.ToString();
+        return digits.Length == Length && (text.StartsWith(Prefix, StringComparison.Ordinal) || text.StartsWith(OfflinePrefix, StringComparison.Ordinal)) ? text : null;
+    }
+
+    /// <summary>مفتاح بطاقة واحدة: يُسلَّم لهاتف صاحبها فقط، فلا يولّد به رمزاً لبطاقة غيره.</summary>
+    public static byte[]? CardKey(byte[]? secret, string? cardNumber) =>
+        secret is { Length: >= 16 } && MembershipWalletCard.IsNumber(cardNumber)
+            ? HMACSHA256.HashData(secret, Encoding.ASCII.GetBytes("card:" + cardNumber))
+            : null;
+
+    /// <summary>ما يولّده هاتف الزبون بلا إنترنت (هنا للاختبار والمطابقة مع offlineCard.ts).</summary>
+    public static string? CreateOffline(string? cardNumber, DateTime utcNow, byte[]? cardKey)
+    {
+        if (cardKey is not { Length: >= 16 } || !MembershipWalletCard.IsNumber(cardNumber)) return null;
+        var seconds = (long)(utcNow - Epoch).TotalSeconds;
+        if (seconds is < 0 or > 999_999_999) return null;
+        var payload = OfflinePrefix + seconds.ToString("D9") + cardNumber!.Substring(MembershipWalletCard.Prefix.Length, 11);
+        return payload + Signature(payload, cardKey);
+    }
+
+    /// <summary>رمز ولّده هاتف الزبون: رقم البطاقة ووقت الإصدار (بساعة الهاتف) إن صحّ توقيعه بمفتاح بطاقته. لا يفحص الوقت.</summary>
+    public static (string Number, DateTime IssuedAtUtc)? ReadOffline(string? code, byte[]? secret)
+    {
+        if (secret is not { Length: >= 16 } || Normalize(code) is not string clean || !clean.StartsWith(OfflinePrefix, StringComparison.Ordinal)) return null;
+        var payload = clean[..(Length - 10)];
+        var number = MembershipWalletCard.FromBody(payload.Substring(OfflinePrefix.Length + 9, 11));
+        if (number is null || CardKey(secret, number) is not { } key) return null;
+        if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Signature(payload, key)), Encoding.ASCII.GetBytes(clean[^10..]))) return null;
+        return (number, Epoch.AddSeconds(long.Parse(payload.AsSpan(OfflinePrefix.Length, 9))));
     }
 
     /// <summary>رقم البطاقة ووقت الإصدار إن صحّ التوقيع بهذا المفتاح، وإلا null. لا يفحص الوقت.</summary>
     public static (string Number, DateTime IssuedAtUtc)? Read(string? code, byte[]? secret)
     {
-        if (secret is not { Length: >= 16 } || Normalize(code) is not string clean) return null;
+        if (secret is not { Length: >= 16 } || Normalize(code) is not string clean || !clean.StartsWith(Prefix, StringComparison.Ordinal)) return null;
         var payload = clean[..(Length - 10)];
         if (!CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Signature(payload, secret)), Encoding.ASCII.GetBytes(clean[^10..]))) return null;
         var number = MembershipWalletCard.FromBody(payload.Substring(Prefix.Length + 9, 11));

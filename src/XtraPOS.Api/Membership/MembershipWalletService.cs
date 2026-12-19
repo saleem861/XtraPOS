@@ -33,6 +33,8 @@ public sealed record MembershipPasskeyOpened(MembershipWalletCardFace Face, stri
 {
     public Guid? BusinessId { get; init; }
     public string? IconVersion { get; init; }
+    /// <summary>مفتاح هذه البطاقة (base64url) ليولّد هاتف صاحبها رمزها بلا إنترنت. null إن لم تُعرف شركتها.</summary>
+    public string? OfflineKey { get; init; }
 }
 
 /// <summary>
@@ -678,6 +680,9 @@ public sealed class MembershipWalletService(
             issued)
         {
             BusinessId = businessId,
+            OfflineKey = MembershipSignedCode.CardKey(secrets.GetOrCreate(businessId), face.Number) is { } key
+                ? Convert.ToBase64String(key).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+                : null,
         };
     }
 
@@ -717,11 +722,13 @@ public sealed class MembershipWalletService(
             // الرمز الموقّع: يتحقق منه هذا الجهاز بمفتاح الشركة المحفوظ عنده، فيعمل والإنترنت مقطوع.
             var now = DateTime.UtcNow;
             var secret = secrets.Find(businessId);
-            var read = MembershipSignedCode.Read(signed, secret);
+            // 9947: رمز ولّده هاتف الزبون بلا إنترنت بمفتاح بطاقته، ووقته من ساعة الهاتف.
+            var online = MembershipSignedCode.Read(signed, secret);
+            var read = online ?? MembershipSignedCode.ReadOffline(signed, secret);
             if (read is not null)
             {
-                // مع الموقع المهلة دقيقة بساعة الموقع. بلا شبكة تُقبل 5 دقائق لفرق ساعة هذا الجهاز، والرمز لمسح واحد عنده.
-                var window = burn is null ? MembershipLiveCode.Lifetime + TimeSpan.FromSeconds(15) : TimeSpan.FromMinutes(5);
+                // مع الموقع المهلة دقيقة بساعة الموقع. بلا شبكة (أو رمز من ساعة الهاتف) تُقبل 5 دقائق لفرق الساعات، والرمز لمسح واحد.
+                var window = burn is null && online is not null ? MembershipLiveCode.Lifetime + TimeSpan.FromSeconds(15) : MembershipSignedCode.OfflineWindow;
                 var age = now - read.Value.IssuedAtUtc;
                 if (age > window || age < -window || !secrets.Use(signed, now)) return ("Expired", null, null);
                 if (burn is not null)

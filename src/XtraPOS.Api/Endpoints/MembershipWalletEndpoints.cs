@@ -136,6 +136,7 @@ public static class MembershipWalletEndpoints
         card = Face(opened.Face),
         business = opened.BusinessId,
         icon = opened.IconVersion,
+        offlineKey = opened.OfflineKey,
     };
 
     // ---------------------------------------------------------------- ترقية أعضاء Google/Apple القدامى

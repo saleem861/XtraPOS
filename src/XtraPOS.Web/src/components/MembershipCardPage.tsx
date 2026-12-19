@@ -4,6 +4,7 @@ import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./Membersh
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
+import { cacheCardShell, confirmOwner, offlineCode, offlineCodeSeconds, readOfflineCard, saveOfflineCard } from "../membership/offlineCard";
 
 /** بطاقة هذا الهاتف (مشفّرة من الخادم): مسح الرمز مرة أخرى يعيد البطاقة نفسها بدل إنشاء بطاقة جديدة. */
 export const walletTicketKey = "vellpos-wallet-card";
@@ -33,6 +34,10 @@ interface Issued {
   /** الشركة ونسخة أيقونتها المرفوعة في «تصميم بطاقة العضوية»: أيقونة الشاشة الرئيسية. */
   business?: string | null;
   icon?: string | null;
+  /** مفتاح هذه البطاقة: يحفظه الهاتف ليولّد رمزها بلا إنترنت. */
+  offlineKey?: string | null;
+  /** فُتحت بلا إنترنت: الرمز يولّده الهاتف بهذا المفتاح، ولا رقم قصير. */
+  offline?: string;
 }
 
 function takeOpened(): Issued | null {
@@ -82,8 +87,9 @@ function isInstalled() {
   return window.matchMedia?.("(display-mode: standalone)").matches === true || (navigator as { standalone?: boolean }).standalone === true;
 }
 
-async function post<T>(url: string, body: unknown): Promise<{ ok: boolean; status: number; body: T }> {
+async function post<T>(url: string, body: unknown, timeout?: number): Promise<{ ok: boolean; status: number; body: T }> {
   const response = await fetch(url, {
+    signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -118,6 +124,8 @@ function useCardApp(card: WalletCardFace | undefined, business?: string | null, 
 
 /** الرمز المتغير: QR (أو باركود لقارئ لا يقرأ QR) مع عدّاد، يتجدد تلقائياً قبل انتهائه. */
 function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void }) {
+  const offline = issued.offline ?? "";
+  const number = issued.card?.number ?? "";
   const [code, setCode] = useState(issued.code ?? "");
   const [otp, setOtp] = useState(issued.otp ?? "");
   const [left, setLeft] = useState(issued.seconds ?? 60);
@@ -140,6 +148,21 @@ function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void
       setLeft((value) => {
         const next = value - 1;
         // يتجدد قبل 8 ثوانٍ من انتهائه، فلا يمسح البائع رمزاً على وشك الانتهاء.
+        if (offline) {
+          // بلا إنترنت: الهاتف يولّد الرمز التالي بنفسه حين تنتهي الدقيقة.
+          if (next <= 0 && !renewing.current) {
+            renewing.current = true;
+            void offlineCode(number, offline, Date.now())
+              .then((fresh) => {
+                if (!fresh) return;
+                setCode(fresh);
+                setLeft(offlineCodeSeconds);
+              })
+              .catch(() => undefined)
+              .finally(() => { renewing.current = false; });
+          }
+          return Math.max(next, 0);
+        }
         if (next <= 8 && !renewing.current) {
           renewing.current = true;
           void post<{ code?: string; otp?: string | null; seconds?: number }>("/api/membership/my-card/code", { session: issued.session })
@@ -160,7 +183,7 @@ function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [issued.session, onExpired]);
+  }, [issued.session, onExpired, offline, number]);
 
   return (
     <div className="mc-live">
@@ -168,6 +191,7 @@ function LiveCode({ issued, onExpired }: { issued: Issued; onExpired: () => void
       {bars && barcode ? <span className="mc-number" dir="ltr">{spacedCardNumber(code)}</span> : null}
       {otp ? <span className="mc-live-otp"><small>أو أعطِ البائع هذا الرقم</small><strong dir="ltr" aria-label={`رقم الإدخال ${otp}`}>{otp.split("").join(" ")}</strong></span> : null}
       <div className="mc-live-bar" aria-hidden="true"><span style={{ width: `${Math.round((left / Math.max(total, 1)) * 100)}%` }} /></div>
+      {offline ? <span className="mc-live-offline">بلا إنترنت: الرمز يعمل، والرقم القصير متوقف حتى يعود الاتصال.</span> : null}
       <span className="mc-live-note">{left > 0 ? `الرمز يتجدد تلقائياً · ${left} ث` : "جارٍ تجديد الرمز…"}</span>
       {barcode ? <button type="button" className="mc-live-switch" onClick={() => setBars((value) => !value)}>{bars ? "إظهار رمز QR" : "القارئ لا يقرأ QR؟ أظهر باركود"}</button> : null}
     </div>
@@ -193,6 +217,9 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [steps, setSteps] = useState(false);
   const [installed, setInstalled] = useState(() => isInstalled());
   const started = useRef(false);
+  // تعذر الوصول إلى الموقع في هذه الجلسة: الضغطة التالية تفتح البطاقة المحفوظة مباشرة (البصمة تحتاج لمسة حديثة).
+  const unreachable = useRef(false);
+  const credential = useRef<string | null>(null);
   const passkeys = passkeysSupported();
   useCardApp(
     view.kind === "card" ? view.issued.card : view.kind === "form" ? view.context.card : undefined,
@@ -203,6 +230,11 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   function show(issued: Issued) {
     if (issued.ticket) saveTicket(issued.ticket);
     setView({ kind: "card", issued });
+    if (issued.passkey && issued.offlineKey && issued.card?.number) {
+      unreachable.current = false;
+      saveOfflineCard({ key: issued.offlineKey, card: issued.card, business: issued.business, icon: issued.icon, credential: credential.current });
+      void cacheCardShell();
+    }
     // العنوان بلا رمز: ما يُثبَّت على الشاشة الرئيسية هو صفحة «بطاقتي» لا رمز المحل.
     if (issued.passkey && token) window.history.replaceState(null, "", "/membership/card");
   }
@@ -239,6 +271,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         created = null;
       }
       if (!created) return "لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.";
+      credential.current = created.id;
       const result = await post<Issued>(`${resource}/passkey`, { ...body, ...created, state: options.body.state });
       if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       show(result.body);
@@ -251,11 +284,48 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   }
 
   /** فتح البطاقة من الأيقونة المثبتة: بصمة صاحبها فقط، ثم يظهر الرمز المتغير. */
+  /** بلا إنترنت: بصمة صاحب الهاتف ثم رمز يولّده الهاتف من البطاقة المحفوظة فيه. */
+  async function openOffline(quiet: boolean) {
+    const saved = readOfflineCard();
+    if (!saved) {
+      // لا بطاقة محفوظة في هذا الهاتف (لم تُفتح بعد التحديث، أو مُسحت بيانات التصفح).
+      setError("يجب الاتصال بالإنترنت لإعادة تفعيل بطاقة عضويتك. اتصل بالإنترنت ثم افتح البطاقة ببصمتك مرة واحدة، وبعدها تعمل بلا إنترنت.");
+      return;
+    }
+    if (!await confirmOwner(saved)) {
+      if (!quiet) setError("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
+      return;
+    }
+    const code = await offlineCode(saved.card.number, saved.key, Date.now()).catch(() => "");
+    if (!code) {
+      setError("تعذر توليد الرمز بلا إنترنت. اتصل بالإنترنت ثم افتح بطاقتك.");
+      return;
+    }
+    setError("");
+    setView({ kind: "card", issued: { passkey: true, card: saved.card, business: saved.business, icon: saved.icon, code, seconds: offlineCodeSeconds, offline: saved.key } });
+  }
+
   async function open(quiet = false) {
     setBusy(true);
     if (!quiet) setError("");
     try {
-      const options = await post<{ state?: string; publicKey?: Parameters<typeof readPasskey>[0] }>("/api/membership/my-card/options", {});
+      if (navigator.onLine === false || unreachable.current) {
+        // الضغطة الثانية بعد تعذر الاتصال: نجرب الموقع سريعاً إن قال الهاتف إنه متصل، وإلا فالبطاقة المحفوظة.
+        const back = navigator.onLine !== false && await fetch("/api/membership/my-card/options", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(2500) }).then((response) => response.ok, () => false);
+        if (!back) {
+          await openOffline(quiet);
+          return;
+        }
+        unreachable.current = false;
+      }
+      let options: Awaited<ReturnType<typeof post<{ state?: string; publicKey?: Parameters<typeof readPasskey>[0] }>>>;
+      try {
+        options = await post<{ state?: string; publicKey?: Parameters<typeof readPasskey>[0] }>("/api/membership/my-card/options", {}, 6000);
+      } catch {
+        unreachable.current = true;
+        await openOffline(quiet);
+        return;
+      }
       if (!options.ok || !options.body.publicKey || !options.body.state) throw new Error("options");
       let read: Awaited<ReturnType<typeof readPasskey>>;
       try {
@@ -267,7 +337,19 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         if (!quiet) setError("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
         return;
       }
-      const result = await post<Issued>("/api/membership/my-card/open", { ...read, state: options.body.state });
+      credential.current = read.id;
+      let result: Awaited<ReturnType<typeof post<Issued>>>;
+      try {
+        result = await post<Issued>("/api/membership/my-card/open", { ...read, state: options.body.state }, 8000);
+      } catch {
+        // انقطع الاتصال بعد البصمة: البصمة تمّت للتو، فتظهر البطاقة المحفوظة برمز يولّده الهاتف.
+        unreachable.current = true;
+        const saved = readOfflineCard();
+        const code = saved ? await offlineCode(saved.card.number, saved.key, Date.now()).catch(() => "") : "";
+        if (saved && code) setView({ kind: "card", issued: { passkey: true, card: saved.card, business: saved.business, icon: saved.icon, code, seconds: offlineCodeSeconds, offline: saved.key } });
+        else setError("يجب الاتصال بالإنترنت لإعادة تفعيل بطاقة عضويتك. اتصل بالإنترنت ثم افتح البطاقة ببصمتك مرة واحدة، وبعدها تعمل بلا إنترنت.");
+        return;
+      }
       if (!result.ok || !result.body.card) {
         setError(result.body.message || "تعذر فتح البطاقة الآن. حاول بعد قليل.");
         return;
@@ -407,7 +489,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const { issued } = view;
   const card = issued.card!;
   const apple = isApplePhone();
-  const live = Boolean(issued.passkey && issued.code && issued.session);
+  const live = Boolean(issued.passkey && issued.code && (issued.session || issued.offline));
   return (
     <MembershipPhoneShell tone="success" title={live ? "أظهر الرمز للبائع" : "بطاقتك جاهزة"}>
       {/* زر التثبيت أعلى الصفحة: يظهر بلا تمرير. المتصفح لا يفتح نافذة التثبيت إلا بلمسة من الزبون. */}
@@ -430,10 +512,12 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
           ) : null}
         </>
       ) : null}
-      <MembershipCardFace card={card} live={live ? <LiveCode issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
+      <MembershipCardFace card={card} live={live ? <LiveCode key={issued.offline ? "offline" : issued.session} issued={issued} onExpired={() => { setError(""); setView({ kind: "open" }); }} /> : undefined} />
       {!live ? <p className="mcp-hint">صوّر الشاشة أو احتفظ بهذه الصفحة، وأظهر الباركود للبائع في زيارتك القادمة.</p> : null}
       {issued.delivered ? (
         <p className="mcp-hint">{issued.kind === "Enrollment" ? "وصلت بطاقتك للبائع، وهو يربطها بحسابك الآن." : "وصلت بطاقتك للبائع الآن."}</p>
+      ) : live && issued.offline ? (
+        <p className="mcp-hint">بطاقتك تعمل بلا إنترنت. الرمز يتجدد كل دقيقة ولمسح واحد.</p>
       ) : live ? (
         <p className="mcp-hint">الرمز صالح دقيقة واحدة ولمسح واحد، فصورته لا تنفع أحداً.</p>
       ) : null}
