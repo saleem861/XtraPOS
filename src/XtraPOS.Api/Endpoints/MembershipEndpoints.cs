@@ -627,13 +627,20 @@ public static class MembershipEndpoints
                     }
                 });
         }
+        // الموقع لم يرد (إنترنت الفرع متقطع): الختم نفسه يُحسب هنا بمفتاح الشركة المحفوظ على هذا الجهاز،
+        // فلا يظهر رمز بلا ختم يرفضه الموقع حين يمسحه الزبون من هاتفه (حالة الفرع الأول 19 ديسمبر 2026).
+        var siteStamp = stamp is not null;
+        stamp ??= agent is null
+            ? null
+            : MembershipCounterStamp.Create(http.RequestServices.GetService<MembershipCodeSecrets>()?.Find(device.BusinessId), counter.Token, DateTime.UtcNow);
         var phoneUrl = PhonePage(http, membership, "/membership/counter/" + counter.Token);
         if (phoneUrl is null)
         {
             return Results.Json(new { message = "رابط العضوية غير معد على الموقع العام." }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
         // stamp: ختم يصدره الموقع ويتجدد كل دقيقة؛ شاشة البيع تعيد طلبه وترسم الرمز به، فلا ينفع رابط محفوظ.
-        return Results.Ok(new { token = counter.Token, day = counter.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), phoneUrl, stamp });
+        // online: الموقع ردّ الآن (يلوّن «إدخال OTP»)؛ الختم وحده قد يكون محلياً.
+        return Results.Ok(new { token = counter.Token, day = counter.Day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), phoneUrl, stamp, online = siteStamp });
     }
 
     private static async Task<IResult> WatchCounterAsync(HttpContext http, AuthService auth, MembershipService membership, CounterWatchRequest? request, CancellationToken cancellationToken)
