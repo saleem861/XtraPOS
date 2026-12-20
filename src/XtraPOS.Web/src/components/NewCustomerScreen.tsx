@@ -28,6 +28,7 @@ import {
   nextCustomerField,
   normalizeCallingCodes,
   otpCodeLength,
+  phoneOtpEnabled,
   prefixRetryAllowed,
   splitPastedCallingCode,
   usesDesktopCustomerKeyboard,
@@ -91,7 +92,9 @@ function FieldCombo({ id, label, value, placeholder, options, onChange, onKeyDow
   );
 }
 
-export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false, scannedAccount = "" }: {
+export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false, scannedAccount = "", phoneOtp = phoneOtpEnabled }: {
+  /** يظهر إرسال رمز التحقق للهاتف (مخفي افتراضياً، انظر phoneOtpEnabled). */
+  phoneOtp?: boolean;
   session: DeviceSession;
   /** حساب ممسوح عند البيع غير مربوط بزبون: يظهر في خانة العضوية ويُربط بعد الحفظ. */
   scannedAccount?: string;
@@ -723,7 +726,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
         <div className="new-customer-row">
           <label><span>رقم الزبون <i>*</i></span><input id="customer-number" aria-label="رقم الزبون" inputMode="tel" value={customerNumber} onChange={(event) => changeCustomerNumber(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-number")} /></label>
           <label><span>اسم الزبون <i>*</i></span><input id="customer-name" aria-label="اسم الزبون" value={name} onChange={(event) => setName(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-name")} /></label>
-          <label><span>رقم الهاتف للتحقق <i>*</i></span><input id="customer-phone" aria-label="رقم الهاتف للتحقق" inputMode="tel" value={whatsAppLocal} onChange={(event) => changeWhatsApp(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-phone")} /></label>
+          <label><span>{phoneOtp ? <>رقم الهاتف للتحقق <i>*</i></> : "رقم الهاتف"}</span><input id="customer-phone" aria-label={phoneOtp ? "رقم الهاتف للتحقق" : "رقم الهاتف"} inputMode="tel" value={whatsAppLocal} onChange={(event) => changeWhatsApp(event.target.value)} onKeyDown={(event) => onEnter(event, "customer-phone")} /></label>
           <label className="new-customer-country"><span>مقدمة الدولة</span>
             <FieldCombo id="customer-country" label="مقدمة الدولة" value={countryCode} placeholder="اختر" options={codes.map((country) => ({ value: country.code, label: countryOptionLabel(country) }))} onChange={(code) => { setCountryCode(code); setVerifiedDestination(null); }} onKeyDown={(event) => onEnter(event, "customer-country")} />
           </label>
@@ -788,11 +791,12 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
             <span className="customer-save-spinner" />
           </div>
         ) : null}
-        {verifiedDestination ? <p className="new-customer-success">تم التحقق من رقم الهاتف بنجاح</p> : null}
+        {phoneOtp && verifiedDestination ? <p className="new-customer-success">تم التحقق من رقم الهاتف بنجاح</p> : null}
         </fieldset>
       {!readOnly || customerId ? <CustomerMembershipSection key={pendingEnrollment || customerId || "new"} session={session} identityKey={membershipDisplay} customerId={customerId || savedCustomerId || ""} canUnlink={!readOnly && (permissions.includes("Customers.Manage") || permissions.includes("System.Administer"))} canExcept={permissions.includes("Customers.Manage") || permissions.includes("System.Administer")} exceptionLocked={readOnly} canApproveException={permissions.includes("System.Administer")} pendingEnrollment={Boolean(pendingEnrollment)} onException={setSkipMembership} onBeforeEnroll={() => writeNewCustomerDraft({ customerNumber, name, whatsAppLocal, countryCode, classificationId, priceTypeId, discount, notes })} onPending={(attemptId, display) => { if (!attemptId) { sessionStorage.removeItem(pendingEnrollmentKey); setPendingEnrollment(""); setMembershipDisplay(""); setMessage("مفتاح التعريف مستخدم بالفعل."); return; } sessionStorage.setItem(pendingEnrollmentKey, attemptId); setPendingEnrollment(attemptId); setMembershipDisplay(display); setMessage("تم التحقق بنجاح"); }} /> : null}
       {readOnly ? null : (
-      <div className="new-customer-actions">
+      <div className={phoneOtp ? "new-customer-actions" : "new-customer-actions is-save-only"}>
+        {phoneOtp ? <>
         <button id="send-code" className="send-button" type="button" onClick={() => void send()} onKeyDown={(event) => onEnter(event, "send-code")}><Send aria-hidden="true" />إرسال رمز التحقق</button>
         <div className="new-customer-otp" dir="ltr">
           {otp.map((digit, index) => (
@@ -806,6 +810,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
         </div>
         <button id="verify-code" className="verify-button" type="button" disabled={otp.join("").length !== otpCodeLength || !verificationId} onClick={() => void verify()} onKeyDown={(event) => onEnter(event, "verify-code")}><ShieldCheck aria-hidden="true" />التحقق من الرمز</button>
         <button className="resend-button" type="button" disabled={wait > 0 || !verificationId} onClick={() => void send()}>{wait > 0 ? `00:${String(wait).padStart(2, "0")}` : "إعادة الإرسال"}</button>
+        </> : null}
         <button id="save-customer" className="save-button" type="button" disabled={!saveEnabled || saveUi === "saving"} onClick={() => void save()}><Save aria-hidden="true" />{customerId ? "حفظ" : "حفظ الزبون"}</button>
       </div>
       )}

@@ -53,6 +53,12 @@ export function whatsAppLocalFromCustomerNumber(customerNumber: string): string 
 
 export const otpCodeLength = 4;
 
+/**
+ * التحقق برسالة نصية (OTP) في إضافة/تعديل زبون: مخفي بطلب المالك (20 ديسمبر 2026).
+ * الكود باقٍ كما هو؛ لإرجاعه اجعل القيمة true.
+ */
+export const phoneOtpEnabled = false;
+
 /** أنواع الزبائن من أقل خصم لأعلى خصم (ترتيب المالك، 16 ديسمبر): عادي، مميز، برونزي، فضي، ذهبي، مستهلك كبير، محل تجاري. */
 export const customerTypeOrder = ["عادي", "زبون مميز", "برونزي", "فضي", "ذهبي", "مستهلك كبير", "محل تجاري"] as const;
 

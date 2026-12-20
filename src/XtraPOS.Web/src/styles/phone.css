@@ -1509,3 +1509,5 @@ html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance small { f
 html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance strong { font-size: 16px; }
 /* المجموع وحده (بلا رصيد سابق) يبقى بنصف السطر؛ مع الرصيد يصيران خانتين متجاورتين. */
 html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance + .purchase-total-box { flex-direction: column; justify-content: center; gap: 0; }
+
+html.is-phone .new-customer-actions.is-save-only .save-button { width: 100%; }

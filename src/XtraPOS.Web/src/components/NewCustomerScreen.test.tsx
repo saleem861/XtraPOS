@@ -40,7 +40,7 @@ describe("إضافة زبون جديد", () => {
       if (String(url).includes("/api/customers/") && (!init || init.method === "GET")) return json({ customerId: "customer-1", name: "سليم", customerNumber: "0592594707", priceCode: "Price0", classificationName: "عادي" });
       return json({ customer: { customerId: "customer-1", name: "سليم", customerNumber: "0592594707", rowVersion: "AQIDBAUGBwg=", phoneVerificationStatus: "Verified", whatsAppPhoneE164: "+972592594707", priceCode: "Price0", classificationName: "عادي" } });
     }));
-    render(<NewCustomerScreen session={session} onBack={() => undefined} onSaved={(id) => saved.push(id)} />);
+    render(<NewCustomerScreen session={session} phoneOtp onBack={() => undefined} onSaved={(id) => saved.push(id)} />);
     expect((await screen.findByRole("button", { name: "حفظ الزبون" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "تشخيص Passkey" })).toBeNull();
     fireEvent.change(screen.getByLabelText("رقم الزبون"), { target: { value: "0592594707" } });
@@ -114,7 +114,7 @@ describe("إضافة زبون جديد", () => {
       return json({});
     }));
     vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })));
-    render(<NewCustomerScreen session={session} customerId="customer-1" onBack={() => undefined} onSaved={() => undefined} />);
+    render(<NewCustomerScreen session={session} customerId="customer-1" phoneOtp onBack={() => undefined} onSaved={() => undefined} />);
     const notes = await screen.findByLabelText("ملاحظات");
     expect(notes.closest(".is-second")?.lastElementChild?.contains(notes)).toBe(true);
     expect(screen.getAllByLabelText(/رمز /)).toHaveLength(4);
@@ -139,6 +139,25 @@ describe("إضافة زبون جديد", () => {
     expect(screen.getByRole("region", { name: "الأسعار الاستثنائية للزبون" })).toBeTruthy();
     expect(screen.getByText("الأصناف الاستثنائية الحالية")).toBeTruthy();
     expect(screen.queryByLabelText("رقم الزبون")).toBeNull();
+  });
+
+  it("hides the phone OTP by default and leaves only the save button", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/classifications")) return json({ classifications: [] });
+      if (String(url).endsWith("/price-types")) return json([]);
+      if (String(url).endsWith("/calling-codes")) return json([]);
+      return json({});
+    }));
+    render(<NewCustomerScreen session={session} onBack={() => undefined} onSaved={() => undefined} />);
+    const notes = await screen.findByLabelText("ملاحظات");
+    expect(screen.getByLabelText("رقم الهاتف")).toBeTruthy();
+    expect(screen.queryByLabelText("رقم الهاتف للتحقق")).toBeNull();
+    expect(screen.queryByRole("button", { name: /إرسال رمز التحقق/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /التحقق من الرمز/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /إعادة الإرسال/ })).toBeNull();
+    expect(screen.queryAllByLabelText(/رمز \d/)).toHaveLength(0);
+    expect(document.querySelector(".new-customer-actions.is-save-only")).toBeTruthy();
+    expect(notes).toBeTruthy();
   });
 
   it("renders the custom keyboard only for a fine pointer with hover", async () => {
