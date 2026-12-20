@@ -41,7 +41,7 @@ public sealed record CashBudgetReviewSummary(int Count, decimal Total, int Rever
 /// <summary>
 /// «التدقيق والمراجعة ← الميزانيات»: استعراض ميزانيات الجرار وعكسها. لا حذف: العكس قيد ميزانية إضافي بالسالب
 /// (ReversalOfBudgetID) على نفس الفرع والنقطة، فيرتفع المتوقع في الجرار ويصير صافي الميزانية صفراً.
-/// المدير (إدارة النظام) يرى كل الفروع، والمشرف فرعه فقط.
+/// المدير والمشرف يريان كل الفروع (AuditReviewAccess)، ومن عنده مراجعة الجرد فقط يرى فرعه.
 /// </summary>
 public sealed class CashBudgetReviewService(SqlConnectionFactory connections, SyncEndpointStore endpoints, CashBudgetService budgets)
 {

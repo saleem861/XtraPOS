@@ -148,7 +148,7 @@ public static class CashDrawerMovementsEndpoints
         }
 
         var codes = await permissions.GetPermissionCodesAsync(current.UserId, cancellationToken);
-        var manageAll = codes.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
+        var manageAll = AuditReviewAccess.IsFullReviewer(current, codes);
         if (!manageAll && !codes.Contains(PermissionCodes.CashDrawerReview, StringComparer.Ordinal))
         {
             return (Results.Forbid(), null, false);
