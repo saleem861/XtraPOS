@@ -246,6 +246,24 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
         {
             Directory.CreateDirectory(root);
 
+            if (OperatingSystem.IsWindows())
+            {
+                // قرص NVMe على ويندوز 11 بقطاع أكبر من 4 كيلوبايت: SQL Server يُثبَّت ولا تعمل خدمته أبداً.
+                // يُضبط الإعداد الموثّق من Microsoft قبل التثبيت، ويلزم إعادة تشغيل الحاسوب مرة واحدة.
+                if (await PrepareSectorSizeAsync(root) is { } restartMessage)
+                {
+                    Fail(restartMessage);
+                    return;
+                }
+
+                // نسخة VELLPOS مثبّتة من محاولة سابقة وخدمتها متوقفة: تُشغَّل بدل تثبيتها من جديد (التثبيت فوقها يفشل).
+                if (InstanceRegistered(InstanceName))
+                {
+                    await StartExistingInstanceAsync(ready);
+                    return;
+                }
+            }
+
             // 1) المُنزِّل الصغير من Microsoft، بالحجم المنزَّل.
             var bootstrapper = Path.Combine(root, "SQL2022-SSEI-Expr.exe");
             long received = 0, length = 0;
@@ -339,6 +357,129 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
             {
             }
         }
+    }
+
+    /// <summary>أكبر حجم قطاع فيزيائي يذكره fsutil fsinfo sectorinfo (Atomicity/Performance)، أو null إن لم يُقرأ.</summary>
+    public static int? PhysicalSectorBytes(string? fsutilOutput)
+    {
+        if (string.IsNullOrWhiteSpace(fsutilOutput)) return null;
+        int? largest = null;
+        foreach (var line in fsutilOutput.Split('\n'))
+        {
+            var parts = line.Split(':', 2);
+            if (parts.Length != 2) continue;
+            var name = parts[0].Trim();
+            if (!name.StartsWith("PhysicalBytesPerSectorFor", StringComparison.OrdinalIgnoreCase)) continue;
+            var digits = new string(parts[1].Trim().TakeWhile(char.IsDigit).ToArray());
+            if (int.TryParse(digits, out var bytes) && bytes > 0) largest = Math.Max(largest ?? 0, bytes);
+        }
+
+        return largest;
+    }
+
+    /// <summary>SQL Server يدعم قطاعات 512 و4096 بايت فقط.</summary>
+    public static bool SectorSizeUnsupported(int? physicalBytes) => physicalBytes > 4096;
+
+    private const string NvmeDeviceKey = @"SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device";
+    private const string ForcedSectorValue = "ForcedPhysicalSectorSizeInBytes";
+
+    /// <summary>وقت آخر تشغيل للحاسوب (تقريباً)، لمعرفة هل أُعيد التشغيل بعد ضبط القطاع.</summary>
+    private static DateTime BootTimeUtc() => DateTime.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+
+    /// <summary>
+    /// يرجع رسالة «أعد تشغيل الحاسوب» إن كان القرص بقطاع لا يدعمه SQL Server ولم يُطبَّق الإعداد بعد؛ وإلا null.
+    /// الإعداد: ForcedPhysicalSectorSizeInBytes = "* 4095" (حل Microsoft الموثّق لويندوز 11 وأقراص NVMe).
+    /// </summary>
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private async Task<string?> PrepareSectorSizeAsync(string root)
+    {
+        int? sector;
+        try
+        {
+            sector = PhysicalSectorBytes(await ReadOutputAsync("fsutil.exe", "fsinfo sectorinfo C:"));
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning(exception, "Could not read the disk sector size.");
+            return null;
+        }
+
+        if (!SectorSizeUnsupported(sector)) return null;
+
+        var marker = Path.Combine(root, "sector-size-forced.txt");
+        using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(NvmeDeviceKey, writable: true);
+        var current = key.GetValue(ForcedSectorValue) as string[];
+        if (current is not null && current.Any(value => value.Trim() == "* 4095"))
+        {
+            // الإعداد موجود: يكفي إن أُعيد تشغيل الحاسوب بعد أن ضبطناه (أو ضبطه غيرنا).
+            if (!File.Exists(marker)) return null;
+            var setAt = DateTime.TryParse(File.ReadAllText(marker).Trim(), null, System.Globalization.DateTimeStyles.RoundtripKind, out var parsed) ? parsed : DateTime.MinValue;
+            if (BootTimeUtc() > setAt) return null;
+            return RestartMessage(sector!.Value);
+        }
+
+        key.SetValue(ForcedSectorValue, new[] { "* 4095" }, Microsoft.Win32.RegistryValueKind.MultiString);
+        File.WriteAllText(marker, DateTime.UtcNow.ToString("O"));
+        logger?.LogWarning("Disk reports {Sector}-byte sectors; set {Value}. A restart is required before installing SQL Server.", sector, ForcedSectorValue);
+        return RestartMessage(sector!.Value);
+    }
+
+    private static string RestartMessage(int sector) =>
+        $"قرص هذا الحاسوب يستعمل قطاعات بحجم {sector} بايت، وSQL Server لا يعمل عليها. ضبط VellPOS إعداد ويندوز المطلوب. " +
+        "أعد تشغيل الحاسوب، ثم افتح هذه الصفحة واضغط «إعادة محاولة تثبيت SQL Server».";
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static bool InstanceRegistered(string instance)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL");
+            return key?.GetValueNames().Any(name => name.Equals(instance, StringComparison.OrdinalIgnoreCase)) == true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>يشغّل خدمة النسخة المثبّتة وينتظر حتى تقبل الاتصال (دقيقتان)، وإلا سبب واضح.</summary>
+    private async Task StartExistingInstanceAsync(CancellationToken ready)
+    {
+        Begin(LocalSqlInstallState.Installing, StepCount, () => (0.9, "SQL Server مثبّت من قبل؛ جاري تشغيل خدمته…"));
+        try
+        {
+            await ReadOutputAsync("sc.exe", $"start \"MSSQL${InstanceName}\"");
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning(exception, "Could not start the SQL Server service.");
+        }
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(2), ready);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // الفحص الدوري رآه يعمل: «تم».
+        }
+
+        Fail("SQL Server مثبّت على هذا الحاسوب لكن خدمته (MSSQL$VELLPOS) لا تعمل. أعد تشغيل الحاسوب ثم اضغط «إعادة محاولة تثبيت SQL Server»؛ " +
+             "وإن بقيت الرسالة، احذف SQL Server من «التطبيقات» في ويندوز ثم أعد المحاولة.");
+    }
+
+    private static async Task<string> ReadOutputAsync(string file, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(file, arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        }) ?? throw new InvalidOperationException($"تعذر تشغيل {file}.");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var output = await process.StandardOutput.ReadToEndAsync(limit.Token);
+        await process.WaitForExitAsync(limit.Token);
+        return output;
     }
 
     /// <summary>حزمة نزلت كاملة في محاولة سابقة (موقّعة من Microsoft): لا تُنزَّل مرة أخرى.</summary>

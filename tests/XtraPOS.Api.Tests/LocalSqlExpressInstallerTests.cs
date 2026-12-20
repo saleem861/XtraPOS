@@ -95,4 +95,29 @@ public sealed class LocalSqlExpressInstallerTests
         installer.MarkReady();
         Assert.Equal(LocalSqlInstallState.Idle, installer.State.State);
     }
+
+    [Fact]
+    public void ReadsThePhysicalSectorSizeFromFsutil()
+    {
+        const string output = """
+            LogicalBytesPerSector :                                 512
+            PhysicalBytesPerSectorForAtomicity :                    16384
+            PhysicalBytesPerSectorForPerformance :                  16384
+            FileSystemEffectivePhysicalBytesPerSectorForAtomicity : 4096
+            Device Alignment :                                      Aligned (0x000)
+            """;
+        Assert.Equal(16384, LocalSqlExpressInstaller.PhysicalSectorBytes(output));
+        Assert.Equal(4096, LocalSqlExpressInstaller.PhysicalSectorBytes("PhysicalBytesPerSectorForAtomicity : 4096\r\nPhysicalBytesPerSectorForPerformance : 4096\r\n"));
+        Assert.Null(LocalSqlExpressInstaller.PhysicalSectorBytes(""));
+        Assert.Null(LocalSqlExpressInstaller.PhysicalSectorBytes("Error: Access is denied."));
+    }
+
+    [Theory]
+    [InlineData(512, false)]
+    [InlineData(4096, false)]
+    [InlineData(8192, true)]
+    [InlineData(16384, true)]
+    [InlineData(null, false)]
+    public void OnlySectorsAbove4KbNeedTheWindowsSetting(int? bytes, bool unsupported) =>
+        Assert.Equal(unsupported, LocalSqlExpressInstaller.SectorSizeUnsupported(bytes));
 }
