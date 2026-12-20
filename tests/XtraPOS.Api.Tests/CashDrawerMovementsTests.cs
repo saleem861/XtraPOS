@@ -35,6 +35,33 @@ public sealed class CashDrawerMovementsTests
     }
 
     [Fact]
+    public void Summary_ReceiptsNetIsInfoOnly_TotalsUnchanged()
+    {
+        var items = new[]
+        {
+            Move(CashDrawerMovementsService.KindTransfer, "Out", -1000m) with { Receipts = -400m },
+            Move(CashDrawerMovementsService.KindTransfer, "In", 300m, status: "Accepted") with { Receipts = 100m },
+            Move(CashDrawerMovementsService.KindTransfer, "In", 50m, counted: false, status: "Pending") with { Receipts = 50m },
+            Move(CashDrawerMovementsService.KindBudget, "Out", -200m) with { Receipts = -150m },
+        };
+
+        var summary = CashDrawerMovementsService.Summarize(items);
+
+        Assert.Equal(-900m, summary.Net);
+        Assert.Equal(-450m, summary.ReceiptsNet);
+    }
+
+    [Fact]
+    public void CashRows_ReceiptsColumnOptional()
+    {
+        var without = CashDrawerMovementsService.CashRowsSql("CashBudgets", "BudgetID", "PaidAt", "N'Budget'", "ReversalOfBudgetID");
+        var with = CashDrawerMovementsService.CashRowsSql("CashBudgets", "BudgetID", "PaidAt", "N'Budget'", "ReversalOfBudgetID", "e.ReceiptsAmount");
+        Assert.Contains("CAST(0 AS decimal(19, 4))", without);
+        Assert.DoesNotContain("ReceiptsAmount", without);
+        Assert.Contains("-e.ReceiptsAmount", with);
+    }
+
+    [Fact]
     public void StatusAndKindTexts()
     {
         Assert.Equal("بانتظار الاستقبال", CashDrawerMovementsService.StatusText(Move("Transfer", "Out", -1m, status: "Pending")));

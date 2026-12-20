@@ -277,7 +277,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
           {message ? <p className="form-error">{message}</p> : null}
           <div className="sales-review-table">
             <table>
-              <thead><tr><th>عرض</th><th>النوع</th><th>الوقت</th><th>الموظف</th><th>الفرع</th><th>النقطة</th><th>المحاولة</th><th>المعدود</th><th>منه مؤجل</th><th>منه بطاقات</th><th>الفارق</th><th>الحالة</th><th>التبرير</th><th>القرار</th></tr></thead>
+              <thead><tr><th>عرض</th><th>النوع</th><th>الوقت</th><th>الموظف</th><th>الفرع</th><th>النقطة</th><th>المحاولة</th><th>المعدود</th><th>منه مؤجل</th><th>منه بطاقات ووصولات</th><th>الفارق</th><th>الحالة</th><th>التبرير</th><th>القرار</th></tr></thead>
               <tbody>
                 {lines.length === 0 ? <tr><td colSpan={14}>لا توجد عمليات جرد.</td></tr> : lines.map((line) => (
                   <tr key={line.countId}>

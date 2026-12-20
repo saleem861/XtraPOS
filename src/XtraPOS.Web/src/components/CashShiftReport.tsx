@@ -66,6 +66,10 @@ export interface ShiftReport {
   budgets: number;
   transfersIn: number;
   transfersOut: number;
+  /** الوصولات داخل المبالغ أعلاه، للعلم فقط. */
+  budgetsReceipts?: number;
+  transfersInReceipts?: number;
+  transfersOutReceipts?: number;
   periodicCounts: ShiftPeriodicCount[];
   periodicShortage: number;
   periodicSurplus: number;
@@ -82,6 +86,12 @@ export async function fetchShiftReport(session: DeviceSession, countId: string):
 
 function money(value: number) {
   return Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** المبلغ مع «منها وصولات» للعلم فقط (المجموع هو الذي يُطابق في الجرد). */
+export function withReceipts(total: number, receipts?: number) {
+  const part = Math.abs(receipts ?? 0);
+  return part > 0 ? `₪ ${money(total)} (منها وصولات ₪ ${money(part)})` : `₪ ${money(total)}`;
 }
 
 function statusText(status: string) {
@@ -137,7 +147,7 @@ export function shiftReportSections(report: ShiftReport): ReportSection[] {
       { label: report.countType === "ShiftReceive" ? "المفترض أن يُستلم" : "المفترض في الجرار", value: `₪ ${money(report.expected)}` },
       { label: report.countType === "ShiftReceive" ? "المبلغ المستلم (المعدود)" : "المعدود", value: `₪ ${money(report.counted)}`, tone: "strong" },
       ...(report.deferredAmount ? [{ label: "منه مؤجل (ورقي)", value: `₪ ${money(report.deferredAmount)}` }] : []),
-      ...(report.cardAmount ? [{ label: "منه بطاقات", value: `₪ ${money(report.cardAmount)}` }] : []),
+      ...(report.cardAmount ? [{ label: "منه بطاقات ووصولات", value: `₪ ${money(report.cardAmount)}` }] : []),
       { label: "النتيجة", value: differenceText(report.status, report.difference), tone },
       ...(report.status !== "Matched" ? [{ label: "التبرير", value: report.justification || "بدون تبرير" }] : []),
     ],
@@ -159,9 +169,9 @@ export function shiftReportSections(report: ShiftReport): ReportSection[] {
     rows: [
       ...(report.collections ? [{ label: "تحصيل ديون نقداً", value: `₪ ${money(report.collections)}` }] : []),
       { label: "النفقات", value: `₪ ${money(report.expenses)}` },
-      { label: "الميزانيات", value: `₪ ${money(report.budgets)}` },
-      { label: "تحويلات مرسلة", value: `₪ ${money(report.transfersOut)}` },
-      { label: "تحويلات مستلمة", value: `₪ ${money(report.transfersIn)}` },
+      { label: "الميزانيات", value: withReceipts(report.budgets, report.budgetsReceipts) },
+      { label: "تحويلات مرسلة", value: withReceipts(report.transfersOut, report.transfersOutReceipts) },
+      { label: "تحويلات مستلمة", value: withReceipts(report.transfersIn, report.transfersInReceipts) },
     ],
   };
   const periodic: ReportSection = {

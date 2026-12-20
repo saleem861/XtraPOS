@@ -329,6 +329,9 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             DECLARE @transfersOut decimal(19, 4) = 0;
             DECLARE @expenses decimal(19, 4) = 0;
             DECLARE @budgets decimal(19, 4) = 0;
+            DECLARE @transfersInReceipts decimal(19, 4) = 0;
+            DECLARE @transfersOutReceipts decimal(19, 4) = 0;
+            DECLARE @budgetsReceipts decimal(19, 4) = 0;
             DECLARE @window nvarchar(200) = N' AND (@from IS NULL OR {0} > @from) AND {0} <= @to';
             DECLARE @params nvarchar(300) = N'@session uniqueidentifier, @branch uniqueidentifier, @from datetime2, @to datetime2, @amount decimal(19,4) OUTPUT';
             DECLARE @sql nvarchar(max);
@@ -341,6 +344,11 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             BEGIN
                 SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session' + REPLACE(@window, N'{0}', N'PaidAt');
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @budgets OUTPUT;
+                IF COL_LENGTH(N'dbo.CashBudgets', N'ReceiptsAmount') IS NOT NULL
+                BEGIN
+                    SET @sql = N'SELECT @amount = COALESCE(SUM(ReceiptsAmount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session' + REPLACE(@window, N'{0}', N'PaidAt');
+                    EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @budgetsReceipts OUTPUT;
+                END;
             END;
             IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL
             BEGIN
@@ -348,6 +356,13 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @transfersIn OUTPUT;
                 SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashTransfers WHERE FromCashSessionID = @session' + REPLACE(@window, N'{0}', N'SentAt');
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @transfersOut OUTPUT;
+                IF COL_LENGTH(N'dbo.CashTransfers', N'ReceiptsAmount') IS NOT NULL
+                BEGIN
+                    SET @sql = N'SELECT @amount = COALESCE(SUM(ReceiptsAmount), 0) FROM dbo.CashTransfers WHERE ReceiverCashSessionID = @session AND Status = N''Accepted''' + REPLACE(@window, N'{0}', N'ReceivedAt');
+                    EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @transfersInReceipts OUTPUT;
+                    SET @sql = N'SELECT @amount = COALESCE(SUM(ReceiptsAmount), 0) FROM dbo.CashTransfers WHERE FromCashSessionID = @session' + REPLACE(@window, N'{0}', N'SentAt');
+                    EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @transfersOutReceipts OUTPUT;
+                END;
             END;
             IF OBJECT_ID(N'dbo.BranchDebtCollections', N'U') IS NOT NULL
             BEGIN
@@ -359,7 +374,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
                 SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.BranchCollectionReversals WHERE CashSessionID = @session AND BranchID = @branch AND Status IN (N''Pending'', N''Completed'', N''ReconciliationRequired'')' + REPLACE(@window, N'{0}', N'CreatedAt');
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @reversals OUTPUT;
             END;
-            SELECT @collections, @reversals, @transfersIn, @transfersOut, @expenses, @budgets;
+            SELECT @collections, @reversals, @transfersIn, @transfersOut, @expenses, @budgets, @transfersInReceipts, @transfersOutReceipts, @budgetsReceipts;
             """,
             connection);
         AddWindow(command, sessionId, branchId, from, to);
@@ -371,6 +386,9 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             report.TransfersOut = reader.GetDecimal(3);
             report.Expenses = reader.GetDecimal(4);
             report.Budgets = reader.GetDecimal(5);
+            report.TransfersInReceipts = reader.GetDecimal(6);
+            report.TransfersOutReceipts = reader.GetDecimal(7);
+            report.BudgetsReceipts = reader.GetDecimal(8);
         }
     }
 
@@ -507,6 +525,11 @@ public sealed class CashShiftReport
     public decimal Budgets { get; set; }
     public decimal TransfersIn { get; set; }
     public decimal TransfersOut { get; set; }
+
+    /// <summary>الوصولات (فيزا وأوراق) داخل المبالغ أعلاه، للعلم فقط: المجموع هو الذي يُطابق في الجرد.</summary>
+    public decimal BudgetsReceipts { get; set; }
+    public decimal TransfersInReceipts { get; set; }
+    public decimal TransfersOutReceipts { get; set; }
     public List<CashShiftPeriodicCount> PeriodicCounts { get; set; } = [];
     public decimal PeriodicShortage { get; set; }
     public decimal PeriodicSurplus { get; set; }

@@ -71,13 +71,14 @@ public static class CashDrawerMovementsEndpoints
 
         var zone = SalesInquiryEndpoints.BusinessZone();
         string Money(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
-        var headers = new[] { "التاريخ", "النوع", "من / إلى / الوجهة", "الأثر على الجرار", "الحالة", "الملاحظة", "الموظف", "المرجع" };
+        var headers = new[] { "التاريخ", "النوع", "من / إلى / الوجهة", "الأثر على الجرار", "منها وصولات", "الحالة", "الملاحظة", "الموظف", "المرجع" };
         var rows = items.Select(item => (IReadOnlyList<string>)new[]
         {
             TimeZoneInfo.ConvertTimeFromUtc(item.At, zone).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
             CashDrawerMovementsService.KindText(item),
             item.Counterpart,
             item.Counted ? Money(item.Amount) : $"({Money(item.Amount)}) لا يمس الجرار",
+            item.Receipts == 0m ? "" : Money(item.Receipts),
             CashDrawerMovementsService.StatusText(item),
             item.Note ?? "",
             item.UserName,
@@ -89,7 +90,7 @@ public static class CashDrawerMovementsEndpoints
             $"النقطة: {point}",
             $"الفترة: {start:yyyy-MM-dd} — {end:yyyy-MM-dd}",
             $"المصدر: {(source == "central" ? "الإدارة المركزية" : "هذا الفرع")}",
-            $"وارد {Money(summary.TotalIn)} — صادر {Money(summary.TotalOut)} — الصافي {Money(summary.Net)}",
+            $"وارد {Money(summary.TotalIn)} — صادر {Money(summary.TotalOut)} — الصافي {Money(summary.Net)} (منه وصولات {Money(summary.ReceiptsNet)})",
         };
         var bytes = SalesInquiryEndpoints.Workbook(meta, headers, rows);
         var fileName = $"حركات-الجرار-{start:yyyyMMdd}-{end:yyyyMMdd}.xlsx";

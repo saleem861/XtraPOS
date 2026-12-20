@@ -47,6 +47,17 @@ function shownAmount(item: DrawerMoveItem) {
   return `(${money(Math.abs(item.amount))})`;
 }
 
+/** «منها وصولات» تحت المبلغ للعلم فقط: الجرار يُطابق بالمجموع. */
+export function receiptsNote(item: Pick<DrawerMoveItem, "receipts">) {
+  const receipts = Math.abs(item.receipts ?? 0);
+  return receipts > 0 ? `منها وصولات ${money(receipts)}` : null;
+}
+
+function ReceiptsNote({ item }: { item: DrawerMoveItem }) {
+  const note = receiptsNote(item);
+  return note ? <small className="drawer-moves-receipts">{note}</small> : null;
+}
+
 /**
  * «التدقيق والمراجعة ← حركات الجرار»: ما دخل جرار نقطة أو خرج منه غير المبيعات
  * (تحويلات صادرة وواردة، نفقات، ميزانيات). الفرع والنقطة إلزاميان، والافتراض نقطة هذا الجهاز واليوم.
@@ -225,7 +236,7 @@ function SummaryCards({ summary }: { summary: DrawerMovesSummary }) {
       <article><span>تحويلات صادرة</span><strong>{money(summary.transfersOut)}</strong>{summary.pending ? <small>{summary.pending} بانتظار الاستقبال</small> : null}</article>
       <article><span>النفقات</span><strong>{money(summary.expenses)}</strong></article>
       <article><span>الميزانيات</span><strong>{money(summary.budgets)}</strong></article>
-      <article className="is-net"><span>الصافي على الجرار</span><strong>{signedMoney(summary.net)}</strong></article>
+      <article className="is-net"><span>الصافي على الجرار</span><strong>{signedMoney(summary.net)}</strong>{summary.receiptsNet ? <small>منه وصولات {money(Math.abs(summary.receiptsNet))}</small> : null}</article>
     </div>
   );
 }
@@ -271,7 +282,7 @@ export function MovesTable({ items, canReject, onReject }: { items: DrawerMoveIt
               <td>{stamp(item.at)}</td>
               <td><span className={`drawer-moves-kind ${kindClass(item)}`}>{moveKindText(item)}</span></td>
               <td>{item.counterpart}</td>
-              <td className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}</td>
+              <td className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}<ReceiptsNote item={item} /></td>
               <td>{moveStatusText(item)}</td>
               <td className="cash-errors-reason">{item.note || "—"}</td>
               <td>{item.userName || "—"}</td>
@@ -293,7 +304,7 @@ export function MovesCards({ items, canReject, onReject }: { items: DrawerMoveIt
         <li key={item.moveId} className={`drawer-moves-item ${kindClass(item)}${item.counted ? "" : " is-closed"}`}>
           <div className="drawer-moves-item-top">
             <span className={`drawer-moves-kind ${kindClass(item)}`}>{moveKindText(item)}</span>
-            <b className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}</b>
+            <b className={`cash-errors-amount ${amountClass(item)}`}>{shownAmount(item)}<ReceiptsNote item={item} /></b>
           </div>
           <p className="drawer-moves-item-what">{item.counterpart}</p>
           {item.note ? <p className="drawer-moves-item-note">{item.note}</p> : null}

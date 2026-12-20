@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildShiftReportHtml, shiftReportSections, type ShiftReport } from "./CashShiftReport";
+import { buildShiftReportHtml, shiftReportSections, withReceipts, type ShiftReport } from "./CashShiftReport";
 
 const end: ShiftReport = {
   countId: "end",
@@ -70,5 +70,12 @@ describe("shift report", () => {
     expect(html).toContain("تقرير إنهاء شيفت");
     expect(html).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(html).not.toContain("<b>x</b>");
+  });
+
+  it("shows the receipts part of budgets and transfers for information only", () => {
+    expect(withReceipts(1000, 0)).toBe("₪ 1,000.00");
+    expect(withReceipts(1000)).toBe("₪ 1,000.00");
+    expect(withReceipts(1000, 250)).toBe("₪ 1,000.00 (منها وصولات ₪ 250.00)");
+    expect(withReceipts(-500, -150)).toBe("₪ -500.00 (منها وصولات ₪ 150.00)");
   });
 });

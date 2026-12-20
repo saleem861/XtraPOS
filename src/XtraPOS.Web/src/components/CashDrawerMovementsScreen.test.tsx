@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { drawerMovesQuery, emptyDrawerMovesFilters, isResentMove, moveDoneText, moveStatusText, signedMoney, type DrawerMoveItem } from "../api/cashDrawerMovements";
 import type { CurrentUser, DeviceSession } from "../types/setup";
-import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
+import { CashDrawerMovementsScreen, receiptsNote } from "./CashDrawerMovementsScreen";
 
 const session = { deviceId: "device", deviceToken: "token", branchName: "الفرع" } as DeviceSession;
 const user = { userId: "u", displayName: "المدير", branchName: "الخليل", stationName: "الصندوق", permissions: [], roles: [] } as unknown as CurrentUser;
@@ -142,5 +142,11 @@ describe("drawer movements (التدقيق والمراجعة ← حركات ا�
     const buttons = screen.getAllByRole("button", { name: /^رفض / });
     expect(buttons).toHaveLength(2);
     expect(screen.getAllByText("تحويل جديد أُعيد إرساله بعد رفض سابق").length).toBe(2);
+  });
+
+  it("notes the receipts part under the amount, info only", () => {
+    expect(receiptsNote({})).toBeNull();
+    expect(receiptsNote({ receipts: 0 })).toBeNull();
+    expect(receiptsNote({ receipts: -400 })).toBe("منها وصولات 400.00");
   });
 });
