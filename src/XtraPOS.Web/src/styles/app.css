@@ -7465,6 +7465,89 @@ html.pos-fit-smart .pos-fit-toggle {
   font-size: 13px;
 }
 
+/* الوضع «ذكي»: الإجراءات السريعة صفان فقط، و«المزيد» يفتح الباقي طافياً فوق مؤشر النمو (PosScreen smartFit). */
+html.pos-fit-smart .pos-sidebar.pos-pro > .pos-quick-card { position: relative; display: block; flex: 0 0 auto; overflow: visible; }
+html.pos-fit-smart .pos-quick-card h3 { display: flex; align-items: center; gap: 8px; }
+html.pos-fit-smart .pos-quick-card.is-compact:not(.is-expanded) .pos-quick-grid button:not([data-top]) { display: none; }
+.pos-quick-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  padding: 3px 12px;
+  border: 1px solid #178d96;
+  border-radius: 999px;
+  background: #e8f6f7;
+  color: #0f6f77;
+  font-size: 14px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pos-quick-more svg { width: 16px; height: 16px; }
+.pos-quick-handle {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -11px;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  height: 12px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.pos-quick-handle > span { width: 56px; height: 5px; border-radius: 999px; background: #b9cbd4; }
+.pos-quick-handle:hover > span { background: #178d96; }
+html.pos-fit-smart .pos-quick-card.is-expanded { z-index: 30; }
+html.pos-fit-smart .pos-quick-card.is-expanded .pos-quick-grid {
+  position: absolute;
+  inset-inline: 0;
+  padding: 8px;
+  border: 1px solid #c9dbe3;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 14px 30px rgba(15, 40, 60, 0.22);
+  animation: pos-quick-drop 0.18s ease-out;
+}
+@keyframes pos-quick-drop { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { html.pos-fit-smart .pos-quick-card.is-expanded .pos-quick-grid { animation: none; } }
+
+/* الوضع «ذكي»: مؤشر النمو وأهداف البائع بحجم مضغوط حتى يظهرا كاملين بين الإجراءات ولوحة الأرقام. */
+html.pos-fit-smart .pos-sidebar.pos-pro > .pos-side-card.pos-growth-card { flex: 0 0 auto; padding: 6px 10px; }
+html.pos-fit-smart .pos-growth-card h3 { margin: 0 0 4px; font-size: 16px; }
+html.pos-fit-smart .pos-growth-card h3 small.pos-growth-asof { font-size: 13px; }
+html.pos-fit-smart .pos-growth-basis { display: none; }
+html.pos-fit-smart .pos-growth-row { gap: 6px; }
+html.pos-fit-smart .pos-growth-gauge { gap: 0; padding: 4px 4px 6px; }
+html.pos-fit-smart .pos-growth-gauge svg { width: 76px; max-width: 76px; }
+html.pos-fit-smart .pos-growth-title { font-size: 13.5px; }
+html.pos-fit-smart .pos-growth-value { font-size: 22px; }
+html.pos-fit-smart .pos-growth-gauge small,
+html.pos-fit-smart .pos-growth-gauge small.pos-growth-pace { max-width: 100%; font-size: 12.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-height: 820px) { html.pos-fit-smart .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 44px); } }
+@media (max-height: 700px) { html.pos-fit-smart .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 42px); } }
+/* تابلت باللمس بلا تصغير (1280×800 تقريباً): نفس الترتيب الذكي مع ضغط بسيط حتى تظهر لوحة الأرقام كاملة. */
+@media (pointer: coarse) and (max-height: 780px) {
+  html.pos-fit-smart .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 40px); }
+  html.pos-fit-smart .pos-growth-gauge svg { width: 62px; max-width: 62px; }
+  html.pos-fit-smart .pos-quick-grid button { height: 50px; min-height: 50px; }
+  html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge { min-height: 54px; }
+}
+@media (pointer: coarse) and (max-height: 710px) {
+  html.pos-fit-smart .pos-sidebar.pos-pro > .pos-pad-card .pos-side-pad { grid-template-rows: repeat(5, 37px); }
+}
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge { flex: 1 1 auto; min-height: 62px; padding: 6px 10px; gap: 4px; border-width: 1px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge header svg { width: 20px; height: 20px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge header strong { font-size: 16px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge header small { font-size: 13px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge header b { font-size: 20px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge ul { flex: 1 1 0; min-height: 0; gap: 6px; overflow: auto; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge li { font-size: 14px; gap: 2px 8px; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size: 15px; }
+
 /* الملاحظة 21: الموبايل جهاز تابع، وخادم المركز */
 .follower-question {
   font-weight: 700;

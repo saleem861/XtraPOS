@@ -33,12 +33,12 @@ import {
   CircleAlert,
   Undo2,
   UserRound,
-  UserRoundSearch,
   UserRoundX,
   X,
   type LucideIcon,
   LayoutGrid,
   ChevronDown,
+  ChevronUp,
   Keyboard,
   KeyboardOff,
   Zap,
@@ -155,8 +155,13 @@ const QUICK_ACTIONS: { label: string; icon: LucideIcon; title: string }[] = [
   { label: "الجرار", icon: Banknote, title: "درج النقدية" },
   { label: "تأجيل الدفع", icon: Clock3, title: "تأجيل الدفع" },
   { label: "شاشة", icon: Monitor, title: "شاشة الزبون" },
-  { label: "مشتريات الزبون", icon: UserRoundSearch, title: "مشتريات الزبون في كل الفروع ونجومه" },
 ];
+
+/**
+ * الوضع «ذكي» (اختيار المالك 20 ديسمبر 2026): أهم 8 إجراءات تظهر في صفين أعلى القائمة الجانبية،
+ * والباقي يظهر بزر «المزيد» أو بالسحب للأسفل. الوضع القديم يبقى بترتيبه كما هو.
+ */
+const SMART_QUICK_TOP = ["الجرار", "حفظ", "المحفوظات", "إيصال", "المبيعات", "الجرد", "ملاحظات الزبائن", "تأجيل الدفع"];
 
 const PHONE_KEYPAD_KEY = "xtrapos.pos.phoneKeypad";
 const PHONE_QUICK_ITEMS_KEY = "xtrapos.pos.phoneQuickItems";
@@ -480,6 +485,27 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [displayEnabled, setDisplayEnabled] = useState(false);
   const [growthConfig, setGrowthConfig] = useState<GrowthConfig | null>(null);
   const [growthRefresh, setGrowthRefresh] = useState(0);
+  const smartLayout = professionalShell && displayScale === "smart" && !phone;
+  useEffect(() => {
+    document.documentElement.classList.toggle("pos-fit-smart", smartLayout);
+    return () => document.documentElement.classList.remove("pos-fit-smart");
+  }, [smartLayout]);
+  const [quickMore, setQuickMore] = useState(false);
+  const [quickCardHeight, setQuickCardHeight] = useState(0);
+  const quickCardRef = useRef<HTMLElement | null>(null);
+  const quickDragY = useRef<number | null>(null);
+  useEffect(() => {
+    if (!quickMore) return undefined;
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent ? event.key === "Escape" : !(event.target instanceof Node && quickCardRef.current?.contains(event.target))) setQuickMore(false);
+    };
+    document.addEventListener("pointerdown", close, true);
+    document.addEventListener("keydown", close, true);
+    return () => {
+      document.removeEventListener("pointerdown", close, true);
+      document.removeEventListener("keydown", close, true);
+    };
+  }, [quickMore]);
   // طابعة الوصولات ودرج النقود لهذه النقطة (الإعدادات، القيم الأولية)، ووصل آخر بيعة لزر «طباعة وصل».
   const [printerConfig, setPrinterConfig] = useState<ReceiptPrinterConfig>(NO_PRINTER);
   const [lastReceipt, setLastReceipt] = useState<ReceiptData | null>(null);
@@ -2043,6 +2069,17 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     writePhoneChoice(PHONE_QUICK_ITEMS_KEY, next);
   }
 
+  // الوضع «ذكي» (المالك 20 ديسمبر 2026): أول صفين فقط من الإجراءات السريعة ظاهران، و«المزيد» يفتح الباقي فوق مؤشر النمو
+  // ثم يُطوى وحده بعد اختيار أي إجراء أو النقر خارجه، فيبقى مؤشر النمو وأهداف البائع ولوحة الأرقام ظاهرة بلا قص.
+  // على التابلت باللمس لا يوجد تصغير، لكن ترتيب «ذكي» (الأعمدة والإجراءات القابلة للسحب) يعمل أيضاً.
+  const smartFit = smartLayout;
+  /** في الوضع «ذكي»: ترتيب الأزرار حسب SMART_QUICK_TOP، والمختارة (data-top) وحدها تظهر قبل «المزيد». */
+  const quickSlot = (label: string) => {
+    if (!smartFit) return {};
+    const index = SMART_QUICK_TOP.indexOf(label);
+    return { "data-top": index >= 0 ? "1" : undefined, style: { order: index >= 0 ? index : SMART_QUICK_TOP.length } };
+  };
+
   return (
     <section className="card pos-screen pos-workspace" onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
       <div className="pos-desktop-shell">
@@ -2256,16 +2293,38 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         className={`pos-sidebar pos-pro${phone && phoneActions ? " is-phone-open" : ""}`}
         aria-label="الشريط الجانبي"
         onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}
-        onClick={(event) => { if (phone && event.target instanceof Element && event.target.closest(".pos-quick-grid button")) setPhoneActions(false); }}
+        onClick={(event) => {
+          if (!(event.target instanceof Element) || !event.target.closest(".pos-quick-grid button")) return;
+          if (phone) setPhoneActions(false);
+          setQuickMore(false);
+        }}
       >
-        <section className="pos-side-card">
+        <section
+          ref={quickCardRef}
+          className={`pos-side-card${smartFit ? " pos-quick-card is-compact" : ""}${smartFit && quickMore ? " is-expanded" : ""}`}
+          style={smartFit && quickMore && quickCardHeight ? { height: quickCardHeight } : undefined}
+        >
           {phone && phoneActions ? (
             <button type="button" className="pos-phone-sheet-fold" onClick={() => setPhoneActions(false)}><ChevronDown aria-hidden="true" />طيّ القائمة</button>
           ) : null}
-          <h3>إجراءات سريعة</h3>
+          <h3>
+            إجراءات سريعة
+            {smartFit ? (
+              <button
+                type="button"
+                className="pos-quick-more"
+                aria-expanded={quickMore}
+                onClick={() => {
+                  if (!quickMore) setQuickCardHeight(quickCardRef.current?.offsetHeight ?? 0);
+                  setQuickMore(!quickMore);
+                }}
+              >{quickMore ? <><ChevronUp aria-hidden="true" />إخفاء</> : <><ChevronDown aria-hidden="true" />المزيد</>}</button>
+            ) : null}
+          </h3>
           <div className="pos-quick-grid">
-            <button type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
+            <button {...quickSlot("التحقق")} type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
             <button
+              {...quickSlot("ربط الحساب")}
               type="button"
               className={linkable ? `pos-link-offer${linkOffer ? " is-on" : ""}` : undefined}
               disabled={!linkable}
@@ -2277,23 +2336,22 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 setLinkDialog(true);
               }}
             ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
-            <button type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
-            <button type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
-            <button type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
-            <button type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
-            <button type="button" title="المحفوظات" data-screen="pos.held" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>
+            <button {...quickSlot("إدخال OTP")} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
+            <button {...quickSlot("إنترنت")} type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
+            <button {...quickSlot("حفظ")} type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
+            <button {...quickSlot("طباعة ومشاركة")} type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
+            <button {...quickSlot("المحفوظات")} type="button" title="المحفوظات" data-screen="pos.held" onClick={() => setHeldOpen(true)}><Archive aria-hidden="true" /><span>المحفوظات</span></button>
             {QUICK_ACTIONS.map(({ label, icon: Icon, title }) => {
               const creditAction = label === "تأجيل الدفع";
               const salesAction = label === "المبيعات";
               const drawerAction = label === "الجرار";
               const receiptAction = label === "إيصال";
               const displayAction = label === "شاشة";
-              const purchasesAction = label === "مشتريات الزبون";
               const creditAllowed = creditEnabled && (user.permissions.includes("Credit.Create") || user.permissions.includes("System.Administer"));
               const collectionAllowed = collectionEnabled && (user.permissions.includes("Credit.Collect") || user.permissions.includes("System.Administer"));
               return (
                 <span key={label} style={{ display: "contents" }}>
-                  <button type="button" data-screen={salesAction ? "pos.sales" : drawerAction ? "pos.drawer" : purchasesAction ? "customers.purchases" : undefined} disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction || purchasesAction ? false : !creditAction || !creditAllowed} title={receiptAction
+                  <button {...quickSlot(label)} type="button" data-screen={salesAction ? "pos.sales" : drawerAction ? "pos.drawer" : undefined} disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction ? false : !creditAction || !creditAllowed} title={receiptAction
                     ? lastReceipt ? "طباعة وصل آخر بيعة" : "طباعة وصل السلة الحالية"
                     : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
                     if (receiptAction) { void printReceiptButton(); return; }
@@ -2307,7 +2365,6 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                       return;
                     }
                     if (salesAction) { setSalesOpen(true); return; }
-                    if (purchasesAction) { setPurchasesOpen(true); return; }
                     if (!creditAction || !creditAllowed) return;
                     if (routingBlocks) {
                       setRouting((value) => value && { ...value, open: true });
@@ -2321,7 +2378,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                     setCreditOpen(true);
                   }}><Icon aria-hidden="true" /><span>{label}</span></button>
                   {creditAction ? (
-                    <button type="button" title="تسديد" disabled={!collectionAllowed} onClick={() => setCollectOpen(true)}>
+                    <button {...quickSlot("تسديد")} type="button" title="تسديد" disabled={!collectionAllowed} onClick={() => setCollectOpen(true)}>
                       <Banknote aria-hidden="true" /><span>تسديد</span>
                     </button>
                   ) : null}
@@ -2333,9 +2390,27 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 {phoneQuickItems ? <ZapOff aria-hidden="true" /> : <Zap aria-hidden="true" />}<span>{phoneQuickItems ? "إخفاء الاختصارات" : "إظهار الاختصارات"}</span>
               </button>
             ) : null}
-            <button type="button" className="pos-feedback-action" title="ملاحظة زبون على الجودة أو السعر" data-screen="pos.feedback" onClick={() => setFeedbackOpen(true)}><MessageSquareWarning aria-hidden="true" /><span>ملاحظات الزبائن</span></button>
-            <button type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} data-screen="pos.inventory" onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
+            <button {...quickSlot("ملاحظات الزبائن")} type="button" className="pos-feedback-action" title="ملاحظة زبون على الجودة أو السعر" data-screen="pos.feedback" onClick={() => setFeedbackOpen(true)}><MessageSquareWarning aria-hidden="true" /><span>ملاحظات الزبائن</span></button>
+            <button {...quickSlot("الجرد")} type="button" disabled={!canOpenInventory(user.permissions)} title={canOpenInventory(user.permissions) ? "الجرد" : "ليست لديك صلاحية الجرد."} data-screen="pos.inventory" onClick={() => setInventoryOpen(true)}><PackageSearch aria-hidden="true" /><span>الجرد</span></button>
           </div>
+          {smartFit && !quickMore ? (
+            <button
+              type="button"
+              className="pos-quick-handle"
+              aria-label="إظهار باقي الإجراءات"
+              title="اسحب للأسفل أو اضغط لإظهار باقي الإجراءات"
+              onPointerDown={(event) => { quickDragY.current = event.clientY; }}
+              onPointerMove={(event) => {
+                if (quickDragY.current !== null && event.clientY - quickDragY.current > 12) {
+                  quickDragY.current = null;
+                  setQuickCardHeight(quickCardRef.current?.offsetHeight ?? 0);
+                  setQuickMore(true);
+                }
+              }}
+              onPointerUp={() => { quickDragY.current = null; }}
+              onClick={() => { setQuickCardHeight(quickCardRef.current?.offsetHeight ?? 0); setQuickMore(true); }}
+            ><span aria-hidden="true" /></button>
+          ) : null}
         </section>
         {growthConfig && !phone ? <SalesGrowthGauges session={session} config={growthConfig} refreshKey={growthRefresh} /> : null}
         <SalesTargetsGauge session={session} refreshKey={growthRefresh} />
@@ -2350,6 +2425,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => setDisplayScale(nextScale(displayScale))}
               >{scaleLabel(displayScale, appliedScale)}</button>
+          ) : professionalShell && !phone ? (
+            <button
+                type="button"
+                className="pos-fit-toggle"
+                aria-label={`ترتيب الشاشة: ${displayScale === "smart" ? "ذكي" : "عادي"}`}
+                onClick={() => setDisplayScale(displayScale === "smart" ? "auto" : "smart")}
+              >{displayScale === "smart" ? "ذكي" : "عادي"}</button>
           ) : null}
         />
       </aside>

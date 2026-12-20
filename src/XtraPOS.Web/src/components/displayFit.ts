@@ -13,6 +13,9 @@ export const FIT_MIN = 0.6;
  * والأعمدة الثانوية ويكبر أصغر خط (‎html.pos-fit-smart‎ في app.css). الوضع «تلقائي» القديم يبقى الافتراضي للتراجع.
  */
 export const SMART_FIT_MIN = 0.85;
+/** على الشاشات القصيرة جداً (1920×1080 بتكبير 150%) ينزل «ذكي» حتى 80% فقط، ليبقى ارتفاع التصميم 760 على الأقل فتظهر لوحة الأرقام كاملة. */
+export const SMART_FIT_FLOOR = 0.8;
+export const SMART_MIN_HEIGHT = 760;
 
 export type DisplayScale = "auto" | "smart" | "1" | "0.9" | "0.8" | "0.75";
 export const DISPLAY_SCALES: DisplayScale[] = ["auto", "smart", "1", "0.9", "0.8", "0.75"];
@@ -26,7 +29,11 @@ export function computeFit(width: number, height: number): number {
 
 export function resolveScale(setting: DisplayScale, width: number, height: number): number {
   if (setting === "auto") return computeFit(width, height);
-  if (setting === "smart") return Math.max(SMART_FIT_MIN, computeFit(width, height));
+  if (setting === "smart") {
+    const scale = Math.max(SMART_FIT_MIN, computeFit(width, height));
+    if (!(height > 0) || height / scale >= SMART_MIN_HEIGHT) return scale;
+    return Math.max(SMART_FIT_FLOOR, Math.floor((height / SMART_MIN_HEIGHT) * 100) / 100);
+  }
   return Number(setting);
 }
 
@@ -85,7 +92,6 @@ export function useDesktopFit(active: boolean): number {
     const apply = () => {
       const scale = resolveScale(current, window.innerWidth, window.innerHeight);
       root.classList.toggle("pos-fit", scale < 1);
-      root.classList.toggle("pos-fit-smart", current === "smart");
       root.style.setProperty("--pos-fit", String(scale));
       root.style.setProperty("--pos-fit-height", `${Math.floor(window.innerHeight / scale)}px`);
     };
@@ -94,7 +100,6 @@ export function useDesktopFit(active: boolean): number {
     return () => {
       window.removeEventListener("resize", apply);
       root.classList.remove("pos-fit");
-      root.classList.remove("pos-fit-smart");
       root.style.removeProperty("--pos-fit");
       root.style.removeProperty("--pos-fit-height");
     };
