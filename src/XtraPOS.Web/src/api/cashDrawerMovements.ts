@@ -23,6 +23,8 @@ export interface DrawerMoveItem {
   sourceId: string;
   /** يمكن رفضها: تحويل معلّق، أو نفقة/ميزانية فعّالة. */
   rejectable: boolean;
+  /** منها وصولات (فيزا وأوراق) بنفس إشارة المبلغ، للعلم فقط. */
+  receipts?: number;
 }
 
 export interface DrawerMovesSummary {
@@ -35,6 +37,8 @@ export interface DrawerMovesSummary {
   totalOut: number;
   net: number;
   pending: number;
+  /** صافي الوصولات داخل الصافي، للعلم فقط. */
+  receiptsNet?: number;
 }
 
 export interface DrawerMovesList {

@@ -73,3 +73,10 @@ html.is-phone .drawer-moves .drawer-moves-date .date-input input { width: 100%; 
 .drawer-moves-done { display: inline-block; color: #475467; font-size: 0.85em; font-weight: 600; }
 .drawer-moves-resent { display: block; color: #b54708; font-size: 0.8em; margin-bottom: 2px; }
 .drawer-moves-item .drawer-moves-done { align-self: flex-start; margin-top: 4px; }
+
+.drawer-moves-receipts {
+  display: block;
+  font-size: 0.78em;
+  font-weight: 500;
+  color: var(--muted, #667085);
+}

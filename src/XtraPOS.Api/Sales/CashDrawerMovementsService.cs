@@ -36,7 +36,8 @@ public sealed record CashDrawerMovementItem(
     string Status,
     string? Reference,
     Guid SourceId,
-    bool Rejectable);
+    bool Rejectable,
+    decimal Receipts = 0m);
 
 public sealed record CashDrawerMovementsSummary(
     int Count,
@@ -47,7 +48,8 @@ public sealed record CashDrawerMovementsSummary(
     decimal TotalIn,
     decimal TotalOut,
     decimal Net,
-    int Pending);
+    int Pending,
+    decimal ReceiptsNet = 0m);
 
 public sealed class CashDrawerMovementsException(string message, int statusCode) : Exception(message)
 {
@@ -185,7 +187,8 @@ public sealed class CashDrawerMovementsService(
             counted.Where(item => item.Amount > 0).Sum(item => item.Amount),
             -counted.Where(item => item.Amount < 0).Sum(item => item.Amount),
             counted.Sum(item => item.Amount),
-            items.Count(item => item.Kind == KindTransfer && item.Status == "Pending"));
+            items.Count(item => item.Kind == KindTransfer && item.Status == "Pending"),
+            counted.Sum(item => item.Receipts));
     }
 
     /// <summary>نص الحالة كما يظهر في الجدول والتصدير.</summary>
@@ -370,8 +373,10 @@ public sealed class CashDrawerMovementsService(
 
         if ((kind is null or KindTransfer) && await CashTransferService.LocalReadyAsync(connection, cancellationToken))
         {
+            var transferReceipts = await CashReceipts.HasColumnAsync(connection, "CashTransfers", cancellationToken)
+                ? "t.ReceiptsAmount" : "CAST(0 AS decimal(19, 4))";
             parts.Add(
-                """
+                $"""
                 SELECT CONVERT(nvarchar(36), t.TransferID) + N':out', N'Transfer', N'Out', t.SentAt,
                        -t.Amount,
                        CASE WHEN t.Kind = N'Return' THEN 0 ELSE 1 END,
@@ -382,7 +387,8 @@ public sealed class CashDrawerMovementsService(
                        t.SentByName,
                        CASE WHEN t.Kind = N'Return' THEN N'ReturnSent' ELSE t.Status END,
                        t.ReferenceNumber, t.TransferID,
-                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END
+                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END,
+                       -{transferReceipts}
                 FROM dbo.CashTransfers AS t
                 WHERE t.FromStationID IN (SELECT StationID FROM @stations) AND t.SentAt >= @start AND t.SentAt < @end
                 UNION ALL
@@ -397,7 +403,8 @@ public sealed class CashDrawerMovementsService(
                        COALESCE(t.ReceivedByName, t.SentByName),
                        t.Status,
                        t.ReferenceNumber, t.TransferID,
-                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END
+                       CASE WHEN t.Kind = N'Transfer' AND t.Status = N'Pending' THEN 1 ELSE 0 END,
+                       {transferReceipts}
                 FROM dbo.CashTransfers AS t
                 WHERE t.ToStationID IN (SELECT StationID FROM @stations)
                   AND COALESCE(t.ReceivedAt, t.SentAt) >= @start AND COALESCE(t.ReceivedAt, t.SentAt) < @end
@@ -415,7 +422,8 @@ public sealed class CashDrawerMovementsService(
         {
             parts.Add(CashRowsSql(
                 "CashBudgets", "BudgetID", "PaidAt", N("Budget"),
-                await CashBudgetService.HasReversalColumnAsync(connection, cancellationToken) ? "ReversalOfBudgetID" : null));
+                await CashBudgetService.HasReversalColumnAsync(connection, cancellationToken) ? "ReversalOfBudgetID" : null,
+                await CashReceipts.HasColumnAsync(connection, "CashBudgets", cancellationToken) ? "e.ReceiptsAmount" : null));
         }
 
         if (parts.Count == 0)
@@ -440,7 +448,7 @@ public sealed class CashDrawerMovementsService(
             """);
         sql.Append(CultureInfo.InvariantCulture, $"SELECT TOP ({MaxRows}) * FROM (\n");
         sql.Append(string.Join("\nUNION ALL\n", parts));
-        sql.Append("\n) AS moves (MoveID, Kind, Direction, At, Amount, Counted, BranchName, StationNumber, StationName, Counterpart, Note, UserName, Status, Reference, SourceID, Rejectable)\nORDER BY At DESC, MoveID;");
+        sql.Append("\n) AS moves (MoveID, Kind, Direction, At, Amount, Counted, BranchName, StationNumber, StationName, Counterpart, Note, UserName, Status, Reference, SourceID, Rejectable, Receipts)\nORDER BY At DESC, MoveID;");
 
         await using var command = new SqlCommand(sql.ToString(), connection);
         command.Parameters.Add("@station", SqlDbType.UniqueIdentifier).Value = scope.StationKey;
@@ -466,7 +474,8 @@ public sealed class CashDrawerMovementsService(
                 reader.GetString(12),
                 reader.IsDBNull(13) ? null : reader.GetString(13),
                 reader.GetGuid(14),
-                Convert.ToInt32(reader.GetValue(15), CultureInfo.InvariantCulture) == 1));
+                Convert.ToInt32(reader.GetValue(15), CultureInfo.InvariantCulture) == 1,
+                reader.GetDecimal(16)));
         }
 
         return rows;
@@ -475,8 +484,9 @@ public sealed class CashDrawerMovementsService(
     private static string N(string text) => "N'" + text + "'";
 
     /// <summary>سطور النفقات أو الميزانيات: المبلغ يخرج من الجرار (قيد العكس سالب فيعيده).</summary>
-    public static string CashRowsSql(string table, string idColumn, string atColumn, string kindLiteral, string? reversalColumn)
+    public static string CashRowsSql(string table, string idColumn, string atColumn, string kindLiteral, string? reversalColumn, string? receiptsExpression = null)
     {
+        var receipts = receiptsExpression is null ? "CAST(0 AS decimal(19, 4))" : "-" + receiptsExpression;
         var status = reversalColumn is null
             ? "N'Active'"
             : $"CASE WHEN e.{reversalColumn} IS NOT NULL THEN N'Reversal' WHEN EXISTS (SELECT 1 FROM dbo.{table} AS r WHERE r.{reversalColumn} = e.{idColumn}) THEN N'Reversed' ELSE N'Active' END";
@@ -488,7 +498,8 @@ public sealed class CashDrawerMovementsService(
             SELECT CONVERT(nvarchar(36), e.{idColumn}), {kindLiteral}, N'Out', e.{atColumn}, -e.Amount, 1,
                    b.BranchName, st.StationNumber, st.StationName, e.DestinationName, e.Note, e.UserName,
                    {status}, CAST(NULL AS nvarchar(40)), e.{idColumn},
-                   {rejectable}
+                   {rejectable},
+                   {receipts}
             FROM dbo.{table} AS e
             LEFT JOIN dbo.Branches AS b ON b.BranchID = e.BranchID
             LEFT JOIN dbo.POSStations AS st ON st.StationID = e.POSStationID
