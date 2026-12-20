@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drawerMovesQuery, emptyDrawerMovesFilters, moveStatusText, signedMoney, type DrawerMoveItem } from "../api/cashDrawerMovements";
+import { drawerMovesQuery, emptyDrawerMovesFilters, isResentMove, moveDoneText, moveStatusText, signedMoney, type DrawerMoveItem } from "../api/cashDrawerMovements";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
 
@@ -120,5 +120,27 @@ describe("drawer movements (التدقيق والمراجعة ← حركات ا�
     render(<CashDrawerMovementsScreen session={session} user={user} onBack={() => {}} />);
     await waitFor(() => expect(screen.getAllByText("منظفات").length).toBeGreaterThan(0));
     expect(screen.queryByRole("button", { name: /^رفض / })).toBeNull();
+  });
+
+  it("shows «تم رفض الحركة وعكسها» instead of the reject button on rows already rejected or reversed", async () => {
+    const rejected: DrawerMoveItem = { ...out, moveId: "t3:out", sourceId: "t3", status: "Rejected", counted: true, rejectable: false };
+    const reversed: DrawerMoveItem = { ...expense, moveId: "e2", sourceId: "e2", status: "Reversed", rejectable: false };
+    const returned: DrawerMoveItem = { ...out, moveId: "r1:out", sourceId: "r1", status: "ReturnSent", counted: false, rejectable: false };
+    const resent: DrawerMoveItem = { ...out, moveId: "t4:out", sourceId: "t4", note: "إرجاع تحويل مرفوض: رفض المدير: اعد ارسالها" };
+    expect(moveDoneText(rejected)).toBe("تم رفض الحركة وعكسها");
+    expect(moveDoneText(reversed)).toBe("تم رفض الحركة وعكسها");
+    expect(moveDoneText(returned)).toContain("لا يُرفض");
+    expect(moveDoneText(out)).toBeNull();
+    expect(isResentMove(resent)).toBe(true);
+    expect(isResentMove(out)).toBe(false);
+
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({ ...list(), items: [rejected, reversed, resent] }) })));
+    render(<CashDrawerMovementsScreen session={session} user={user} onBack={() => {}} />);
+    await waitFor(() => expect(screen.getAllByText("تم رفض الحركة وعكسها").length).toBeGreaterThan(0));
+    // زر واحد فقط (في الجدول والبطاقات): للتحويل الجديد المعاد إرساله، لا للمرفوض ولا للمعكوسة.
+    const buttons = screen.getAllByRole("button", { name: /^رفض / });
+    expect(buttons).toHaveLength(2);
+    expect(screen.getAllByText("تحويل جديد أُعيد إرساله بعد رفض سابق").length).toBe(2);
   });
 });

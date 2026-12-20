@@ -4,7 +4,9 @@ import {
   createDrawerMovesClient,
   drawerMovesQuery,
   emptyDrawerMovesFilters,
+  isResentMove,
   money,
+  moveDoneText,
   moveKindText,
   moveStatusText,
   rejectEffectText,
@@ -231,11 +233,18 @@ function SummaryCards({ summary }: { summary: DrawerMovesSummary }) {
 type RowActions = { canReject: boolean; onReject: (item: DrawerMoveItem) => void };
 
 function RejectButton({ item, canReject, onReject }: { item: DrawerMoveItem } & RowActions) {
-  if (!canReject || !item.rejectable) return null;
+  if (!canReject) return null;
+  if (!item.rejectable) {
+    const done = moveDoneText(item);
+    return done ? <span className="drawer-moves-done">{done}</span> : null;
+  }
   return (
+    <>
+    {isResentMove(item) ? <span className="drawer-moves-resent">تحويل جديد أُعيد إرساله بعد رفض سابق</span> : null}
     <button type="button" className="cash-errors-row-action drawer-moves-reject" aria-label={`رفض ${moveKindText(item)} ${money(Math.abs(item.amount))}`} onClick={() => onReject(item)}>
       <Ban aria-hidden="true" />رفض الحركة
     </button>
+    </>
   );
 }
 
@@ -267,7 +276,7 @@ export function MovesTable({ items, canReject, onReject }: { items: DrawerMoveIt
               <td className="cash-errors-reason">{item.note || "—"}</td>
               <td>{item.userName || "—"}</td>
               <td>{item.reference ?? "—"}</td>
-              {canReject ? <td>{item.rejectable ? <RejectButton item={item} canReject={canReject} onReject={onReject} /> : "—"}</td> : null}
+              {canReject ? <td className="drawer-moves-actions">{item.rejectable || moveDoneText(item) ? <RejectButton item={item} canReject={canReject} onReject={onReject} /> : "—"}</td> : null}
             </tr>
           ))}
         </tbody>

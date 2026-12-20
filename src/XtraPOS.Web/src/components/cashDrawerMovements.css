@@ -69,3 +69,7 @@ html.is-phone .drawer-moves .drawer-moves-date .date-input input { width: 100%; 
 }
 .drawer-moves-reject { color: #b42318; }
 .drawer-moves-item .drawer-moves-reject { align-self: flex-start; margin-top: 4px; min-height: 40px; }
+.drawer-moves-actions { white-space: normal; }
+.drawer-moves-done { display: inline-block; color: #475467; font-size: 0.85em; font-weight: 600; }
+.drawer-moves-resent { display: block; color: #b54708; font-size: 0.8em; margin-bottom: 2px; }
+.drawer-moves-item .drawer-moves-done { align-self: flex-start; margin-top: 4px; }
