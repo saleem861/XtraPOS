@@ -57,7 +57,7 @@ public sealed class CashDrawerMovementsException(string message, int statusCode)
 /// <summary>
 /// «التدقيق والمراجعة ← حركات الجرار»: كل ما دخل جرار نقطة أو خرج منه غير المبيعات
 /// (التحويلات بين النقاط، النفقات، الميزانيات) في فترة. الفرع والنقطة إلزاميان، والافتراض نقطة هذا الجهاز.
-/// المدير يختار أي فرع، والمشرف فرعه فقط. قراءة فقط.
+/// المدير والمشرف يختاران أي فرع (AuditReviewAccess)، وغيرهما فرعه فقط.
 /// </summary>
 public sealed class CashDrawerMovementsService(
     SyncEndpointStore endpoints,
@@ -97,7 +97,7 @@ public sealed class CashDrawerMovementsService(
             source,
             notice,
             canManageAll = manageAll,
-            // «رفض الحركة» للمدير فقط.
+            // «رفض الحركة» للمدير والمشرف.
             canReject = manageAll,
             branchId = branchKey,
             stationId = stationKey,
@@ -137,7 +137,7 @@ public sealed class CashDrawerMovementsService(
     {
         if (!manageAll)
         {
-            throw new CashDrawerMovementsException("رفض الحركة للمدير فقط.", StatusCodes.Status403Forbidden);
+            throw new CashDrawerMovementsException("رفض الحركة للمدير والمشرف فقط.", StatusCodes.Status403Forbidden);
         }
 
         var text = (reason ?? "").Trim();

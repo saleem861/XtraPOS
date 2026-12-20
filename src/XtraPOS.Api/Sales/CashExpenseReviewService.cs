@@ -41,7 +41,7 @@ public sealed record CashExpenseReviewSummary(int Count, decimal Total, int Reve
 /// <summary>
 /// «التدقيق والمراجعة ← النفقات»: استعراض نفقات الجرار وعكسها. لا حذف: العكس قيد نفقة إضافي بالسالب
 /// (ReversalOfExpenseID) على نفس الفرع والنقطة، فيرتفع المتوقع في الجرار ويصير صافي النفقة صفراً.
-/// المدير (إدارة النظام) يرى كل الفروع، والمشرف فرعه فقط.
+/// المدير والمشرف يريان كل الفروع (AuditReviewAccess)، ومن عنده مراجعة الجرد فقط يرى فرعه.
 /// </summary>
 public sealed class CashExpenseReviewService(SqlConnectionFactory connections, SyncEndpointStore endpoints, CashExpenseService expenses)
 {
