@@ -259,7 +259,8 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
                 // نسخة VELLPOS مثبّتة من محاولة سابقة وخدمتها متوقفة: تُشغَّل بدل تثبيتها من جديد (التثبيت فوقها يفشل).
                 if (InstanceRegistered(InstanceName))
                 {
-                    await StartExistingInstanceAsync(ready);
+                    Begin(LocalSqlInstallState.Installing, StepCount, () => (0.9, "SQL Server مثبّت من قبل؛ جاري تشغيل خدمته…"));
+                    await EnsureRunningAsync(ready);
                     return;
                 }
             }
@@ -268,9 +269,11 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
             var bootstrapper = Path.Combine(root, "SQL2022-SSEI-Expr.exe");
             long received = 0, length = 0;
             Begin(LocalSqlInstallState.Downloading, 1, () => (length > 0 ? (double)Interlocked.Read(ref received) / length : 0, "تنزيل برنامج التثبيت من Microsoft…"));
-            using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
-            using (var response = await http.GetAsync(bootstrapperUrl ?? DefaultBootstrapperUrl, HttpCompletionOption.ResponseHeadersRead))
+            await RetryAsync("تنزيل برنامج التثبيت", async () =>
             {
+                Interlocked.Exchange(ref received, 0);
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+                using var response = await http.GetAsync(bootstrapperUrl ?? DefaultBootstrapperUrl, HttpCompletionOption.ResponseHeadersRead);
                 response.EnsureSuccessStatusCode();
                 length = response.Content.Headers.ContentLength ?? 0;
                 await using var source = await response.Content.ReadAsStreamAsync();
@@ -282,7 +285,7 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
                     await target.WriteAsync(buffer.AsMemory(0, read));
                     Interlocked.Add(ref received, read);
                 }
-            }
+            });
 
             await RequireMicrosoftSignatureAsync(bootstrapper);
             if (ready.IsCancellationRequested) return;
@@ -298,7 +301,12 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
                     var bytes = FolderBytes(media);
                     return ((double)bytes / ExpectedPackageBytes, $"تنزيل SQL Server من Microsoft ({Megabytes(bytes, ExpectedPackageBytes)})…");
                 });
-                if (!await RunStepAsync(bootstrapper, $"/ACTION=Download /MEDIAPATH=\"{media}\" /MEDIATYPE=Core /QUIET", DownloadTimeout, "تنزيل SQL Server", ready)) return;
+                var downloaded = true;
+                await RetryAsync("تنزيل SQL Server", async () =>
+                {
+                    downloaded = await RunStepAsync(bootstrapper, $"/ACTION=Download /MEDIAPATH=\"{media}\" /MEDIATYPE=Core /QUIET", DownloadTimeout, "تنزيل SQL Server", ready);
+                });
+                if (!downloaded) return;
                 package = Directory.EnumerateFiles(media, "SQLEXPR*.exe", SearchOption.AllDirectories).FirstOrDefault()
                     ?? throw new InvalidOperationException("لم يُنزَّل ملف SQL Server. تأكد من الإنترنت ثم أعد المحاولة.");
                 await RequireMicrosoftSignatureAsync(package);
@@ -319,19 +327,20 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
             // 4) التثبيت: تقدير بالوقت، والفحص الدوري ينهيه فور أن يعمل SQL Server.
             var installStarted = DateTime.UtcNow;
             Begin(LocalSqlInstallState.Installing, 4, () => (TimeFraction(DateTime.UtcNow - installStarted, TypicalInstall), "تثبيت SQL Server على هذا الجهاز… قد يأخذ عدة دقائق."));
-            if (!await RunStepAsync(setup, SetupArguments(InstanceName), InstallTimeout, "تثبيت SQL Server", ready)) return;
-
-            lock (_gate)
+            try
             {
-                if (_state.Running)
-                {
-                    _state = _state with { State = LocalSqlInstallState.Done, Message = "تم تثبيت SQL Server على هذا الجهاز.", Percent = 100, Step = StepCount };
-                    _phase = null;
-                }
+                if (!await RunStepAsync(setup, SetupArguments(InstanceName), InstallTimeout, "تثبيت SQL Server", ready)) return;
+            }
+            catch (InvalidOperationException exception) when (OperatingSystem.IsWindows() && InstanceRegistered(InstanceName))
+            {
+                // برنامج Microsoft أبلغ بفشل، لكن النسخة سُجّلت: كثيراً ما تكون الخدمة فقط لم تبدأ في وقتها. نحاول تشغيلها.
+                logger?.LogWarning(exception, "SQL Server setup reported a failure but the instance is registered; trying to start it.");
             }
 
-            logger?.LogInformation("SQL Server Express instance {Instance} installed.", InstanceName);
             TryDelete(extracted);
+            logger?.LogInformation("SQL Server Express instance {Instance} installed; waiting for it to accept connections.", InstanceName);
+            // «تم» فقط حين يقبل الخادم الاتصال فعلاً، لا حين يخرج برنامج التثبيت.
+            await EnsureRunningAsync(ready);
         }
         catch (Exception exception)
         {
@@ -442,30 +451,96 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
         }
     }
 
-    /// <summary>يشغّل خدمة النسخة المثبّتة وينتظر حتى تقبل الاتصال (دقيقتان)، وإلا سبب واضح.</summary>
-    private async Task StartExistingInstanceAsync(CancellationToken ready)
+    private static readonly TimeSpan StartWait = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan StartRetryInterval = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// يتأكد أن خدمة SQL Server تعمل وتقبل الاتصال: يضبطها على التشغيل التلقائي ويشغّلها، ويعيد المحاولة كل 15 ثانية
+    /// حتى 5 دقائق، والفحص الدوري (كل 5 ثوانٍ) ينهي التثبيت بـ«تم» فور أن يقبل الاتصال. بلا isReady (اختبارات): «تم».
+    /// </summary>
+    private async Task EnsureRunningAsync(CancellationToken ready)
     {
-        Begin(LocalSqlInstallState.Installing, StepCount, () => (0.9, "SQL Server مثبّت من قبل؛ جاري تشغيل خدمته…"));
+        if (isReady is null || !OperatingSystem.IsWindows())
+        {
+            lock (_gate)
+            {
+                if (_state.Running)
+                {
+                    _state = _state with { State = LocalSqlInstallState.Done, Message = "تم تثبيت SQL Server على هذا الجهاز.", Percent = 100, Step = StepCount };
+                    _phase = null;
+                }
+            }
+
+            return;
+        }
+
+        var started = DateTime.UtcNow;
+        Begin(LocalSqlInstallState.Installing, StepCount, () => (0.9 + 0.09 * Math.Min(1, (DateTime.UtcNow - started) / StartWait), "جاري تشغيل SQL Server والتأكد أنه يعمل…"));
+        var service = $"MSSQL${InstanceName}";
         try
         {
-            await ReadOutputAsync("sc.exe", $"start \"MSSQL${InstanceName}\"");
+            await ReadOutputAsync("sc.exe", $"config \"{service}\" start= auto");
         }
         catch (Exception exception)
         {
-            logger?.LogWarning(exception, "Could not start the SQL Server service.");
+            logger?.LogWarning(exception, "Could not set {Service} to start automatically.", service);
         }
 
-        try
+        while (DateTime.UtcNow - started < StartWait)
         {
-            await Task.Delay(TimeSpan.FromMinutes(2), ready);
-        }
-        catch (OperationCanceledException)
-        {
-            return; // الفحص الدوري رآه يعمل: «تم».
+            if (Ready())
+            {
+                MarkReady();
+                return;
+            }
+
+            try
+            {
+                // إن كانت تعمل أصلاً يرجع sc برسالة «تعمل» ولا يضر.
+                await ReadOutputAsync("sc.exe", $"start \"{service}\"");
+            }
+            catch (Exception exception)
+            {
+                logger?.LogWarning(exception, "Could not start {Service}.", service);
+            }
+
+            try
+            {
+                await Task.Delay(StartRetryInterval, ready);
+            }
+            catch (OperationCanceledException)
+            {
+                return; // الفحص الدوري رآه يعمل: «تم».
+            }
         }
 
-        Fail("SQL Server مثبّت على هذا الحاسوب لكن خدمته (MSSQL$VELLPOS) لا تعمل. أعد تشغيل الحاسوب ثم اضغط «إعادة محاولة تثبيت SQL Server»؛ " +
-             "وإن بقيت الرسالة، احذف SQL Server من «التطبيقات» في ويندوز ثم أعد المحاولة.");
+        if (Ready())
+        {
+            MarkReady();
+            return;
+        }
+
+        Fail("ثُبّت SQL Server على هذا الحاسوب لكن خدمته (MSSQL$VELLPOS) لا تعمل رغم المحاولة 5 دقائق. أعد تشغيل الحاسوب ثم اضغط «إعادة محاولة تثبيت SQL Server»؛ " +
+             "وإن بقيت الرسالة، احذف «Microsoft SQL Server 2022» من «التطبيقات» في ويندوز ثم أعد المحاولة.");
+    }
+
+    /// <summary>تنزيل قد ينقطع: 3 محاولات، بينها 10 ثوانٍ. أخطاء التوقيع لا تُعاد.</summary>
+    private async Task RetryAsync(string what, Func<Task> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await action();
+                return;
+            }
+            catch (Exception exception) when (attempt < 3 && exception is HttpRequestException or IOException or TaskCanceledException or InvalidOperationException
+                                               && !exception.Message.Contains("غير موقّع", StringComparison.Ordinal))
+            {
+                logger?.LogWarning(exception, "{What} failed (attempt {Attempt}); retrying.", what, attempt);
+                await Task.Delay(TimeSpan.FromSeconds(10));
+            }
+        }
     }
 
     private static async Task<string> ReadOutputAsync(string file, string arguments)
