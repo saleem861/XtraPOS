@@ -192,6 +192,12 @@ public sealed class CashBudgetReviewService(SqlConnectionFactory connections, Sy
                 ["PaidAt"] = DateTime.UtcNow,
                 ["ReversalOfBudgetID"] = budgetId,
             };
+            // «نقد ووصولات»: العكس يعيد النقد والوصولات كما خرجا.
+            if (original.TryGetValue("ReceiptsAmount", out var receipts) && receipts is decimal receiptsPart && receiptsPart != 0m)
+            {
+                row["ReceiptsAmount"] = -receiptsPart;
+            }
+
             await InsertReversalAsync(target, row, relayed, cancellationToken);
 
             if (target == local && !direct)
@@ -393,8 +399,9 @@ public sealed class CashBudgetReviewService(SqlConnectionFactory connections, Sy
             throw new CashBudgetException("حدّث قاعدة البيانات أولاً (عكس الميزانيات غير مفعّل بعد).", StatusCodes.Status409Conflict);
         }
 
+        var receipts = await CashReceipts.HasColumnAsync(connection, "CashBudgets", cancellationToken) ? ", ReceiptsAmount" : "";
         await using var command = new SqlCommand(
-            $"SELECT {CashBudgetService.CopyColumns}, ReversalOfBudgetID FROM dbo.CashBudgets WHERE BudgetID = @id;",
+            $"SELECT {CashBudgetService.CopyColumns}, ReversalOfBudgetID{receipts} FROM dbo.CashBudgets WHERE BudgetID = @id;",
             connection);
         command.Parameters.AddWithValue("@id", budgetId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -430,9 +437,9 @@ public sealed class CashBudgetReviewService(SqlConnectionFactory connections, Sy
             connection);
         foreach (var name in names)
         {
-            if (name == "Amount")
+            if (name is "Amount" or "ReceiptsAmount")
             {
-                CashBudgetService.AddMoney(insert, "@Amount", (decimal)row[name]!);
+                CashBudgetService.AddMoney(insert, "@" + name, (decimal)row[name]!);
             }
             else if (name == "PaidAt")
             {

@@ -14,6 +14,9 @@ export interface CashTransferView {
   kind: "Transfer" | "Return";
   direction: "out" | "in";
   amount: number;
+  /** «نقد ووصولات»: جزء النقد وجزء الوصولات من المبلغ (القديم كله نقد). */
+  cashAmount?: number;
+  receiptsAmount?: number;
   note: string | null;
   /** ملاحظة التحويل الأصلي إن كان هذا مرتجعاً (لزر «إعادة إرسال»). */
   originalNote?: string | null;
@@ -69,6 +72,24 @@ export function amountProblem(amount: string, confirm: string): string | null {
   if (Number(amount) !== Number(confirm)) return "المبلغ الأول لا يطابق المبلغ الثاني.";
   if (!(Number(amount) > 0)) return "المبلغ يجب أن يكون أكبر من صفر.";
   return null;
+}
+
+/** خانتا النقد والوصولات، كل واحدة مكررة. الفارغ صفر. null عند الصحة. */
+export function splitProblem(cash: string, confirmCash: string, receipts: string, confirmReceipts: string): string | null {
+  if (Number(cash || 0) !== Number(confirmCash || 0)) return "مبلغ النقد الأول لا يطابق الثاني.";
+  if (Number(receipts || 0) !== Number(confirmReceipts || 0)) return "مبلغ الوصولات الأول لا يطابق الثاني.";
+  if (!(Number(cash || 0) + Number(receipts || 0) > 0)) return "أدخل مبلغ النقد أو الوصولات.";
+  return null;
+}
+
+/** جزء الوصولات من تحويل (القديم بلا وصولات). */
+export function receiptsOf(item: Pick<CashTransferView, "receiptsAmount">): number {
+  return Number(item.receiptsAmount ?? 0);
+}
+
+/** جزء النقد من تحويل. */
+export function cashOf(item: Pick<CashTransferView, "amount" | "cashAmount" | "receiptsAmount">): number {
+  return item.cashAmount ?? item.amount - receiptsOf(item);
 }
 
 function money(value: number) {
@@ -179,8 +200,10 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
 }) {
   const [destinations, setDestinations] = useState<Destination[] | null>(null);
   const [stationId, setStationId] = useState("");
-  const [amount, setAmount] = useState(() => (resend ? String(resend.amount) : ""));
-  const [confirm, setConfirm] = useState(() => (resend ? String(resend.amount) : ""));
+  const [amount, setAmount] = useState(() => (resend ? String(cashOf(resend)) : ""));
+  const [confirm, setConfirm] = useState(() => (resend ? String(cashOf(resend)) : ""));
+  const [receipts, setReceipts] = useState(() => (resend && receiptsOf(resend) > 0 ? String(receiptsOf(resend)) : ""));
+  const [confirmReceipts, setConfirmReceipts] = useState(() => (resend && receiptsOf(resend) > 0 ? String(receiptsOf(resend)) : ""));
   const [note, setNote] = useState(() => (resend ? resendNote(resend) : ""));
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
@@ -204,8 +227,12 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
   }, [session]);
 
   const target = destinations?.find((item) => item.stationId === stationId) ?? null;
-  const problem = amountProblem(amount, confirm);
+  const problem = splitProblem(amount, confirm, receipts, confirmReceipts);
   const mismatch = amount !== "" && confirm !== "" && Number(amount) !== Number(confirm);
+  const receiptsMismatch = receipts !== "" && confirmReceipts !== "" && Number(receipts) !== Number(confirmReceipts);
+  const cashValue = Number(amount || 0);
+  const receiptsValue = Number(receipts || 0);
+  const total = cashValue + receiptsValue;
 
   async function send() {
     setMessage("");
@@ -222,7 +249,15 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
       const response = await fetch("/api/cash-transfers", {
         method: "POST",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId, toStationId: target.stationId, amount: Number(amount), confirmAmount: Number(confirm), note: note.trim() || null }),
+        body: JSON.stringify({
+          requestId,
+          toStationId: target.stationId,
+          amount: cashValue,
+          confirmAmount: Number(confirm || 0),
+          receiptsAmount: receiptsValue,
+          confirmReceiptsAmount: Number(confirmReceipts || 0),
+          note: note.trim() || null,
+        }),
       });
       const payload = await readJson<{ transfer: CashTransferView }>(response);
       if (!response.ok || !payload.transfer) {
@@ -270,12 +305,13 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
           <div className="cash-transfer-done" role="status">
             <strong>تم التحويل</strong>
             <span className="cash-transfer-amount">₪ {money(done.amount)}</span>
+            {receiptsOf(done) > 0 ? <span className="cash-transfer-split">نقد ₪ {money(cashOf(done))} · وصولات ₪ {money(receiptsOf(done))}</span> : null}
             {resend ? <span>أُغلق المبلغ المُرجَع وأُرسل من جديد.</span> : null}
             <span>إلى {place(done.toBranch, done.toStation, done.toStationName)}</span>
             <span className="cash-transfer-muted">رقم التحويل {done.reference}</span>
             <span className="cash-transfer-muted">{done.relayed ? "وصل إلى المركز." : "سيُرحَّل إلى المركز عند توفر الاتصال."}</span>
             <div className="cash-transfer-actions">
-              {resend ? null : <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setNote(""); }}>تحويل آخر</button>}
+              {resend ? null : <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setReceipts(""); setConfirmReceipts(""); setNote(""); }}>تحويل آخر</button>}
               <button className="primary-button" type="button" onClick={onClose}>إغلاق</button>
             </div>
           </div>
@@ -294,25 +330,39 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
               <div className="cash-transfer-fixed">
                 <span>المبلغ</span>
                 <strong className="cash-transfer-amount">₪ {money(resend.amount)}</strong>
+                {receiptsOf(resend) > 0 ? <span className="cash-transfer-split">نقد ₪ {money(cashOf(resend))} · وصولات ₪ {money(receiptsOf(resend))}</span> : null}
               </div>
             ) : (
-            <div className="cash-transfer-pair">
-              <label>المبلغ
-                <input inputMode="decimal" autoComplete="off" aria-label="المبلغ" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
-              </label>
-              <label>كرر المبلغ
-                <input inputMode="decimal" autoComplete="off" aria-label="كرر المبلغ" className={mismatch ? "is-mismatch" : undefined} value={confirm} onChange={(event) => setConfirm(cleanAmount(event.target.value))} />
-              </label>
-            </div>
+            <>
+              <div className="cash-transfer-pair">
+                <label>النقد
+                  <input inputMode="decimal" autoComplete="off" aria-label="النقد" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
+                </label>
+                <label>كرر النقد
+                  <input inputMode="decimal" autoComplete="off" aria-label="كرر النقد" className={mismatch ? "is-mismatch" : undefined} value={confirm} onChange={(event) => setConfirm(cleanAmount(event.target.value))} />
+                </label>
+              </div>
+              {mismatch ? <p className="form-error">مبلغا النقد غير متطابقين.</p> : null}
+              <div className="cash-transfer-pair is-receipts">
+                <label>الوصولات (فيزا وأوراق)
+                  <input inputMode="decimal" autoComplete="off" aria-label="الوصولات" placeholder="لا يوجد" value={receipts} onChange={(event) => setReceipts(cleanAmount(event.target.value))} />
+                </label>
+                <label>كرر الوصولات
+                  <input inputMode="decimal" autoComplete="off" aria-label="كرر الوصولات" placeholder="لا يوجد" className={receiptsMismatch ? "is-mismatch" : undefined} value={confirmReceipts} onChange={(event) => setConfirmReceipts(cleanAmount(event.target.value))} />
+                </label>
+              </div>
+              {receiptsMismatch ? <p className="form-error">مبلغا الوصولات غير متطابقين.</p> : null}
+            </>
             )}
-            {mismatch ? <p className="form-error">المبلغان غير متطابقين.</p> : null}
             <label>{resend ? "الملاحظات" : "توضيح"}
               <input maxLength={300} aria-label="توضيح" value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
             </label>
             {target && !problem && resend ? (
-              <p className="cash-transfer-summary">سيُغلق المبلغ المُرجَع ويُرسل <strong>₪ {money(Number(amount))}</strong> إلى {place(target.branchName, target.stationNumber, target.stationName)}. لا يتغير رصيد الجرار.</p>
+              <p className="cash-transfer-summary">سيُغلق المبلغ المُرجَع ويُرسل <strong>₪ {money(total)}</strong> إلى {place(target.branchName, target.stationNumber, target.stationName)}. لا يتغير رصيد الجرار.</p>
             ) : target && !problem ? (
-              <p className="cash-transfer-summary">سيُخصم <strong>₪ {money(Number(amount))}</strong> من الجرار ويُرسل إلى {place(target.branchName, target.stationNumber, target.stationName)}.</p>
+              <p className="cash-transfer-summary">
+                سيُخصم <strong>₪ {money(total)}</strong>{receiptsValue > 0 ? <> (نقد ₪ {money(cashValue)} + وصولات ₪ {money(receiptsValue)})</> : null} من الجرار ويُرسل إلى {place(target.branchName, target.stationNumber, target.stationName)}.
+              </p>
             ) : null}
             {message ? <p className="form-error">{message}</p> : null}
             <div className="cash-transfer-actions">
@@ -333,6 +383,8 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // «نقد ووصولات»: تحويل فيه وصولات يُستلم بعد علامة على كل خانة (عددت النقد، راجعت الوصولات).
+  const [checked, setChecked] = useState<{ cash: boolean; receipts: boolean }>({ cash: false, receipts: false });
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [resending, setResending] = useState<CashTransferView | null>(null);
@@ -406,6 +458,7 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
             <article key={item.transferId} className="cash-transfer-card">
               <div className="cash-transfer-card-main">
                 <span className="cash-transfer-amount">₪ {money(item.amount)}</span>
+                {receiptsOf(item) > 0 ? <span className="cash-transfer-split">نقد ₪ {money(cashOf(item))} · وصولات ₪ {money(receiptsOf(item))}</span> : null}
                 <span>من {place(item.fromBranch, item.fromStation, item.fromStationName)}</span>
                 <span className="cash-transfer-muted">{item.sentBy} · {formatDateTime(item.sentAt)} · {item.reference}</span>
                 {item.kind === "Return" ? <span className="cash-transfer-tag">مبلغ مُرجَع</span> : null}
@@ -422,9 +475,32 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
                   </div>
                 </div>
               ) : confirming === item.transferId ? (
-                <div className="cash-transfer-actions">
-                  <button className="ghost-button" type="button" onClick={() => setConfirming(null)} disabled={busy !== null}>تراجع</button>
-                  <button className="primary-button" type="button" onClick={() => void act(item, "accept")} disabled={busy !== null}>تأكيد استلام ₪ {money(item.amount)}</button>
+                <div className="cash-transfer-confirm">
+                  {receiptsOf(item) > 0 ? (
+                    <div className="cash-transfer-checks">
+                      {cashOf(item) > 0 ? (
+                        <label className="cash-transfer-check">
+                          <input type="checkbox" checked={checked.cash} onChange={(event) => setChecked((value) => ({ ...value, cash: event.target.checked }))} />
+                          عددت النقد ₪ {money(cashOf(item))}
+                        </label>
+                      ) : null}
+                      <label className="cash-transfer-check">
+                        <input type="checkbox" checked={checked.receipts} onChange={(event) => setChecked((value) => ({ ...value, receipts: event.target.checked }))} />
+                        راجعت الوصولات ₪ {money(receiptsOf(item))}
+                      </label>
+                    </div>
+                  ) : null}
+                  <div className="cash-transfer-actions">
+                    <button className="ghost-button" type="button" onClick={() => setConfirming(null)} disabled={busy !== null}>تراجع</button>
+                    <button
+                      className="primary-button"
+                      type="button"
+                      onClick={() => void act(item, "accept")}
+                      disabled={busy !== null || (receiptsOf(item) > 0 && (!checked.receipts || (cashOf(item) > 0 && !checked.cash)))}
+                    >
+                      تأكيد استلام ₪ {money(item.amount)}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="cash-transfer-actions">
@@ -434,7 +510,7 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
                   {item.canReject ? (
                     <button className="ghost-button cash-transfer-reject-button" type="button" onClick={() => { setConfirming(null); setRejecting(item.transferId); setReason(""); }} disabled={busy !== null}>رفض</button>
                   ) : null}
-                  <button className="primary-button" type="button" onClick={() => { setRejecting(null); setConfirming(item.transferId); }} disabled={busy !== null}>استلام</button>
+                  <button className="primary-button" type="button" onClick={() => { setRejecting(null); setChecked({ cash: false, receipts: false }); setConfirming(item.transferId); }} disabled={busy !== null}>استلام</button>
                 </div>
               )}
             </article>
@@ -453,7 +529,10 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
                     <td>{formatDateTime(item.sentAt)}</td>
                     <td>{item.direction === "out" ? (item.kind === "Return" ? "إرجاع صادر" : "صادر") : item.kind === "Return" ? "إرجاع وارد" : "وارد"}</td>
                     <td>{item.direction === "out" ? place(item.toBranch, item.toStation, item.toStationName) : place(item.fromBranch, item.fromStation, item.fromStationName)}</td>
-                    <td className={drawerSign(item) === "−" ? "is-short" : drawerSign(item) === "+" ? "is-over" : undefined}>{drawerSign(item)} ₪ {money(item.amount)}</td>
+                    <td className={drawerSign(item) === "−" ? "is-short" : drawerSign(item) === "+" ? "is-over" : undefined}>
+                      {drawerSign(item)} ₪ {money(item.amount)}
+                      {receiptsOf(item) > 0 ? <small className="cash-transfer-split">منها وصولات ₪ {money(receiptsOf(item))}</small> : null}
+                    </td>
                     <td>
                       <span className={`cash-transfer-status is-${item.status.toLowerCase()}`} title={item.rejectReason ?? undefined}>{item.statusText}</span>
                     </td>

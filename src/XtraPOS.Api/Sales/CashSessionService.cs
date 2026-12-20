@@ -29,8 +29,8 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         return (baseline?.CashAmount ?? open.OpeningCashAmount) + completedCash;
     }
 
-    /// <summary>آخر جرد نهائي في الجلسة: وقته والمبلغ النقدي المعدود فيه (دون مبلغ البطاقات). null إن لم يوجد.</summary>
-    private static async Task<(DateTime CountedAt, decimal CashAmount)?> LastFinalCountAsync(
+    /// <summary>آخر جرد نهائي في الجلسة: وقته والمبلغ النقدي المعدود فيه (دون البطاقات والوصولات) ومبلغها. null إن لم يوجد.</summary>
+    private static async Task<(DateTime CountedAt, decimal CashAmount, decimal CardAmount)?> LastFinalCountAsync(
         SqlConnection connection,
         Guid cashSessionId,
         CancellationToken cancellationToken)
@@ -38,7 +38,7 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         await using var command = new SqlCommand(
             """
             IF OBJECT_ID(N'dbo.CashDrawerCounts', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.CashDrawerCounts', N'CardAmount') IS NOT NULL
-                EXEC sp_executesql N'SELECT TOP (1) CountedAt, CountedAmount - CardAmount FROM dbo.CashDrawerCounts
+                EXEC sp_executesql N'SELECT TOP (1) CountedAt, CountedAmount - CardAmount, CardAmount FROM dbo.CashDrawerCounts
                                      WHERE CashSessionID = @session AND IsFinal = 1 ORDER BY CountedAt DESC;',
                     N'@session uniqueidentifier', @session;
             """,
@@ -50,14 +50,14 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             return null;
         }
 
-        return (reader.GetDateTime(0), reader.GetDecimal(1));
+        return (reader.GetDateTime(0), reader.GetDecimal(1), reader.GetDecimal(2));
     }
 
     /// <summary>
-    /// Card payments of completed sales in the device's open cash session. Added to the expected
-    /// drawer amount only when the «فئة البطاقات» option is on (cards counted as cash).
+    /// «بطاقات ووصولات» المتوقعة في جرار هذا الجهاز (قرار المالك 20 ديسمبر 2026): المعدود منها في آخر جرد نهائي
+    /// (تبقى في الجرار حتى تُرسل) + دفعات البطاقة في المبيعات + الوصولات المستلمة − المرسلة − ميزانيات الوصولات.
     /// </summary>
-    public async Task<decimal> SumCardPaymentsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    public async Task<decimal> SumReceiptsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
         await using var connection = await OpenAsync(cancellationToken);
         var open = await FindOpenAsync(connection, null, actor, cancellationToken);
@@ -66,11 +66,18 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             return 0m;
         }
 
-        // البطاقات المعدودة في آخر جرد نهائي سُلّمت معه: المتوقع بعده يبدأ من صفر بطاقات.
         var baseline = await LastFinalCountAsync(connection, open.CashSessionId, cancellationToken);
         await using var command = new SqlCommand(
             """
-            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4))
+            DECLARE @transfers decimal(19, 4) = 0;
+            DECLARE @budgets decimal(19, 4) = 0;
+            IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.CashTransfers', N'ReceiptsAmount') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE((SELECT SUM(ReceiptsAmount) FROM dbo.CashTransfers WHERE ReceiverCashSessionID = @session AND Status = N''Accepted'' AND (@since IS NULL OR ReceivedAt > @since)), 0) - COALESCE((SELECT SUM(ReceiptsAmount) FROM dbo.CashTransfers WHERE FromCashSessionID = @session AND (@since IS NULL OR SentAt > @since)), 0);',
+                    N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @transfers OUTPUT;
+            IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.CashBudgets', N'ReceiptsAmount') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(ReceiptsAmount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session AND (@since IS NULL OR PaidAt > @since);',
+                    N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @budgets OUTPUT;
+            SELECT CAST(COALESCE(SUM(payment.Amount), 0) AS decimal(19, 4)) + @transfers - @budgets
             FROM dbo.SalePayments AS payment
             INNER JOIN dbo.Sales AS sale ON sale.SaleID = payment.SaleID
             WHERE payment.CashSessionID = @session
@@ -83,7 +90,8 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
         command.Parameters.AddWithValue("@session", open.CashSessionId);
         command.Parameters.AddWithValue("@branch", actor.BranchId);
         command.Parameters.Add("@since", SqlDbType.DateTime2).Value = (object?)baseline?.CountedAt ?? DBNull.Value;
-        return (decimal)(await command.ExecuteScalarAsync(cancellationToken) ?? 0m);
+        var movements = (decimal)(await command.ExecuteScalarAsync(cancellationToken) ?? 0m);
+        return (baseline?.CardAmount ?? 0m) + movements;
     }
 
     /// <summary>
@@ -270,13 +278,20 @@ public sealed class CashSessionService(SqlConnectionFactory connections)
             DECLARE @transfers decimal(19, 4) = 0;
             DECLARE @expenses decimal(19, 4) = 0;
             DECLARE @budgets decimal(19, 4) = 0;
-            IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL
+            -- «نقد ووصولات»: النقد فقط هنا (Amount - ReceiptsAmount)؛ الوصولات في SumReceiptsAsync.
+            IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.CashBudgets', N'ReceiptsAmount') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount - ReceiptsAmount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session AND (@since IS NULL OR PaidAt > @since);',
+                    N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @budgets OUTPUT;
+            ELSE IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashBudgets WHERE CashSessionID = @session AND (@since IS NULL OR PaidAt > @since);',
                     N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @budgets OUTPUT;
             IF OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session AND (@since IS NULL OR SpentAt > @since);',
                     N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @expenses OUTPUT;
-            IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL
+            IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.CashTransfers', N'ReceiptsAmount') IS NOT NULL
+                EXEC sp_executesql N'SELECT @amount = COALESCE((SELECT SUM(Amount - ReceiptsAmount) FROM dbo.CashTransfers WHERE ReceiverCashSessionID = @session AND Status = N''Accepted'' AND (@since IS NULL OR ReceivedAt > @since)), 0) - COALESCE((SELECT SUM(Amount - ReceiptsAmount) FROM dbo.CashTransfers WHERE FromCashSessionID = @session AND (@since IS NULL OR SentAt > @since)), 0);',
+                    N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @transfers OUTPUT;
+            ELSE IF OBJECT_ID(N'dbo.CashTransfers', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT @amount = COALESCE((SELECT SUM(Amount) FROM dbo.CashTransfers WHERE ReceiverCashSessionID = @session AND Status = N''Accepted'' AND (@since IS NULL OR ReceivedAt > @since)), 0) - COALESCE((SELECT SUM(Amount) FROM dbo.CashTransfers WHERE FromCashSessionID = @session AND (@since IS NULL OR SentAt > @since)), 0);',
                     N'@session uniqueidentifier, @since datetime2, @amount decimal(19,4) OUTPUT', @session, @since, @transfers OUTPUT;
             IF OBJECT_ID(N'dbo.BranchDebtCollections', N'U') IS NOT NULL

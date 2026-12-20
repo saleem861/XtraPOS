@@ -37,24 +37,31 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
         }
 
-        var cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken);
+        // «نقد ووصولات» (المالك 20 ديسمبر 2026): خانة «بطاقات ووصولات» في العد دائماً، ولها رصيد متوقع منفصل.
+        const bool cardsEnabled = true;
         // No manual shift start in the POS: the device's cash session is opened implicitly.
         await sessions.EnsureOpenAsync(actor, cancellationToken);
         decimal? expected = null;
+        decimal? expectedCash = null;
+        decimal? expectedReceipts = null;
         if (showExpected)
         {
-            // المدير يرى قيمة الجرار المتوقعة؛ الكاشير يعد دون أن يراها.
+            // المدير يرى قيمة الجرار المتوقعة (نقد ووصولات)؛ الكاشير يعد دون أن يراها.
             var cash = await sessions.PreviewExpectedCashAsync(actor, cancellationToken);
             if (cash is not null)
             {
-                var cardPayments = cardsEnabled ? await sessions.SumCardPaymentsAsync(actor, cancellationToken) : 0m;
-                expected = CashDrawerRules.Expected(cash.Value, cardPayments, cardsEnabled);
+                var receipts = await sessions.SumReceiptsAsync(actor, cancellationToken);
+                expected = CashDrawerRules.Expected(cash.Value, receipts, cardsEnabled);
+                expectedCash = cash.Value;
+                expectedReceipts = receipts;
             }
         }
 
         return new
         {
             expected,
+            expectedCash,
+            expectedReceipts,
             expensesEnabled,
             budgetsEnabled,
             shiftOpen = true,
@@ -89,10 +96,11 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
 
         await using var connection = await OpenLocalAsync(cancellationToken);
         // فئة البطاقات: دفعات البطاقة تُعامل كأنها نقد، فتدخل في المتوقع ويُدخل الكاشير مجموعها في العد.
-        var cardsEnabled = await ReadCardsEnabledAsync(connection, cancellationToken);
+        // «نقد ووصولات»: الخانة دائماً، والمتوقع = نقد + بطاقات ووصولات (لكل منهما رصيده).
+        const bool cardsEnabled = true;
         var card = CashDrawerRules.Card(cardAmount, cardsEnabled);
-        var cardPayments = cardsEnabled ? await sessions.SumCardPaymentsAsync(actor, cancellationToken) : 0m;
-        decimal? expected = CashDrawerRules.Expected(expectedCash.Value, cardPayments, cardsEnabled);
+        var expectedReceipts = await sessions.SumReceiptsAsync(actor, cancellationToken);
+        decimal? expected = CashDrawerRules.Expected(expectedCash.Value, expectedReceipts, cardsEnabled);
         var denominations = await ReadDenominationsAsync(connection, null, activeOnly: true, cancellationToken);
         var quantities = new Dictionary<Guid, int>();
         foreach (var line in lines)
@@ -170,6 +178,10 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
                 deferred,
                 card,
                 expected = expected.Value,
+                expectedCash = expectedCash.Value,
+                expectedReceipts,
+                cashDifference = counted - card - expectedCash.Value,
+                receiptsDifference = card - expectedReceipts,
                 countType = type,
                 message = "",
             };
@@ -312,6 +324,10 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
             countId,
             charged,
             expected = expected.Value,
+            expectedCash = expectedCash.Value,
+            expectedReceipts,
+            cashDifference = counted - card - expectedCash.Value,
+            receiptsDifference = card - expectedReceipts,
             countType = type,
             message = !finalAttempt
                 ? "المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد."

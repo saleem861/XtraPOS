@@ -251,6 +251,9 @@ public sealed class CentralMigrationRunner
     // «أهداف البائعين» و«ملاحظات الزبائن» (المالك 19 ديسمبر 2026). Central only. Additive.
     public const string SalesTargetsMigrationId = "088_CentralSalesTargets";
     public const string SalesTargetsMigrationName = "Sales targets and customer feedback";
+    // «نقد ووصولات»: جزء الوصولات من كل تحويل مال وميزانية (المالك 20 ديسمبر 2026). Same SQL file as branch 086. Additive.
+    public const string CashReceiptsSplitMigrationId = "089_CentralCashReceiptsSplit";
+    public const string CashReceiptsSplitMigrationName = "Cash and receipts parts of money transfers and budgets";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -343,6 +346,7 @@ public sealed class CentralMigrationRunner
         (PurchaseReturnsMigrationId, PurchaseReturnsMigrationName, "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
         (StaffAuditMigrationId, StaffAuditMigrationName, "XtraPOS.Api.Data.Central.Migrations.087_CentralStaffAudit.sql"),
         (SalesTargetsMigrationId, SalesTargetsMigrationName, "XtraPOS.Api.Data.Central.Migrations.088_CentralSalesTargets.sql"),
+        (CashReceiptsSplitMigrationId, CashReceiptsSplitMigrationName, "XtraPOS.Api.Data.Shared.CashReceiptsSplit.sql"),
     ];
 
     private static readonly string ApplicationVersion =

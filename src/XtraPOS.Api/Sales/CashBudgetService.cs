@@ -127,14 +127,28 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
         Guid destinationId,
         decimal? amount,
         string? note,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        decimal? receiptsAmount = null)
     {
         if (requestId == Guid.Empty)
         {
             throw new CashBudgetException("أعد فتح شاشة الميزانية وحاول مرة أخرى.", StatusCodes.Status400BadRequest);
         }
 
-        var problem = CheckAmount(amount);
+        // «نقد ووصولات»: amount = النقد، receiptsAmount = الوصولات. المحفوظ Amount = المجموع.
+        var receipts = receiptsAmount ?? 0m;
+        if (receipts < 0m || (amount ?? 0m) < 0m)
+        {
+            throw new CashBudgetException("المبلغ لا يكون أقل من صفر.", StatusCodes.Status400BadRequest);
+        }
+
+        if (decimal.Round(receipts, 2) != receipts)
+        {
+            throw new CashBudgetException("المبلغ لا يتجاوز منزلتين عشريتين.", StatusCodes.Status400BadRequest);
+        }
+
+        var total = receiptsAmount is null ? amount : (amount ?? 0m) + receipts;
+        var problem = CheckAmount(total);
         if (problem is not null)
         {
             throw new CashBudgetException(problem, StatusCodes.Status400BadRequest);
@@ -149,7 +163,7 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             check.Parameters.AddWithValue("@id", requestId);
             if (await check.ExecuteScalarAsync(cancellationToken) is decimal saved)
             {
-                if (saved != amount!.Value)
+                if (saved != total!.Value)
                 {
                     throw new CashBudgetException("رقم الطلب مستخدم لميزانية أخرى. أعد فتح الشاشة.", StatusCodes.Status409Conflict);
                 }
@@ -162,18 +176,23 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             .FirstOrDefault(row => row.DestinationId == destinationId && row.IsActive)
             ?? throw new CashBudgetException("اختر وجهة الميزانية.", StatusCodes.Status400BadRequest);
         var session = await sessions.EnsureOpenAsync(actor, cancellationToken);
+        var hasReceipts = await CashReceipts.HasColumnAsync(local, "CashBudgets", cancellationToken);
+        if (receipts != 0m && !hasReceipts)
+        {
+            throw new CashBudgetException("حدّث قاعدة البيانات أولاً (خانة الوصولات غير مفعّلة بعد).", StatusCodes.Status409Conflict);
+        }
 
         await using (var insert = new SqlCommand(
-            """
+            $"""
             INSERT INTO dbo.CashBudgets
             (
                 BudgetID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName,
-                Amount, Note, UserID, UserName, PaidAt, RelayedAt
+                Amount, Note, UserID, UserName, PaidAt, RelayedAt{(hasReceipts ? ", ReceiptsAmount" : "")}
             )
             VALUES
             (
                 @id, @business, @branch, @station, @device, @session, @destination, @destinationName,
-                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END
+                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END{(hasReceipts ? ", @receipts" : "")}
             );
             """,
             local))
@@ -188,7 +207,8 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             insert.Parameters.AddWithValue("@session", session.CashSessionId);
             insert.Parameters.AddWithValue("@destination", destination.DestinationId);
             insert.Parameters.AddWithValue("@destinationName", destination.Name);
-            AddMoney(insert, "@amount", amount!.Value);
+            AddMoney(insert, "@amount", total!.Value);
+            AddMoney(insert, "@receipts", receipts);
             insert.Parameters.AddWithValue("@note", (object?)CleanNote(note) ?? DBNull.Value);
             insert.Parameters.AddWithValue("@user", actor.UserId);
             insert.Parameters.AddWithValue("@userName", Trim(string.IsNullOrWhiteSpace(actor.DisplayName) ? "—" : actor.DisplayName.Trim(), 150));
@@ -351,6 +371,13 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
     private static async Task<bool> CopyBudgetAsync(SqlConnection local, SqlConnection central, Guid id, bool centralReversals, CancellationToken cancellationToken)
     {
         var columns = await HasReversalColumnAsync(local, cancellationToken) ? CopyColumns + ", ReversalOfBudgetID" : CopyColumns;
+        // الوصولات تُنسخ فقط إن كان العمود في الطرفين؛ مركز لم يُحدَّث يأخذ المجموع كما كان.
+        if (await CashReceipts.HasColumnAsync(local, "CashBudgets", cancellationToken)
+            && await CashReceipts.HasColumnAsync(central, "CashBudgets", cancellationToken))
+        {
+            columns += ", ReceiptsAmount";
+        }
+
         var values = new Dictionary<string, object?>();
         await using (var read = new SqlCommand($"SELECT {columns} FROM dbo.CashBudgets WHERE BudgetID = @id;", local))
         {
@@ -391,9 +418,9 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             central);
         foreach (var name in names)
         {
-            if (name == "Amount")
+            if (name is "Amount" or "ReceiptsAmount")
             {
-                AddMoney(write, "@Amount", (decimal)values[name]!);
+                AddMoney(write, "@" + name, (decimal)values[name]!);
             }
             else
             {
@@ -444,9 +471,13 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             }
 
             var rows = new List<Dictionary<string, object?>>();
+            var receiptsColumn = await CashReceipts.HasColumnAsync(central, "CashBudgets", cancellationToken)
+                && await CashReceipts.HasColumnAsync(local, "CashBudgets", cancellationToken)
+                ? ", ReceiptsAmount"
+                : "";
             await using (var read = new SqlCommand(
                 $"""
-                SELECT TOP (500) {CopyColumns}, ReversalOfBudgetID
+                SELECT TOP (500) {CopyColumns}, ReversalOfBudgetID{receiptsColumn}
                 FROM dbo.CashBudgets
                 WHERE ReversalOfBudgetID IS NOT NULL AND PaidAt >= DATEADD(DAY, -90, SYSUTCDATETIME())
                 ORDER BY PaidAt DESC;
@@ -508,9 +539,9 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             connection);
         foreach (var name in names)
         {
-            if (name == "Amount")
+            if (name is "Amount" or "ReceiptsAmount")
             {
-                AddMoney(insert, "@Amount", (decimal)row[name]!);
+                AddMoney(insert, "@" + name, (decimal)row[name]!);
             }
             else if (name is "PaidAt" or "ApprovedAt")
             {
@@ -594,9 +625,10 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
     {
         // آخر ميزانيات هذه النقطة (لا الوردية فقط) ليراها المدير ويدققها كما في «تدقيق الميزانيات» القديم.
         var rows = new List<object>();
+        var receipts = await CashReceipts.SelectAsync(connection, "CashBudgets", cancellationToken);
         await using var command = new SqlCommand(
-            """
-            SELECT TOP (50) BudgetID, DestinationName, Amount, Note, UserName, PaidAt, Approved, ApprovedByName
+            $"""
+            SELECT TOP (50) BudgetID, DestinationName, Amount, Note, UserName, PaidAt, Approved, ApprovedByName, {receipts}
             FROM dbo.CashBudgets
             WHERE POSStationID = @station
             ORDER BY PaidAt DESC;
@@ -616,6 +648,8 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
                 paidAt = DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture),
                 approved = reader.GetBoolean(6),
                 approvedBy = reader.IsDBNull(7) ? null : reader.GetString(7),
+                receiptsAmount = reader.GetDecimal(8),
+                cashAmount = CashReceipts.Cash(reader.GetDecimal(2), reader.GetDecimal(8)),
             });
         }
 

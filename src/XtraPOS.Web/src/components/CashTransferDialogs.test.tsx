@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { DrawerActionsMenu } from "./DrawerActionsMenu";
-import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cleanAmount, drawerSign, newRequestId, resendNote } from "./CashTransferDialogs";
+import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cashOf, cleanAmount, drawerSign, newRequestId, receiptsOf, resendNote, splitProblem } from "./CashTransferDialogs";
 import { CashDrawerScreen } from "./CashDrawerScreen";
 
 const session = {
@@ -106,17 +106,75 @@ describe("send dialog", () => {
     const sent = vi.fn();
     render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={sent} />);
     fireEvent.click(await screen.findByRole("radio", { name: /نقطة 2/ }));
-    fireEvent.change(screen.getByLabelText("المبلغ"), { target: { value: "150" } });
-    fireEvent.change(screen.getByLabelText("كرر المبلغ"), { target: { value: "15" } });
-    expect(screen.getByText("المبلغان غير متطابقين.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("النقد"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("كرر النقد"), { target: { value: "15" } });
+    expect(screen.getByText("مبلغا النقد غير متطابقين.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "تحويل" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("كرر المبلغ"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("كرر النقد"), { target: { value: "150" } });
     fireEvent.click(screen.getByRole("button", { name: "تحويل" }));
     expect(await screen.findByText("تم التحويل")).toBeTruthy();
     expect(sent).toHaveBeenCalledTimes(1);
     expect(bodies).toHaveLength(1);
-    expect(bodies[0]).toMatchObject({ toStationId: "s2", amount: 150, confirmAmount: 150 });
+    expect(bodies[0]).toMatchObject({ toStationId: "s2", amount: 150, confirmAmount: 150, receiptsAmount: 0, confirmReceiptsAmount: 0 });
     expect(String(bodies[0].requestId)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+});
+
+describe("cash and receipts", () => {
+  it("checks the cash and receipts entries, each typed twice", () => {
+    expect(splitProblem("", "", "", "")).toBe("أدخل مبلغ النقد أو الوصولات.");
+    expect(splitProblem("100", "10", "", "")).toBe("مبلغ النقد الأول لا يطابق الثاني.");
+    expect(splitProblem("", "", "50", "5")).toBe("مبلغ الوصولات الأول لا يطابق الثاني.");
+    expect(splitProblem("", "", "50", "50")).toBeNull();
+    expect(splitProblem("100", "100", "50", "50.0")).toBeNull();
+    expect(cashOf({ amount: 150, receiptsAmount: 40 })).toBe(110);
+    expect(receiptsOf({})).toBe(0);
+  });
+
+  it("sends cash and receipts apart and shows the split before sending", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/destinations")) {
+        return Promise.resolve({ ok: true, json: async () => ([
+          { stationId: "s2", stationNumber: 1, stationName: "جرار المخزن", branchId: "b2", branchName: "المخزن", sameBranch: false },
+        ]) });
+      }
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, amount: 2000, cashAmount: 1400, receiptsAmount: 600, direction: "out" } }) });
+    }));
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={() => undefined} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /نقطة 1/ }));
+    fireEvent.change(screen.getByLabelText("النقد"), { target: { value: "1400" } });
+    fireEvent.change(screen.getByLabelText("كرر النقد"), { target: { value: "1400" } });
+    fireEvent.change(screen.getByLabelText("الوصولات"), { target: { value: "600" } });
+    fireEvent.change(screen.getByLabelText("كرر الوصولات"), { target: { value: "60" } });
+    expect(screen.getByText("مبلغا الوصولات غير متطابقين.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("كرر الوصولات"), { target: { value: "600" } });
+    expect(screen.getByText(/نقد ₪ 1,400.00 \+ وصولات ₪ 600.00/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "تحويل" }));
+    expect(await screen.findByText("تم التحويل")).toBeTruthy();
+    expect(bodies[0]).toMatchObject({ amount: 1400, confirmAmount: 1400, receiptsAmount: 600, confirmReceiptsAmount: 600 });
+    expect(screen.getByText("نقد ₪ 1,400.00 · وصولات ₪ 600.00")).toBeTruthy();
+  });
+
+  it("asks the receiver to tick the cash and the receipts before taking them", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (init?.method === "POST") return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, status: "Accepted" }, message: "تم الاستلام." }) });
+      return Promise.resolve({ ok: true, json: async () => ({ incoming: [{ ...incoming, amount: 2000, cashAmount: 1400, receiptsAmount: 600 }], recent: [] }) });
+    }));
+    render(<CashTransferReceiveDialog session={session} onClose={() => undefined} onChanged={() => undefined} />);
+    expect(await screen.findByText("نقد ₪ 1,400.00 · وصولات ₪ 600.00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "استلام" }));
+    const accept = screen.getByRole("button", { name: "تأكيد استلام ₪ 2,000.00" }) as HTMLButtonElement;
+    expect(accept.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/عددت النقد/));
+    expect(accept.disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText(/راجعت الوصولات/));
+    expect(accept.disabled).toBe(false);
+    fireEvent.click(accept);
+    await waitFor(() => expect(calls.some((call) => call === "POST /api/cash-transfers/t1/accept")).toBe(true));
   });
 });
 

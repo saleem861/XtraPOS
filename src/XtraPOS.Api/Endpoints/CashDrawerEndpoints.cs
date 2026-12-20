@@ -56,7 +56,8 @@ public static class CashDrawerEndpoints
             body?.DestinationId ?? Guid.Empty,
             body?.Amount,
             body?.Note,
-            cancellationToken));
+            cancellationToken,
+            body?.ReceiptsAmount));
     }
 
     private static async Task<IResult> AddBudgetDestinationAsync(DestinationBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
@@ -178,7 +179,9 @@ public static class CashDrawerEndpoints
             body?.Amount,
             body?.ConfirmAmount,
             body?.Note,
-            cancellationToken));
+            cancellationToken,
+            body?.ReceiptsAmount,
+            body?.ConfirmReceiptsAmount));
     }
 
     private static async Task<IResult> AcceptTransferAsync(Guid transferId, HttpContext http, AuthService auth, PermissionService permissions, CashTransferService transfers, CancellationToken cancellationToken)
@@ -466,6 +469,9 @@ public static class CashDrawerEndpoints
         public Guid ToStationId { get; set; }
         public decimal? Amount { get; set; }
         public decimal? ConfirmAmount { get; set; }
+        /// <summary>«نقد ووصولات»: Amount = النقد، وهذان للوصولات (اختياريان).</summary>
+        public decimal? ReceiptsAmount { get; set; }
+        public decimal? ConfirmReceiptsAmount { get; set; }
         public string? Note { get; set; }
     }
 
@@ -474,6 +480,8 @@ public static class CashDrawerEndpoints
         public Guid RequestId { get; set; }
         public Guid DestinationId { get; set; }
         public decimal? Amount { get; set; }
+        /// <summary>الميزانية فقط: جزء الوصولات (اختياري)؛ Amount = النقد.</summary>
+        public decimal? ReceiptsAmount { get; set; }
         public string? Note { get; set; }
     }
 

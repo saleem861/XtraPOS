@@ -9286,3 +9286,13 @@ html.is-phone .pos-phone-customer-history svg { width: 20px; height: 20px; }
   color: var(--danger);
   font-size: 0.8rem;
 }
+
+/* «نقد ووصولات» في الإرسال والاستقبال (20 ديسمبر 2026). */
+.cash-transfer-split { color: #475569; font-weight: 700; }
+td .cash-transfer-split { display: block; font-size: 12px; font-weight: 600; }
+.cash-transfer-pair.is-receipts input { font-size: 20px; }
+.cash-transfer-confirm { display: grid; gap: 8px; }
+.cash-transfer-checks { display: grid; gap: 6px; }
+.cash-transfer-check { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 8px 10px; border-radius: 10px; background: #f4f8fc; cursor: pointer; }
+.cash-transfer-check input { width: 22px; height: 22px; }
+.drawer-split { display: block; font-size: 12px; font-weight: 700; color: #475569; margin-top: 2px; }

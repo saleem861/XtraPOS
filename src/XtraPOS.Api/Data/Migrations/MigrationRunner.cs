@@ -200,6 +200,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «مرتجع للتاجر»: سطر بكمية سالبة في فاتورة الشراء مربوط بالفواتير التي دخل فيها الصنف. Same SQL file as central 086. Additive.
     public const string PurchaseReturnsMigrationId = "085_PurchaseReturns";
     public const string PurchaseReturnsMigrationName = "Purchase returns to the supplier (negative purchase lines linked to source invoices)";
+    // «نقد ووصولات»: جزء الوصولات من كل تحويل مال وميزانية (المالك 20 ديسمبر 2026). Same SQL file as central 089. Additive.
+    public const string CashReceiptsSplitMigrationId = "086_CashReceiptsSplit";
+    public const string CashReceiptsSplitMigrationName = "Cash and receipts parts of money transfers and budgets";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -550,6 +553,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             PurchaseReturnsMigrationId,
             PurchaseReturnsMigrationName,
             "XtraPOS.Api.Data.Shared.PurchaseReturns.sql"),
+        new(
+            CashReceiptsSplitMigrationId,
+            CashReceiptsSplitMigrationName,
+            "XtraPOS.Api.Data.Shared.CashReceiptsSplit.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

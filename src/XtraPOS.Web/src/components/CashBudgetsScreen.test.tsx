@@ -32,6 +32,8 @@ describe("cash drawer budget (ميزانية)", () => {
     expect(budgetProblem("")).toBe("أدخل مبلغ الميزانية.");
     expect(budgetProblem("-1")).toBe("أدخل مبلغ الميزانية.");
     expect(budgetProblem("300")).toBeNull();
+    expect(budgetProblem("", "120")).toBeNull();
+    expect(budgetProblem("", "")).toBe("أدخل مبلغ الميزانية.");
   });
 
   it("the count screen has no transfer, expense or budget buttons; the budget card opens its screen directly", async () => {
@@ -84,9 +86,34 @@ describe("cash drawer budget (ميزانية)", () => {
     const body = JSON.parse(String(fetchMock.mock.calls.find((call) => call[1]?.method === "POST")![1]!.body));
     expect(body.destinationId).toBe("bank");
     expect(body.amount).toBe(250);
+    expect(body.receiptsAmount).toBe(0);
 
     fireEvent.click(screen.getByRole("button", { name: "تدقيق" }));
     await vi.waitFor(() => expect(screen.queryByRole("button", { name: "تدقيق" })).toBeNull());
     expect(screen.getByText(/مدققة/)).toBeTruthy();
+  });
+
+  it("records the receipts part of a budget apart from the cash", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return Promise.resolve({ ok: true, json: async () => ({ budgetId: "b3", duplicate: false }) });
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          destinations: [{ destinationId: "bank", name: "البنك", isDefault: true }],
+          budgets: [{ budgetId: "b0", destination: "البنك", amount: 1250, receiptsAmount: 1250, note: null, userName: "طارق", paidAt: "2026-12-20T08:00:00Z", approved: false, approvedBy: null }],
+          canApprove: false,
+        }),
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<CashBudgetsScreen session={session} desktop={false} onBack={() => undefined} />);
+    expect(await screen.findByText(/منها وصولات ₪ 1,250.00/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("وصولات الميزانية"), { target: { value: "300" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ الميزانية" }));
+    expect((await screen.findByRole("status")).textContent).toContain("وصولات ₪ 300.00");
+    const body = JSON.parse(String(fetchMock.mock.calls.find((call) => call[1]?.method === "POST")![1]!.body));
+    expect(body).toMatchObject({ amount: 0, receiptsAmount: 300 });
   });
 });

@@ -22,7 +22,20 @@ interface Denomination {
 export const DEFERRED_LABEL = "مبلغ مؤجل (ورقي)";
 
 /** فئة البطاقات (إن فُعّلت في فئات النقد): مجموع دفع البطاقة يُدخل بقيمته ويُحسب كأنه نقد. */
-export const CARD_LABEL = "بطاقات";
+export const CARD_LABEL = "بطاقات ووصولات";
+
+/** أين الفارق: في النقد أو في البطاقات والوصولات (يظهر فقط حين يكون في الوصولات فارق). */
+export function splitDifference(result: Pick<SubmitResult, "cashDifference" | "receiptsDifference">): string {
+  const cash = Number(result.cashDifference ?? 0);
+  const receipts = Number(result.receiptsDifference ?? 0);
+  if (Math.abs(receipts) < 0.005) return "";
+  const word = (value: number) => (value < 0 ? "نقص" : "زيادة");
+  const money2 = (value: number) => Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const parts = [];
+  if (Math.abs(cash) >= 0.005) parts.push(`النقد: ${word(cash)} ₪ ${money2(cash)}`);
+  parts.push(`${CARD_LABEL}: ${word(receipts)} ₪ ${money2(receipts)}`);
+  return parts.join(" · ");
+}
 
 interface SubmitResult {
   outcome: "Saved" | "Retry" | "Review";
@@ -33,6 +46,11 @@ interface SubmitResult {
   deferred?: number;
   card?: number;
   expected?: number;
+  /** «نقد ووصولات»: المتوقع والفارق لكل خانة. */
+  expectedCash?: number;
+  expectedReceipts?: number;
+  cashDifference?: number;
+  receiptsDifference?: number;
   countType?: CountType;
   countId: string | null;
   charged: boolean;
@@ -66,6 +84,7 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
   const [focus, setFocus] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [expected, setExpected] = useState<number | null>(null);
+  const [expectedReceipts, setExpectedReceipts] = useState<number | null>(null);
   const [expensesOpen, setExpensesOpen] = useState(start === "expense");
   const [budgetsOpen, setBudgetsOpen] = useState(start === "budget");
   const [countType, setCountType] = useState<CountType | null>(null);
@@ -99,11 +118,13 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
           denominations: Denomination[];
           cardsEnabled?: boolean;
           expected?: number | null;
+          expectedReceipts?: number | null;
         }>;
       })
       .then((payload) => {
         // كل شيء يظهر مرة واحدة بعد وصول البيانات، لا على أجزاء.
         setExpected(typeof payload.expected === "number" ? payload.expected : null);
+        setExpectedReceipts(typeof payload.expectedReceipts === "number" ? payload.expectedReceipts : null);
         setShiftOpen(payload.shiftOpen);
         setDenominations(payload.denominations);
         setCardsEnabled(Boolean(payload.cardsEnabled));
@@ -288,7 +309,13 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
               </button>
             ) : null}
             {expected !== null ? (
-              <article className="drawer-expected"><span>قيمة الجرار</span><strong>₪ {money(expected)}</strong></article>
+              <article className="drawer-expected">
+                <span>قيمة الجرار</span>
+                <strong>₪ {money(expected)}</strong>
+                {expectedReceipts !== null && expectedReceipts !== 0 ? (
+                  <small className="drawer-split">نقد ₪ {money(expected - expectedReceipts)} · {CARD_LABEL} ₪ {money(expectedReceipts)}</small>
+                ) : null}
+              </article>
             ) : null}
             {attempt === 2 ? (
               <div className="drawer-counts">
@@ -303,7 +330,11 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
             {result && !(saved && saved.status === "Matched") ? (
               <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
                 <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(result.expected ?? 0)}</strong></article>
-                <article className="drawer-result-box"><span>الفارق</span><strong>₪ {money(Math.abs(result.difference))}</strong></article>
+                <article className="drawer-result-box">
+                  <span>الفارق</span>
+                  <strong>₪ {money(Math.abs(result.difference))}</strong>
+                  {splitDifference(result) ? <small className="drawer-split">{splitDifference(result)}</small> : null}
+                </article>
                 <article className={`drawer-result-box is-${result.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(result.status)}</strong></article>
                 {result.status !== "Matched" ? (
                   <label className="drawer-note">التبرير (اختياري)
@@ -387,7 +418,7 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
                   data-drawer-field="qty"
                   inputMode="decimal"
                   aria-label={CARD_LABEL}
-                  placeholder="مجموع البطاقات"
+                  placeholder="المجموع"
                   readOnly={saved !== null}
                   value={card}
                   onFocus={() => setFocus(denominations.length + 1)}
