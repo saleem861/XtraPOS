@@ -267,6 +267,11 @@
 .purchase-preview { width: min(900px, calc(100vw - 32px)); height: min(90vh, 1100px); }
 .purchase-preview iframe { flex: 1 1 auto; width: 100%; min-height: 0; border: 1px solid #d5e1ee; border-radius: 10px; background: #fff; }
 
+/* 20 ديسمبر (ملاحظة المالك على تحويل بضاعة): الشريط الجانبي كان بعرض ثابت 360/310px، فعلى نافذة ضيقة
+   (شاشة 4:3 أو تكبير ويندوز) يأخذ قرابة نصف الشاشة ويضيق جدول الأصناف. صار بنسبة من عرض النافذة
+   (ربعها تقريباً) بين 220 و340px، فتبقى المساحة الأكبر دائماً للفلاتر وجدول الأصناف. */
+.pos-desktop-shell.purchase-layout { grid-template-columns: minmax(0, 1fr) clamp(220px, 24vw, 340px); }
+
 @media (max-width: 900px) {
   .purchase-layout { flex-direction: column; }
   .purchase-sidebar { height: auto; }
