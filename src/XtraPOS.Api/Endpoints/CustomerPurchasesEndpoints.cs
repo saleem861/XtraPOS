@@ -13,6 +13,7 @@ public static class CustomerPurchasesEndpoints
     public static void MapCustomerPurchasesEndpoints(this WebApplication app)
     {
         app.MapGet("/api/customers/{customerId:guid}/purchases", PurchasesAsync);
+        app.MapGet("/api/customers/legacy-invoices/{invoiceId:long}", LegacyInvoiceAsync);
         app.MapGet("/api/customers/star-thresholds", ThresholdsAsync);
         app.MapPut("/api/customers/star-thresholds", SaveThresholdsAsync);
     }
@@ -51,6 +52,23 @@ public static class CustomerPurchasesEndpoints
         {
             return Results.Json(new { message = exception.Message }, statusCode: StatusCodes.Status404NotFound);
         }
+    }
+
+    /// <summary>تفاصيل فاتورة من أرشيف النظام القديم (سطر «قديم» في «مشتريات الزبون»).</summary>
+    private static async Task<IResult> LegacyInvoiceAsync(
+        long invoiceId,
+        HttpContext http,
+        AuthService auth,
+        PermissionService permissions,
+        CustomerPurchasesService purchases,
+        CancellationToken cancellationToken)
+    {
+        var caller = await CallerAsync(http, auth, permissions, manage: false, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        var document = await purchases.LegacyInvoiceAsync(caller.Context!, invoiceId, cancellationToken);
+        return document is null
+            ? Results.Json(new { message = "الفاتورة القديمة غير موجودة." }, statusCode: StatusCodes.Status404NotFound)
+            : Results.Ok(document);
     }
 
     private static async Task<IResult> ThresholdsAsync(

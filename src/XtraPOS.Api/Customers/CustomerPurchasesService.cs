@@ -157,14 +157,38 @@ public sealed class CustomerPurchasesService(
             }
         }
 
-        // صفحة واحدة من أسطر الأصناف (لا الفواتير)، ونطلب سطراً زائداً لنعرف إن بقي المزيد.
+        // أرشيف مبيعات النظام القديم (على المركز فقط، والجهاز التابع يقرأ المركز مباشرة): فواتير الزبون قبل VellPOS،
+        // بالفلاتر نفسها، بعد مبيعات VellPOS.
+        LegacyFilter? legacy = null;
+        if (await LegacyArchiveExistsAsync(connection, cancellationToken))
+        {
+            legacy = BuildLegacyFilter(actor.BusinessId, customer, query.From, query.To, item);
+        }
+
+        var legacyLineTotal = 0;
+        if (legacy is not null)
+        {
+            var archive = await LegacyTotalsAsync(connection, legacy, item is not null, cancellationToken);
+            count += archive.Count;
+            salesTotal += archive.Sales;
+            if (seeTotals) earnTotal = (earnTotal ?? 0m) + archive.Earn;
+            if (item is not null)
+            {
+                itemQuantity = (itemQuantity ?? 0m) + archive.ItemQuantity;
+                itemTotal = (itemTotal ?? 0m) + archive.ItemTotal;
+                itemName ??= archive.ItemName;
+            }
+
+            legacyLineTotal = archive.Lines;
+        }
+
+        // صفحة واحدة من أسطر الأصناف (لا الفواتير): أسطر VellPOS الأحدث أولاً ثم أسطر الأرشيف القديم.
         // مع رقم صنف تُعرض أسطر هذا الصنف وحده.
         var skip = Math.Max(0, query.Skip);
         var take = Math.Clamp(query.Take, 1, PageSize);
         var lines = new List<object>();
-        var hasMore = false;
         var lineFilter = item is not null ? " AND line.ItemNumberSnapshot = @item" : "";
-        int lineTotal;
+        int newLineTotal;
         await using (var countLines = new SqlCommand(
             $"""
              SELECT COUNT(*)
@@ -175,41 +199,40 @@ public sealed class CustomerPurchasesService(
             connection))
         {
             AddAll(countLines, parameters);
-            lineTotal = Convert.ToInt32(await countLines.ExecuteScalarAsync(cancellationToken));
+            newLineTotal = Convert.ToInt32(await countLines.ExecuteScalarAsync(cancellationToken));
         }
 
-        await using (var page = new SqlCommand(
-            $"""
-             SELECT line.SaleItemID, sale.SaleID, sale.SaleNumber, sale.CompletedAt, branch.BranchName, station.StationNumber, station.StationName,
-                    COALESCE(cashier.DisplayName, N''), line.ItemNumberSnapshot, line.ItemNameSnapshot, line.Quantity, line.UnitPrice, line.LineTotal,
-                    {(seeTotals && profit is not null ? profit : "CAST(NULL AS decimal(19, 4))")} AS Earn
-             FROM dbo.SaleItems AS line
-             INNER JOIN dbo.Sales AS sale ON sale.SaleID = line.SaleID
-             LEFT JOIN dbo.Branches AS branch ON branch.BranchID = sale.BranchID
-             LEFT JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
-             LEFT JOIN dbo.Users AS cashier ON cashier.UserID = sale.CashierUserID
-             WHERE {filter}{lineFilter}
-             ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC, line.LineNumber
-             OFFSET @skip ROWS FETCH NEXT @takeOne ROWS ONLY;
-             """,
-            connection))
+        var lineTotal = newLineTotal + legacyLineTotal;
+        var (newSkip, newTake, legacySkip, legacyTake) = XtraPOS.Api.Sales.LegacySalesInquiry.SplitPage(newLineTotal, skip, take);
+        if (newTake > 0)
         {
+            await using var page = new SqlCommand(
+                $"""
+                 SELECT line.SaleItemID, sale.SaleID, sale.SaleNumber, sale.CompletedAt, branch.BranchName, station.StationNumber, station.StationName,
+                        COALESCE(cashier.DisplayName, N''), line.ItemNumberSnapshot, line.ItemNameSnapshot, line.Quantity, line.UnitPrice, line.LineTotal,
+                        {(seeTotals && profit is not null ? profit : "CAST(NULL AS decimal(19, 4))")} AS Earn
+                 FROM dbo.SaleItems AS line
+                 INNER JOIN dbo.Sales AS sale ON sale.SaleID = line.SaleID
+                 LEFT JOIN dbo.Branches AS branch ON branch.BranchID = sale.BranchID
+                 LEFT JOIN dbo.POSStations AS station ON station.StationID = sale.POSStationID
+                 LEFT JOIN dbo.Users AS cashier ON cashier.UserID = sale.CashierUserID
+                 WHERE {filter}{lineFilter}
+                 ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC, line.LineNumber
+                 OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY;
+                 """,
+                connection);
             AddAll(page, parameters);
-            page.Parameters.Add(new SqlParameter("@skip", SqlDbType.Int) { Value = skip });
-            page.Parameters.Add(new SqlParameter("@takeOne", SqlDbType.Int) { Value = take + 1 });
+            page.Parameters.Add(new SqlParameter("@skip", SqlDbType.Int) { Value = newSkip });
+            page.Parameters.Add(new SqlParameter("@take", SqlDbType.Int) { Value = newTake });
             await using var reader = await page.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
-                if (lines.Count == take)
-                {
-                    hasMore = true;
-                    break;
-                }
-
                 lines.Add(new
                 {
-                    lineId = reader.GetGuid(0),
-                    saleId = reader.GetGuid(1),
+                    lineId = reader.GetGuid(0).ToString(),
+                    saleId = (Guid?)reader.GetGuid(1),
+                    legacyInvoiceId = (long?)null,
+                    legacy = false,
                     saleNumber = reader.GetInt64(2),
                     completedAt = reader.IsDBNull(3) ? (DateTime?)null : reader.GetDateTime(3),
                     branchName = reader.IsDBNull(4) ? null : reader.GetString(4),
@@ -226,6 +249,12 @@ public sealed class CustomerPurchasesService(
             }
         }
 
+        if (legacy is not null && legacyTake > 0 && legacyLineTotal > 0)
+        {
+            lines.AddRange(await LegacyLinesAsync(connection, legacy, seeTotals, legacySkip, legacyTake, cancellationToken));
+        }
+
+        var hasMore = skip + lines.Count < lineTotal;
         // النجوم تُحسب مرة مع الصفحة الأولى فقط.
         CustomerStarStanding? stars = null;
         if (skip == 0)
@@ -287,9 +316,40 @@ public sealed class CustomerPurchasesService(
         command.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = (object?)customer.CustomerNumber ?? DBNull.Value;
         command.Parameters.Add("@windowStart", SqlDbType.DateTime2).Value = now.AddDays(-thresholds.WindowDays);
         command.Parameters.Add("@previousStart", SqlDbType.DateTime2).Value = now.AddDays(-2 * thresholds.WindowDays);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        await reader.ReadAsync(cancellationToken);
-        return CustomerStarRules.Standing(reader.GetDecimal(0), reader.GetDecimal(1), thresholds);
+        decimal window;
+        decimal previous;
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            await reader.ReadAsync(cancellationToken);
+            window = reader.GetDecimal(0);
+            previous = reader.GetDecimal(1);
+        }
+
+        // مشتريات النظام القديم (حتى 10 ديسمبر 2026) تدخل في النجوم أيضاً، بتاريخها المحلي.
+        if (await LegacyArchiveExistsAsync(connection, cancellationToken))
+        {
+            await using var archive = new SqlCommand(
+                """
+                SELECT COALESCE(SUM(CASE WHEN invoice.SaleDate >= @windowDate THEN invoice.ItemsTotal END), 0),
+                       COALESCE(SUM(CASE WHEN invoice.SaleDate < @windowDate THEN invoice.ItemsTotal END), 0)
+                FROM dbo.LegacySalesInvoices AS invoice
+                WHERE invoice.BusinessID = @business
+                  AND invoice.SaleDate >= @previousDate
+                  AND invoice.CustomerID IN (SELECT c.CustomerID FROM dbo.Customers AS c WHERE c.BusinessID = @business AND (c.CustomerID = @customer OR (@number IS NOT NULL AND c.CustomerNumber = @number)));
+                """,
+                connection);
+            archive.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
+            archive.Parameters.Add("@customer", SqlDbType.UniqueIdentifier).Value = customer.CustomerId;
+            archive.Parameters.Add("@number", SqlDbType.NVarChar, 50).Value = (object?)customer.CustomerNumber ?? DBNull.Value;
+            archive.Parameters.Add("@windowDate", SqlDbType.Date).Value = now.AddDays(-thresholds.WindowDays).Date;
+            archive.Parameters.Add("@previousDate", SqlDbType.Date).Value = now.AddDays(-2 * thresholds.WindowDays).Date;
+            await using var reader = await archive.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            window += reader.GetDecimal(0);
+            previous += reader.GetDecimal(1);
+        }
+
+        return CustomerStarRules.Standing(window, previous, thresholds);
     }
 
     /// <summary>
@@ -725,6 +785,223 @@ public sealed class CustomerPurchasesService(
             logger.LogInformation(exception, "Central was not reachable for customer purchases; using the branch database.");
             return null;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // أرشيف النظام القديم (LegacySalesInvoices/LegacySalesLines على المركز)
+    // ------------------------------------------------------------------
+
+    internal sealed record LegacyFilter(string InvoiceWhere, string LineWhere, List<SqlParameter> Parameters);
+
+    private sealed record LegacyTotals(int Count, decimal Sales, decimal Earn, int Lines, decimal ItemQuantity, decimal ItemTotal, string? ItemName);
+
+    /// <summary>
+    /// شروط فواتير الزبون في الأرشيف: الزبون نفسه أو أي زبون بالرقم نفسه، تاريخ محلي، وصنف بالرقم تماماً.
+    /// الفواتير بلا أسطر (طلبيات المخزن للفروع) لا تُحسب.
+    /// </summary>
+    internal static LegacyFilter BuildLegacyFilter(Guid businessId, PurchaseCustomer customer, DateOnly? from, DateOnly? to, string? item)
+    {
+        var clauses = new List<string>
+        {
+            "invoice.BusinessID = @lgBusiness",
+            "invoice.LineCount > 0",
+            "invoice.CustomerID IN (SELECT c.CustomerID FROM dbo.Customers AS c WHERE c.BusinessID = @lgBusiness AND (c.CustomerID = @lgCustomer OR (@lgNumber IS NOT NULL AND c.CustomerNumber = @lgNumber)))",
+        };
+        var parameters = new List<SqlParameter>
+        {
+            new("@lgBusiness", SqlDbType.UniqueIdentifier) { Value = businessId },
+            new("@lgCustomer", SqlDbType.UniqueIdentifier) { Value = customer.CustomerId },
+            new("@lgNumber", SqlDbType.NVarChar, 50) { Value = (object?)customer.CustomerNumber ?? DBNull.Value },
+        };
+        if (from is not null || to is not null)
+        {
+            clauses.Add("invoice.SaleDate >= @lgFrom AND invoice.SaleDate <= @lgTo");
+            parameters.Add(new("@lgFrom", SqlDbType.Date) { Value = (from ?? new DateOnly(2000, 1, 1)).ToDateTime(TimeOnly.MinValue) });
+            parameters.Add(new("@lgTo", SqlDbType.Date) { Value = (to ?? new DateOnly(2100, 1, 1)).ToDateTime(TimeOnly.MinValue) });
+        }
+
+        var lineWhere = "";
+        if (item is not null)
+        {
+            clauses.Add("EXISTS (SELECT 1 FROM dbo.LegacySalesLines AS hit WHERE hit.LegacyInvoiceID = invoice.LegacyInvoiceID AND hit.ItemNumber = @lgItem)");
+            lineWhere = " AND legacyLine.ItemNumber = @lgItem";
+            parameters.Add(new("@lgItem", SqlDbType.NVarChar, 200) { Value = item });
+        }
+
+        return new LegacyFilter(string.Join(" AND ", clauses), lineWhere, parameters);
+    }
+
+    private static async Task<bool> LegacyArchiveExistsAsync(SqlConnection connection, CancellationToken cancellationToken) =>
+        await TableExistsAsync(connection, "dbo.LegacySalesInvoices", cancellationToken)
+        && await TableExistsAsync(connection, "dbo.LegacySalesLines", cancellationToken);
+
+    private static async Task<LegacyTotals> LegacyTotalsAsync(SqlConnection connection, LegacyFilter filter, bool withItem, CancellationToken cancellationToken)
+    {
+        int count;
+        decimal sales;
+        decimal earn;
+        await using (var invoices = new SqlCommand(
+            $"""
+             SELECT COUNT(*), COALESCE(SUM(invoice.ItemsTotal), 0), COALESCE(SUM(invoice.ProfitTotal), 0)
+             FROM dbo.LegacySalesInvoices AS invoice
+             WHERE {filter.InvoiceWhere};
+             """,
+            connection) { CommandTimeout = 60 })
+        {
+            AddAll(invoices, filter.Parameters);
+            await using var reader = await invoices.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            count = reader.GetInt32(0);
+            sales = reader.GetDecimal(1);
+            earn = reader.GetDecimal(2);
+        }
+
+        await using var lines = new SqlCommand(
+            $"""
+             SELECT COUNT(*), COALESCE(SUM(legacyLine.Quantity), 0), COALESCE(SUM(legacyLine.LineTotal), 0), MAX(legacyLine.ItemName)
+             FROM dbo.LegacySalesLines AS legacyLine
+             INNER JOIN dbo.LegacySalesInvoices AS invoice ON invoice.LegacyInvoiceID = legacyLine.LegacyInvoiceID
+             WHERE {filter.InvoiceWhere}{filter.LineWhere};
+             """,
+            connection) { CommandTimeout = 60 };
+        AddAll(lines, filter.Parameters);
+        await using var lineReader = await lines.ExecuteReaderAsync(cancellationToken);
+        await lineReader.ReadAsync(cancellationToken);
+        return new LegacyTotals(
+            count,
+            sales,
+            earn,
+            lineReader.GetInt32(0),
+            withItem ? lineReader.GetDecimal(1) : 0m,
+            withItem ? lineReader.GetDecimal(2) : 0m,
+            withItem && !lineReader.IsDBNull(3) ? lineReader.GetString(3) : null);
+    }
+
+    private static async Task<List<object>> LegacyLinesAsync(SqlConnection connection, LegacyFilter filter, bool seeTotals, int skip, int take, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            $"""
+             SELECT legacyLine.LegacyLineID, invoice.LegacyInvoiceID, invoice.LegacyOrderID,
+                    COALESCE(invoice.SoldAtLocal, DATEADD(second, COALESCE(DATEDIFF(second, CAST('00:00:00' AS time(0)), invoice.SaleTime), 0), CAST(invoice.SaleDate AS datetime2(0)))),
+                    branch.BranchName, invoice.LegacyPOSNumber, COALESCE(cashier.DisplayName, invoice.CashierName, N''),
+                    COALESCE(legacyLine.ItemNumber, N''), COALESCE(legacyLine.ItemName, N''), legacyLine.Quantity, COALESCE(legacyLine.UnitPrice, 0),
+                    legacyLine.LineTotal, legacyLine.LineProfit
+             FROM dbo.LegacySalesLines AS legacyLine
+             INNER JOIN dbo.LegacySalesInvoices AS invoice ON invoice.LegacyInvoiceID = legacyLine.LegacyInvoiceID
+             LEFT JOIN dbo.Branches AS branch ON branch.BranchID = invoice.BranchID
+             LEFT JOIN dbo.Users AS cashier ON cashier.UserID = invoice.CashierUserID
+             WHERE {filter.InvoiceWhere}{filter.LineWhere}
+             ORDER BY invoice.SaleDate DESC, invoice.SaleTime DESC, invoice.LegacyOrderID DESC, legacyLine.LegacySalesSerial
+             OFFSET @lgSkip ROWS FETCH NEXT @lgTake ROWS ONLY;
+             """,
+            connection) { CommandTimeout = 60 };
+        AddAll(command, filter.Parameters);
+        command.Parameters.Add(new SqlParameter("@lgSkip", SqlDbType.Int) { Value = skip });
+        command.Parameters.Add(new SqlParameter("@lgTake", SqlDbType.Int) { Value = take });
+        var zone = XtraPOS.Api.Endpoints.SalesInquiryEndpoints.BusinessZone();
+        var lines = new List<object>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            lines.Add(new
+            {
+                lineId = "legacy-" + reader.GetInt64(0).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                saleId = (Guid?)null,
+                legacyInvoiceId = (long?)reader.GetInt64(1),
+                legacy = true,
+                saleNumber = (long)reader.GetInt32(2),
+                completedAt = XtraPOS.Api.Sales.LegacySalesInquiry.LocalToUtc(reader.IsDBNull(3) ? null : reader.GetDateTime(3), zone),
+                branchName = reader.IsDBNull(4) ? null : reader.GetString(4),
+                stationNumber = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5),
+                stationName = (string?)null,
+                cashier = reader.GetString(6),
+                itemNumber = reader.GetString(7),
+                itemName = reader.GetString(8),
+                quantity = reader.GetDecimal(9),
+                unitPrice = reader.GetDecimal(10),
+                total = reader.GetDecimal(11),
+                earn = seeTotals ? reader.GetDecimal(12) : (decimal?)null,
+            });
+        }
+
+        return lines;
+    }
+
+    /// <summary>تفاصيل فاتورة من أرشيف النظام القديم (للنقر المزدوج في «مشتريات الزبون»)، بشكل تفاصيل الفاتورة نفسه.</summary>
+    public async Task<object?> LegacyInvoiceAsync(PosDeviceContext actor, long invoiceId, CancellationToken cancellationToken)
+    {
+        var (connection, _, _) = await OpenReadAsync(cancellationToken);
+        await using var lease = connection;
+        if (!await LegacyArchiveExistsAsync(connection, cancellationToken)) return null;
+        await using var header = new SqlCommand(
+            """
+            SELECT invoice.LegacyOrderID, COALESCE(customer.CustomerNumber, invoice.CustomerPhone), COALESCE(customer.Name, invoice.CustomerName),
+                   branch.BranchName, invoice.LegacyPOSNumber, COALESCE(cashier.DisplayName, invoice.CashierName, N''),
+                   COALESCE(invoice.SoldAtLocal, DATEADD(second, COALESCE(DATEDIFF(second, CAST('00:00:00' AS time(0)), invoice.SaleTime), 0), CAST(invoice.SaleDate AS datetime2(0)))),
+                   invoice.ItemsTotal, invoice.PaymentMethod
+            FROM dbo.LegacySalesInvoices AS invoice
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = invoice.BranchID
+            LEFT JOIN dbo.Users AS cashier ON cashier.UserID = invoice.CashierUserID
+            LEFT JOIN dbo.Customers AS customer ON customer.CustomerID = invoice.CustomerID
+            WHERE invoice.LegacyInvoiceID = @invoice AND invoice.BusinessID = @business;
+            """,
+            connection);
+        header.Parameters.Add("@invoice", SqlDbType.BigInt).Value = invoiceId;
+        header.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+        string saleNumber;
+        string? customerNumber;
+        string customerName;
+        string? branchName;
+        int? posNumber;
+        string cashier;
+        DateTime? when;
+        decimal total;
+        string? payment;
+        await using (var reader = await header.ExecuteReaderAsync(cancellationToken))
+        {
+            if (!await reader.ReadAsync(cancellationToken)) return null;
+            saleNumber = reader.GetInt32(0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            customerNumber = reader.IsDBNull(1) ? null : reader.GetString(1);
+            customerName = reader.IsDBNull(2) ? "زبون عادي" : reader.GetString(2);
+            branchName = reader.IsDBNull(3) ? null : reader.GetString(3);
+            posNumber = reader.IsDBNull(4) ? null : reader.GetInt32(4);
+            cashier = reader.GetString(5);
+            when = XtraPOS.Api.Sales.LegacySalesInquiry.LocalToUtc(reader.IsDBNull(6) ? null : reader.GetDateTime(6), XtraPOS.Api.Endpoints.SalesInquiryEndpoints.BusinessZone());
+            total = reader.GetDecimal(7);
+            payment = reader.IsDBNull(8) ? null : reader.GetString(8);
+        }
+
+        var lines = new List<object>();
+        await using var lineCommand = new SqlCommand(
+            """
+            SELECT COALESCE(ItemNumber, N''), COALESCE(ItemName, N''), Quantity, COALESCE(UnitPrice, 0), LineTotal
+            FROM dbo.LegacySalesLines WHERE LegacyInvoiceID = @invoice ORDER BY LegacySalesSerial;
+            """,
+            connection);
+        lineCommand.Parameters.Add("@invoice", SqlDbType.BigInt).Value = invoiceId;
+        await using var lineReader = await lineCommand.ExecuteReaderAsync(cancellationToken);
+        var number = 0;
+        while (await lineReader.ReadAsync(cancellationToken))
+        {
+            number++;
+            lines.Add(new { number, itemNumber = lineReader.GetString(0), name = lineReader.GetString(1), quantity = lineReader.GetDecimal(2), unitPrice = lineReader.GetDecimal(3), total = lineReader.GetDecimal(4) });
+        }
+
+        return new
+        {
+            saleNumber,
+            customerNumber,
+            customerName,
+            branchName,
+            posNumber,
+            cashier,
+            when,
+            subtotal = total,
+            discount = 0m,
+            total,
+            notes = "فاتورة من النظام القديم" + (string.IsNullOrWhiteSpace(payment) ? "" : " — الدفع: " + payment),
+            lines,
+        };
     }
 
     private static void AddAll(SqlCommand command, IEnumerable<SqlParameter> parameters)

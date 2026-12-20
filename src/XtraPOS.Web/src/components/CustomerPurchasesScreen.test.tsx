@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appendPage, starGlyphs, type PurchaseLine, type PurchasesPage } from "../api/customerPurchases";
+import { appendPage, pageNumbers, starGlyphs, type PurchaseLine, type PurchasesPage } from "../api/customerPurchases";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
 import { thresholdsProblem } from "./CustomerStarsSettingsScreen";
@@ -45,7 +45,7 @@ function page(skip: number, count: number, hasMore: boolean): PurchasesPage {
 }
 
 describe("CustomerPurchasesScreen", () => {
-  it("opens on the sale's customer, shows the stars and loads the next page on demand", async () => {
+  it("opens on the sale's customer, shows the stars and moves between numbered pages", async () => {
     const calls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       calls.push(url);
@@ -60,9 +60,41 @@ describe("CustomerPurchasesScreen", () => {
     expect(calls[0]).toContain("/api/customers/c1/purchases?skip=0&take=50");
     expect(screen.queryByText("مجموع المشتريات")).toBeNull();
 
-    await userEvent.click(await screen.findByRole("button", { name: /عرض المزيد/ }));
-    await waitFor(() => expect(screen.getByText("75 سطر")).toBeTruthy());
+    expect(await screen.findByText("الأسطر 1–50 من 75")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "2" }));
+    await waitFor(() => expect(screen.getByText("الأسطر 51–75 من 75")).toBeTruthy());
     expect(calls.some((url) => url.includes("skip=50"))).toBe(true);
+    expect(screen.getByText("صنف 74")).toBeTruthy();
+    expect(screen.queryByText("صنف 0")).toBeNull();
+    // النجوم تبقى بعد الانتقال للصفحة الثانية.
+    expect(screen.getByLabelText("3 من 5 نجوم")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "الصفحة التالية" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.click(screen.getByRole("button", { name: "الصفحة السابقة" }));
+    await waitFor(() => expect(screen.getByText("الأسطر 1–50 من 75")).toBeTruthy());
+  });
+
+  it("shows old-system lines marked «قديم» and opens their invoice from the archive", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      if (url.includes("/legacy-invoices/")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ saleNumber: "88123", customerName: "إيمان", lines: [{ number: 1, itemNumber: "old1", name: "صنف قديم", quantity: 1, unitPrice: 7, total: 7 }], total: 7 }) });
+      }
+      const body = page(0, 1, false);
+      body.totals.lineCount = 2;
+      body.lines.push({ ...line(9), lineId: "legacy-9", saleId: null, legacy: true, legacyInvoiceId: 77, saleNumber: 88123, itemName: "صنف قديم" });
+      return Promise.resolve({ ok: true, status: 200, json: async () => body });
+    }));
+
+    render(<CustomerPurchasesScreen session={session} user={user} initialCustomer={{ customerId: "c1", customerNumber: "55", name: "سعاد" }} onBack={() => {}} />);
+    const cell = await screen.findByText("صنف قديم");
+    expect(screen.getByText("قديم")).toBeTruthy();
+    fireEvent.click(cell);
+    fireEvent.click(cell);
+    expect(await screen.findByRole("button", { name: /طباعة وصل/ })).toBeTruthy();
+    expect(calls.some((url) => url.includes("/api/customers/legacy-invoices/77"))).toBe(true);
+    expect(calls.some((url) => url.includes("/sales-inquiry/"))).toBe(false);
   });
 
   it("lists item lines and opens the invoice only on a double click", async () => {
@@ -95,6 +127,10 @@ describe("CustomerPurchasesScreen", () => {
 describe("customer star helpers", () => {
   it("draws five stars, merges pages without repeats and checks the thresholds", () => {
     expect(starGlyphs(3)).toBe("★★★☆☆");
+    expect(pageNumbers(1, 1)).toEqual([1]);
+    expect(pageNumbers(1, 10)).toEqual([1, 2, 3, 4, 0, 10]);
+    expect(pageNumbers(6, 12)).toEqual([1, 0, 5, 6, 7, 0, 12]);
+    expect(pageNumbers(12, 12)).toEqual([1, 0, 9, 10, 11, 12]);
     expect(appendPage([line(1), line(2)], [line(2), line(3)]).map((row) => row.lineId)).toEqual(["l1", "l2", "l3"]);
     expect(thresholdsProblem(90, { oneStar: 100, twoStars: 500, threeStars: 1500, fourStars: 3000, fiveStars: 6000 })).toBe("");
     expect(thresholdsProblem(3, { oneStar: 100, twoStars: 500, threeStars: 1500, fourStars: 3000, fiveStars: 6000 })).toContain("7");

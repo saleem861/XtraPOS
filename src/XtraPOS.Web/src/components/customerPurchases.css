@@ -186,3 +186,21 @@
   .customer-purchases-table td.cash-errors-empty::before { content: none; }
 }
 .customer-stars-settings-glyphs { color: #f5a400; letter-spacing: 2px; font-weight: 400; }
+
+/* صفحات مرقّمة لمشتريات الزبون (50 سطراً في الصفحة) */
+.customer-purchases-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 8px; padding: 10px 4px 4px; }
+.customer-purchases-pager > button,
+.customer-purchases-pages button {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 40px; min-height: 38px; padding: 0 12px;
+  border: 1px solid #c9d8e8; border-radius: 10px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer;
+}
+.customer-purchases-pager > button svg { width: 16px; height: 16px; }
+.customer-purchases-pager button:disabled { opacity: .45; cursor: default; }
+.customer-purchases-pages { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.customer-purchases-pages button.is-current { border-color: #0d63d8; background: #0d63d8; color: #fff; }
+.customer-purchases-gap { align-self: center; padding: 0 2px; color: #6b7f91; }
+.customer-purchases-pager small { flex-basis: 100%; text-align: center; color: #6b7f91; }
+.cp-legacy { display: inline-block; margin-inline-start: 6px; padding: 1px 6px; border-radius: 8px; background: #f1ece2; color: #7a5a1c; font-size: 11px; font-weight: 700; vertical-align: middle; }
+@media (max-width: 760px) {
+  .customer-purchases-pager > button { padding: 0 10px; }
+}

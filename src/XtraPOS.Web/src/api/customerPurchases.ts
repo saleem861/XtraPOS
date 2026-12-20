@@ -18,7 +18,11 @@ export interface StarStanding {
 /** سطر صنف واحد من فواتير الزبون؛ النقر المزدوج عليه يفتح فاتورته. */
 export interface PurchaseLine {
   lineId: string;
-  saleId: string;
+  /** فاتورة VellPOS؛ null لسطر من أرشيف النظام القديم. */
+  saleId: string | null;
+  /** سطر من النظام القديم (قبل VellPOS): تُفتح فاتورته من الأرشيف. */
+  legacy?: boolean;
+  legacyInvoiceId?: number | null;
   saleNumber: number;
   completedAt: string | null;
   branchName: string | null;
@@ -89,16 +93,42 @@ async function readJson<T>(response: Response, fallback: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** عدد الأسطر في الصفحة الواحدة (صفحات مرقّمة، لا تحميل كل شيء مرة واحدة). */
+export const PURCHASES_PAGE_SIZE = 50;
+
+export function pageCount(lineCount: number) {
+  return Math.max(1, Math.ceil(lineCount / PURCHASES_PAGE_SIZE));
+}
+
+/** أرقام الصفحات الظاهرة: الأولى والأخيرة وما حول الحالية، و0 مكان الفراغ «…». */
+export function pageNumbers(current: number, total: number): number[] {
+  const wanted = new Set([1, total, current - 1, current, current + 1]);
+  if (current <= 3) [2, 3, 4].forEach((value) => wanted.add(value));
+  if (current >= total - 2) [total - 3, total - 2, total - 1].forEach((value) => wanted.add(value));
+  const sorted = [...wanted].filter((value) => value >= 1 && value <= total).sort((a, b) => a - b);
+  const result: number[] = [];
+  sorted.forEach((value, index) => {
+    if (index > 0 && value - sorted[index - 1] > 1) result.push(0);
+    result.push(value);
+  });
+  return result;
+}
+
 export function createCustomerPurchasesClient(session: DeviceSession) {
   const headers = deviceHeaders(session);
   return {
     async page(customerId: string, filters: PurchaseFilters, skip: number) {
-      const params = new URLSearchParams({ skip: String(skip), take: "50" });
+      const params = new URLSearchParams({ skip: String(skip), take: String(PURCHASES_PAGE_SIZE) });
       if (filters.from) params.set("from", filters.from);
       if (filters.to) params.set("to", filters.to);
       if (filters.item.trim()) params.set("item", filters.item.trim());
       const response = await fetch(`/api/customers/${encodeURIComponent(customerId)}/purchases?${params}`, { headers });
       return readJson<PurchasesPage>(response, "تعذر تحميل مشتريات الزبون.");
+    },
+    /** تفاصيل فاتورة من أرشيف النظام القديم. */
+    async legacyInvoice(invoiceId: number) {
+      const response = await fetch(`/api/customers/legacy-invoices/${encodeURIComponent(String(invoiceId))}`, { headers });
+      return readJson<Record<string, unknown>>(response, "تعذر فتح الفاتورة.");
     },
     async thresholds() {
       const response = await fetch("/api/customers/star-thresholds", { headers });
