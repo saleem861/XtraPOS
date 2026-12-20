@@ -349,24 +349,47 @@ export async function backfillOriginalPrices(
   return changed ? { ...cart, lines } : cart;
 }
 
-export async function repriceCart(cart: CartDraft, customerId: string | null, gateway: PricingGateway): Promise<CartDraft> {
-  const nextLines: CartLine[] = [];
+/**
+ * إعادة التسعير. فحص الأداء 20 ديسمبر 2026: كانت الأسطر تُسعّر واحداً بعد الآخر، وتعديل كمية سطر واحد يعيد
+ * تسعير الفاتورة كلها (فاتورة 20 صنفاً = 20 طلباً متتالياً). الآن الطلبات تُرسل معاً (4 في نفس الوقت على الأكثر)،
+ * و onlyLineIds يحصر التسعير في الأسطر التي تغيّرت (مع أي سطر فشل تسعيره من قبل)، لأن سعر السطر لا يعتمد إلا على
+ * صنفه وكميته والزبون.
+ */
+export async function repriceCart(cart: CartDraft, customerId: string | null, gateway: PricingGateway, onlyLineIds?: readonly string[]): Promise<CartDraft> {
+  const only = onlyLineIds ? new Set([...onlyLineIds, ...cart.failedLineIds]) : null;
   const failed: string[] = [];
-  for (const line of cart.lines) {
+  const nextLines = await mapLimited(cart.lines, REPRICE_CONCURRENCY, async (line): Promise<CartLine> => {
+    if (only && !only.has(line.cartLineId)) return line;
     try {
-      nextLines.push(line.lineType === "Fixed"
+      return line.lineType === "Fixed"
         ? repriceFixed(line, customerId, await gateway.resolveFixed(line.itemId, customerId, line.quantity))
-        : repriceVariable(line, customerId, await gateway.resolveVariable(line.enteredScaleValue, customerId)));
+        : repriceVariable(line, customerId, await gateway.resolveVariable(line.enteredScaleValue, customerId));
     } catch {
       failed.push(line.cartLineId);
+      return line;
     }
-  }
+  });
 
   if (failed.length > 0) {
-    return { ...cart, status: "NeedsReprice", failedLineIds: failed };
+    return { ...cart, status: "NeedsReprice", failedLineIds: cart.lines.map((line) => line.cartLineId).filter((id) => failed.includes(id)) };
   }
 
   return { ...cart, status: "Active", customerId, lines: nextLines, failedLineIds: [] };
+}
+
+const REPRICE_CONCURRENCY = 4;
+
+async function mapLimited<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await map(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 function repriceFixed(line: FixedCartLine, customerId: string | null, quote: FixedQuote): FixedCartLine {
