@@ -8,9 +8,14 @@ import { useEffect, useSyncExternalStore } from "react";
  */
 export const FIT_REFERENCE = { width: 1880, height: 900 } as const;
 export const FIT_MIN = 0.6;
+/**
+ * الوضع «ذكي» (تجربة المالك 20 ديسمبر 2026): لا يصغّر تحت 85%، وبدل تصغير كل شيء تضيق القائمة الجانبية
+ * والأعمدة الثانوية ويكبر أصغر خط (‎html.pos-fit-smart‎ في app.css). الوضع «تلقائي» القديم يبقى الافتراضي للتراجع.
+ */
+export const SMART_FIT_MIN = 0.85;
 
-export type DisplayScale = "auto" | "1" | "0.9" | "0.8" | "0.75";
-export const DISPLAY_SCALES: DisplayScale[] = ["auto", "1", "0.9", "0.8", "0.75"];
+export type DisplayScale = "auto" | "smart" | "1" | "0.9" | "0.8" | "0.75";
+export const DISPLAY_SCALES: DisplayScale[] = ["auto", "smart", "1", "0.9", "0.8", "0.75"];
 
 /** النسبة التي تجعل التصميم المرجعي يتسع للمساحة المتاحة، بين 0.6 و1 ومقرّبة لأقرب 0.01. */
 export function computeFit(width: number, height: number): number {
@@ -20,7 +25,9 @@ export function computeFit(width: number, height: number): number {
 }
 
 export function resolveScale(setting: DisplayScale, width: number, height: number): number {
-  return setting === "auto" ? computeFit(width, height) : Number(setting);
+  if (setting === "auto") return computeFit(width, height);
+  if (setting === "smart") return Math.max(SMART_FIT_MIN, computeFit(width, height));
+  return Number(setting);
 }
 
 export function nextScale(current: DisplayScale): DisplayScale {
@@ -29,7 +36,9 @@ export function nextScale(current: DisplayScale): DisplayScale {
 
 export function scaleLabel(setting: DisplayScale, applied: number): string {
   const percent = `${Math.round(applied * 100)}%`;
-  return setting === "auto" ? `تلقائي (${percent})` : percent;
+  if (setting === "auto") return `تلقائي (${percent})`;
+  if (setting === "smart") return `ذكي (${percent})`;
+  return percent;
 }
 
 const STORAGE_KEY = "xtrapos.displayScale";
@@ -76,6 +85,7 @@ export function useDesktopFit(active: boolean): number {
     const apply = () => {
       const scale = resolveScale(current, window.innerWidth, window.innerHeight);
       root.classList.toggle("pos-fit", scale < 1);
+      root.classList.toggle("pos-fit-smart", current === "smart");
       root.style.setProperty("--pos-fit", String(scale));
       root.style.setProperty("--pos-fit-height", `${Math.floor(window.innerHeight / scale)}px`);
     };
@@ -84,6 +94,7 @@ export function useDesktopFit(active: boolean): number {
     return () => {
       window.removeEventListener("resize", apply);
       root.classList.remove("pos-fit");
+      root.classList.remove("pos-fit-smart");
       root.style.removeProperty("--pos-fit");
       root.style.removeProperty("--pos-fit-height");
     };
