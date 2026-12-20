@@ -158,8 +158,8 @@ const QUICK_ACTIONS: { label: string; icon: LucideIcon; title: string }[] = [
 ];
 
 /**
- * الوضع «ذكي» (اختيار المالك 20 ديسمبر 2026): أهم 8 إجراءات تظهر في صفين أعلى القائمة الجانبية،
- * والباقي يظهر بزر «المزيد» أو بالسحب للأسفل. الوضع القديم يبقى بترتيبه كما هو.
+ * اختيار المالك 20 ديسمبر 2026: أهم 8 إجراءات في أول صفين من القائمة الجانبية في كل الأوضاع،
+ * وفي الوضع «ذكي» يظهر الباقي بزر «المزيد» أو بالسحب للأسفل.
  */
 const SMART_QUICK_TOP = ["الجرار", "حفظ", "المحفوظات", "إيصال", "المبيعات", "الجرد", "ملاحظات الزبائن", "تأجيل الدفع"];
 
@@ -2073,11 +2073,14 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   // ثم يُطوى وحده بعد اختيار أي إجراء أو النقر خارجه، فيبقى مؤشر النمو وأهداف البائع ولوحة الأرقام ظاهرة بلا قص.
   // على التابلت باللمس لا يوجد تصغير، لكن ترتيب «ذكي» (الأعمدة والإجراءات القابلة للسحب) يعمل أيضاً.
   const smartFit = smartLayout;
-  /** في الوضع «ذكي»: ترتيب الأزرار حسب SMART_QUICK_TOP، والمختارة (data-top) وحدها تظهر قبل «المزيد». */
+  /**
+   * الأزرار الثمانية المختارة (SMART_QUICK_TOP) في الأعلى على الكمبيوتر والتابلت في كل الأوضاع (المالك 20 ديسمبر 2026).
+   * في الوضع «ذكي» وحده تظهر هي فقط (data-top) والباقي بـ«المزيد». الموبايل بترتيبه كما هو.
+   */
   const quickSlot = (label: string) => {
-    if (!smartFit) return {};
+    if (phone) return {};
     const index = SMART_QUICK_TOP.indexOf(label);
-    return { "data-top": index >= 0 ? "1" : undefined, style: { order: index >= 0 ? index : SMART_QUICK_TOP.length } };
+    return { "data-top": smartFit && index >= 0 ? "1" : undefined, style: { order: index >= 0 ? index : SMART_QUICK_TOP.length } };
   };
 
   return (

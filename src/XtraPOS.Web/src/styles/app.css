@@ -327,12 +327,14 @@ html.pos-pro-shell .topbar {
 .sync-connected, .sync-unlinked { background: #d5e4ef; color: #143049; }
 .sync-badge-detail { position: absolute; inset-inline-start: 0; top: 40px; width: 260px; background: #fff; color: #102033; padding: 12px; border-radius: 12px; z-index: 5; }
 
+/* عنوان الشاشة في الهيدر بخط رسمي (المالك 20 ديسمبر 2026): Cairo من داخل البرنامج بدل Segoe UI العريض المصطنع. */
 .topbar-title {
   margin: 0;
   flex: 1 1 auto;
   min-width: 0;
+  font-family: Cairo, "Segoe UI", Tahoma, sans-serif;
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   text-align: center;
   color: #fff;
   white-space: nowrap;
