@@ -258,8 +258,79 @@ const genericServerText = new Set([
   "Internal Server Error",
   "Bad Request",
   "Not Found",
+  "Forbidden",
+  "Conflict",
+  "Unauthorized",
   "An error occurred while processing your request.",
+  "One or more validation errors occurred.",
 ]);
+
+/** أسماء حقول الصنف كما يراها المستخدم، لأخطاء التحقق التي يرجعها الخادم باسم الحقل. */
+const itemFieldNames: Record<string, string> = {
+  itemnumber: "رقم الصنف",
+  itemname: "اسم الصنف",
+  itemtype: "النوع",
+  manufacturer: "المصنع",
+  taste: "النكهة",
+  color: "اللون",
+  size: "الحجم",
+  packing: "التعبئة",
+  classification: "التصنيف",
+  countryoforigin: "بلد المنشأ",
+  defaultsupplier: "المزود",
+  unitsperpackage: "عدد الوحدات",
+  internalunititemnumber: "رقم صنف الوحدة",
+  unitcost: "التكلفة",
+  prices: "الأسعار",
+  price: "السعر",
+  inventorypage: "صفحة الجرد",
+  rowversion: "إصدار الصنف",
+};
+
+function fieldLabel(key: string): string | null {
+  // "$.prices[0].price" أو "Prices[0].Price" أو "request" → آخر اسم حقل معروف.
+  const parts = key.replace(/^\$\.?/, "").split(/[.[\]]+/).filter((part) => part && !/^\d+$/.test(part));
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const label = itemFieldNames[parts[index].toLowerCase()];
+    if (label) return label;
+  }
+  return null;
+}
+
+/** أخطاء التحقق (ProblemDetails.errors): «قيمة غير صحيحة في: رقم الصنف، السعر». */
+function validationText(body: unknown): string | null {
+  const errors = (body as { errors?: unknown } | null)?.errors;
+  if (!errors || typeof errors !== "object") return null;
+  const labels = distinct(Object.keys(errors).map(fieldLabel).filter((label): label is string => !!label));
+  return labels.length ? `قيمة غير صحيحة أو ناقصة في: ${labels.join("، ")}. صحّحها ثم احفظ.` : null;
+}
+
+function distinct(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+/** سبب واضح حسب رمز الحالة، حين لا يرسل الخادم نصاً عربياً. */
+export function statusReason(status: number): string | null {
+  if (status === 400) return "بيانات الصنف غير صحيحة أو ناقصة. راجع الحقول ثم احفظ.";
+  if (status === 403) return "ليست لديك صلاحية حفظ الأصناف. اطلبها من المدير.";
+  if (status === 404) return "الصنف غير موجود؛ ربما حُذف أو أُوقف من جهاز آخر. ارجع إلى قائمة الأصناف وحدّثها.";
+  if (status === 409) return "عُدِّل هذا الصنف من جهاز آخر بعد أن فتحته. أعد فتح الصنف ثم أدخل تعديلك واحفظ.";
+  if (status === 413) return "حجم البيانات أو الصورة أكبر من المسموح. اختر صورة أصغر.";
+  if (status === 502 || status === 503 || status === 504) return "الخادم غير متاح الآن أو لا يصل إلى قاعدة البيانات. انتظر قليلاً ثم أعد المحاولة.";
+  if (status >= 500) return "حدث خطأ في الخادم أثناء الحفظ، ولم يُحفظ شيء. أعد المحاولة، وإن تكرر أبلغ الدعم.";
+  return null;
+}
+
+export const connectionFailureText = "تعذر الاتصال بالخادم. تأكد من اتصال الإنترنت ثم أعد المحاولة.";
+
+/** fetch مع رسالة عربية واضحة عند انقطاع الاتصال (بدل «Failed to fetch»). */
+async function send(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new SetupClientError(connectionFailureText);
+  }
+}
 
 /** نص الخادم كما هو: message ثم detail ثم title. العناوين الإنجليزية العامة لا تُعرض. */
 export function serverErrorText(body: unknown, fallback: string): string {
@@ -270,20 +341,22 @@ export function serverErrorText(body: unknown, fallback: string): string {
     const text = value.trim();
     if (text && !genericServerText.has(text)) return text;
   }
-  return fallback;
+  return validationText(body) ?? fallback;
+}
+
+/** سبب الفشل: نص الخادم إن وُجد، وإلا سبب حسب رمز الحالة، وإلا النص الافتراضي. */
+export async function failureText(response: Response, fallback: string): Promise<string> {
+  if (response.status === 401) return "انتهت الجلسة. سجّل الدخول مرة أخرى.";
+  const byStatus = statusReason(response.status) ?? fallback;
+  try {
+    return serverErrorText(await response.json(), byStatus);
+  } catch {
+    return byStatus;
+  }
 }
 
 async function readJson<T>(response: Response, fallback: string): Promise<T> {
-  if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
-  if (!response.ok) {
-    let message = fallback;
-    try {
-      message = serverErrorText(await response.json(), fallback);
-    } catch {
-      message = fallback;
-    }
-    throw new SetupClientError(message);
-  }
+  if (!response.ok) throw new SetupClientError(await failureText(response, fallback));
   return (await response.json()) as T;
 }
 
@@ -303,49 +376,40 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
   const json = { ...headers, "Content-Type": "application/json" };
   return {
     async setup() {
-      return readJson<ItemCreateSetup>(await fetch("/api/items/create-setup", { credentials: "include", headers }), "تعذر تحميل قوائم الأصناف.");
+      return readJson<ItemCreateSetup>(await send("/api/items/create-setup", { credentials: "include", headers }), "تعذر تحميل قوائم الأصناف.");
     },
     async create(input) {
       return readJson<CreatedItem>(
-        await fetch("/api/items", { method: "POST", credentials: "include", headers: json, body: JSON.stringify(input) }),
+        await send("/api/items", { method: "POST", credentials: "include", headers: json, body: JSON.stringify(input) }),
         "تعذر حفظ الصنف.",
       );
     },
     async addValue(kind, value) {
       return readJson<AttributeValue>(
-        await fetch(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
+        await send(`/api/items/attributes/${encodeURIComponent(kind)}`, { method: "POST", credentials: "include", headers: json, body: JSON.stringify({ value }) }),
         "تعذر إضافة القيمة.",
       );
     },
     async loadFull(itemId) {
-      return readJson<ItemFullView>(await fetch(`/api/items/${itemId}/full`, { credentials: "include", headers }), "تعذر تحميل الصنف.");
+      return readJson<ItemFullView>(await send(`/api/items/${itemId}/full`, { credentials: "include", headers }), "تعذر تحميل الصنف.");
     },
     async saveFull(itemId, input) {
       return readJson<{ rowVersion: string }>(
-        await fetch(`/api/items/${itemId}/full`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(input) }),
+        await send(`/api/items/${itemId}/full`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(input) }),
         "تعذر حفظ الصنف.",
       );
     },
     async nextNumber(after) {
       const query = after && /^\d{1,18}$/.test(after) ? `?after=${after}` : "";
       const result = await readJson<{ itemNumber: string }>(
-        await fetch(`/api/items/next-number${query}`, { credentials: "include", headers }),
+        await send(`/api/items/next-number${query}`, { credentials: "include", headers }),
         "تعذر اقتراح رقم.",
       );
       return result.itemNumber;
     },
     async saveImage(itemId, body) {
-      const response = await fetch(`/api/items/${itemId}/image`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(body) });
-      if (response.status === 401) throw new SetupClientError("انتهت الجلسة. سجّل الدخول مرة أخرى.");
-      if (!response.ok) {
-        let message = "تعذر رفع الصورة.";
-        try {
-          message = serverErrorText(await response.json(), message);
-        } catch {
-          message = "تعذر رفع الصورة.";
-        }
-        throw new SetupClientError(message);
-      }
+      const response = await send(`/api/items/${itemId}/image`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(body) });
+      if (!response.ok) throw new SetupClientError(await failureText(response, "تعذر رفع الصورة."));
     },
   };
 }

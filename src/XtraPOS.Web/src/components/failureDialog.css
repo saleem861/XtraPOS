@@ -1,0 +1,35 @@
+/* نافذة الفشل: فوق أي غطاء انتظار، بعرض مناسب للموبايل والأجهزة الكبيرة. */
+.failure-dialog-backdrop { z-index: 120; padding: 16px; }
+.failure-dialog { position: relative; }
+.failure-dialog h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-end: 36px;
+  color: #b42318;
+}
+.failure-dialog h3 svg { flex: none; width: 22px; height: 22px; }
+.failure-dialog p { font-size: 1.05rem; white-space: pre-line; }
+.failure-dialog .purchase-dialog-actions { justify-content: flex-end; }
+.failure-dialog .purchase-dialog-actions button { min-width: 120px; }
+/* زر الإغلاق أعلى يسار النافذة في RTL. */
+.failure-dialog-close {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #475467;
+  cursor: pointer;
+}
+.failure-dialog-close:hover { background: #f2f4f7; }
+.failure-dialog-close svg { width: 20px; height: 20px; }
+@media (max-width: 700px) {
+  .failure-dialog .purchase-dialog-actions button { flex: 1; }
+}

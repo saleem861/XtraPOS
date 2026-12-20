@@ -7,7 +7,9 @@ import {
   matchValues,
   priceLadder,
   roundHalf,
+  failureText,
   serverErrorText,
+  statusReason,
   type AttributeKindList,
   type AttributeValue,
 } from "./itemCreate";
@@ -61,5 +63,20 @@ describe("item create helpers", () => {
     expect(serverErrorText({ message: "قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف." }, "تعذر حفظ الصنف.")).toBe("قاعدة المركز لم تُحدَّث بعد لإضافة الأصناف.");
     expect(serverErrorText({ title: "Internal Server Error" }, "تعذر حفظ الصنف.")).toBe("تعذر حفظ الصنف.");
     expect(serverErrorText({ detail: "عمود مفقود" }, "تعذر حفظ الصنف.")).toBe("عمود مفقود");
+  });
+
+  it("names the invalid fields from a validation problem", () => {
+    const body = { title: "One or more validation errors occurred.", errors: { "$.prices[0].price": ["bad"], ItemNumber: ["required"] } };
+    expect(serverErrorText(body, "تعذر حفظ الصنف.")).toBe("قيمة غير صحيحة أو ناقصة في: السعر، رقم الصنف. صحّحها ثم احفظ.");
+  });
+
+  it("explains a failure by its status when the server sends no Arabic text", async () => {
+    expect(statusReason(403)).toContain("صلاحية");
+    expect(statusReason(409)).toContain("من جهاز آخر");
+    expect(statusReason(503)).toContain("غير متاح");
+    expect(statusReason(500)).toContain("لم يُحفظ شيء");
+    expect(await failureText(new Response("", { status: 500 }), "تعذر حفظ الصنف.")).toBe(statusReason(500));
+    expect(await failureText(new Response(JSON.stringify({ message: "رقم الصنف محجوز لصنف آخر." }), { status: 409 }), "x")).toBe("رقم الصنف محجوز لصنف آخر.");
+    expect(await failureText(new Response("", { status: 401 }), "x")).toBe("انتهت الجلسة. سجّل الدخول مرة أخرى.");
   });
 });

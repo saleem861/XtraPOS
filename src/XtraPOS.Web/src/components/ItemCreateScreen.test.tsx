@@ -129,8 +129,50 @@ describe("ItemCreateScreen", () => {
     fireEvent.change(field(/^التصنيف \*$/), { target: { value: "أراجيل" } });
     fireEvent.change(field(/^العادي/), { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("«أراجيل» غير موجودة في قائمة التصنيف");
+    const dialog = await screen.findByRole("alertdialog", { name: "لم يُحفظ الصنف" });
+    expect(dialog.textContent).toContain("«أراجيل» غير موجودة في قائمة التصنيف");
     expect(created).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "حسناً" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("shows why a new item was not saved in a popup", async () => {
+    const { client } = fakeClient();
+    client.create = vi.fn(async () => { throw new Error("رقم الصنف محجوز لصنف آخر. اختر رقماً آخر."); });
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+    fireEvent.change(field(/^العادي/), { target: { value: "10" } });
+    fireEvent.click(screen.getByLabelText("مهم"));
+    fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
+
+    const dialog = await screen.findByRole("alertdialog", { name: "لم يُحفظ الصنف" });
+    expect(dialog.textContent).toContain("رقم الصنف محجوز لصنف آخر. اختر رقماً آخر.");
+    // Escape يغلقها، والنموذج يبقى كما هو لتصحيحه.
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(field(/رقم الصنف/).value).toBe("4521");
+  });
+
+  it("replaces an English browser error with a clear Arabic reason", async () => {
+    const { client } = fakeClient();
+    client.create = vi.fn(async () => { throw new TypeError("Failed to fetch"); });
+    render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe(""));
+    fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+    fireEvent.blur(field(/رقم الصنف/));
+    fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+    fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+    fireEvent.change(field(/^العادي/), { target: { value: "10" } });
+    fireEvent.click(screen.getByLabelText("مهم"));
+    fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).not.toContain("Failed to fetch");
+    expect(dialog.textContent).toContain("تعذر حفظ الصنف");
   });
 
   it("adds a new list value with the plus button and selects it", async () => {
@@ -343,6 +385,29 @@ describe("ItemCreateScreen", () => {
     expect(saved[0]).toMatchObject({ rowVersion: "rv1", itemName: "معسل الضحى", unitCost: null, inventoryPage: 3, internalUnitItemNumber: "4521" });
     expect(saved[0].prices).toContainEqual({ priceCode: "Price0", price: 13 });
     expect(saved[0].prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
+  });
+
+  it("shows why the edits were not saved in a popup", async () => {
+    const { client } = fakeClient();
+    const view: ItemFullView = {
+      itemId: "i9", itemNumber: "4521", itemName: "معسل الضحى", nameIsManual: false,
+      itemType: "معسل", manufacturer: "الضحى", classification: "معسلات",
+      isActive: true, isProhibited: false, isPublishedOnline: false, rowVersion: "rv1",
+      prices: [{ priceCode: "Price0", priceName: "السعر العادي", price: 12 }],
+      unitsPerPackage: 1, internalUnitItemNumber: "4521", costVisible: false, unitCost: null,
+      inventoryImportant: false, inventoryPage: 3, canEdit: true, readOnly: false,
+    };
+    client.loadFull = vi.fn(async () => view);
+    client.saveFull = vi.fn(async () => { throw new Error("عُدِّل هذا الصنف من جهاز آخر بعد أن فتحته. أعد فتح الصنف ثم أدخل تعديلك واحفظ."); });
+    const catalog = { loadInventory: vi.fn(), loadEditForm: vi.fn(), loadMovements: vi.fn(async () => []) } as unknown as ItemCatalogClient;
+    render(<ItemCreateScreen mode="edit" itemId="i9" client={client} catalog={catalog} onBack={() => undefined} />);
+    await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
+
+    fireEvent.change(field(/^العادي/), { target: { value: "13" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    const dialog = await screen.findByRole("alertdialog", { name: "لم تُحفظ تعديلات الصنف" });
+    expect(dialog.textContent).toContain("عُدِّل هذا الصنف من جهاز آخر");
+    expect(field(/^العادي/).value).toBe("13");
   });
 });
 

@@ -36,11 +36,13 @@ import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
+import { FailureDialog } from "./FailureDialog";
 import "./purchases.css";
 import "./itemCreate.css";
 
+/** نص الخطأ للمستخدم: العربي كما هو؛ رسائل المتصفح الإنجليزية (مثل «Failed to fetch») تُستبدل بالنص الواضح. */
 function message(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback;
+  return error instanceof Error && /[\u0600-\u06FF]/.test(error.message) ? error.message : fallback;
 }
 
 function newRequestId(): string {
@@ -368,6 +370,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** فشل الحفظ يظهر في نافذة منبثقة واضحة، لا سطراً قد لا يُرى في أعلى النموذج. */
+  const [saveFailure, setSaveFailure] = useState<{ title: string; message: string } | null>(null);
   const [info, setInfo] = useState("");
   const [adding, setAdding] = useState<{ kind: AttributeKind; label: string; text: string; step: number } | null>(null);
   const [keyboardVisible] = useFullKeyboardVisible();
@@ -595,11 +599,17 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     }
   }
 
+  function failSave(reason: string, title = editing ? "لم تُحفظ تعديلات الصنف" : "لم يُحفظ الصنف") {
+    setError("");
+    setInfo("");
+    setSaveFailure({ title, message: reason });
+  }
+
   async function save() {
     if (!setup || busy) return;
     const problem = validateItemForm(form, setup, name);
     if (problem) {
-      setError(problem);
+      failSave(problem);
       return;
     }
     if (editing && itemId && full && client.saveFull) {
@@ -613,7 +623,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           try {
             await client.saveImage(itemId, await itemImageBody(image));
           } catch (failure) {
-            setError(`حُفظ الصنف، وتعذّر رفع الصورة. ${message(failure, "")}`.trim());
+            failSave(message(failure, "تعذر رفع الصورة."), "حُفظ الصنف، ولم تُرفع الصورة");
             return;
           }
           setImage(null);
@@ -622,7 +632,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         }
         setInfo(`تم حفظ الصنف: ${full.itemNumber} — ${name.trim()}`);
       } catch (failure) {
-        setError(message(failure, "تعذر حفظ الصنف."));
+        failSave(message(failure, "تعذر حفظ الصنف لسبب غير معروف. أعد المحاولة."));
       } finally {
         setBusy(false);
       }
@@ -637,7 +647,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         try {
           await client.saveImage(created.itemId, await itemImageBody(image));
         } catch (failure) {
-          setError(`حُفظ الصنف ${created.itemNumber}، وتعذّر رفع الصورة. ${message(failure, "")}`.trim());
+          failSave(message(failure, "تعذر رفع الصورة."), `حُفظ الصنف ${created.itemNumber}، ولم تُرفع الصورة`);
           return;
         }
         setImage(null);
@@ -653,7 +663,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setFocusRequest(1);
       setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
     } catch (failure) {
-      setError(message(failure, "تعذر حفظ الصنف."));
+      failSave(message(failure, "تعذر حفظ الصنف لسبب غير معروف. أعد المحاولة."));
     } finally {
       setBusy(false);
     }
@@ -1022,6 +1032,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         );
       })() : null}
+      {saveFailure ? <FailureDialog title={saveFailure.title} message={saveFailure.message} onClose={() => setSaveFailure(null)} /> : null}
       {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} canCorrectQuantity={canCorrectQuantity} onClose={() => setDialog(null)} /> : null}
     </section>
   );
