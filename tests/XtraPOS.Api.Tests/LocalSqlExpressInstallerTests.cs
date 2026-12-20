@@ -57,4 +57,42 @@ public sealed class LocalSqlExpressInstallerTests
         Assert.False(new LocalSqlInstallState(LocalSqlInstallState.Failed, null, null).Running);
         Assert.False(new LocalSqlInstallState(LocalSqlInstallState.Done, null, null).Running);
     }
+
+    [Theory]
+    [InlineData(1, 0, 0)]
+    [InlineData(1, 1, 5)]
+    [InlineData(2, 0, 5)]
+    [InlineData(2, 0.5, 27)]
+    [InlineData(2, 1, 50)]
+    [InlineData(3, 0.5, 55)]
+    [InlineData(4, 0, 60)]
+    [InlineData(4, 1, 99)]
+    [InlineData(2, 3, 50)]
+    [InlineData(2, -1, 5)]
+    public void OverallPercentFollowsEachStepAndNeverReaches100BeforeTheEnd(int step, double fraction, int percent) =>
+        Assert.Equal(percent, LocalSqlExpressInstaller.OverallPercent(step, fraction));
+
+    [Fact]
+    public void TimeEstimateGrowsButNeverFinishesAStep()
+    {
+        var typical = TimeSpan.FromMinutes(8);
+        Assert.Equal(0, LocalSqlExpressInstaller.TimeFraction(TimeSpan.Zero, typical));
+        var early = LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromMinutes(2), typical);
+        var later = LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromMinutes(6), typical);
+        Assert.InRange(early, 0.1, 0.5);
+        Assert.True(later > early);
+        Assert.Equal(0.95, LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromHours(3), typical));
+    }
+
+    [Fact]
+    public void DownloadMessageShowsMegabytes() =>
+        Assert.Equal("120 من 270 ميغابايت", LocalSqlExpressInstaller.Megabytes(120L * 1024 * 1024, LocalSqlExpressInstaller.ExpectedPackageBytes));
+
+    [Fact]
+    public void MarkReadyDoesNothingWhenNoInstallIsRunning()
+    {
+        var installer = new LocalSqlExpressInstaller();
+        installer.MarkReady();
+        Assert.Equal(LocalSqlInstallState.Idle, installer.State.State);
+    }
 }

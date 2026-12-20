@@ -2,8 +2,11 @@ using System.Diagnostics;
 
 namespace XtraPOS.Api.Setup;
 
-/// <summary>حالة تثبيت SQL Server Express على هذا الحاسوب، كما يراها معالج الإعداد.</summary>
-public sealed record LocalSqlInstallState(string State, string? Message, DateTime? StartedAt)
+/// <summary>
+/// حالة تثبيت SQL Server Express على هذا الحاسوب، كما يراها معالج الإعداد.
+/// Percent: نسبة التقدم الكلية (0–100) حسب ما نُزّل وما مضى من كل خطوة؛ Step/Steps: الخطوة الحالية من أربع.
+/// </summary>
+public sealed record LocalSqlInstallState(string State, string? Message, DateTime? StartedAt, int? Percent = null, int? Step = null, int? Steps = null)
 {
     public const string Idle = "idle";
     public const string Downloading = "downloading";
@@ -18,18 +21,35 @@ public sealed record LocalSqlInstallState(string State, string? Message, DateTim
 /// «على هذا الجهاز» بلا تفاصيل: برنامج الفرع (يعمل كخدمة LocalSystem) يُنزّل SQL Server 2022 Express من Microsoft
 /// ويثبّته بصمت باسم VELLPOS، بدخول ويندوز فقط (بلا كلمة مرور)، ومدير الخادم: حساب الخدمة ومدراء الجهاز.
 /// كل ملف يُنزَّل يُتحقق من توقيعه (Microsoft) قبل تشغيله. يُستعمل من أي مسار في المعالج يختار «على هذا الجهاز».
+/// <para>
+/// التقدم حقيقي: التنزيل بالحجم المنزَّل، وفك الملفات والتثبيت بالوقت المنقضي (تقدير لا يصل 100% قبل الانتهاء).
+/// وأثناء العمل يُفحص كل بضع ثوانٍ هل صار SQL Server يعمل ويقبل الاتصال (isReady): إن صار، يُعتبر التثبيت
+/// منتهياً فوراً حتى لو بقي برنامج Microsoft مفتوحاً (20 ديسمبر: بقي المعالج «جاري التثبيت» والخادم مثبّت فعلاً).
+/// </para>
 /// </summary>
-public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? bootstrapperUrl = null)
+public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? bootstrapperUrl = null, Func<bool>? isReady = null)
 {
     public const string InstanceName = "VELLPOS";
+    public const int StepCount = 4;
 
     /// <summary>مُنزِّل SQL Server 2022 Express الرسمي (SQL2022-SSEI-Expr.exe). يُتحقق من توقيعه قبل التشغيل.</summary>
     public const string DefaultBootstrapperUrl = "https://go.microsoft.com/fwlink/p/?linkid=2216019&clcid=0x409&culture=en-us&country=us";
 
+    /// <summary>الحجم التقريبي لحزمة SQL Server 2022 Express (Core). للنسبة فقط؛ لا يُشترط أن يطابق.</summary>
+    public const long ExpectedPackageBytes = 270L * 1024 * 1024;
+
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(40);
     private static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(60);
+    private static readonly TimeSpan TypicalExtract = TimeSpan.FromMinutes(1.5);
+    private static readonly TimeSpan TypicalInstall = TimeSpan.FromMinutes(8);
+    private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ReadyInterval = TimeSpan.FromSeconds(5);
+
     private readonly object _gate = new();
     private LocalSqlInstallState _state = new(LocalSqlInstallState.Idle, null, null);
+    private CancellationTokenSource _ready = new();
+    private Func<(double Fraction, string Message)>? _phase;
+    private int _step;
 
     public LocalSqlInstallState State
     {
@@ -39,7 +59,25 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
         }
     }
 
-    /// <summary>يبدأ التثبيت في الخلفية إن لم يكن جارياً. لا ينتظر انتهاءه.</summary>
+    /// <summary>بداية كل خطوة ونهايتها من النسبة الكلية: تنزيل المُنزِّل، تنزيل SQL Server، فك الملفات، التثبيت.</summary>
+    private static readonly (int From, int To)[] StepRanges = [(0, 5), (5, 50), (50, 60), (60, 99)];
+
+    /// <summary>النسبة الكلية من رقم الخطوة (1–4) ومقدار ما أُنجز منها (0–1). لا تصل 100 إلا عند الانتهاء.</summary>
+    public static int OverallPercent(int step, double fraction)
+    {
+        var (from, to) = StepRanges[Math.Clamp(step, 1, StepCount) - 1];
+        var part = double.IsFinite(fraction) ? Math.Clamp(fraction, 0, 1) : 0;
+        return (int)Math.Floor(from + (to - from) * part);
+    }
+
+    /// <summary>تقدير لخطوة لا تعطي نسبة (فك الملفات، التثبيت): يقترب من 95% من الخطوة ولا يبلغ نهايتها.</summary>
+    public static double TimeFraction(TimeSpan elapsed, TimeSpan typical) =>
+        elapsed <= TimeSpan.Zero || typical <= TimeSpan.Zero ? 0 : Math.Min(0.95, 1 - Math.Exp(-elapsed.TotalSeconds / typical.TotalSeconds));
+
+    /// <summary>التنزيل بالحجم: «120 من 270 ميغابايت».</summary>
+    public static string Megabytes(long done, long total) => $"{done / (1024 * 1024)} من {Math.Max(total, done) / (1024 * 1024)} ميغابايت";
+
+    /// <summary>يبدأ التثبيت في الخلفية إن لم يكن جارياً. لا ينتظر انتهاءه. إن كان SQL Server يعمل أصلاً: «تم» فوراً.</summary>
     public LocalSqlInstallState Start()
     {
         lock (_gate)
@@ -50,61 +88,295 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
                 _state = new(LocalSqlInstallState.Failed, "التثبيت التلقائي متاح على ويندوز فقط.", DateTime.UtcNow);
                 return _state;
             }
+        }
 
-            _state = new(LocalSqlInstallState.Downloading, "جاري تنزيل SQL Server من Microsoft…", DateTime.UtcNow);
+        if (Ready())
+        {
+            lock (_gate)
+            {
+                _state = new(LocalSqlInstallState.Done, "SQL Server مثبّت ويعمل على هذا الجهاز.", DateTime.UtcNow, 100, StepCount, StepCount);
+                return _state;
+            }
+        }
+
+        lock (_gate)
+        {
+            if (_state.Running) return _state;
+            _ready.Dispose();
+            _ready = new CancellationTokenSource();
+            _state = new(LocalSqlInstallState.Downloading, Describe(1, "تنزيل برنامج التثبيت من Microsoft…"), DateTime.UtcNow, 0, 1, StepCount);
         }
 
         _ = Task.Run(RunAsync);
         return State;
     }
 
-    private void Set(string state, string? message)
+    /// <summary>
+    /// SQL Server صار يعمل (رآه الفحص الدوري أو حالة الخدمة): ينتهي التثبيت بنجاح فوراً.
+    /// برنامج Microsoft إن بقي مفتوحاً يُترك ليكمل وحده ولا يُقتل.
+    /// </summary>
+    public void MarkReady()
+    {
+        CancellationTokenSource ready;
+        lock (_gate)
+        {
+            if (!_state.Running) return;
+            _state = _state with { State = LocalSqlInstallState.Done, Message = "تم تثبيت SQL Server على هذا الجهاز، وهو يعمل الآن.", Percent = 100, Step = StepCount };
+            _phase = null;
+            ready = _ready;
+        }
+
+        // خارج القفل: إلغاء الانتظار يُكمل خطوة التثبيت الجارية فوراً.
+        try
+        {
+            ready.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
+        logger?.LogInformation("SQL Server Express is reachable; installation marked done.");
+    }
+
+    private static string Describe(int step, string what) => $"الخطوة {step} من {StepCount}: {what}";
+
+    private bool Ready()
+    {
+        if (isReady is null) return false;
+        try
+        {
+            return isReady();
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>تبدأ خطوة: state، رقمها، ومصدر تقدمها (يُقرأ كل ثانيتين).</summary>
+    private void Begin(string state, int step, Func<(double Fraction, string Message)> phase)
     {
         lock (_gate)
         {
-            _state = _state with { State = state, Message = message };
+            if (!_state.Running) return;
+            _step = step;
+            _phase = phase;
+            var (fraction, message) = phase();
+            _state = _state with { State = state, Step = step, Percent = OverallPercent(step, fraction), Message = Describe(step, message) };
+        }
+    }
+
+    private void Refresh()
+    {
+        Func<(double Fraction, string Message)>? phase;
+        int step;
+        lock (_gate)
+        {
+            if (!_state.Running || _phase is null) return;
+            phase = _phase;
+            step = _step;
+        }
+
+        (double Fraction, string Message) now;
+        try
+        {
+            // خارج القفل: قد يقرأ أحجام الملفات من القرص.
+            now = phase();
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (!_state.Running || _phase != phase) return;
+            // النسبة لا ترجع للخلف.
+            var percent = Math.Max(_state.Percent ?? 0, OverallPercent(step, now.Fraction));
+            _state = _state with { Percent = percent, Message = Describe(step, now.Message) };
+        }
+    }
+
+    private void Fail(string message)
+    {
+        lock (_gate)
+        {
+            if (!_state.Running) return;
+            _state = _state with { State = LocalSqlInstallState.Failed, Message = message, Percent = null };
+            _phase = null;
+        }
+    }
+
+    /// <summary>يحدّث النسبة كل ثانيتين، ويفحص كل 5 ثوانٍ هل صار SQL Server يعمل.</summary>
+    private async Task WatchAsync(CancellationToken stop)
+    {
+        var lastReadyCheck = DateTime.UtcNow;
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(ProgressInterval, stop);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            Refresh();
+            if (DateTime.UtcNow - lastReadyCheck >= ReadyInterval)
+            {
+                lastReadyCheck = DateTime.UtcNow;
+                if (await Task.Run(Ready, CancellationToken.None))
+                {
+                    MarkReady();
+                    return;
+                }
+            }
         }
     }
 
     private async Task RunAsync()
     {
+        CancellationToken ready;
+        lock (_gate) ready = _ready.Token;
+        using var stopWatch = new CancellationTokenSource();
+        var watch = WatchAsync(stopWatch.Token);
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "XtraPOS", "SqlSetup");
         try
         {
             Directory.CreateDirectory(root);
+
+            // 1) المُنزِّل الصغير من Microsoft، بالحجم المنزَّل.
             var bootstrapper = Path.Combine(root, "SQL2022-SSEI-Expr.exe");
+            long received = 0, length = 0;
+            Begin(LocalSqlInstallState.Downloading, 1, () => (length > 0 ? (double)Interlocked.Read(ref received) / length : 0, "تنزيل برنامج التثبيت من Microsoft…"));
             using (var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) })
+            using (var response = await http.GetAsync(bootstrapperUrl ?? DefaultBootstrapperUrl, HttpCompletionOption.ResponseHeadersRead))
             {
-                var bytes = await http.GetByteArrayAsync(bootstrapperUrl ?? DefaultBootstrapperUrl);
-                await File.WriteAllBytesAsync(bootstrapper, bytes);
+                response.EnsureSuccessStatusCode();
+                length = response.Content.Headers.ContentLength ?? 0;
+                await using var source = await response.Content.ReadAsStreamAsync();
+                await using var target = File.Create(bootstrapper);
+                var buffer = new byte[81920];
+                int read;
+                while ((read = await source.ReadAsync(buffer)) > 0)
+                {
+                    await target.WriteAsync(buffer.AsMemory(0, read));
+                    Interlocked.Add(ref received, read);
+                }
             }
 
             await RequireMicrosoftSignatureAsync(bootstrapper);
+            if (ready.IsCancellationRequested) return;
 
+            // 2) حزمة SQL Server (~270 ميغابايت): النسبة من حجم ما نزل في مجلد التنزيل.
             var media = Path.Combine(root, "media");
             Directory.CreateDirectory(media);
-            await RunStepAsync(bootstrapper, $"/ACTION=Download /MEDIAPATH=\"{media}\" /MEDIATYPE=Core /QUIET", DownloadTimeout, "تنزيل SQL Server");
-            var package = Directory.EnumerateFiles(media, "SQLEXPR*.exe", SearchOption.AllDirectories).FirstOrDefault()
-                ?? throw new InvalidOperationException("لم يُنزَّل ملف SQL Server.");
-            await RequireMicrosoftSignatureAsync(package);
+            var package = await ExistingPackageAsync(media);
+            if (package is null)
+            {
+                Begin(LocalSqlInstallState.Downloading, 2, () =>
+                {
+                    var bytes = FolderBytes(media);
+                    return ((double)bytes / ExpectedPackageBytes, $"تنزيل SQL Server من Microsoft ({Megabytes(bytes, ExpectedPackageBytes)})…");
+                });
+                if (!await RunStepAsync(bootstrapper, $"/ACTION=Download /MEDIAPATH=\"{media}\" /MEDIATYPE=Core /QUIET", DownloadTimeout, "تنزيل SQL Server", ready)) return;
+                package = Directory.EnumerateFiles(media, "SQLEXPR*.exe", SearchOption.AllDirectories).FirstOrDefault()
+                    ?? throw new InvalidOperationException("لم يُنزَّل ملف SQL Server. تأكد من الإنترنت ثم أعد المحاولة.");
+                await RequireMicrosoftSignatureAsync(package);
+            }
 
-            Set(LocalSqlInstallState.Installing, "جاري تثبيت SQL Server على هذا الجهاز… قد يأخذ عدة دقائق.");
+            if (ready.IsCancellationRequested) return;
+
+            // 3) فك الملفات: تقدير بالوقت.
             var extracted = Path.Combine(root, "extracted");
             if (Directory.Exists(extracted)) Directory.Delete(extracted, recursive: true);
-            await RunStepAsync(package, $"/Q /x:\"{extracted}\"", DownloadTimeout, "فك ملفات SQL Server");
+            var extractStarted = DateTime.UtcNow;
+            Begin(LocalSqlInstallState.Installing, 3, () => (TimeFraction(DateTime.UtcNow - extractStarted, TypicalExtract), "فك ملفات SQL Server…"));
+            if (!await RunStepAsync(package, $"/Q /x:\"{extracted}\"", DownloadTimeout, "فك ملفات SQL Server", ready)) return;
             var setup = Path.Combine(extracted, "SETUP.EXE");
             if (!File.Exists(setup)) throw new InvalidOperationException("ملف تثبيت SQL Server غير موجود بعد فكّه.");
             await RequireMicrosoftSignatureAsync(setup);
-            await RunStepAsync(setup, SetupArguments(InstanceName), InstallTimeout, "تثبيت SQL Server");
 
-            Set(LocalSqlInstallState.Done, "تم تثبيت SQL Server على هذا الجهاز.");
+            // 4) التثبيت: تقدير بالوقت، والفحص الدوري ينهيه فور أن يعمل SQL Server.
+            var installStarted = DateTime.UtcNow;
+            Begin(LocalSqlInstallState.Installing, 4, () => (TimeFraction(DateTime.UtcNow - installStarted, TypicalInstall), "تثبيت SQL Server على هذا الجهاز… قد يأخذ عدة دقائق."));
+            if (!await RunStepAsync(setup, SetupArguments(InstanceName), InstallTimeout, "تثبيت SQL Server", ready)) return;
+
+            lock (_gate)
+            {
+                if (_state.Running)
+                {
+                    _state = _state with { State = LocalSqlInstallState.Done, Message = "تم تثبيت SQL Server على هذا الجهاز.", Percent = 100, Step = StepCount };
+                    _phase = null;
+                }
+            }
+
             logger?.LogInformation("SQL Server Express instance {Instance} installed.", InstanceName);
-            TryDelete(Path.Combine(root, "extracted"));
+            TryDelete(extracted);
         }
         catch (Exception exception)
         {
             logger?.LogWarning(exception, "SQL Server Express installation failed.");
-            Set(LocalSqlInstallState.Failed, exception is InvalidOperationException ? exception.Message : "تعذر تثبيت SQL Server: " + exception.Message);
+            // إن كان SQL Server قد صار يعمل رغم الخطأ، فالتثبيت ناجح.
+            if (Ready())
+            {
+                MarkReady();
+            }
+            else
+            {
+                Fail(exception is InvalidOperationException ? exception.Message : "تعذر تثبيت SQL Server: " + exception.Message);
+            }
+        }
+        finally
+        {
+            stopWatch.Cancel();
+            try
+            {
+                await watch;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+
+    /// <summary>حزمة نزلت كاملة في محاولة سابقة (موقّعة من Microsoft): لا تُنزَّل مرة أخرى.</summary>
+    private static async Task<string?> ExistingPackageAsync(string media)
+    {
+        var existing = Directory.EnumerateFiles(media, "SQLEXPR*.exe", SearchOption.AllDirectories).FirstOrDefault();
+        if (existing is null) return null;
+        try
+        {
+            await RequireMicrosoftSignatureAsync(existing);
+            return existing;
+        }
+        catch (InvalidOperationException)
+        {
+            // ناقص أو تالف: حُذف، ويُنزَّل من جديد.
+            return null;
+        }
+    }
+
+    private static long FolderBytes(string folder)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Sum(file =>
+            {
+                try
+                {
+                    return new FileInfo(file).Length;
+                }
+                catch (IOException)
+                {
+                    return 0L;
+                }
+            });
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return 0;
         }
     }
 
@@ -130,7 +402,11 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
         && subject.Contains("O=Microsoft Corporation", StringComparison.Ordinal)
         && subject.Contains("CN=Microsoft Corporation", StringComparison.Ordinal);
 
-    private static async Task RunStepAsync(string file, string arguments, TimeSpan timeout, string what)
+    /// <summary>
+    /// يشغّل خطوة وينتظر انتهاءها. يرجع false إن صار SQL Server يعمل قبل انتهائها (ready): لا انتظار بعدها،
+    /// والبرنامج يُترك ليكمل وحده.
+    /// </summary>
+    private static async Task<bool> RunStepAsync(string file, string arguments, TimeSpan timeout, string what, CancellationToken ready)
     {
         using var process = Process.Start(new ProcessStartInfo(file, arguments)
         {
@@ -138,10 +414,15 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
             CreateNoWindow = true,
             WorkingDirectory = Path.GetDirectoryName(file)!,
         }) ?? throw new InvalidOperationException($"تعذر بدء {what}.");
-        using var cancel = new CancellationTokenSource(timeout);
+        using var limit = new CancellationTokenSource(timeout);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, ready);
         try
         {
-            await process.WaitForExitAsync(cancel.Token);
+            await process.WaitForExitAsync(either.Token);
+        }
+        catch (OperationCanceledException) when (ready.IsCancellationRequested)
+        {
+            return false;
         }
         catch (OperationCanceledException)
         {
@@ -153,6 +434,8 @@ public sealed class LocalSqlExpressInstaller(ILogger? logger = null, string? boo
         {
             throw new InvalidOperationException($"فشل {what} (الرمز {process.ExitCode}). السجل في C:\\Program Files\\Microsoft SQL Server\\160\\Setup Bootstrap\\Log.");
         }
+
+        return true;
     }
 
     /// <summary>لا يُشغَّل أي ملف مُنزَّل إلا إن كان موقّعاً توقيعاً سليماً من Microsoft.</summary>

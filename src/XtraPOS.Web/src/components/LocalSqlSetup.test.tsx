@@ -1,11 +1,12 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LocalSqlSetup } from "./LocalSqlSetup";
+import { finishedCheckMs, LocalSqlSetup } from "./LocalSqlSetup";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("LocalSqlSetup", () => {
@@ -30,6 +31,25 @@ describe("LocalSqlSetup", () => {
     render(<LocalSqlSetup install={{ state: "installing", message: "جاري تثبيت SQL Server على هذا الجهاز…" }} onUpdateService={() => undefined} />);
     expect(screen.getByText("جاري تثبيت SQL Server على هذا الجهاز…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "تثبيت SQL Server على هذا الجهاز" })).toBeNull();
+  });
+
+  it("shows the real step and percent sent by the service", () => {
+    render(<LocalSqlSetup install={{ state: "downloading", message: "الخطوة 2 من 4: تنزيل SQL Server من Microsoft (120 من 270 ميغابايت)…", percent: 27, step: 2, steps: 4 }} onUpdateService={() => undefined} />);
+    const bar = screen.getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("27");
+    expect(screen.getByText("27%")).toBeTruthy();
+    expect(screen.getByText(/الخطوة 2 من 4/)).toBeTruthy();
+  });
+
+  it("does not offer to install again once the service reports it done, and explains if SQL Server stays unreachable", () => {
+    vi.useFakeTimers();
+    render(<LocalSqlSetup install={{ state: "done", message: "تم تثبيت SQL Server على هذا الجهاز.", percent: 100 }} onUpdateService={() => undefined} />);
+    expect(screen.getByText(/جاري التحقق من تشغيله/)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+
+    act(() => { vi.advanceTimersByTime(finishedCheckMs + 1); });
+    expect(screen.getByRole("alert").textContent).toContain("أعد تشغيل الحاسوب");
+    expect(screen.getByRole("button", { name: "إعادة محاولة تثبيت SQL Server" })).toBeTruthy();
   });
 
   it("offers a retry with the reason after a failure", () => {

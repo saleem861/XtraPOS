@@ -26,7 +26,8 @@ public sealed class BranchAgentWorker(
         {
             if (_sqlInstallerInstance is null)
             {
-                Interlocked.CompareExchange(ref _sqlInstallerInstance, new LocalSqlExpressInstaller(logger), null);
+                // يفحص التثبيت كل بضع ثوانٍ هل صار SQL Server يعمل، فينتهي فوراً ولا يبقى «جاري التثبيت».
+                Interlocked.CompareExchange(ref _sqlInstallerInstance, new LocalSqlExpressInstaller(logger, isReady: () => SqlAvailable(LocalInstances())), null);
             }
 
             return _sqlInstallerInstance!;
@@ -229,6 +230,13 @@ public sealed class BranchAgentWorker(
     private LocalAgentStatus CurrentStatus(AgentSession session)
     {
         var instances = LocalInstances();
+        var sqlAvailable = SqlAvailable(instances);
+        if (sqlAvailable && _sqlInstaller.State.Running)
+        {
+            // SQL Server يعمل والتثبيت ما زال «جارياً» (برنامج Microsoft لم يُغلق بعد): انتهى بالنسبة للمعالج.
+            _sqlInstaller.MarkReady();
+        }
+
         var localAppUrl = _configuredBranch is not null
             && !string.IsNullOrWhiteSpace(localAppHost?.BaseUrl)
             && File.Exists(Path.Combine(environment.ContentRootPath, "wwwroot", "index.html"))
@@ -242,7 +250,7 @@ public sealed class BranchAgentWorker(
             session.Server,
             session.AgentId == Guid.Empty ? null : session.AgentId.ToString("D"),
             instances,
-            SqlAvailable(instances),
+            sqlAvailable,
             _configuredBranch,
             localAppUrl,
             _sqlInstaller.State);
@@ -387,13 +395,14 @@ public sealed class BranchAgentWorker(
             return false;
         }
 
+        // Pooling=False: محاولة فاشلة قبل اكتمال التثبيت لا تُحفظ في المجمّع فتؤخّر رؤية الخادم بعد أن يعمل.
         // يكفي أن يُفتح أحدها (قد لا يكون على الحاسوب خادم افتراضي، فقط SQLEXPRESS أو XTRAPOS).
         foreach (var instance in instances)
         {
             try
             {
                 using var connection = new Microsoft.Data.SqlClient.SqlConnection(
-                    "Server=" + instance + ";Database=master;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3");
+                    "Server=" + instance + ";Database=master;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;Connect Timeout=3;Pooling=False");
                 connection.Open();
                 return true;
             }
