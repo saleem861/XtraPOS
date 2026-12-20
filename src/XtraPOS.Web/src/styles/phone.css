@@ -1448,3 +1448,50 @@ html.is-phone .home-phone-alerts:empty { display: none; }
 html.is-phone .home-phone-alerts .secret-alarm { max-width: none; }
 html.is-phone .home-phone-alerts .secret-alarm-text,
 html.is-phone .home-phone-alerts .cf-badge-text { display: inline; }
+
+/* 20 ديسمبر (ملاحظة المالك على تحويل بضاعة بالموبايل): التفاصيل في الأعلى كانت تأخذ معظم الارتفاع
+   (كل خانة بسطر كامل) وجدول الأصناف بعرض أدنى 760px فيحتاج تمريراً جانبياً.
+   الرأس صار شبكة من عمودين بخانات أقصر، والجدول يتسع لعرض الشاشة بعناوين قصيرة. */
+html.is-phone .transfer-screen .purchase-header {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 6px 8px;
+  padding: 8px;
+}
+html.is-phone .transfer-screen .purchase-header .purchase-field { width: auto; min-width: 0; gap: 1px; font-size: 12px; }
+html.is-phone .transfer-screen .purchase-header .purchase-field input,
+html.is-phone .transfer-screen .purchase-header .purchase-field select {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 8px;
+  font-size: 14px;
+}
+html.is-phone .transfer-screen .purchase-header .purchase-number input { width: 100%; }
+html.is-phone .transfer-screen .purchase-header .purchase-total-box {
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  padding: 2px 8px;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: 8px;
+}
+html.is-phone .transfer-screen .purchase-header .purchase-total-box span { font-size: 11px; }
+html.is-phone .transfer-screen .purchase-header .purchase-total-box strong { font-size: 20px; }
+
+html.is-phone .transfer-screen .purchase-lines table { min-width: 0; table-layout: auto; font-size: 13px; }
+html.is-phone .transfer-screen .purchase-lines th,
+html.is-phone .transfer-screen .purchase-lines td { padding: 5px 4px; }
+html.is-phone .transfer-screen .purchase-lines th { font-size: 11px; line-height: 1.3; }
+html.is-phone .transfer-screen .purchase-lines th:first-child,
+html.is-phone .transfer-screen .purchase-lines td:first-child { display: none; }
+html.is-phone .transfer-screen .purchase-lines .th-long { display: none; }
+html.is-phone .transfer-screen .purchase-lines .th-short { display: inline; }
+html.is-phone .transfer-screen .purchase-lines .purchase-item { min-width: 0; }
+html.is-phone .transfer-screen .purchase-lines .purchase-item strong { font-size: 12px; }
+html.is-phone .transfer-screen .purchase-lines td:not(.purchase-item) { white-space: nowrap; }
+html.is-phone .transfer-screen .purchase-lines td input { width: 56px; padding: 0 6px; }

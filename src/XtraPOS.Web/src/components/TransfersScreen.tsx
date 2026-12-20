@@ -887,9 +887,9 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
                       <th>الكمية</th>
                       {showReceived ? <th>المستلمة</th> : null}
                       {showReceived ? <th>الفرق</th> : null}
-                      <th>كمية المرسِل</th>
-                      <th>كمية المستلِم قبل التثبيت</th>
-                      <th>كمية المستلِم بعد التثبيت</th>
+                      <th title="كمية المرسِل"><span className="th-long">كمية المرسِل</span><span className="th-short">المرسِل</span></th>
+                      <th title="كمية المستلِم قبل التثبيت"><span className="th-long">كمية المستلِم قبل التثبيت</span><span className="th-short">المستلِم قبل</span></th>
+                      <th title="كمية المستلِم بعد التثبيت"><span className="th-long">كمية المستلِم بعد التثبيت</span><span className="th-short">المستلِم بعد</span></th>
                       {editable ? <th aria-label="حذف" /> : null}
                     </tr>
                   </thead>

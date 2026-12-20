@@ -609,3 +609,6 @@
   .return-sources-row > [data-label="التكلفة"]::before { content: attr(data-label); color: #667085; font-size: 11px; font-weight: 700; white-space: nowrap; }
   .return-sources-row input[inputmode] { height: 44px; font-size: 17px; }
 }
+
+/* 20 ديسمبر: عناوين أعمدة التحويل لها نص قصير يظهر على الموبايل فقط (phone.css). */
+.transfer-screen .purchase-lines .th-short { display: none; }
