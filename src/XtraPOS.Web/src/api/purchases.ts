@@ -34,6 +34,8 @@ export interface PurchaseItemInfo {
   lastCost: number | null;
   lastSupplier: string | null;
   lastDate: string | null;
+  /** لم يُشترَ الصنف بأي من وحداته قبلاً: «آخر تكلفة» من بطاقة الصنف. */
+  lastFromItemCard?: boolean;
 }
 
 export interface PurchaseLine {
@@ -47,6 +49,10 @@ export interface PurchaseLine {
   lineTotal: number;
   costBefore: number | null;
   costAfter: number | null;
+  /** «التكلفة قبل» بوحدة السطر: آخر تكلفة شراء للصنف قبل الفاتورة (بأي وحدة، محوّلة)، وإلا تكلفة بطاقة الصنف. */
+  previousCost?: number | null;
+  /** تكلفة الشركة بعد التثبيت بوحدة السطر. */
+  costAfterLine?: number | null;
   companyQuantityBefore: number | null;
   ownerQuantity: number | null;
   item: PurchaseItemInfo | null;

@@ -213,4 +213,49 @@ public sealed class PurchaseRulesTests
         Assert.Equal("085_PurchaseReturns", XtraPOS.Api.Data.Migrations.MigrationRunner.PurchaseReturnsMigrationId);
         Assert.Equal("086_CentralPurchaseReturns", XtraPOS.Api.Data.Central.CentralMigrationRunner.PurchaseReturnsMigrationId);
     }
+
+    [Fact]
+    public void Previous_cost_family_takes_the_piece_and_every_pack_of_it()
+    {
+        // حبة ← علبة 10 حبات ← كرتونة 5 علب. صنف آخر لا علاقة له لا يدخل.
+        var piece = Guid.NewGuid();
+        var box = Guid.NewGuid();
+        var carton = Guid.NewGuid();
+        var stranger = Guid.NewGuid();
+        var strangerBox = Guid.NewGuid();
+        var links = new List<XtraPOS.Api.Catalog.StockUnitLink>
+        {
+            new(box, piece, 10m),
+            new(carton, box, 5m),
+            new(strangerBox, stranger, 20m),
+        };
+
+        var family = PurchasePreviousCost.Family([box], links).ToDictionary(member => member.Item);
+
+        Assert.Equal(3, family.Count);
+        Assert.All(family.Values, member => Assert.Equal(piece, member.Owner));
+        Assert.Equal(1m, family[piece].Factor);
+        Assert.Equal(10m, family[box].Factor);
+        Assert.Equal(50m, family[carton].Factor);
+    }
+
+    [Fact]
+    public void Previous_cost_converts_the_piece_cost_to_the_line_unit()
+    {
+        // آخر شراء كان كرتونة (50 حبة) بـ 100 → الحبة 2 → العلبة (10 حبات) 20.
+        Assert.Equal(20m, PurchasePreviousCost.InLineUnit(100m / 50m, 10m));
+        Assert.Equal(0.3333m, PurchasePreviousCost.InLineUnit(10m / 30m, 1m));
+    }
+
+    [Fact]
+    public void Previous_cost_migration_is_additive_and_shared()
+    {
+        Assert.Equal("087_PurchasePreviousCost", XtraPOS.Api.Data.Migrations.MigrationRunner.PurchasePreviousCostMigrationId);
+        Assert.Equal("090_CentralPurchasePreviousCost", XtraPOS.Api.Data.Central.CentralMigrationRunner.PurchasePreviousCostMigrationId);
+        using var stream = typeof(PurchasePreviousCost).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.PurchasePreviousCost.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains("ADD PreviousCost decimal(19, 4) NULL", sql);
+        Assert.DoesNotContain("DROP", sql, StringComparison.OrdinalIgnoreCase);
+    }
 }

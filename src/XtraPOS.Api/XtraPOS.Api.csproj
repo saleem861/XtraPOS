@@ -417,6 +417,9 @@
     <EmbeddedResource Include="Data\Shared\CashReceiptsSplit.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashReceiptsSplit.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\PurchasePreviousCost.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.PurchasePreviousCost.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\PurchaseReturns.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.PurchaseReturns.sql</LogicalName>
     </EmbeddedResource>
