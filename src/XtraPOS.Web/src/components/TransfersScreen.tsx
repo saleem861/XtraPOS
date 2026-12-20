@@ -99,6 +99,8 @@ export type TransfersStart = "menu" | "new" | "browse";
 
 export function TransfersScreen({ session, userName = "", start = "menu", onBack }: { session: DeviceSession; userName?: string; start?: TransfersStart; onBack: () => void }) {
   const client = useMemo(() => createTransferClient(session), [session]);
+  // فلاتر الاستعراض ونتيجته تبقى عند فتح تحويل، فيرجع «رجوع» إلى نفس القائمة لا إلى الافتراضي.
+  const browseState = useRef<BrowserState | null>(null);
   const [view, setView] = useState<View>(() => start === "new"
     ? { kind: "edit", transferId: null, back: { kind: "menu" }, nonce: Date.now() }
     : start === "browse" ? { kind: "browse" } : { kind: "menu" });
@@ -135,8 +137,13 @@ export function TransfersScreen({ session, userName = "", start = "menu", onBack
     return (
       <TransferBrowser
         client={client}
-        onOpen={(transferId) => setView({ kind: "edit", transferId, back: view })}
-        onBack={() => setView({ kind: "menu" })}
+        saved={browseState.current}
+        onState={(state) => { browseState.current = state; }}
+        onOpen={(transferId) => {
+          if (browseState.current) browseState.current = { ...browseState.current, openedId: transferId };
+          setView({ kind: "edit", transferId, back: view });
+        }}
+        onBack={() => { browseState.current = null; setView({ kind: "menu" }); }}
       />
     );
   }
@@ -1076,27 +1083,43 @@ function ConfirmDialog({ kind, count, total, fromName, toName, requireReceipt, r
 // الاستعراض
 // ---------------------------------------------------------------------------
 
-function TransferBrowser({ client, onOpen, onBack }: {
+/** ما يلزم لإعادة «استعراض التحويلات» كما تركه المستخدم بعد فتح تحويل والرجوع. */
+type BrowserState = {
+  filters: TransferFilters;
+  incoming: boolean;
+  branches: TransferBranch[];
+  homeBranchId: string;
+  rows: TransferSummary[] | null;
+  filtersOpen: boolean;
+  openedId?: string;
+};
+
+function TransferBrowser({ client, saved = null, onState, onOpen, onBack }: {
   client: TransferClient;
+  saved?: BrowserState | null;
+  onState?: (state: BrowserState) => void;
   onOpen: (transferId: string) => void;
   onBack: () => void;
 }) {
-  const [filters, setFilters] = useState<TransferFilters>({ from: today(), to: today(), fromBranchId: "", toBranchId: "", status: "" });
-  const [incoming, setIncoming] = useState(false);
-  const [branches, setBranches] = useState<TransferBranch[]>([]);
-  const [homeBranchId, setHomeBranchId] = useState("");
-  const [ready, setReady] = useState(false);
-  const [rows, setRows] = useState<TransferSummary[] | null>(null);
+  const [filters, setFilters] = useState<TransferFilters>(() => saved?.filters ?? { from: today(), to: today(), fromBranchId: "", toBranchId: "", status: "" });
+  const [incoming, setIncoming] = useState(saved?.incoming ?? false);
+  const [branches, setBranches] = useState<TransferBranch[]>(saved?.branches ?? []);
+  const [homeBranchId, setHomeBranchId] = useState(saved?.homeBranchId ?? "");
+  const [ready, setReady] = useState(saved != null);
+  const [rows, setRows] = useState<TransferSummary[] | null>(saved?.rows ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   // على الموبايل تُطوى الفلاتر خلف زر «فلاتر» ليأخذ جدول التحويلات الارتفاع.
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(saved?.filtersOpen ?? false);
   const request = useRef(0);
+  const openedRow = useRef<HTMLTableRowElement | null>(null);
   const desktopKeyboard = desktopKeyboardAvailable();
   const [keyboardVisible] = useFullKeyboardVisible();
   const withKeyboard = desktopKeyboard && keyboardVisible;
 
   useEffect(() => {
+    // بعد الرجوع من تحويل: الفروع والفلاتر محفوظة، فلا حاجة لإعادة الإعداد.
+    if (saved) return;
     // «إلى» افتراضياً = فرع هذا الجهاز، فلا يُحمَّل الاستعراض قبل معرفته.
     client.setup()
       .then((setup) => {
@@ -1108,6 +1131,18 @@ function TransferBrowser({ client, onOpen, onBack }: {
       .catch(() => setBranches([]))
       .finally(() => setReady(true));
   }, [client]);
+
+  useEffect(() => {
+    if (ready) onState?.({ filters, incoming, branches, homeBranchId, rows, filtersOpen });
+  }, [ready, filters, incoming, branches, homeBranchId, rows, filtersOpen, onState]);
+
+  useEffect(() => {
+    // يعود المستخدم إلى نفس مكانه في القائمة: سطر التحويل الذي فتحه ظاهر ومحدَّد.
+    const row = openedRow.current;
+    if (!row) return;
+    row.scrollIntoView?.({ block: "nearest" });
+    row.focus({ preventScroll: true });
+  }, []);
 
   const load = useCallback(async (current: TransferFilters, onlyIncoming: boolean) => {
     const id = ++request.current;
@@ -1206,7 +1241,7 @@ function TransferBrowser({ client, onOpen, onBack }: {
                 </thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.transferId} className="is-clickable" tabIndex={0} onClick={() => onOpen(row.transferId)} onKeyDown={(event) => { if (event.key === "Enter") onOpen(row.transferId); }}>
+                    <tr key={row.transferId} ref={row.transferId === saved?.openedId ? openedRow : undefined} className="is-clickable" tabIndex={0} onClick={() => onOpen(row.transferId)} onKeyDown={(event) => { if (event.key === "Enter") onOpen(row.transferId); }}>
                       <td>{row.transferNumber}</td>
                       <td>{formatDate(row.sentAt ?? row.createdAt)}</td>
                       <td>{formatTime(row.sentAt ?? row.createdAt)}</td>
