@@ -57,4 +57,67 @@ public sealed class LocalSqlExpressInstallerTests
         Assert.False(new LocalSqlInstallState(LocalSqlInstallState.Failed, null, null).Running);
         Assert.False(new LocalSqlInstallState(LocalSqlInstallState.Done, null, null).Running);
     }
+
+    [Theory]
+    [InlineData(1, 0, 0)]
+    [InlineData(1, 1, 5)]
+    [InlineData(2, 0, 5)]
+    [InlineData(2, 0.5, 27)]
+    [InlineData(2, 1, 50)]
+    [InlineData(3, 0.5, 55)]
+    [InlineData(4, 0, 60)]
+    [InlineData(4, 1, 99)]
+    [InlineData(2, 3, 50)]
+    [InlineData(2, -1, 5)]
+    public void OverallPercentFollowsEachStepAndNeverReaches100BeforeTheEnd(int step, double fraction, int percent) =>
+        Assert.Equal(percent, LocalSqlExpressInstaller.OverallPercent(step, fraction));
+
+    [Fact]
+    public void TimeEstimateGrowsButNeverFinishesAStep()
+    {
+        var typical = TimeSpan.FromMinutes(8);
+        Assert.Equal(0, LocalSqlExpressInstaller.TimeFraction(TimeSpan.Zero, typical));
+        var early = LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromMinutes(2), typical);
+        var later = LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromMinutes(6), typical);
+        Assert.InRange(early, 0.1, 0.5);
+        Assert.True(later > early);
+        Assert.Equal(0.95, LocalSqlExpressInstaller.TimeFraction(TimeSpan.FromHours(3), typical));
+    }
+
+    [Fact]
+    public void DownloadMessageShowsMegabytes() =>
+        Assert.Equal("120 من 270 ميغابايت", LocalSqlExpressInstaller.Megabytes(120L * 1024 * 1024, LocalSqlExpressInstaller.ExpectedPackageBytes));
+
+    [Fact]
+    public void MarkReadyDoesNothingWhenNoInstallIsRunning()
+    {
+        var installer = new LocalSqlExpressInstaller();
+        installer.MarkReady();
+        Assert.Equal(LocalSqlInstallState.Idle, installer.State.State);
+    }
+
+    [Fact]
+    public void ReadsThePhysicalSectorSizeFromFsutil()
+    {
+        const string output = """
+            LogicalBytesPerSector :                                 512
+            PhysicalBytesPerSectorForAtomicity :                    16384
+            PhysicalBytesPerSectorForPerformance :                  16384
+            FileSystemEffectivePhysicalBytesPerSectorForAtomicity : 4096
+            Device Alignment :                                      Aligned (0x000)
+            """;
+        Assert.Equal(16384, LocalSqlExpressInstaller.PhysicalSectorBytes(output));
+        Assert.Equal(4096, LocalSqlExpressInstaller.PhysicalSectorBytes("PhysicalBytesPerSectorForAtomicity : 4096\r\nPhysicalBytesPerSectorForPerformance : 4096\r\n"));
+        Assert.Null(LocalSqlExpressInstaller.PhysicalSectorBytes(""));
+        Assert.Null(LocalSqlExpressInstaller.PhysicalSectorBytes("Error: Access is denied."));
+    }
+
+    [Theory]
+    [InlineData(512, false)]
+    [InlineData(4096, false)]
+    [InlineData(8192, true)]
+    [InlineData(16384, true)]
+    [InlineData(null, false)]
+    public void OnlySectorsAbove4KbNeedTheWindowsSetting(int? bytes, bool unsupported) =>
+        Assert.Equal(unsupported, LocalSqlExpressInstaller.SectorSizeUnsupported(bytes));
 }

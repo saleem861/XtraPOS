@@ -32,6 +32,11 @@ export interface LocalSqlInstallState {
   state: "idle" | "downloading" | "installing" | "done" | "failed";
   message?: string | null;
   startedAt?: string | null;
+  /** نسبة التقدم الكلية 0–100 كما تحسبها الخدمة (التنزيل بالحجم، والتثبيت بالوقت). الخدمة القديمة لا ترسلها. */
+  percent?: number | null;
+  /** الخطوة الحالية من steps (أربع). */
+  step?: number | null;
+  steps?: number | null;
 }
 
 export type LocalSqlInstallRequest = "started" | "outdated" | "refused" | "unreachable";
