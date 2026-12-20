@@ -228,6 +228,38 @@ describe("TransfersScreen", () => {
     await waitFor(() => expect(lists().at(-1)?.url).not.toContain("toBranchId"));
   });
 
+  it("after opening a transfer from the review, «رجوع» returns to the same filters and results", async () => {
+    const calls: Call[] = [];
+    const row: TransferSummary = {
+      transferId: "t1", transferNumber: 12, createdAt: "2026-12-09T08:00:00Z", fromBranchId: "nablus", fromBranchName: "فرع نابلس",
+      toBranchId: "store", toBranchName: "المستودع", status: "Received", statusText: "", requiresReceipt: false, totalQuantity: 5, lineCount: 1,
+      hasDifference: false, createdByName: "مشرف", sentAt: "2026-12-09T08:05:00Z", sentByName: "مشرف", receivedAt: null, receivedByName: null,
+      notes: null, waitingBranches: 0,
+    };
+    stub(calls, { list: [row], get: detail("Received", 5, true) });
+    const user = userEvent.setup();
+    render(<TransfersScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /^استعراض/ }));
+    const lists = () => calls.filter((call) => call.url.startsWith("/api/transfers?"));
+    await waitFor(() => expect(lists().length).toBeGreaterThan(0));
+    fireEvent.change(screen.getByLabelText("من"), { target: { value: "nablus" } });
+    fireEvent.change(screen.getByLabelText("من تاريخ"), { target: { value: "2026-12-01" } });
+    await waitFor(() => expect(lists().at(-1)?.url).toContain("from=2026-12-01"));
+    await user.click(await screen.findByRole("button", { name: "اختر" }));
+    await screen.findByLabelText("مجموع الكميات");
+    const setups = calls.filter((call) => call.url === "/api/transfers/setup").length;
+
+    await user.click(screen.getAllByRole("button", { name: /رجوع/ })[0]);
+    expect(await screen.findByText("استعراض التحويلات")).toBeTruthy();
+    // نفس الفلاتر والنتيجة فوراً، دون الرجوع إلى «اليوم» وفرع هذا الجهاز.
+    expect((screen.getByLabelText("من") as HTMLSelectElement).value).toBe("nablus");
+    expect((screen.getByLabelText("من تاريخ") as HTMLInputElement).value).toBe("2026-12-01");
+    expect(screen.getByRole("button", { name: "اختر" })).toBeTruthy();
+    await waitFor(() => expect(lists().at(-1)?.url).toContain("fromBranchId=nablus"));
+    expect(lists().at(-1)?.url).toContain("from=2026-12-01");
+    expect(calls.filter((call) => call.url === "/api/transfers/setup").length).toBe(setups);
+  });
+
   it("receives an incoming transfer with the quantity that arrived", async () => {
     const calls: Call[] = [];
     const incoming: TransferSummary = {
