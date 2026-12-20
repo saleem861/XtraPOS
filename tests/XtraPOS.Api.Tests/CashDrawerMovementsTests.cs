@@ -80,4 +80,36 @@ public sealed class CashDrawerMovementsTests
         Assert.Contains("r.ReversalOfExpenseID = e.ExpenseID", sql);
         Assert.DoesNotContain("Sales", sql);
     }
+
+    [Fact]
+    public void SupplierPayments_SeparateFromExpenses_StillLeaveTheDrawer()
+    {
+        var items = new[]
+        {
+            Move(CashDrawerMovementsService.KindExpense, "Out", -40m),
+            Move(CashDrawerMovementsService.KindSupplierPayment, "Out", -250m),
+        };
+
+        var summary = CashDrawerMovementsService.Summarize(items);
+
+        Assert.Equal(40m, summary.Expenses);
+        Assert.Equal(250m, summary.SupplierPayments);
+        Assert.Equal(290m, summary.TotalOut);
+        Assert.Equal(-290m, summary.Net);
+        Assert.Equal("دفعة تاجر", CashDrawerMovementsService.KindText(items[1]));
+    }
+    [Fact]
+    public void ExpenseRows_SplitSupplierPaymentsByDestination()
+    {
+        var all = CashDrawerMovementsService.ExpenseRowsSql(null, "ReversalOfExpenseID");
+        Assert.Contains("CASE WHEN e.DestinationID = N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10' THEN N'SupplierPayment' ELSE N'Expense' END", all);
+        Assert.Contains("NOT (e.DestinationID = N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10') AND e.Amount > 0", all);
+        Assert.DoesNotContain("AND e.DestinationID <>", all);
+
+        var expenses = CashDrawerMovementsService.ExpenseRowsSql(CashDrawerMovementsService.KindExpense, "ReversalOfExpenseID");
+        Assert.Contains("AND e.DestinationID <> N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10'", expenses);
+
+        var payments = CashDrawerMovementsService.ExpenseRowsSql(CashDrawerMovementsService.KindSupplierPayment, null);
+        Assert.Contains("e.SpentAt < @end AND e.DestinationID = N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10'", payments);
+    }
 }

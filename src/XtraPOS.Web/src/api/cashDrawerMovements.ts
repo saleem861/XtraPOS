@@ -1,12 +1,13 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 
-export type DrawerMoveKind = "" | "Transfer" | "Expense" | "Budget";
+export type DrawerMoveKind = "" | "Transfer" | "Expense" | "SupplierPayment" | "Budget";
 
 /** حركة على جرار نقطة. amount = أثرها على الجرار (سالب خرج، موجب دخل). counted = false لا تمس الجرار. */
 export interface DrawerMoveItem {
   moveId: string;
-  kind: "Transfer" | "Expense" | "Budget";
+  /** SupplierPayment = دفعة نقدية لتاجر من «دفع التجار» (ليست نفقة). */
+  kind: "Transfer" | "Expense" | "SupplierPayment" | "Budget";
   direction: "In" | "Out";
   at: string;
   amount: number;
@@ -39,6 +40,8 @@ export interface DrawerMovesSummary {
   pending: number;
   /** صافي الوصولات داخل الصافي، للعلم فقط. */
   receiptsNet?: number;
+  /** دفعات التجار النقدية من الجرار. */
+  supplierPayments?: number;
 }
 
 export interface DrawerMovesList {
@@ -95,6 +98,7 @@ export function drawerMovesQuery(filters: DrawerMovesFilters) {
 export function moveKindText(item: DrawerMoveItem) {
   if (item.kind === "Transfer") return item.direction === "In" ? "تحويل وارد" : "تحويل صادر";
   if (item.kind === "Expense") return "نفقة";
+  if (item.kind === "SupplierPayment") return "دفعة تاجر";
   return "ميزانية";
 }
 
@@ -128,6 +132,7 @@ export function moveDoneText(item: DrawerMoveItem): string | null {
     return null;
   }
   if (item.status === "Reversed") return "تم رفض الحركة وعكسها";
+  if (item.kind === "SupplierPayment") return item.status === "Active" ? "تُلغى من «رصيد التاجر»" : null;
   if (item.status === "Reversal") return "قيد عكس لحركة مرفوضة";
   return null;
 }

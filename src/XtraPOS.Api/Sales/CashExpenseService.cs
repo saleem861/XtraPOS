@@ -574,11 +574,13 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             """
             SELECT TOP (50) ExpenseID, DestinationName, Amount, Note, UserName, SpentAt
             FROM dbo.CashExpenses
-            WHERE CashSessionID = @session
+            WHERE CashSessionID = @session AND DestinationID <> @supplierPayment
             ORDER BY SpentAt DESC;
             """,
             connection);
         command.Parameters.AddWithValue("@session", sessionId);
+        // دفعات التجار النقدية تخرج من الجرار لكنها ليست نفقات، فلا تظهر في قائمة نفقات الجرار.
+        command.Parameters.AddWithValue("@supplierPayment", SupplierPaymentDestinationId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
