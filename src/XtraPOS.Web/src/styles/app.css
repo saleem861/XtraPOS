@@ -7425,6 +7425,46 @@ html.pos-fit .pos-checkout-body:not(:has(.pos-checkout-pad)) {
   cursor: pointer;
 }
 
+/* الوضع «ذكي» لملاءمة شاشة البيع (تجربة المالك 20 ديسمبر 2026، components/displayFit.ts): التصغير لا ينزل تحت 85%،
+   والمساحة الناقصة تؤخذ من القائمة الجانبية والأعمدة الثانوية (كل عمود يبقى يتسع لنصه كاملاً)، وأصغر الخطوط تكبر
+   قليلاً حتى لا ينزل نص تحت 11px فعلي. الوضع «تلقائي» القديم لا يتأثر (للتراجع بضغطة). */
+html.pos-fit-smart .pos-desktop-shell {
+  grid-template-columns: minmax(0, 1fr) 332px;
+  gap: 10px;
+}
+
+html.pos-fit-smart .pos-cart {
+  --pos-cart-columns: minmax(12rem, 1fr) 3.6rem 4.4rem 5.9rem 5.9rem 5.9rem 3.8rem;
+}
+
+html.pos-fit-smart .pos-info.pos-pro > div > span,
+html.pos-fit-smart .pos-info.pos-pro > div button > span,
+html.pos-fit-smart .pos-info.pos-pro .pos-name-label,
+html.pos-fit-smart .pos-item-number,
+html.pos-fit-smart .pos-total-label,
+html.pos-fit-smart .pos-help {
+  font-size: 13px;
+}
+
+html.pos-fit-smart .pos-quick-grid button {
+  height: clamp(50px, calc(var(--pos-fit-height, 100vh) * 0.075), 62px);
+  min-height: 50px;
+  font-size: 13.5px;
+  line-height: 1.15;
+}
+
+html.pos-fit-smart .pos-quick-grid svg {
+  flex: 0 0 auto;
+}
+
+html.pos-fit-smart .topbar-who small {
+  font-size: 13px;
+}
+
+html.pos-fit-smart .pos-fit-toggle {
+  font-size: 13px;
+}
+
 /* الملاحظة 21: الموبايل جهاز تابع، وخادم المركز */
 .follower-question {
   font-weight: 700;

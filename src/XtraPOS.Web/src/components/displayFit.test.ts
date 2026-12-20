@@ -19,9 +19,19 @@ describe("desktop display fit (owner 27 Nov)", () => {
   it("lets a device pin a fixed size and cycles through the choices", () => {
     expect(resolveScale("0.75", 1920, 950)).toBe(0.75);
     expect(resolveScale("auto", 1536, 730)).toBe(0.81);
-    expect(nextScale("auto")).toBe("1");
+    expect(nextScale("auto")).toBe("smart");
+    expect(nextScale("smart")).toBe("1");
     expect(nextScale("0.75")).toBe("auto");
     expect(scaleLabel("auto", 0.81)).toBe("تلقائي (81%)");
     expect(scaleLabel("0.9", 0.9)).toBe("90%");
+  });
+
+  it("smart mode never shrinks below 85% and keeps full size on big screens (owner 20 Dec)", () => {
+    expect(resolveScale("smart", 1920, 950)).toBe(1);
+    expect(resolveScale("smart", 1600, 780)).toBe(0.85);
+    expect(resolveScale("smart", 1536, 730)).toBe(0.85);
+    expect(resolveScale("smart", 1366, 650)).toBe(0.85);
+    expect(resolveScale("smart", 1280, 610)).toBe(0.85);
+    expect(scaleLabel("smart", 0.85)).toBe("ذكي (85%)");
   });
 });
