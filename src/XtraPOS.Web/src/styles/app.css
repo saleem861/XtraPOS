@@ -9419,3 +9419,10 @@ td .cash-transfer-split { display: block; font-size: 12px; font-weight: 600; }
 .cash-transfer-check { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 8px 10px; border-radius: 10px; background: #f4f8fc; cursor: pointer; }
 .cash-transfer-check input { width: 22px; height: 22px; }
 .drawer-split { display: block; font-size: 12px; font-weight: 700; color: #475569; margin-top: 2px; }
+
+/* إضافة زبون بدون OTP (مخفي حالياً): زر الحفظ وحده في آخر السطر، بلا فراغ. */
+.new-customer-actions.is-save-only {
+  display: flex;
+  justify-content: flex-end;
+}
+.new-customer-actions.is-save-only .save-button { width: 220px; }
