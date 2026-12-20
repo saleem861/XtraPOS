@@ -1,12 +1,14 @@
-import { ChartNoAxesCombined, Cloud, HardDrive, RefreshCw, Search, Star, TrendingDown, TrendingUp, UserRound } from "lucide-react";
+import { ChartNoAxesCombined, ChevronLeft, ChevronRight, Cloud, HardDrive, RefreshCw, Search, Star, TrendingDown, TrendingUp, UserRound } from "lucide-react";
 import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import type { CustomerListItem } from "../api/customers";
 import {
-  appendPage,
   createCustomerPurchasesClient,
   DOUBLE_TAP_MS,
+  pageCount,
+  pageNumbers,
+  PURCHASES_PAGE_SIZE,
   starGlyphs,
   trendText,
   type PurchaseFilters,
@@ -64,12 +66,12 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   const [page, setPage] = useState<PurchasesPage | null>(null);
   const [lines, setLines] = useState<PurchaseLine[]>([]);
   const [loading, setLoading] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageNumber, setPageNumber] = useState(1);
   const [error, setError] = useState("");
   const [order, setOrder] = useState<DebtDocument | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const request = useRef(0);
-  const sentinel = useRef<HTMLDivElement>(null);
+  const tableTop = useRef<HTMLDivElement>(null);
   const itemInput = useRef<HTMLInputElement>(null);
   const lastTap = useRef<{ lineId: string; at: number } | null>(null);
 
@@ -78,16 +80,19 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
     if (customer && !searching) itemInput.current?.focus();
   }, [customer, searching]);
 
-  const load = useCallback(async (target: PurchaseCustomerSeed, next: PurchaseFilters) => {
+  const load = useCallback(async (target: PurchaseCustomerSeed, next: PurchaseFilters, number = 1) => {
     const id = request.current + 1;
     request.current = id;
     setLoading(true);
     setError("");
     try {
-      const result = await client.page(target.customerId, next, 0);
+      const result = await client.page(target.customerId, next, (number - 1) * PURCHASES_PAGE_SIZE);
       if (request.current !== id) return;
-      setPage(result);
+      // النجوم تأتي مع الصفحة الأولى فقط؛ نبقيها عند التنقل بين الصفحات.
+      setPage((current) => (number > 1 && current ? { ...result, stars: current.stars } : result));
       setLines(result.lines);
+      setPageNumber(number);
+      setSelected(null);
     } catch (caught) {
       if (request.current === id) {
         setPage(null);
@@ -99,22 +104,6 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
     }
   }, [client]);
 
-  const loadMore = useCallback(async () => {
-    if (!customer || !page?.hasMore || loadingMore || loading) return;
-    const id = request.current;
-    setLoadingMore(true);
-    try {
-      const result = await client.page(customer.customerId, filters, lines.length);
-      if (request.current !== id) return;
-      setPage((current) => (current ? { ...current, hasMore: result.hasMore } : result));
-      setLines((current) => appendPage(current, result.lines));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "تعذر تحميل المزيد.");
-    } finally {
-      setLoadingMore(false);
-    }
-  }, [client, customer, filters, lines.length, loading, loadingMore, page?.hasMore]);
-
   // التصفية تُطبَّق وحدها بعد لحظة من آخر تغيير.
   useEffect(() => {
     if (!customer) return undefined;
@@ -122,16 +111,11 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
     return () => window.clearTimeout(timer);
   }, [customer, filters, load]);
 
-  // التمرير إلى آخر الجدول يجلب الصفحة التالية؛ 50 سطراً في كل مرة، فلا يتأخر العرض مهما كثرت.
-  useEffect(() => {
-    const node = sentinel.current;
-    if (!node || typeof IntersectionObserver !== "function") return undefined;
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadMore();
-    }, { rootMargin: "200px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [loadMore, lines.length]);
+  function goToPage(number: number) {
+    if (!customer || loading) return;
+    void load(customer, filters, number);
+    tableTop.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  }
 
   /** النقر مرة يحدد السطر، والنقر مرتين على السطر نفسه يفتح الفاتورة (فأرة أو لمس). */
   function tapLine(line: PurchaseLine) {
@@ -147,6 +131,16 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   }
 
   async function openOrder(line: PurchaseLine) {
+    if (line.legacy) {
+      if (line.legacyInvoiceId == null) return;
+      try {
+        setOrder(await client.legacyInvoice(line.legacyInvoiceId) as DebtDocument);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "تعذر فتح الفاتورة.");
+      }
+      return;
+    }
+    if (!line.saleId) return;
     const response = await fetch(`/api/pos/sales-inquiry/${line.saleId}?central=${page?.source === "central"}`, { headers: deviceHeaders(session) });
     if (!response.ok) {
       setError("تعذر فتح الفاتورة.");
@@ -170,6 +164,9 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
   const stars = page?.stars ?? null;
   const showItem = Boolean(page?.totals.itemNumber);
   const showEarn = Boolean(page?.seeTotals && page.totals.earnTotal != null);
+  const totalLines = page?.totals.lineCount ?? lines.length;
+  const pages = pageCount(totalLines);
+  const firstRow = (pageNumber - 1) * PURCHASES_PAGE_SIZE + 1;
 
   return (
     <section className="new-customer sales-review customer-purchases" dir="rtl" aria-label="مشتريات الزبون">
@@ -220,7 +217,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
           <label className="customer-purchases-date">إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
           <div className="customer-purchases-filter-actions">
             <button type="button" onClick={() => setFilters({ from: "", to: "", item: "" })}>مسح الفلترة</button>
-            <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters)}><RefreshCw aria-hidden="true" />تحديث</button>
+            <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters, pageNumber)}><RefreshCw aria-hidden="true" />تحديث</button>
           </div>
         </div>
 
@@ -242,7 +239,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
           </div>
         ) : null}
 
-        <div className="customer-purchases-results" style={{ position: "relative" }}>
+        <div ref={tableTop} className="customer-purchases-results" style={{ position: "relative" }}>
           {error ? <p className="form-error">{error}</p> : null}
           {loading && !page ? <Waiting label="جاري تحميل مشتريات الزبون…" /> : null}
           {loading && page ? <Waiting variant="overlay" label="جاري التحديث…" /> : null}
@@ -281,7 +278,7 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
                       title="انقر مرتين لفتح الفاتورة"
                     >
                       <td className="cp-date" data-label="التاريخ">{stamp(line.completedAt)}</td>
-                      <td className="cp-number" data-label="رقم الفاتورة">{line.saleNumber}</td>
+                      <td className="cp-number" data-label="رقم الفاتورة">{line.saleNumber}{line.legacy ? <span className="cp-legacy" title="فاتورة من النظام القديم">قديم</span> : null}</td>
                       <td className="cp-item-number" data-label="رقم الصنف">{line.itemNumber}</td>
                       <td className="cp-item-name" data-label="الصنف">{line.itemName}</td>
                       <td className="cp-qty" data-label="الكمية"><bdi dir="ltr">{qty(line.quantity)}</bdi></td>
@@ -294,11 +291,27 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
                   ))}
                 </tbody>
               </table>
-              <div ref={sentinel} className="customer-purchases-more">
-                {loadingMore ? <Waiting compact label="جاري تحميل المزيد…" /> : null}
-                {page.hasMore && !loadingMore ? <button type="button" onClick={() => void loadMore()}>عرض المزيد ({lines.length} من {page.totals.lineCount ?? lines.length})</button> : null}
-                {!page.hasMore && lines.length > 0 ? <small>{lines.length} سطر</small> : null}
-              </div>
+              {totalLines > 0 ? (
+                <nav className="customer-purchases-pager" aria-label="صفحات المشتريات">
+                  <button type="button" aria-label="الصفحة السابقة" disabled={pageNumber <= 1 || loading} onClick={() => goToPage(pageNumber - 1)}><ChevronRight aria-hidden="true" />السابق</button>
+                  <span className="customer-purchases-pages">
+                    {pageNumbers(pageNumber, pages).map((number, index) => (number === 0
+                      ? <span key={`gap-${index}`} className="customer-purchases-gap">…</span>
+                      : (
+                        <button
+                          key={number}
+                          type="button"
+                          className={number === pageNumber ? "is-current" : undefined}
+                          aria-current={number === pageNumber ? "page" : undefined}
+                          disabled={loading}
+                          onClick={() => number !== pageNumber && goToPage(number)}
+                        >{number}</button>
+                      )))}
+                  </span>
+                  <button type="button" aria-label="الصفحة التالية" disabled={!page.hasMore || pageNumber >= pages || loading} onClick={() => goToPage(pageNumber + 1)}>التالي<ChevronLeft aria-hidden="true" /></button>
+                  <small>الأسطر {firstRow}–{firstRow + lines.length - 1} من {totalLines}</small>
+                </nav>
+              ) : null}
             </div>
           ) : null}
         </div>
