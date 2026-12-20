@@ -192,6 +192,12 @@ public static class ShortageRules
         return tasks;
     }
 
+    /// <summary>
+    /// ملاحظة المهمة: مع الشراء والموازنة معاً (المالك 20 ديسمبر) الملاحظة هي «من X إلى Y» للموازنة، فلا تُنسخ إلى مهمة الشراء.
+    /// </summary>
+    public static string? TaskNote(ShortageDecision decision, string taskType) =>
+        taskType == ShortageTaskTypes.Purchase && decision.Balance is not null ? null : decision.Note;
+
     /// <summary>تحويل جزء من الشراء إلى المخزن: يُنقص المهام الأقدم أولاً، وما يصل صفراً يُلغى.</summary>
     public static IReadOnlyList<(Guid TaskId, decimal Remaining)> ReducePurchases(IEnumerable<(Guid TaskId, decimal Quantity)> openOldestFirst, decimal moved)
     {

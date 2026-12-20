@@ -152,6 +152,51 @@ describe("shortage processing", () => {
   });
 });
 
+describe("purchase with balance", () => {
+  it("keeps the suggested balance with the purchase (Tareq 20 Dec: only the balance item reached the balance list)", async () => {
+    // قصة 1140: الفرع الاول ناقص 2، الفرع الثاني فائض 2، وحساب الطلب يطلب شراء 4 أيضاً.
+    const both = {
+      ...runItem, itemId: "i3", itemNumber: "1140", itemName: "قالب نورس", totalNeed: 2, totalSurplus: 2, requiredQuantity: 4, balanceQuantity: 2, missingRate: false, isRequired: true,
+      branches: [
+        { branchId: "b1", branchName: "الفرع الاول", currentQuantity: 3, dailySalesRate: 0.457, target: 5, need: 2, surplus: 0 },
+        { branchId: "b2", branchName: "الفرع الثاني", currentQuantity: 2, dailySalesRate: 0, target: 0, need: 0, surplus: 2 },
+      ],
+    };
+    const calls: { method: string; url: string; body?: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      calls.push({ method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.startsWith("/api/inventory/configuration")) return reply(configuration);
+      if (url === "/api/shortages/options") {
+        return reply({ branches: [{ branchId: "br", branchName: "فرع نابلس", current: true, lastPushAt: null, stale: false }], customInventories: [], users: [], draft: null, pageCount: 12 });
+      }
+      if (url === "/api/shortages/runs") return reply({ resumed: false, draft: runHeader });
+      if (url === "/api/shortages/runs/r1") return reply({ run: runHeader, items: [both] });
+      if (url === "/api/shortages/runs/r1/items/i3") return reply({ saved: true });
+      return reply({});
+    }));
+    render(<InventoryScreen session={device} permissions={["Inventory.Count", "Shortages.Process"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^معالجة النواقص/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^فرع نابلس/ }));
+    await userEvent.click(screen.getByRole("button", { name: "متابعة" }));
+    await userEvent.click(await screen.findByRole("button", { name: "الأصناف المهمة" }));
+    await userEvent.click(screen.getByRole("button", { name: "تثبيت ومتابعة" }));
+
+    const row = (await screen.findByText("قالب نورس")).closest("article") as HTMLElement;
+    expect(within(row).getByText("المطلوب: موازنة 2 من الفرع الثاني إلى الفرع الاول")).toBeTruthy();
+    expect(within(row).getByText("وشراء أيضاً: 4")).toBeTruthy();
+
+    await userEvent.click(within(row).getByRole("button", { name: "مسؤول الشراء" }));
+    const purchase = screen.getByRole("dialog", { name: "مسؤول الشراء" });
+    expect((within(purchase).getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(within(purchase).getByRole("button", { name: "تثبيت" }));
+    expect(calls.find((call) => call.method === "PUT")?.body).toMatchObject({
+      purchaseQuantity: 4, balanceQuantity: 2, note: "من الفرع الثاني إلى الفرع الاول",
+    });
+    await userEvent.click(screen.getByRole("tab", { name: "موازنة" }));
+    expect(await screen.findByText("موازنة: 2")).toBeTruthy();
+  });
+});
+
 describe("follow-up", () => {
   it("shows the open follow-up count on the menu button, as in the legacy app", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => {

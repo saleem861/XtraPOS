@@ -765,6 +765,16 @@ function RequirementLinesCore({ item }: { item: RunItem }) {
   }
   if (balance > 0) {
     const route = proposedBalance(item);
+    // المالك 20 ديسمبر (طارق دعاس): مع حساب الطلب الجديد يجتمع الشراء والموازنة في صنف واحد كثيراً،
+    // فيظهر الاثنان صراحةً حتى لا يُختار الشراء وحده وتضيع الموازنة.
+    if (requiredQuantity > 0 && route) {
+      return (
+        <>
+          <p className="ls-balance">المطلوب: موازنة {formatQuantity(balance)} من {route.from.branchName ?? "فرع"} إلى {route.to.branchName ?? "فرع"}</p>
+          <p className="ls-qty shortage-need">وشراء أيضاً: {formatQuantity(requiredQuantity)}</p>
+        </>
+      );
+    }
     const first = requiredQuantity > 0
       ? `المطلوب: ${formatQuantity(requiredQuantity)}`
       : route ? `المطلوب: موازنة من ${route.from.branchName ?? "فرع"} إلى ${route.to.branchName ?? "فرع"}` : "المطلوب: موازنة";
@@ -796,6 +806,9 @@ function knownQuantity(value: number | null | undefined): string {
 
 function decisionSummary(item: RunItem): string | null {
   if (!item.isProcessed) return null;
+  if ((item.purchaseQuantity ?? 0) > 0 && (item.balanceDecision ?? 0) > 0) {
+    return `الكمية المطلوب شراؤها: ${formatQuantity(item.purchaseQuantity)} · الكمية المطلوب موازنتها: ${formatQuantity(item.balanceDecision)}${item.note ? ` · ${item.note}` : ""}`;
+  }
   if ((item.purchaseQuantity ?? 0) > 0) return `الكمية المطلوب شراؤها: ${formatQuantity(item.purchaseQuantity)}`;
   if ((item.warehouseQuantity ?? 0) > 0) return `الإجمالي من المخزن: ${formatQuantity(item.warehouseQuantity)}${item.note ? ` (${item.note})` : ""}`;
   if ((item.balanceDecision ?? 0) > 0) return `الكمية المطلوب موازنتها: ${formatQuantity(item.balanceDecision)}${item.note ? ` · ${item.note}` : ""}`;
@@ -892,8 +905,9 @@ function ShortageItemRow({ client, runId, item, tab, editable, canClassify, runB
             "أُعيد الصنف إلى النواقص.",
           )}>تراجع</button>
           {tab === "warehouse" ? <button type="button" className="shortage-chip" onClick={() => setDialog("warehouse")}>المخزن</button> : null}
-          {tab === "purchase" ? <button type="button" className="shortage-chip" onClick={() => setDialog("purchase")}>مسؤول الشراء</button> : null}
+          {tab === "purchase" || ((item.balanceDecision ?? 0) > 0 && (item.requiredQuantity ?? 0) > 0) ? <button type="button" className="shortage-chip" onClick={() => setDialog("purchase")}>{tab === "purchase" ? "مسؤول الشراء" : "إضافة شراء"}</button> : null}
           {(item.balanceDecision ?? 0) > 0 ? <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>تعديل الموازنة</button> : null}
+          {(item.balanceDecision ?? 0) <= 0 && (item.purchaseQuantity ?? 0) > 0 && proposedBalance(item) ? <button type="button" className="shortage-chip" onClick={() => setDialog("balance")}>إضافة موازنة</button> : null}
         </div>
       ) : null}
       {dialog ? createPortal(
@@ -1031,17 +1045,31 @@ function PurchaseFields({ item, onClose, onCommit, onMessage }: {
   onMessage: (message: string) => void;
 }) {
   const [qty, setQty] = useState(String(item.purchaseQuantity ?? item.requiredQuantity ?? 0));
+  // المالك 20 ديسمبر: الشراء لا يُلغي الموازنة. موازنة محفوظة تبقى، والمقترحة تُضاف معه ما لم يُلغَ اختيارها.
+  const savedBalance = (item.balanceDecision ?? 0) > 0 ? { quantity: item.balanceDecision ?? 0, note: item.note } : null;
+  const route = proposedBalance(item);
+  const suggested = savedBalance ?? (route && (item.balanceQuantity ?? 0) > 0
+    ? { quantity: item.balanceQuantity ?? 0, note: `من ${route.from.branchName ?? "فرع"} إلى ${route.to.branchName ?? "فرع"}` }
+    : null);
+  const [withBalance, setWithBalance] = useState(suggested !== null);
   function accept() {
     const value = parseOptionalQuantity(qty);
     if (value === undefined || value === null) { onMessage("أدخل كمية صحيحة. الصفر مسموح."); return; }
+    const balance = withBalance && suggested ? suggested : null;
     onCommit(
-      { purchaseQuantity: value, warehouseQuantity: null, balanceQuantity: null, delete: false, alreadySupplied: false, note: null },
-      "تم تعيين الكمية المطلوب شراؤها (غير مثبت).",
+      { purchaseQuantity: value, warehouseQuantity: null, balanceQuantity: balance?.quantity ?? null, delete: false, alreadySupplied: false, note: balance?.note ?? null },
+      balance ? "تم تعيين الشراء والموازنة (غير مثبت)." : "تم تعيين الكمية المطلوب شراؤها (غير مثبت).",
     );
   }
   return (
     <>
       <QuantityStepper label="الكمية المطلوب شراؤها" value={qty} onChange={setQty} autoSelect onEnter={accept} />
+      {suggested ? (
+        <label className="inventory-pick">
+          <input type="checkbox" checked={withBalance} onChange={(event) => setWithBalance(event.target.checked)} />
+          ومعه موازنة {formatQuantity(suggested.quantity)} {suggested.note ?? ""}
+        </label>
+      ) : null}
       <DialogActions accept="تثبيت" onAccept={accept} onCancel={onClose} />
     </>
   );
@@ -1114,12 +1142,16 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
   const from = item.branches.find((branch) => branch.branchId === fromId);
   const to = item.branches.find((branch) => branch.branchId === toId);
   const value = parseCountInput(qty.trim() === "" ? "0" : qty);
+  // المالك 20 ديسمبر: الموازنة لا تُلغي الشراء. شراء محفوظ يبقى، والمطلوب شراؤه حسب الحساب يُضاف معها ما لم يُلغَ اختياره.
+  const purchaseSuggested = (item.purchaseQuantity ?? 0) > 0 ? item.purchaseQuantity ?? null : (item.requiredQuantity ?? 0) > 0 ? item.requiredQuantity ?? null : null;
+  const [withPurchase, setWithPurchase] = useState(purchaseSuggested !== null);
   function accept() {
     if (value === null) { onMessage("أدخل كمية الموازنة."); return; }
     if (!from || !to || from.branchId === to.branchId) { onMessage("اختر فرع المصدر وفرع الهدف."); return; }
+    const purchase = withPurchase ? purchaseSuggested : null;
     onCommit(
-      { purchaseQuantity: null, warehouseQuantity: null, balanceQuantity: value, delete: false, alreadySupplied: false, note: `من ${from.branchName ?? "فرع"} إلى ${to.branchName ?? "فرع"}` },
-      "تم تعليم الموازنة (غير مثبت).",
+      { purchaseQuantity: purchase, warehouseQuantity: null, balanceQuantity: value, delete: false, alreadySupplied: false, note: `من ${from.branchName ?? "فرع"} إلى ${to.branchName ?? "فرع"}` },
+      purchase ? "تم تعليم الموازنة والشراء (غير مثبت)." : "تم تعليم الموازنة (غير مثبت).",
     );
   }
   return (
@@ -1142,6 +1174,12 @@ function BalanceFields({ item, onClose, onCommit, onMessage }: {
       <p className="shortage-action-muted">احتياج الفرع الهدف حسب الحساب: {to ? formatQuantity(to.need) : "—"}</p>
       <QuantityStepper label="الكمية المطلوب موازنتها" ariaLabel="كمية الموازنة" value={qty} onChange={setQty} onEnter={accept} />
       {suggested > 0 && value !== null && value > suggested ? <p className="inventory-hint is-warning">الكمية المدخلة أكبر من الموازنة المقترحة حسب الحساب</p> : null}
+      {purchaseSuggested !== null ? (
+        <label className="inventory-pick">
+          <input type="checkbox" checked={withPurchase} onChange={(event) => setWithPurchase(event.target.checked)} />
+          ومعها شراء {formatQuantity(purchaseSuggested)}
+        </label>
+      ) : null}
       <DialogActions accept="تثبيت الموازنة" onAccept={accept} onCancel={onClose} />
     </>
   );

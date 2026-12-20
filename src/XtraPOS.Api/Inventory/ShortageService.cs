@@ -684,7 +684,7 @@ public sealed class ShortageService(InventoryCountService counting)
                 foreach (var (taskType, quantity) in ShortageRules.TasksFor(entry.Decision))
                 {
                     tasks.Rows.Add(Guid.NewGuid(), actor.BusinessId, runId, entry.ItemId, entry.Number, (object?)entry.Name ?? DBNull.Value,
-                        taskType, (object?)quantity ?? DBNull.Value, (object?)entry.Decision.Note ?? DBNull.Value, "Open",
+                        taskType, (object?)ShortageRules.TaskNote(entry.Decision, taskType) ?? DBNull.Value, "Open",
                         (object?)actor.DisplayName ?? DBNull.Value, taskType == ShortageTaskTypes.Delete ? "Pending" : DBNull.Value,
                         taskType == ShortageTaskTypes.Delete && entry.SubstituteId is Guid substituteId ? substituteId : DBNull.Value,
                         taskType == ShortageTaskTypes.Delete ? (object?)entry.SubstituteNumber ?? DBNull.Value : DBNull.Value);

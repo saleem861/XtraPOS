@@ -64,6 +64,16 @@ public sealed class ShortageRulesTests
     }
 
     [Fact]
+    public void Purchase_with_balance_keeps_the_route_note_on_the_balance_task_only()
+    {
+        var both = new ShortageDecision(4m, null, 2m, false, false, "من الفرع الثاني إلى الفرع الاول");
+        Assert.Equal(new[] { ShortageTaskTypes.Purchase, ShortageTaskTypes.Balance }, ShortageRules.TasksFor(both).Select(task => task.Type));
+        Assert.Null(ShortageRules.TaskNote(both, ShortageTaskTypes.Purchase));
+        Assert.Equal("من الفرع الثاني إلى الفرع الاول", ShortageRules.TaskNote(both, ShortageTaskTypes.Balance));
+        Assert.Equal("ملاحظة", ShortageRules.TaskNote(new(4m, null, null, false, false, "ملاحظة"), ShortageTaskTypes.Purchase));
+    }
+
+    [Fact]
     public void Moving_purchase_to_the_warehouse_takes_the_oldest_tasks_first()
     {
         var first = Guid.NewGuid();
