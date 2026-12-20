@@ -76,6 +76,15 @@
 .quick-settings-row strong { direction: ltr; text-align: right; }
 .quick-settings-row div { display: flex; gap: 4px; }
 .quick-settings-row button { width: 42px; padding: 0; justify-content: center; }
+/* الهاتف وكل شاشة ضيقة: اسم الصنف في سطر كامل تحت الرقم والأزرار حتى لا تغطيه الأزرار */
+@media (max-width: 640px) {
+  .quick-settings-row { grid-template-columns: 28px 30px minmax(0, 1fr) auto; grid-template-areas: "idx icon num actions" "name name name name"; gap: 6px 8px; }
+  .quick-settings-row > b { grid-area: idx; }
+  .quick-settings-row > span[aria-hidden] { grid-area: icon; }
+  .quick-settings-row > strong { grid-area: num; }
+  .quick-settings-row > span:not([aria-hidden]) { grid-area: name; overflow-wrap: anywhere; line-height: 1.5; }
+  .quick-settings-row > div { grid-area: actions; }
+}
 .quick-settings-suggest { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid #f5c26b; border-radius: 14px; background: #fff8e6; }
 .quick-settings-suggest ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .quick-settings-suggest li label { display: flex; align-items: center; gap: 8px; }
