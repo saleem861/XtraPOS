@@ -23,11 +23,13 @@ interface ItemCatalogScreenProps {
   /** مع هذا العميل تُفتح «تفاصيل الصنف» بنفس شاشة «إضافة صنف» (بلا تبويبات). */
   formClient?: ItemCreateClient;
   canManageLists?: boolean;
+  /** «تصحيح الكمية» في نافذة المخزون (Inventory.CorrectQuantity). */
+  canCorrectQuantity?: boolean;
   /** «حذف» في كل صف = إيقاف الصنف (والموقوف: «إعادة»)، للمدير أو صاحب Items.Deactivate. */
   canDeactivate?: boolean;
 }
 
-export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems, formClient, canManageLists = false, canDeactivate = false }: ItemCatalogScreenProps) {
+export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickItems, formClient, canManageLists = false, canDeactivate = false, canCorrectQuantity = false }: ItemCatalogScreenProps) {
   const [searchInput, setSearchInput] = useState("");
   const [activity, setActivity] = useState<ItemActivity>("active");
   const [sort, setSort] = useState<ItemSort>("number");
@@ -87,6 +89,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
         client={formClient}
         catalog={client}
         canManageLists={canManageLists}
+        canCorrectQuantity={canCorrectQuantity}
         onBack={() => setSelectedId(null)}
       />
     );
@@ -290,6 +293,7 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
           itemId={stockFor.item.itemId}
           initialView={stockFor.view}
           title={`${stockFor.item.itemNumber} — ${stockFor.item.itemName}`}
+          canCorrectQuantity={canCorrectQuantity}
           onClose={() => setStockFor(null)}
         />
       ) : null}

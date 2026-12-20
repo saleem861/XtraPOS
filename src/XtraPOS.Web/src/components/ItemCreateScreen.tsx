@@ -337,10 +337,12 @@ export function pasteItemProperties(form: FormState, data: ItemClipboard): FormS
  * «إضافة صنف»: الاسم يتركّب من الخصائص ويمكن تعديله، والخصائص من قوائم مع زر «+»،
  * وسلّم الأسعار يُحسب من الجملة والعادي ويثبت كل سعر عُدِّل يدوياً.
  */
-export function ItemCreateScreen({ session, client: injected, canManageLists = true, onBack, mode = "create", itemId, catalog }: {
+export function ItemCreateScreen({ session, client: injected, canManageLists = true, canCorrectQuantity = false, onBack, mode = "create", itemId, catalog }: {
   session?: DeviceSession;
   client?: ItemCreateClient;
   canManageLists?: boolean;
+  /** «تصحيح الكمية» في نافذة المخزون (Inventory.CorrectQuantity). */
+  canCorrectQuantity?: boolean;
   onBack: () => void;
   /** edit: «تفاصيل الصنف» بنفس الشاشة، مع زرَّي «المخزون» و«الحركة». */
   mode?: "create" | "edit";
@@ -1020,7 +1022,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         );
       })() : null}
-      {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} onClose={() => setDialog(null)} /> : null}
+      {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} canCorrectQuantity={canCorrectQuantity} onClose={() => setDialog(null)} /> : null}
     </section>
   );
 }

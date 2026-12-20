@@ -108,6 +108,9 @@ export function createItemClient(session: DeviceSession): ItemCatalogClient {
     saveBranchPrice: async (itemId, body) => {
       await send(`/api/items/${itemId}/prices/branch`, "PUT", body, "تعذر حفظ سعر هذا الفرع.");
     },
+    correctQuantity: async (itemId, body) => {
+      await send(`/api/inventory/items/${itemId}/quantity`, "POST", body, "تعذر تصحيح الكمية. لم يتغير الرصيد.");
+    },
     saveBranchState: async (itemId, body) => {
       await send(`/api/items/${itemId}/branch-state`, "PUT", body, "تعذر حفظ بيانات الفرع.");
     },
