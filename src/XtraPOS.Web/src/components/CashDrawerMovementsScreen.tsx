@@ -38,6 +38,7 @@ function amountClass(item: DrawerMoveItem) {
 
 function kindClass(item: DrawerMoveItem) {
   if (item.kind === "Transfer") return item.direction === "In" ? "is-in" : "is-out";
+  if (item.kind === "SupplierPayment") return "is-supplier";
   return item.kind === "Expense" ? "is-expense" : "is-budget";
 }
 
@@ -188,6 +189,7 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
               <option value="">كل الحركات</option>
               <option value="Transfer">التحويلات</option>
               <option value="Expense">النفقات</option>
+              <option value="SupplierPayment">دفعات التجار</option>
               <option value="Budget">الميزانيات</option>
             </select>
           </label>
@@ -235,6 +237,7 @@ function SummaryCards({ summary }: { summary: DrawerMovesSummary }) {
       <article className="is-short"><span>خرج من الجرار</span><strong>{money(summary.totalOut)}</strong><small>{summary.count} حركة</small></article>
       <article><span>تحويلات صادرة</span><strong>{money(summary.transfersOut)}</strong>{summary.pending ? <small>{summary.pending} بانتظار الاستقبال</small> : null}</article>
       <article><span>النفقات</span><strong>{money(summary.expenses)}</strong></article>
+      <article><span>دفعات التجار</span><strong>{money(summary.supplierPayments ?? 0)}</strong></article>
       <article><span>الميزانيات</span><strong>{money(summary.budgets)}</strong></article>
       <article className="is-net"><span>الصافي على الجرار</span><strong>{signedMoney(summary.net)}</strong>{summary.receiptsNet ? <small>منه وصولات {money(Math.abs(summary.receiptsNet))}</small> : null}</article>
     </div>

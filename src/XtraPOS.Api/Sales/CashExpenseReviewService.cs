@@ -61,7 +61,7 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
         var reversible = ready && await CashExpenseService.HasReversalColumnAsync(connection, cancellationToken);
         var items = ready ? await ReadItemsAsync(connection, actor, manageAll, filter, reversible, cancellationToken) : [];
         var destinations = ready
-            ? (await CashExpenseService.ReadDestinationsAsync(connection, cancellationToken)).Select(row => new { id = row.DestinationId, name = row.Name }).ToArray()
+            ? (await CashExpenseService.ReadDestinationsAsync(connection, cancellationToken)).Where(row => row.DestinationId != CashExpenseService.SupplierPaymentDestinationId).Select(row => new { id = row.DestinationId, name = row.Name }).ToArray()
             : [];
         return new
         {
@@ -286,7 +286,9 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
         CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand { Connection = connection };
-        var where = new List<string> { "e.SpentAt >= @start", "e.SpentAt < @end" };
+        // دفعات التجار النقدية (وجهة «دفع تاجر») ليست نفقات: تظهر في «حركات الجرار» ورصيد التاجر فقط.
+        var where = new List<string> { "e.SpentAt >= @start", "e.SpentAt < @end", "e.DestinationID <> @supplierPayment" };
+        command.Parameters.Add("@supplierPayment", SqlDbType.UniqueIdentifier).Value = CashExpenseService.SupplierPaymentDestinationId;
         command.Parameters.Add("@start", SqlDbType.DateTime2).Value = filter.StartUtc;
         command.Parameters.Add("@end", SqlDbType.DateTime2).Value = filter.EndUtc;
 

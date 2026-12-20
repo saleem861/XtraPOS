@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { drawerMovesQuery, emptyDrawerMovesFilters, isResentMove, moveDoneText, moveStatusText, signedMoney, type DrawerMoveItem } from "../api/cashDrawerMovements";
+import { drawerMovesQuery, emptyDrawerMovesFilters, isResentMove, moveDoneText, moveKindText, moveStatusText, signedMoney, type DrawerMoveItem } from "../api/cashDrawerMovements";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CashDrawerMovementsScreen, receiptsNote } from "./CashDrawerMovementsScreen";
 
@@ -60,6 +60,15 @@ describe("drawer movements (التدقيق والمراجعة ← حركات ا�
     expect(drawerMovesQuery(filters).toString()).toBe("from=2026-12-17&to=2026-12-17");
     expect(drawerMovesQuery({ ...filters, branchId: "b1", stationId: "s1", kind: "Expense" }).toString())
       .toBe("from=2026-12-17&to=2026-12-17&branchId=b1&stationId=s1&kind=Expense");
+  });
+
+  it("shows supplier cash payments as their own type, cancelled from the supplier ledger", () => {
+    const payment: DrawerMoveItem = { ...expense, moveId: "p1", kind: "SupplierPayment", amount: -250, counterpart: "دفع تاجر", rejectable: false, note: "دفعة نقدية للتاجر متفرقات" };
+    expect(moveKindText(payment)).toBe("دفعة تاجر");
+    expect(moveKindText(expense)).toBe("نفقة");
+    expect(moveDoneText(payment)).toBe("تُلغى من «رصيد التاجر»");
+    expect(moveDoneText({ ...payment, status: "Reversed" })).toBe("تم رفض الحركة وعكسها");
+    expect(drawerMovesQuery({ ...emptyDrawerMovesFilters(new Date(2026, 11, 20)), kind: "SupplierPayment" }).get("kind")).toBe("SupplierPayment");
   });
 
   it("names statuses and signs amounts by their effect on the drawer", () => {

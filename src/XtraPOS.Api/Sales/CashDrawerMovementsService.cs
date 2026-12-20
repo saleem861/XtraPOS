@@ -49,7 +49,8 @@ public sealed record CashDrawerMovementsSummary(
     decimal TotalOut,
     decimal Net,
     int Pending,
-    decimal ReceiptsNet = 0m);
+    decimal ReceiptsNet = 0m,
+    decimal SupplierPayments = 0m);
 
 public sealed class CashDrawerMovementsException(string message, int statusCode) : Exception(message)
 {
@@ -73,6 +74,8 @@ public sealed class CashDrawerMovementsService(
     public const string KindTransfer = "Transfer";
     public const string KindExpense = "Expense";
     public const string KindBudget = "Budget";
+    /// <summary>دفعة نقدية لتاجر من «دفع التجار»: صف في CashExpenses بوجهة «دفع تاجر»، تُعرض نوعاً مستقلاً عن النفقات.</summary>
+    public const string KindSupplierPayment = "SupplierPayment";
 
     internal const string CentralUnreachableNotice =
         "تعذر الوصول إلى الإدارة المركزية. تظهر حركات هذا الفرع المسجلة على هذا الجهاز فقط.";
@@ -156,6 +159,8 @@ public sealed class CashDrawerMovementsService(
                 KindTransfer => await transfers.ManagerRejectAsync(actor, sourceId, text, cancellationToken),
                 KindExpense => await expenseReview.ReverseAsync(actor, true, sourceId, note, cancellationToken),
                 KindBudget => await budgetReview.ReverseAsync(actor, true, sourceId, note, cancellationToken),
+                KindSupplierPayment => throw new CashDrawerMovementsException(
+                    "دفعة التاجر تُلغى من «رصيد التاجر» حتى يعود المبلغ للجرار ولرصيد التاجر معاً.", StatusCodes.Status409Conflict),
                 _ => throw new CashDrawerMovementsException("نوع الحركة غير معروف.", StatusCodes.Status400BadRequest),
             };
         }
@@ -188,7 +193,8 @@ public sealed class CashDrawerMovementsService(
             -counted.Where(item => item.Amount < 0).Sum(item => item.Amount),
             counted.Sum(item => item.Amount),
             items.Count(item => item.Kind == KindTransfer && item.Status == "Pending"),
-            counted.Sum(item => item.Receipts));
+            counted.Sum(item => item.Receipts),
+            -Sum(KindSupplierPayment));
     }
 
     /// <summary>نص الحالة كما يظهر في الجدول والتصدير.</summary>
@@ -210,6 +216,7 @@ public sealed class CashDrawerMovementsService(
     {
         KindTransfer => item.Direction == "In" ? "تحويل وارد" : "تحويل صادر",
         KindExpense => "نفقة",
+        KindSupplierPayment => "دفعة تاجر",
         KindBudget => "ميزانية",
         _ => item.Kind,
     };
@@ -368,7 +375,7 @@ public sealed class CashDrawerMovementsService(
         CashDrawerMovementsFilter filter,
         CancellationToken cancellationToken)
     {
-        var kind = filter.Kind is KindTransfer or KindExpense or KindBudget ? filter.Kind : null;
+        var kind = filter.Kind is KindTransfer or KindExpense or KindBudget or KindSupplierPayment ? filter.Kind : null;
         var parts = new List<string>();
 
         if ((kind is null or KindTransfer) && await CashTransferService.LocalReadyAsync(connection, cancellationToken))
@@ -411,10 +418,10 @@ public sealed class CashDrawerMovementsService(
                 """);
         }
 
-        if ((kind is null or KindExpense) && await CashExpenseService.LocalReadyAsync(connection, cancellationToken))
+        if ((kind is null or KindExpense or KindSupplierPayment) && await CashExpenseService.LocalReadyAsync(connection, cancellationToken))
         {
-            parts.Add(CashRowsSql(
-                "CashExpenses", "ExpenseID", "SpentAt", N("Expense"),
+            parts.Add(ExpenseRowsSql(
+                kind,
                 await CashExpenseService.HasReversalColumnAsync(connection, cancellationToken) ? "ReversalOfExpenseID" : null));
         }
 
@@ -483,8 +490,33 @@ public sealed class CashDrawerMovementsService(
 
     private static string N(string text) => "N'" + text + "'";
 
+    /// <summary>
+    /// سطور CashExpenses: دفعات التجار النقدية (وجهة «دفع تاجر») نوع مستقل «SupplierPayment» لا يُرفض من هنا
+    /// (يُلغى من «رصيد التاجر»)، والباقي نفقات. الأثر على الجرار واحد.
+    /// </summary>
+    public static string ExpenseRowsSql(string? kind, string? reversalColumn)
+    {
+        var supplier = "N'" + CashExpenseService.SupplierPaymentDestinationId.ToString("D").ToUpperInvariant() + "'";
+        var kindLiteral = $"CASE WHEN e.DestinationID = {supplier} THEN N'{KindSupplierPayment}' ELSE N'{KindExpense}' END";
+        var only = kind switch
+        {
+            KindExpense => $"e.DestinationID <> {supplier}",
+            KindSupplierPayment => $"e.DestinationID = {supplier}",
+            _ => null,
+        };
+        return CashRowsSql("CashExpenses", "ExpenseID", "SpentAt", kindLiteral, reversalColumn, extraWhere: only, notRejectableWhen: $"e.DestinationID = {supplier}");
+    }
+
     /// <summary>سطور النفقات أو الميزانيات: المبلغ يخرج من الجرار (قيد العكس سالب فيعيده).</summary>
-    public static string CashRowsSql(string table, string idColumn, string atColumn, string kindLiteral, string? reversalColumn, string? receiptsExpression = null)
+    public static string CashRowsSql(
+        string table,
+        string idColumn,
+        string atColumn,
+        string kindLiteral,
+        string? reversalColumn,
+        string? receiptsExpression = null,
+        string? extraWhere = null,
+        string? notRejectableWhen = null)
     {
         var receipts = receiptsExpression is null ? "CAST(0 AS decimal(19, 4))" : "-" + receiptsExpression;
         var status = reversalColumn is null
@@ -492,7 +524,7 @@ public sealed class CashDrawerMovementsService(
             : $"CASE WHEN e.{reversalColumn} IS NOT NULL THEN N'Reversal' WHEN EXISTS (SELECT 1 FROM dbo.{table} AS r WHERE r.{reversalColumn} = e.{idColumn}) THEN N'Reversed' ELSE N'Active' END";
         var rejectable = reversalColumn is null
             ? "0"
-            : $"CASE WHEN e.Amount > 0 AND e.{reversalColumn} IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.{table} AS r2 WHERE r2.{reversalColumn} = e.{idColumn}) THEN 1 ELSE 0 END";
+            : $"CASE WHEN {(notRejectableWhen is null ? "" : $"NOT ({notRejectableWhen}) AND ")}e.Amount > 0 AND e.{reversalColumn} IS NULL AND NOT EXISTS (SELECT 1 FROM dbo.{table} AS r2 WHERE r2.{reversalColumn} = e.{idColumn}) THEN 1 ELSE 0 END";
         return
             $"""
             SELECT CONVERT(nvarchar(36), e.{idColumn}), {kindLiteral}, N'Out', e.{atColumn}, -e.Amount, 1,
@@ -503,7 +535,7 @@ public sealed class CashDrawerMovementsService(
             FROM dbo.{table} AS e
             LEFT JOIN dbo.Branches AS b ON b.BranchID = e.BranchID
             LEFT JOIN dbo.POSStations AS st ON st.StationID = e.POSStationID
-            WHERE e.POSStationID IN (SELECT StationID FROM @stations) AND e.{atColumn} >= @start AND e.{atColumn} < @end
+            WHERE e.POSStationID IN (SELECT StationID FROM @stations) AND e.{atColumn} >= @start AND e.{atColumn} < @end{(extraWhere is null ? "" : " AND " + extraWhere)}
             """;
     }
 }

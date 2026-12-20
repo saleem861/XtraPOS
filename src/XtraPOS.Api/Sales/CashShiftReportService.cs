@@ -328,6 +328,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             DECLARE @transfersIn decimal(19, 4) = 0;
             DECLARE @transfersOut decimal(19, 4) = 0;
             DECLARE @expenses decimal(19, 4) = 0;
+            DECLARE @supplierPayments decimal(19, 4) = 0;
             DECLARE @budgets decimal(19, 4) = 0;
             DECLARE @transfersInReceipts decimal(19, 4) = 0;
             DECLARE @transfersOutReceipts decimal(19, 4) = 0;
@@ -337,8 +338,11 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             DECLARE @sql nvarchar(max);
             IF OBJECT_ID(N'dbo.CashExpenses', N'U') IS NOT NULL
             BEGIN
-                SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session' + REPLACE(@window, N'{0}', N'SpentAt');
+                -- دفعات التجار النقدية (وجهة «دفع تاجر») تُعرض منفصلة عن النفقات؛ كلاهما يخرج من الجرار.
+                SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session AND DestinationID <> ''5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10''' + REPLACE(@window, N'{0}', N'SpentAt');
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @expenses OUTPUT;
+                SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.CashExpenses WHERE CashSessionID = @session AND DestinationID = ''5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10''' + REPLACE(@window, N'{0}', N'SpentAt');
+                EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @supplierPayments OUTPUT;
             END;
             IF OBJECT_ID(N'dbo.CashBudgets', N'U') IS NOT NULL
             BEGIN
@@ -374,7 +378,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
                 SET @sql = N'SELECT @amount = COALESCE(SUM(Amount), 0) FROM dbo.BranchCollectionReversals WHERE CashSessionID = @session AND BranchID = @branch AND Status IN (N''Pending'', N''Completed'', N''ReconciliationRequired'')' + REPLACE(@window, N'{0}', N'CreatedAt');
                 EXEC sp_executesql @sql, @params, @session, @branch, @from, @to, @reversals OUTPUT;
             END;
-            SELECT @collections, @reversals, @transfersIn, @transfersOut, @expenses, @budgets, @transfersInReceipts, @transfersOutReceipts, @budgetsReceipts;
+            SELECT @collections, @reversals, @transfersIn, @transfersOut, @expenses, @budgets, @transfersInReceipts, @transfersOutReceipts, @budgetsReceipts, @supplierPayments;
             """,
             connection);
         AddWindow(command, sessionId, branchId, from, to);
@@ -389,6 +393,7 @@ public sealed class CashShiftReportService(SqlConnectionFactory connections, Syn
             report.TransfersInReceipts = reader.GetDecimal(6);
             report.TransfersOutReceipts = reader.GetDecimal(7);
             report.BudgetsReceipts = reader.GetDecimal(8);
+            report.SupplierPayments = reader.GetDecimal(9);
         }
     }
 
@@ -522,6 +527,9 @@ public sealed class CashShiftReport
     /// <summary>تحصيلات ديون نقدية بعد طرح عكسها.</summary>
     public decimal Collections { get; set; }
     public decimal Expenses { get; set; }
+
+    /// <summary>دفعات التجار النقدية من الجرار (منفصلة عن النفقات).</summary>
+    public decimal SupplierPayments { get; set; }
     public decimal Budgets { get; set; }
     public decimal TransfersIn { get; set; }
     public decimal TransfersOut { get; set; }

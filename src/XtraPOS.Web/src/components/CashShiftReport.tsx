@@ -63,6 +63,8 @@ export interface ShiftReport {
   totalSales: number;
   collections: number;
   expenses: number;
+  /** دفعات التجار النقدية من الجرار، منفصلة عن النفقات. */
+  supplierPayments?: number;
   budgets: number;
   transfersIn: number;
   transfersOut: number;
@@ -169,6 +171,7 @@ export function shiftReportSections(report: ShiftReport): ReportSection[] {
     rows: [
       ...(report.collections ? [{ label: "تحصيل ديون نقداً", value: `₪ ${money(report.collections)}` }] : []),
       { label: "النفقات", value: `₪ ${money(report.expenses)}` },
+      ...(report.supplierPayments ? [{ label: "دفعات التجار", value: `₪ ${money(report.supplierPayments)}` }] : []),
       { label: "الميزانيات", value: withReceipts(report.budgets, report.budgetsReceipts) },
       { label: "تحويلات مرسلة", value: withReceipts(report.transfersOut, report.transfersOutReceipts) },
       { label: "تحويلات مستلمة", value: withReceipts(report.transfersIn, report.transfersInReceipts) },
