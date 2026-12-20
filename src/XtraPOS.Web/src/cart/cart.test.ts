@@ -174,6 +174,40 @@ describe("pos cart draft", () => {
     expect(cartTotals(failed).total).toBe("30");
   });
 
+  it("reprices only the changed line when asked, and keeps line order with parallel requests", async () => {
+    const cart = addVariableLine(addFixedLine(createCart(scope, "cart-1"), fixed(), "1", "line-fixed"), weighed(), "weight-1");
+    const calls: string[] = [];
+    const only = await repriceCart(cart, null, {
+      resolveFixed: async (itemId) => { calls.push(`fixed:${itemId}`); return fixed("12"); },
+      resolveVariable: async (entered) => { calls.push(`variable:${entered}`); return weighed(); },
+    }, ["line-fixed"]);
+    expect(calls).toEqual(["fixed:item-1"]);
+    expect(only.status).toBe("Active");
+    expect(only.lines.map((line) => line.cartLineId)).toEqual(["line-fixed", "weight-1"]);
+    expect(only.lines[0]?.unitPrice).toBe("12");
+    expect(only.lines[1]).toEqual(cart.lines[1]);
+
+    const slowFirst = await repriceCart(cart, null, {
+      resolveFixed: async () => { await new Promise((resolve) => setTimeout(resolve, 20)); return fixed("11"); },
+      resolveVariable: async () => weighed("25"),
+    });
+    expect(slowFirst.lines.map((line) => line.cartLineId)).toEqual(["line-fixed", "weight-1"]);
+    expect(slowFirst.lines[0]?.unitPrice).toBe("11");
+    expect(slowFirst.lines[1]?.lineTotal).toBe("25");
+  });
+
+  it("also retries lines that failed before when repricing one line", async () => {
+    const cart = { ...addVariableLine(addFixedLine(createCart(scope, "cart-1"), fixed(), "1", "line-fixed"), weighed(), "weight-1"), status: "NeedsReprice" as const, failedLineIds: ["weight-1"] };
+    const calls: string[] = [];
+    const next = await repriceCart(cart, null, {
+      resolveFixed: async (itemId) => { calls.push(`fixed:${itemId}`); return fixed("10"); },
+      resolveVariable: async (entered) => { calls.push(`variable:${entered}`); return weighed(); },
+    }, ["line-fixed"]);
+    expect(calls.sort()).toEqual(["fixed:item-1", "variable:20"]);
+    expect(next.status).toBe("Active");
+    expect(next.failedLineIds).toEqual([]);
+  });
+
   it("removes a line and clears without changing the cart id", () => {
     const cart = addFixedLine(createCart(scope, "cart-1"), fixed(), "1", "line-fixed");
     expect(removeLine(cart, "line-fixed").lines).toHaveLength(0);

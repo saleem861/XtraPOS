@@ -134,6 +134,9 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { createMembershipRoutingClient, type RoutingDecision, type RoutingOutcome } from "../api/membershipRouting";
 import "./membershipRouting.css";
 
+const COUNTER_WATCH_REFRESH_MS = 30_000;
+const COUNTER_HIDDEN_READ_MS = 5_000;
+
 /** إجراء داخل شاشة البيع يُفتح مباشرة من «اختصارات» الرئيسية؛ عند إغلاقه يعود المستخدم للرئيسية. */
 export type PosShortcutAction = "drawer" | "count" | "send" | "receive" | "budget" | "expense" | "sales" | "held" | "inventory";
 
@@ -1453,7 +1456,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     const next = target.lineType === "Fixed"
       ? updateFixedQuantity(cart, quantityTarget, value)
       : updateVariableQuantity(cart, quantityTarget, value);
-    void commitRepriced(next);
+    void commitRepriced(next, [quantityTarget]);
     setQuantityTarget(null);
   }
 
@@ -1470,8 +1473,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     };
   }
 
-  async function commitRepriced(next: CartDraft) {
-    const repriced = await repriceCart(next, next.customerId, pricingGateway(next));
+  async function commitRepriced(next: CartDraft, changedLineIds?: readonly string[]) {
+    const repriced = await repriceCart(next, next.customerId, pricingGateway(next), changedLineIds);
     await persist(repriced.status === "NeedsReprice" ? next : repriced);
     setMessage(repriced.status === "NeedsReprice" ? "تعذر إعادة تسعير بعض الأسطر. السلة محفوظة." : "");
   }
@@ -1723,27 +1726,41 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     loadCounterQr();
     // استطلاع العضوية لا يتراكم: طلب لم يرجع بعد لا يُرسل غيره (خلل 13 ديسمبر 2026: سيرفر متوقف
     // ملأ اتصالات المتصفح فبقي البيع على «جاري التحميل»).
+    // فحص الأداء 20 ديسمبر 2026: كان «watch» يُرسل كل ثانية (تحقق من الجهاز + تعديل سطر في القاعدة + نشر للموقع)
+    // مع أن محتواه لا يتغير إلا بتغير الفاتورة أو الزبون. الآن يُرسل عند التغيّر، ثم كل 30 ثانية ليبقى رمز النقطة
+    // حياً على الموقع (يعدّه الموقع منتهياً بعد دقيقتين). وسؤال النتيجة يبقى كل ثانية ما دامت الشاشة ظاهرة، وكل
+    // 5 ثوانٍ إذا كانت مخفية (نافذة مصغّرة أو تبويب آخر).
     let watching = false;
     let reading = false;
+    let watchedKey = "";
+    let watchedAt = 0;
+    let readAt = 0;
     const timer = window.setInterval(() => {
       if (!counterTokenRef.current || shownDay !== hebronToday() || Date.now() - shownAt >= 60_000) loadCounterQr();
       const saleId = cartIdRef.current;
       if (!saleId || counterPausedRef.current) return;
-      if (!watching) {
+      const now = Date.now();
+      const customerId = saleCustomerRef.current?.customerId || null;
+      // اسم الزبون يظهر على بطاقته عند مسح رمز الشاشة: لمن لا عضوية له تلقائياً، ولصاحب العضوية بعد «إضافة حساب آخر».
+      const card = Boolean(saleCustomerRef.current) && (!memberMismatchRef.current(saleCustomerRef.current!.customerId) || memberAddRef.current === saleCustomerRef.current!.customerId);
+      const watchKey = `${counterTokenRef.current}|${saleId}|${customerId ?? ""}|${card ? 1 : 0}`;
+      if (!watching && (watchKey !== watchedKey || now - watchedAt >= COUNTER_WATCH_REFRESH_MS)) {
         watching = true;
         void fetch("/api/pos/membership-counter/watch", {
           method: "POST",
           credentials: "same-origin",
           headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-          body: JSON.stringify({
-            saleContextId: saleId,
-            customerId: saleCustomerRef.current?.customerId || null,
-            // اسم الزبون يظهر على بطاقته عند مسح رمز الشاشة: لمن لا عضوية له تلقائياً، ولصاحب العضوية بعد «إضافة حساب آخر».
-            card: Boolean(saleCustomerRef.current) && (!memberMismatchRef.current(saleCustomerRef.current!.customerId) || memberAddRef.current === saleCustomerRef.current!.customerId),
-          }),
+          body: JSON.stringify({ saleContextId: saleId, customerId, card }),
+        }).then((response) => {
+          if (response.ok) {
+            watchedKey = watchKey;
+            watchedAt = Date.now();
+          }
         }).catch(() => undefined).finally(() => { watching = false; });
       }
       if (reading) return;
+      if (document.hidden && now - readAt < COUNTER_HIDDEN_READ_MS) return;
+      readAt = now;
       reading = true;
       void fetch("/api/pos/membership-counter/result", { credentials: "same-origin", headers: deviceHeaders(session) }).then(async (response) => {
         if (!response.ok) return;
@@ -2174,7 +2191,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                   onOpen={() => openQuantity(line.cartLineId, line.quantity)}
                   onStep={(direction) => {
                     const next = direction === "up" ? addDecimals(line.quantity, "1") : subtractDecimals(line.quantity, "1");
-                    if (isNonZeroInteger(next)) void commitRepriced(updateFixedQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
+                    if (isNonZeroInteger(next)) void commitRepriced(updateFixedQuantity(cart, line.cartLineId, next), [line.cartLineId]).then(() => focusEntry());
                   }}
                 /></div>
                 <div className="pos-col-base" role="cell"><ReadonlyPriceBox value={line.originalUnitPrice == null ? "—" : formatPosMoney(line.originalUnitPrice)} /></div>
