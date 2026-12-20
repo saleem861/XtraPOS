@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { deviceHeaders } from "../api/client";
 import { formatDateTime } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
@@ -172,6 +172,28 @@ async function readJson<T>(response: Response): Promise<T & { message?: string }
   }
 }
 
+/**
+ * Enter في نافذة التحويل ينتقل للمربع التالي بالترتيب (النقد ← كرر النقد ← الوصولات ← كرر الوصولات
+ * ← التوضيح) ثم إلى زر الإرسال، بدل أن يرسل من أول مربع. Enter على زر الإرسال يرسل كالعادة.
+ */
+export function moveOnEnter(event: KeyboardEvent<HTMLFormElement>, onBlockedSubmit: () => void) {
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.nativeEvent.isComposing) return;
+  const field = event.target as HTMLElement;
+  if (!(field instanceof HTMLInputElement) || field.type === "checkbox" || field.type === "radio") return;
+  event.preventDefault();
+  const order = [...event.currentTarget.querySelectorAll<HTMLElement>("input:not([disabled]):not([type=hidden]), button[type=submit]")];
+  const next = order[order.indexOf(field) + 1];
+  if (!next) return;
+  if (next instanceof HTMLButtonElement && next.disabled) {
+    // الزر معطّل لنقص في المدخلات: أظهر السبب بدل أن يضيع الضغط.
+    onBlockedSubmit();
+    return;
+  }
+  next.focus();
+  if (next instanceof HTMLInputElement) next.select();
+}
+
 export function SendIcon() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false">
@@ -209,6 +231,7 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
   const [pending, setPending] = useState(false);
   const [requestId, setRequestId] = useState(newRequestId);
   const [done, setDone] = useState<CashTransferView | null>(null);
+  const cashInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -316,13 +339,17 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
             </div>
           </div>
         ) : (
-          <form className="cash-transfer-form" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+          <form className="cash-transfer-form" onSubmit={(event) => { event.preventDefault(); void send(); }} onKeyDown={(event) => moveOnEnter(event, () => void send())}>
             <div className="cash-transfer-field">
               <span className="cash-transfer-label">{resend ? "النقطة الجديدة" : "وجهة التحويل"}</span>
               <PointPicker
                 destinations={destinations}
                 value={stationId}
-                onChange={setStationId}
+                onChange={(id) => {
+                  setStationId(id);
+                  // بعد اختيار النقطة يبدأ الإدخال من أول مربع مباشرة.
+                  if (!resend && amount === "") window.setTimeout(() => cashInput.current?.focus(), 0);
+                }}
                 rejectedBy={resend ? { branch: resend.fromBranch, station: resend.fromStation } : null}
               />
             </div>
@@ -336,7 +363,7 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
             <>
               <div className="cash-transfer-pair">
                 <label>النقد
-                  <input inputMode="decimal" autoComplete="off" aria-label="النقد" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
+                  <input ref={cashInput} inputMode="decimal" autoComplete="off" aria-label="النقد" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
                 </label>
                 <label>كرر النقد
                   <input inputMode="decimal" autoComplete="off" aria-label="كرر النقد" className={mismatch ? "is-mismatch" : undefined} value={confirm} onChange={(event) => setConfirm(cleanAmount(event.target.value))} />

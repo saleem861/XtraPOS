@@ -120,6 +120,45 @@ describe("send dialog", () => {
   });
 });
 
+describe("enter key in the send dialog", () => {
+  it("moves through the boxes in order, then to the send button, and sends only from the button", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/destinations")) {
+        return Promise.resolve({ ok: true, json: async () => ([
+          { stationId: "s2", stationNumber: 2, stationName: "صندوق ب", branchId: "b2", branchName: "الفرع ب", sameBranch: false },
+        ]) });
+      }
+      bodies.push(JSON.parse(String(init?.body)));
+      return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, direction: "out" } }) });
+    }));
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={() => undefined} />);
+    fireEvent.click(await screen.findByRole("radio", { name: /نقطة 2/ }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("النقد")));
+    const order = ["النقد", "كرر النقد", "الوصولات", "كرر الوصولات", "توضيح"];
+    fireEvent.change(screen.getByLabelText("النقد"), { target: { value: "150" } });
+    fireEvent.change(screen.getByLabelText("كرر النقد"), { target: { value: "150" } });
+    for (let index = 0; index < order.length - 1; index += 1) {
+      fireEvent.keyDown(screen.getByLabelText(order[index]), { key: "Enter" });
+      expect(document.activeElement).toBe(screen.getByLabelText(order[index + 1]));
+    }
+    expect(bodies).toHaveLength(0);
+    fireEvent.keyDown(screen.getByLabelText("توضيح"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "تحويل" }));
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("shows why when Enter reaches a send button that is not ready", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ([
+      { stationId: "s2", stationNumber: 2, stationName: "صندوق ب", branchId: "b2", branchName: "الفرع ب", sameBranch: false },
+    ]) })));
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={() => undefined} />);
+    await screen.findByRole("radio", { name: /نقطة 2/ });
+    fireEvent.keyDown(screen.getByLabelText("توضيح"), { key: "Enter" });
+    expect(screen.getByText("اختر وجهة التحويل.")).toBeTruthy();
+  });
+});
+
 describe("cash and receipts", () => {
   it("checks the cash and receipts entries, each typed twice", () => {
     expect(splitProblem("", "", "", "")).toBe("أدخل مبلغ النقد أو الوصولات.");
