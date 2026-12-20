@@ -424,18 +424,27 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         decimal? amount,
         decimal? confirmAmount,
         string? note,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        decimal? receiptsAmount = null,
+        decimal? confirmReceiptsAmount = null)
     {
         if (requestId == Guid.Empty)
         {
             throw new CashTransferException("أعد فتح نافذة التحويل وحاول مرة أخرى.", StatusCodes.Status400BadRequest);
         }
 
-        var problem = CashTransferRules.CheckAmount(amount, confirmAmount);
+        // «نقد ووصولات»: amount = النقد، receiptsAmount = الوصولات (اختيارية). المحفوظ Amount = المجموع.
+        var split = receiptsAmount is not null || confirmReceiptsAmount is not null;
+        var problem = split
+            ? CashReceipts.CheckSplit(amount, confirmAmount, receiptsAmount, confirmReceiptsAmount, CashTransferRules.MaxAmount)
+            : CashTransferRules.CheckAmount(amount, confirmAmount);
         if (problem is not null)
         {
             throw new CashTransferException(problem, StatusCodes.Status400BadRequest);
         }
+
+        var receipts = split ? receiptsAmount ?? 0m : 0m;
+        var total = (amount ?? 0m) + receipts;
 
         if (toStationId == Guid.Empty)
         {
@@ -455,7 +464,7 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         var existing = await ReadRowAsync(local, requestId, cancellationToken);
         if (existing is not null)
         {
-            if (existing.FromDeviceId != actor.DeviceId || existing.Amount != amount!.Value || existing.ToStationId != toStationId)
+            if (existing.FromDeviceId != actor.DeviceId || existing.Amount != total || existing.ReceiptsAmount != receipts || existing.ToStationId != toStationId)
             {
                 throw new CashTransferException("رقم الطلب مستخدم لتحويل آخر. أعد فتح نافذة التحويل.", StatusCodes.Status409Conflict);
             }
@@ -499,19 +508,20 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 actor.BusinessId,
                 CashTransferRules.KindTransfer,
                 null,
-                amount!.Value,
+                total,
                 cleanNote,
                 origin,
                 actor.DeviceId,
                 session.CashSessionId,
                 actor.UserId,
                 actor.DisplayName,
-                destination), cancellationToken);
-            await InsertEventAsync(local, transaction, requestId, "Sent", amount.Value, actor, cleanNote, cancellationToken);
+                destination,
+                receipts), cancellationToken);
+            await InsertEventAsync(local, transaction, requestId, "Sent", total, actor, cleanNote, cancellationToken);
             await BranchOperationLog.EnqueueAsync(local, transaction, new BranchOperationDraft(
                 requestId,
                 CashTransferRules.SendOperation,
-                Payload(requestId, reference, amount.Value),
+                Payload(requestId, reference, total),
                 $"تحويل مال إلى {destination.BranchName} — نقطة {destination.StationNumber}",
                 "CashTransfers",
                 requestId,
@@ -662,7 +672,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 null,
                 actor.UserId,
                 actor.DisplayName,
-                new StationInfo(row.FromStationId, row.FromStationNumber, row.FromStationName, row.FromBranchId, row.FromBranchName)), cancellationToken);
+                new StationInfo(row.FromStationId, row.FromStationNumber, row.FromStationName, row.FromBranchId, row.FromBranchName),
+                row.ReceiptsAmount), cancellationToken);
             await InsertEventAsync(local, transaction, transferId, "Rejected", row.Amount, actor, cleanReason, cancellationToken);
             await InsertEventAsync(local, transaction, returnId, "ReturnSent", row.Amount, actor, cleanReason, cancellationToken);
             await BranchOperationLog.EnqueueAsync(local, transaction, new BranchOperationDraft(
@@ -762,7 +773,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 null,
                 actor.UserId,
                 actor.DisplayName,
-                sender), cancellationToken);
+                sender,
+                row.ReceiptsAmount), cancellationToken);
             await InsertEventAsync(target, transaction, transferId, "Rejected", row.Amount, actor, note, cancellationToken);
             await InsertEventAsync(target, transaction, returnId, "ReturnSent", row.Amount, actor, note, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -1169,7 +1181,12 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             }
         }
 
-        var values = await ReadValuesAsync(from, $"SELECT {TransferColumns} FROM dbo.CashTransfers WHERE TransferID = @id;", transferId, cancellationToken);
+        // الوصولات تُنسخ فقط إن كان العمود في الطرفين (المركز أو الفرع قد يتأخر تحديثه)؛ الغائب يبقى صفراً.
+        var columns = await CashReceipts.HasColumnAsync(from, "CashTransfers", cancellationToken)
+            && await CashReceipts.HasColumnAsync(to, "CashTransfers", cancellationToken)
+            ? TransferColumns + ", ReceiptsAmount"
+            : TransferColumns;
+        var values = await ReadValuesAsync(from, $"SELECT {columns} FROM dbo.CashTransfers WHERE TransferID = @id;", transferId, cancellationToken);
         if (values.Count == 0)
         {
             return false;
@@ -1279,6 +1296,11 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
     private static async Task InsertTransferAsync(SqlConnection connection, SqlTransaction transaction, NewTransfer draft, CancellationToken cancellationToken)
     {
+        if (draft.ReceiptsAmount != 0m && !await HasReceiptsColumnAsync(connection, transaction, cancellationToken))
+        {
+            throw new CashTransferException("حدّث قاعدة البيانات أولاً (خانة الوصولات غير مفعّلة بعد).", StatusCodes.Status409Conflict);
+        }
+
         await using var insert = new SqlCommand(
             """
             INSERT INTO dbo.CashTransfers
@@ -1320,6 +1342,19 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         insert.Parameters.AddWithValue("@toStationNumber", draft.To.StationNumber);
         insert.Parameters.AddWithValue("@toStationName", draft.To.StationName);
         await insert.ExecuteNonQueryAsync(cancellationToken);
+        if (draft.ReceiptsAmount != 0m)
+        {
+            await using var receipts = new SqlCommand("UPDATE dbo.CashTransfers SET ReceiptsAmount = @receipts WHERE TransferID = @id;", connection, transaction);
+            AddMoney(receipts, "@receipts", draft.ReceiptsAmount);
+            receipts.Parameters.AddWithValue("@id", draft.TransferId);
+            await receipts.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    private static async Task<bool> HasReceiptsColumnAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT COL_LENGTH(N'dbo.CashTransfers', N'ReceiptsAmount');", connection, transaction);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null and not DBNull;
     }
 
     private static async Task InsertEventAsync(
@@ -1399,7 +1434,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
     private static async Task<TransferRow?> ReadRowAsync(SqlConnection connection, Guid transferId, CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn} FROM dbo.CashTransfers WHERE TransferID = @id;", connection);
+        var receipts = await CashReceipts.SelectAsync(connection, "CashTransfers", cancellationToken);
+        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn}, {receipts} FROM dbo.CashTransfers WHERE TransferID = @id;", connection);
         command.Parameters.AddWithValue("@id", transferId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? TransferRow.Read(reader) : null;
@@ -1407,7 +1443,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
 
     private static async Task<IReadOnlyList<object>> ReadRowsAsync(SqlConnection connection, string tail, PosDeviceContext actor, int stationNumber, CancellationToken cancellationToken)
     {
-        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn} FROM dbo.CashTransfers {tail};", connection);
+        var receipts = await CashReceipts.SelectAsync(connection, "CashTransfers", cancellationToken);
+        await using var command = new SqlCommand($"SELECT {TransferColumns}, RelayedAt, {OriginalNoteColumn}, {receipts} FROM dbo.CashTransfers {tail};", connection);
         command.Parameters.AddWithValue("@station", actor.StationId);
         command.Parameters.AddWithValue("@branch", actor.BranchId);
         command.Parameters.AddWithValue("@number", stationNumber);
@@ -1534,7 +1571,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         Guid? CashSessionId,
         Guid UserId,
         string UserName,
-        StationInfo To);
+        StationInfo To,
+        decimal ReceiptsAmount = 0m);
 
     private sealed record TransferRow(
         Guid TransferId,
@@ -1565,9 +1603,10 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
         DateTime? ReceivedAt,
         string? RejectReason,
         DateTime? RelayedAt,
-        string? OriginalNote = null)
+        string? OriginalNote = null,
+        decimal ReceiptsAmount = 0m)
     {
-        // Column order = TransferColumns + RelayedAt (+ OriginalNote).
+        // Column order = TransferColumns + RelayedAt (+ OriginalNote, + ReceiptsAmount).
         public static TransferRow Read(SqlDataReader reader) => new(
             reader.GetGuid(0),
             reader.GetString(1),
@@ -1597,7 +1636,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
             reader.IsDBNull(27) ? null : Utc(reader.GetDateTime(27)),
             reader.IsDBNull(28) ? null : reader.GetString(28),
             reader.IsDBNull(30) ? null : Utc(reader.GetDateTime(30)),
-            reader.FieldCount > 31 && !reader.IsDBNull(31) ? reader.GetString(31) : null);
+            reader.FieldCount > 31 && !reader.IsDBNull(31) ? reader.GetString(31) : null,
+            reader.FieldCount > 32 && !reader.IsDBNull(32) ? reader.GetDecimal(32) : 0m);
 
         public object ToView(Guid stationId)
         {
@@ -1609,6 +1649,8 @@ public sealed class CashTransferService(SqlConnectionFactory connections, SyncEn
                 kind = Kind,
                 direction = outgoing ? "out" : "in",
                 amount = Amount,
+                cashAmount = CashReceipts.Cash(Amount, ReceiptsAmount),
+                receiptsAmount = ReceiptsAmount,
                 note = Note,
                 originalNote = OriginalNote,
                 fromBranch = FromBranchName,

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
-import { CashDrawerScreen } from "./CashDrawerScreen";
+import { CashDrawerScreen, splitDifference } from "./CashDrawerScreen";
 
 const session = {
   deviceId: "device",
@@ -134,7 +134,7 @@ describe("cash drawer recount", () => {
     render(<CashDrawerScreen session={session} onBack={back} />);
     await chooseType();
     fireEvent.change(await screen.findByLabelText("كمية عشرة"), { target: { value: "2" } });
-    fireEvent.change(screen.getByLabelText("بطاقات"), { target: { value: "120" } });
+    fireEvent.change(screen.getByLabelText("بطاقات ووصولات"), { target: { value: "120" } });
     expect(screen.getByText("₪ 140.00")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "تأكيد العد" }));
     await vi.waitFor(() => expect(back).toHaveBeenCalledTimes(1), { timeout: 4000 });
@@ -148,7 +148,7 @@ describe("cash drawer recount", () => {
     render(<CashDrawerScreen session={session} onBack={() => undefined} />);
     await chooseType();
     await screen.findByLabelText("كمية عشرة");
-    expect(screen.queryByLabelText("بطاقات")).toBeNull();
+    expect(screen.queryByLabelText("بطاقات ووصولات")).toBeNull();
   });
 
   it("shows a reason when the server answers without JSON instead of doing nothing", async () => {
@@ -313,5 +313,13 @@ describe("cash drawer recount", () => {
     fireEvent.click(screen.getByRole("button", { name: "نوع الجرد: استلام شيفت" }));
     await chooseType("إنهاء شيفت");
     expect(kick).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("cash and receipts difference", () => {
+  it("names where the difference is only when the receipts are off", () => {
+    expect(splitDifference({ cashDifference: -150, receiptsDifference: 0 })).toBe("");
+    expect(splitDifference({ cashDifference: 0, receiptsDifference: -600 })).toBe("بطاقات ووصولات: نقص ₪ 600.00");
+    expect(splitDifference({ cashDifference: 50, receiptsDifference: -20 })).toBe("النقد: زيادة ₪ 50.00 · بطاقات ووصولات: نقص ₪ 20.00");
   });
 });

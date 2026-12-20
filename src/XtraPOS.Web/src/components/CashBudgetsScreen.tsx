@@ -11,6 +11,9 @@ interface BudgetRow {
   budgetId: string;
   destination: string;
   amount: number;
+  /** «نقد ووصولات»: جزء الوصولات من المبلغ (القديم صفر). */
+  receiptsAmount?: number;
+  cashAmount?: number;
   note: string | null;
   userName: string;
   paidAt: string;
@@ -18,10 +21,11 @@ interface BudgetRow {
   approvedBy: string | null;
 }
 
-/** المبلغ صالح للميزانية: أكبر من صفر. يعيد نص الخطأ أو null. */
-export function budgetProblem(amount: string): string | null {
-  const value = Number(amount);
-  if (amount.trim() === "" || !Number.isFinite(value) || value <= 0) return "أدخل مبلغ الميزانية.";
+/** الميزانية صالحة: النقد والوصولات ليسا سالبين ومجموعهما أكبر من صفر. يعيد نص الخطأ أو null. */
+export function budgetProblem(amount: string, receipts = ""): string | null {
+  const cash = amount.trim() === "" ? 0 : Number(amount);
+  const papers = receipts.trim() === "" ? 0 : Number(receipts);
+  if (!Number.isFinite(cash) || !Number.isFinite(papers) || cash < 0 || papers < 0 || cash + papers <= 0) return "أدخل مبلغ الميزانية.";
   return null;
 }
 
@@ -44,6 +48,7 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
   const [canApprove, setCanApprove] = useState(false);
   const [destinationId, setDestinationId] = useState("");
   const [amount, setAmount] = useState("");
+  const [receipts, setReceipts] = useState("");
   const [note, setNote] = useState("");
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
@@ -74,7 +79,9 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
   }, [session]);
 
   const target = destinations?.find((item) => item.destinationId === destinationId) ?? null;
-  const problem = budgetProblem(amount);
+  const problem = budgetProblem(amount, receipts);
+  const cashValue = Number(amount || 0);
+  const receiptsValue = Number(receipts || 0);
 
   async function save() {
     setMessage("");
@@ -92,15 +99,18 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
       const response = await fetch("/api/cash-budgets", {
         method: "POST",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId, destinationId: target.destinationId, amount: Number(amount), note: note.trim() || null }),
+        body: JSON.stringify({ requestId, destinationId: target.destinationId, amount: cashValue, receiptsAmount: receiptsValue, note: note.trim() || null }),
       });
       const payload = await readJson<{ budgetId?: string }>(response);
       if (!response.ok || !payload.budgetId) {
         setMessage(payload.message || "تعذر حفظ الميزانية. حاول مرة أخرى.");
         return;
       }
-      setSuccess(`تم تسجيل ميزانية ₪ ${money(Number(amount))} إلى «${target.name}» وخُصمت من الجرار.`);
+      setSuccess(receiptsValue > 0
+        ? `تم تسجيل ميزانية ₪ ${money(cashValue + receiptsValue)} (نقد ₪ ${money(cashValue)} + وصولات ₪ ${money(receiptsValue)}) إلى «${target.name}» وخُصمت من الجرار.`
+        : `تم تسجيل ميزانية ₪ ${money(cashValue)} إلى «${target.name}» وخُصمت من الجرار.`);
       setAmount("");
+      setReceipts("");
       setNote("");
       setRequestId(newRequestId());
       await load(false);
@@ -203,8 +213,11 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
               <span>الوجهة</span>
               <strong>{target ? target.name : "اختر وجهة"}</strong>
             </div>
-            <label>المبلغ
+            <label>النقد
               <input inputMode="decimal" autoComplete="off" aria-label="مبلغ الميزانية" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
+            </label>
+            <label>الوصولات (فيزا وأوراق)
+              <input inputMode="decimal" autoComplete="off" aria-label="وصولات الميزانية" placeholder="لا يوجد" value={receipts} onChange={(event) => setReceipts(cleanAmount(event.target.value))} />
             </label>
             <label>ملاحظات
               <input maxLength={300} aria-label="ملاحظات الميزانية" placeholder="اختياري" value={note} onChange={(event) => setNote(event.target.value)} />
@@ -223,7 +236,10 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
                       {item.destination}{item.note ? ` — ${item.note}` : ""}
                       <small>{dateTime(item.paidAt)} · {item.userName}{item.approved ? ` · مدققة${item.approvedBy ? ` (${item.approvedBy})` : ""}` : ""}</small>
                     </span>
-                    <b>₪ {money(Number(item.amount))}</b>
+                    <b>
+                      ₪ {money(Number(item.amount))}
+                      {Number(item.receiptsAmount ?? 0) !== 0 ? <small>منها وصولات ₪ {money(Number(item.receiptsAmount))}</small> : null}
+                    </b>
                     {canApprove && !item.approved ? (
                       <button className="ghost-button cash-budgets-approve" type="button" disabled={pending} onClick={() => void approve(item.budgetId)}>تدقيق</button>
                     ) : null}
