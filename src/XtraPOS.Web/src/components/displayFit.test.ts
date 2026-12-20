@@ -31,7 +31,8 @@ describe("desktop display fit (owner 27 Nov)", () => {
     expect(resolveScale("smart", 1600, 780)).toBe(0.85);
     expect(resolveScale("smart", 1536, 730)).toBe(0.85);
     expect(resolveScale("smart", 1366, 650)).toBe(0.85);
-    expect(resolveScale("smart", 1280, 610)).toBe(0.85);
+    expect(resolveScale("smart", 1280, 610)).toBe(0.8);
+    expect(resolveScale("smart", 1280, 500)).toBe(0.8);
     expect(scaleLabel("smart", 0.85)).toBe("ذكي (85%)");
   });
 });

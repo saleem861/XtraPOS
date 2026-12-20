@@ -131,10 +131,15 @@ describe("POS cashier screen", () => {
   it("shows a single back button over customer purchases opened from the sale", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
+    const customer = { customerId: "c1", customerNumber: "77", name: "أحمد", phone: "059", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       const path = String(url);
       if (path.endsWith("/health")) return new Response("ok");
       if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/c1")) return json({ action: "None", required: false, hasMembership: false });
+      if (path.includes("/api/customers/c1/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c1")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
       return new Response("missing", { status: 404 });
     }));
 
@@ -148,7 +153,13 @@ describe("POS cashier screen", () => {
     await screen.findByLabelText("رقم الصنف");
     expect(screen.getAllByRole("button", { name: "رجوع" })).toHaveLength(1);
 
-    await cashier.click(screen.getByRole("button", { name: "مشتريات الزبون" }));
+    // زر «مشتريات الزبون» في الإجراءات السريعة حُذف (المالك 20 ديسمبر 2026)؛ يبقى زر السلة بجانب رقم الزبون.
+    expect(screen.queryByRole("button", { name: "مشتريات الزبون" })).toBeNull();
+    await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "أح");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("أحمد"));
+    await cashier.click(await screen.findByRole("button", { name: "مشتريات الزبون السابقة" }));
     await screen.findByRole("region", { name: "مشتريات الزبون" });
     await waitFor(() => expect(screen.getAllByRole("button", { name: "رجوع" })).toHaveLength(1));
 
