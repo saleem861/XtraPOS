@@ -112,6 +112,31 @@ export function moveStatusText(item: DrawerMoveItem) {
   return "فعّالة";
 }
 
+/**
+ * ملاحظة مكان زر «رفض الحركة» حين لا يُرفض السطر: حركة رُفضت أو عُكست من قبل لا يُعاد رفضها
+ * (الرفض مرة ثانية كان يُفهم أنه يُرجع المبلغ مرة أخرى).
+ */
+export function moveDoneText(item: DrawerMoveItem): string | null {
+  if (item.rejectable) return null;
+  if (item.kind === "Transfer") {
+    if (item.status === "Rejected") return "تم رفض الحركة وعكسها";
+    if (item.status === "ReturnSent" || (item.direction === "In" && isReturnMove(item))) return "مبلغ مُرجَع من تحويل مرفوض، لا يُرفض";
+    return null;
+  }
+  if (item.status === "Reversed") return "تم رفض الحركة وعكسها";
+  if (item.status === "Reversal") return "قيد عكس لحركة مرفوضة";
+  return null;
+}
+
+function isReturnMove(item: DrawerMoveItem) {
+  return item.counterpart.includes("(إرجاع تحويل مرفوض)");
+}
+
+/** تحويل جديد أُرسل بـ«إعادة إرسال» لمبلغ مُرجَع: ليس هو التحويل المرفوض نفسه. */
+export function isResentMove(item: DrawerMoveItem) {
+  return item.kind === "Transfer" && !isReturnMove(item) && item.status !== "ReturnSent" && (item.note ?? "").startsWith("إرجاع تحويل مرفوض");
+}
+
 export function money(value: number) {
   return value.toFixed(2);
 }
