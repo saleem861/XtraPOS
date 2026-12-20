@@ -39,6 +39,7 @@ function invoice(status: PurchaseInvoice["status"], quantity: number, unitCost: 
     lines: [{
       lineId: "l1", lineNo: 1, itemId: "i1", itemNumber: "100", itemName: "سكر 1 كغ", quantity, unitCost, lineTotal: quantity * unitCost,
       costBefore: status === "Approved" ? 9 : null, costAfter: status === "Approved" ? 9.2 : null,
+      previousCost: status === "Approved" ? 9.4 : null, costAfterLine: status === "Approved" ? 9.2 : null,
       companyQuantityBefore: status === "Approved" ? 90 : null, ownerQuantity: status === "Approved" ? quantity : null, item: sugar,
     }],
   };
@@ -110,6 +111,8 @@ describe("PurchasesScreen", () => {
     expect(await screen.findByText(/ثُبّتت الفاتورة/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "إلغاء التثبيت" })).toBeTruthy();
     expect(screen.getByText("9.20")).toBeTruthy();
+    // «التكلفة قبل»: آخر تكلفة شراء للصنف قبل الفاتورة، لا تكلفة الفرع (9).
+    expect(screen.getByText(/9\.40 ←/)).toBeTruthy();
   });
 
   it("lets the line total be typed freely: decimals, a third of a number, and clearing", async () => {

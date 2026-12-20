@@ -1012,11 +1012,11 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                           </td>
                           <td className="purchase-last" aria-label={`آخر تكلفة ${line.item.itemNumber}`}>
                             {money(line.item.lastCost)}
-                            {line.item.lastSupplier ? <small>{line.item.lastSupplier}</small> : null}
+                            {line.item.lastSupplier ? <small>{line.item.lastSupplier}</small> : line.item.lastFromItemCard ? <small>من بطاقة الصنف</small> : null}
                           </td>
                           <td className="purchase-info">
                             {approved && source ? (
-                              <span>{money(source.costBefore)} ← <strong>{money(source.costAfter)}</strong>{source.companyQuantityBefore != null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
+                              <span>{money(source.previousCost)} ← <strong>{money(source.costAfterLine ?? source.costAfter)}</strong>{source.companyQuantityBefore != null ? <small> (كمية الشركة {qty(source.companyQuantityBefore)})</small> : null}</span>
                             ) : (
                               <>
                                 <span>الحالية {money(line.item.currentCost)} · كمية الفرع {qty(line.item.onHand)}{line.item.companyOnHand != null ? ` · الشركة ${qty(line.item.companyOnHand)}` : ""}</span>

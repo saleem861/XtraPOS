@@ -116,7 +116,8 @@ public sealed partial class PurchaseService(
         decimal? OwnerUnitCost,
         decimal? CostBefore,
         decimal? CostAfter,
-        decimal? CompanyQuantityBefore);
+        decimal? CompanyQuantityBefore,
+        decimal? PreviousCost = null);
 
     private sealed record CostChange(Guid ItemId, decimal UnitCost);
 
@@ -725,10 +726,13 @@ public sealed partial class PurchaseService(
         // كمية الشركة قبل الفاتورة تُقرأ من المركز. التثبيت لا يُكمل بتكلفة محسوبة من فرع واحد.
         Dictionary<Guid, decimal> companyQuantities;
         Dictionary<Guid, decimal> centralCosts;
+        Dictionary<Guid, PurchasePreviousCost.Previous> previousCosts;
         await using (var central = await OpenCentralAsync(cancellationToken))
         {
             if (returns is not null) await RequireCentralReturnsAsync(central, cancellationToken);
             (companyQuantities, centralCosts) = await CompanyQuantitiesAndCostsAsync(central, actor.BusinessId, owners, cancellationToken);
+            await using var purchases = await OpenLocalAsync(cancellationToken);
+            previousCosts = await TryPreviousCostsAsync(purchases, central, actor, links, lines.Select(line => line.ItemId).Distinct().ToList(), invoiceId, null, cancellationToken);
         }
 
         var ownerLines = lines.Select(line =>
@@ -806,6 +810,7 @@ public sealed partial class PurchaseService(
                     before = before[resolution.StockOwnerItemId],
                     after = after[resolution.StockOwnerItemId],
                     company = companyQuantities.GetValueOrDefault(resolution.StockOwnerItemId),
+                    previous = previousCosts.GetValueOrDefault(line.ItemId)?.Cost,
                     posted = postedLineId,
                 });
             }
@@ -816,6 +821,7 @@ public sealed partial class PurchaseService(
                 UPDATE target
                 SET OwnerItemID = source.owner, OwnerQuantity = source.ownerQuantity, OwnerUnitCost = source.ownerCost,
                     CostBefore = source.before, CostAfter = source.after, CompanyQuantityBefore = source.company,
+                    PreviousCost = source.previous,
                     PostedLineID = source.posted, ReversalLineID = NULL
                 FROM dbo.PurchaseInvoiceLines AS target
                 INNER JOIN OPENJSON(@lines) WITH (
@@ -826,6 +832,7 @@ public sealed partial class PurchaseService(
                     before decimal(19, 4) '$.before',
                     after decimal(19, 4) '$.after',
                     company decimal(18, 4) '$.company',
+                    previous decimal(19, 4) '$.previous',
                     posted uniqueidentifier '$.posted') AS source ON source.line = target.LineID
                 WHERE target.InvoiceID = @invoice;
                 """,
@@ -1774,6 +1781,15 @@ public sealed partial class PurchaseService(
             }
         }
 
+        // «التكلفة قبل» لفاتورة ثُبّتت قبل حفظها في السطر: تُحسب كما كانت لحظة التثبيت (للعرض فقط، لا تُكتب).
+        var computedPrevious = new Dictionary<Guid, PurchasePreviousCost.Previous>();
+        if (header.Status == PurchaseStatuses.Approved && !header.Legacy && lines.Any(line => line.PreviousCost is null && line.Quantity > 0))
+        {
+            var unitLinks = await ReadLinksAsync(connection, null, cancellationToken);
+            var missingItems = lines.Where(line => line.PreviousCost is null && line.Quantity > 0).Select(line => line.ItemId).Distinct().ToList();
+            computedPrevious = await TryPreviousCostsAsync(connection, null, actor, unitLinks, missingItems, invoiceId, header.ApprovedAt ?? approvedAt, cancellationToken);
+        }
+
         // المرتجع: روابط أسطره السالبة بفواتيرها. الفاتورة الأصلية: المرتجعات المربوطة بها وكمية كل صنف أُرجعت منها.
         // روابط المرتجعات في قاعدة هذا الجهاز دائماً، حتى للفاتورة المستوردة المقروءة من المركز.
         var linkSource = returnsConnection ?? connection;
@@ -1831,6 +1847,12 @@ public sealed partial class PurchaseService(
                 lineTotal = line.LineTotal,
                 costBefore = line.CostBefore,
                 costAfter = line.CostAfter,
+                // «التكلفة قبل ← بعد» بوحدة السطر: آخر تكلفة شراء قبل الفاتورة، وتكلفة الشركة بعدها (تكلفة الحبة × عدد الحبات في الوحدة).
+                previousCost = line.PreviousCost ?? (line.Quantity > 0 ? computedPrevious.GetValueOrDefault(line.ItemId)?.Cost : null)
+                    ?? (header.Legacy ? line.CostBefore : null),
+                costAfterLine = line.CostAfter is decimal after && line.OwnerQuantity is decimal ownerQuantity && line.Quantity != 0
+                    ? PurchaseRules.Round4(after * ownerQuantity / line.Quantity)
+                    : line.CostAfter,
                 companyQuantityBefore = line.CompanyQuantityBefore,
                 ownerQuantity = line.OwnerQuantity,
                 item = info.GetValueOrDefault(line.ItemId),
@@ -1902,28 +1924,8 @@ public sealed partial class PurchaseService(
             }
         }
 
-        var last = new Dictionary<Guid, (decimal Cost, string Supplier, DateTime Date)>();
-        await using (var command = new SqlCommand(
-            """
-            SELECT ItemID, UnitCost, SupplierName, InvoiceDate FROM (
-                SELECT line.ItemID, line.UnitCost, invoice.SupplierName, invoice.InvoiceDate,
-                       ROW_NUMBER() OVER (PARTITION BY line.ItemID ORDER BY invoice.ApprovedAt DESC) AS Position
-                FROM dbo.PurchaseInvoiceLines AS line
-                INNER JOIN dbo.PurchaseInvoices AS invoice ON invoice.InvoiceID = line.InvoiceID
-                WHERE invoice.Status = N'Approved' AND line.Quantity > 0 AND (@exclude IS NULL OR invoice.InvoiceID <> @exclude)
-                  AND line.ItemID IN (SELECT TRY_CONVERT(uniqueidentifier, value) FROM STRING_SPLIT(@ids, N','))) AS ranked
-            WHERE Position = 1;
-            """,
-            local))
-        {
-            command.Parameters.Add("@ids", SqlDbType.NVarChar, -1).Value = list;
-            command.Parameters.Add("@exclude", SqlDbType.UniqueIdentifier).Value = (object?)excludeInvoice ?? DBNull.Value;
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                last[reader.GetGuid(0)] = (reader.GetDecimal(1), reader.GetString(2), reader.GetDateTime(3));
-            }
-        }
+        // آخر تكلفة: آخر شراء مثبّت لهذا الصنف بأي من وحداته (محوّلة لوحدته)، وإلا تكلفة بطاقة الصنف.
+        var last = await TryPreviousCostsAsync(local, central, actor, links, itemIds, excludeInvoice, null, cancellationToken);
 
         var resolutions = new Dictionary<Guid, StockOwnerResolution?>();
         foreach (var row in rows)
@@ -2011,9 +2013,10 @@ public sealed partial class PurchaseService(
                 ownerOnHand = owner.Quantity,
                 companyOnHand = owner.Company is decimal company && factor > 0 ? PurchaseRules.Round4(company / factor) : (decimal?)null,
                 salePrice = row.Price,
-                lastCost = hasLast ? previous.Cost : (decimal?)null,
-                lastSupplier = hasLast ? previous.Supplier : null,
-                lastDate = hasLast ? DateOnly.FromDateTime(previous.Date) : (DateOnly?)null,
+                lastCost = hasLast ? previous!.Cost : (decimal?)null,
+                lastSupplier = hasLast ? previous!.Supplier : null,
+                lastDate = hasLast && previous!.Date is DateTime lastDate ? DateOnly.FromDateTime(lastDate) : (DateOnly?)null,
+                lastFromItemCard = hasLast && previous!.FromItemCard,
                 fromCentral = central is not null,
             };
         }
@@ -2098,7 +2101,7 @@ public sealed partial class PurchaseService(
         await using var command = new SqlCommand(
             """
             SELECT LineID, LineNumber, ItemID, ItemNumber, ItemName, Quantity, UnitCost, LineTotal,
-                   OwnerItemID, OwnerQuantity, OwnerUnitCost, CostBefore, CostAfter, CompanyQuantityBefore
+                   OwnerItemID, OwnerQuantity, OwnerUnitCost, CostBefore, CostAfter, CompanyQuantityBefore, PreviousCost
             FROM dbo.PurchaseInvoiceLines WHERE InvoiceID = @id ORDER BY LineNumber;
             """,
             connection,
@@ -2121,7 +2124,8 @@ public sealed partial class PurchaseService(
                 reader.IsDBNull(10) ? null : reader.GetDecimal(10),
                 reader.IsDBNull(11) ? null : reader.GetDecimal(11),
                 reader.IsDBNull(12) ? null : reader.GetDecimal(12),
-                reader.IsDBNull(13) ? null : reader.GetDecimal(13)));
+                reader.IsDBNull(13) ? null : reader.GetDecimal(13),
+                reader.IsDBNull(14) ? null : reader.GetDecimal(14)));
         }
 
         return lines;
@@ -2349,6 +2353,27 @@ public sealed partial class PurchaseService(
         await reader.NextResultAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) quantities[reader.GetGuid(0)] = reader.IsDBNull(1) ? 0m : reader.GetDecimal(1);
         return (paid, quantities);
+    }
+
+    /// <summary>«التكلفة قبل» لكل صنف (آخر تكلفة شراء بوحدته، وإلا بطاقة الصنف). قراءة للعرض فقط: إن فشلت لا تمنع التثبيت ولا فتح الفاتورة.</summary>
+    private static async Task<Dictionary<Guid, PurchasePreviousCost.Previous>> TryPreviousCostsAsync(
+        SqlConnection purchases,
+        SqlConnection? cards,
+        PosDeviceContext actor,
+        IReadOnlyList<StockUnitLink> links,
+        IReadOnlyCollection<Guid> itemIds,
+        Guid? excludeInvoice,
+        DateTime? before,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await PurchasePreviousCost.ReadAsync(purchases, null, cards, actor.BusinessId, actor.BranchId, links, itemIds, excludeInvoice, before, cancellationToken);
+        }
+        catch (SqlException)
+        {
+            return [];
+        }
     }
 
     // ------------------------------------------------------------------
