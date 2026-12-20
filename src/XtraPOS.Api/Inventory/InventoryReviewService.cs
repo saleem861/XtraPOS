@@ -637,9 +637,14 @@ public sealed class InventoryReviewService(
         Guid correctionId,
         decimal? quantity,
         string? reason,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Guid? branchId = null)
     {
         if (correctionId == Guid.Empty) throw new InventoryException("طلب التصحيح غير صالح.");
+        // «تصحيح الكمية» في «تفاصيل الصنف ← المخزون» (المالك 20 ديسمبر 2026) يصحّح الفرع المختار في الفلتر.
+        // فرع آخر غير فرع الجهاز يُصحَّح على المركز فقط، والفرع يأخذ طلب التصحيح في أول مزامنة.
+        var targetBranch = branchId is Guid chosen && chosen != Guid.Empty ? chosen : actor.BranchId;
+        var otherBranch = targetBranch != actor.BranchId;
         var newQuantity = InventoryCountRules.ValidateCountedQuantity(quantity);
         var why = InventoryReviewRules.RequireReason(reason);
         await using (var check = await counting.OpenLocalAsync(cancellationToken))
@@ -652,6 +657,11 @@ public sealed class InventoryReviewService(
         // (المعدودة − رصيد المركز الحالي)، والفرع يأخذه في أول مزامنة. بلا مركز متاح لا يُصحَّح.
         await using (var authority = await OpenAuthorityAsync(cancellationToken))
         {
+            if (authority is null && otherBranch)
+            {
+                throw new InventoryException("تصحيح كمية فرع آخر يحتاج نظاماً مركزياً.", StatusCodes.Status409Conflict);
+            }
+
             if (authority is not null)
             {
                 await using (var transaction = (SqlTransaction)await authority.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken))
@@ -662,7 +672,7 @@ public sealed class InventoryReviewService(
                             authority,
                             transaction,
                             new CentralStock.CorrectionInput(
-                                actor.BranchId,
+                                targetBranch,
                                 itemId,
                                 correctionId,
                                 StockSourceTypes.InventoryReconciliation,

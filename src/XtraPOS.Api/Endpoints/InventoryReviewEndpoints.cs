@@ -124,7 +124,7 @@ public static class InventoryReviewEndpoints
         var caller = await CallerAsync(http, auth, permissions, [CorrectQuantityPermission], cancellationToken);
         if (caller.Result is not null) return caller.Result;
         if (body?.CorrectionId is not Guid correction) return Results.Json(new { message = "طلب التصحيح غير صالح." }, statusCode: StatusCodes.Status400BadRequest);
-        return await RunAsync(() => review.CorrectQuantityAsync(caller.Context!, itemId, correction, body.Quantity, body.Reason, cancellationToken));
+        return await RunAsync(() => review.CorrectQuantityAsync(caller.Context!, itemId, correction, body.Quantity, body.Reason, cancellationToken, body.BranchId));
     }
 
     private static async Task<IResult> RunAsync(Func<Task<object>> action)
@@ -187,5 +187,8 @@ public static class InventoryReviewEndpoints
         public Guid? CorrectionId { get; set; }
         public decimal? Quantity { get; set; }
         public string? Reason { get; set; }
+
+        /// <summary>فرع التصحيح من «تفاصيل الصنف ← المخزون» (المالك 20 ديسمبر)؛ بلا قيمة = فرع الجهاز.</summary>
+        public Guid? BranchId { get; set; }
     }
 }

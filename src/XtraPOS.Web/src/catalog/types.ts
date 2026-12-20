@@ -236,4 +236,6 @@ export interface ItemCatalogClient {
   loadImage?(itemId: string, size: "thumb" | "full"): Promise<Blob>;
   saveImage?(itemId: string, body: { contentType: string; fullImage: string; thumbImage: string; fullWidth: number; fullHeight: number }): Promise<void>;
   deleteImage?(itemId: string): Promise<void>;
+  /** «تصحيح الكمية» من نافذة المخزون (Inventory.CorrectQuantity). branchId: الفرع المختار؛ بلا قيمة = فرع الجهاز. */
+  correctQuantity?(itemId: string, body: { correctionId: string; quantity: number; reason: string; branchId?: string }): Promise<void>;
 }

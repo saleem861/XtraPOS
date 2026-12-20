@@ -13,6 +13,17 @@ function amount(value: number | null | undefined): string {
   return value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
 
+function newCorrectionId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const hex = () => Math.floor(Math.random() * 0x10000).toString(16).padStart(4, "0");
+  return `${hex()}${hex()}-${hex()}-4${hex().slice(1)}-a${hex().slice(1)}-${hex()}${hex()}${hex()}`;
+}
+
+function differenceLabel(delta: number): string {
+  if (Math.abs(delta) < 0.00005) return "لا فرق";
+  return `${delta < 0 ? "نقص" : "زيادة"} ${formatQuantity(Math.abs(delta))}`;
+}
+
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <div className="purchase-dialog-backdrop" role="presentation">
@@ -31,11 +42,13 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
  * «المخزون» و«الحركة» في نافذة واحدة بفلتر «الفرع» (ملاحظة المالك 8 ديسمبر):
  * فرع هذا الجهاز افتراضياً من قاعدته، مع حالته في الفرع وسعره الخاص؛ والفروع الأخرى من المركز (الكمية والحركات).
  */
-export function ItemStockDialog({ catalog, itemId, initialView = "stock", title, onClose }: {
+export function ItemStockDialog({ catalog, itemId, initialView = "stock", title, canCorrectQuantity = false, onClose }: {
   catalog: ItemCatalogClient;
   itemId: string;
   initialView?: "stock" | "moves";
   title?: string;
+  /** «تصحيح الكمية» (المالك 20 ديسمبر 2026): للمدير والمشرف (Inventory.CorrectQuantity). */
+  canCorrectQuantity?: boolean;
   onClose: () => void;
 }) {
   const [view, setView] = useState<"stock" | "moves">(initialView);
@@ -51,6 +64,11 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
   const [info, setInfo] = useState("");
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const [correcting, setCorrecting] = useState(false);
+  const [newQuantity, setNewQuantity] = useState("");
+  const [reason, setReason] = useState("");
+  const [correctionId, setCorrectionId] = useState("");
 
   const current = branches.find((branch) => branch.branchId === branchId);
   const isCurrent = !branchId || !!current?.isCurrent;
@@ -73,7 +91,6 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
     let cancelled = false;
     setLoading(true);
     setError("");
-    setInfo("");
     const load = view === "stock"
       ? Promise.all([
           catalog.loadInventory(itemId, remoteBranch),
@@ -95,7 +112,49 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
       .catch((failure: unknown) => { if (!cancelled) setError(message(failure, view === "stock" ? "تعذر تحميل مخزون الصنف." : "تعذر تحميل حركات الصنف.")); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [catalog, itemId, view, remoteBranch, isCurrent]);
+  }, [catalog, itemId, view, remoteBranch, isCurrent, reload]);
+
+  function switchTo(next: { view?: "stock" | "moves"; branchId?: string }) {
+    setCorrecting(false);
+    setInfo("");
+    if (next.view) setView(next.view);
+    if (next.branchId !== undefined) setBranchId(next.branchId);
+  }
+
+  function openCorrection() {
+    setNewQuantity(inventory?.onHandQuantity === null || inventory?.onHandQuantity === undefined ? "" : String(inventory.onHandQuantity));
+    setReason("");
+    setCorrectionId(newCorrectionId());
+    setError("");
+    setInfo("");
+    setCorrecting(true);
+  }
+
+  async function saveCorrection() {
+    const text = newQuantity.trim();
+    const quantity = text ? Number(text) : NaN;
+    if (!Number.isFinite(quantity) || quantity < 0) {
+      setError("أدخل الكمية الصحيحة (صفر أو أكثر).");
+      return;
+    }
+    if (reason.trim().length < 3) {
+      setError("يرجى كتابة سبب التصحيح.");
+      return;
+    }
+    if (!catalog.correctQuantity) return;
+    setBusy(true);
+    setError("");
+    try {
+      await catalog.correctQuantity(itemId, { correctionId, quantity, reason: reason.trim(), branchId: branchId || undefined });
+      setCorrecting(false);
+      setInfo(`صُحّحت الكمية في ${current?.branchName ?? "هذا الفرع"} إلى ${formatQuantity(quantity)}. قد يحتاج الرصيد دقيقة ليظهر بعد المزامنة.`);
+      setReload((value) => value + 1);
+    } catch (failure) {
+      setError(message(failure, "تعذر تصحيح الكمية. لم يتغير الرصيد."));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function saveState() {
     setBusy(true);
@@ -134,12 +193,12 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
     <Dialog title={title ?? (view === "stock" ? "المخزون" : "الحركة")} onClose={onClose}>
       <div className="item-form-filter">
         <div className="item-form-views" role="tablist" aria-label="العرض">
-          <button type="button" role="tab" aria-selected={view === "stock"} className={view === "stock" ? "is-active" : undefined} onClick={() => setView("stock")}>المخزون</button>
-          <button type="button" role="tab" aria-selected={view === "moves"} className={view === "moves" ? "is-active" : undefined} onClick={() => setView("moves")}>الحركة</button>
+          <button type="button" role="tab" aria-selected={view === "stock"} className={view === "stock" ? "is-active" : undefined} onClick={() => switchTo({ view: "stock" })}>المخزون</button>
+          <button type="button" role="tab" aria-selected={view === "moves"} className={view === "moves" ? "is-active" : undefined} onClick={() => switchTo({ view: "moves" })}>الحركة</button>
         </div>
         {branches.length > 0 ? (
           <label className="item-form-branch">الفرع
-            <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+            <select value={branchId} onChange={(event) => switchTo({ branchId: event.target.value })}>
               {distinctBranches(branches, (branch) => branch.branchName, (branch) => branch.isCurrent).map((branch) => (
                 <option key={branch.branchId} value={branch.branchId}>{branch.branchName}{branch.isCurrent ? " (هذا الجهاز)" : ""}</option>
               ))}
@@ -160,6 +219,36 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
             </>
           ) : null}
         </dl>
+      ) : null}
+      {view === "stock" && inventory && !loading && canCorrectQuantity && catalog.correctQuantity && !inventory.isDerived ? (
+        correcting ? (
+          <div className="item-form-correct" role="group" aria-label="تصحيح الكمية">
+            <label>الكمية الصحيحة
+              <input
+                value={newQuantity}
+                inputMode="decimal"
+                dir="ltr"
+                autoFocus
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setNewQuantity(event.target.value)}
+              />
+            </label>
+            <label>سبب التصحيح
+              <input value={reason} maxLength={500} placeholder="مثال: جرد يدوي، كسر، خطأ إدخال" onChange={(event) => setReason(event.target.value)} />
+            </label>
+            {newQuantity.trim() && Number.isFinite(Number(newQuantity)) ? (
+              <p className="item-form-correct-diff">الفرق: <b>{differenceLabel(Number(newQuantity) - (inventory.onHandQuantity ?? 0))}</b></p>
+            ) : null}
+            <div className="item-form-correct-actions">
+              <button type="button" className="item-form-small is-primary" disabled={busy} onClick={() => void saveCorrection()}>حفظ التصحيح</button>
+              <button type="button" className="item-form-small" disabled={busy} onClick={() => setCorrecting(false)}>إلغاء</button>
+            </div>
+          </div>
+        ) : (
+          <div className="item-form-correct-open">
+            <button type="button" className="item-form-small" onClick={openCorrection}>تصحيح الكمية</button>
+          </div>
+        )
       ) : null}
       {showForm ? (
         <>
