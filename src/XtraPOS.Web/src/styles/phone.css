@@ -1451,17 +1451,18 @@ html.is-phone .home-phone-alerts .cf-badge-text { display: inline; }
 
 /* 20 ديسمبر (ملاحظة المالك على تحويل بضاعة بالموبايل): التفاصيل في الأعلى كانت تأخذ معظم الارتفاع
    (كل خانة بسطر كامل) وجدول الأصناف بعرض أدنى 760px فيحتاج تمريراً جانبياً.
-   الرأس صار شبكة من عمودين بخانات أقصر، والجدول يتسع لعرض الشاشة بعناوين قصيرة. */
-html.is-phone .transfer-screen .purchase-header {
+   الرأس صار شبكة من عمودين بخانات أقصر، والجدول يتسع لعرض الشاشة بعناوين قصيرة.
+   نفس الرأس لفاتورة الشراء، و«رصيد التاجر السابق» بجانب «المجموع» في سطر واحد. */
+html.is-phone .purchase-header.is-compact-phone {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
   gap: 6px 8px;
   padding: 8px;
 }
-html.is-phone .transfer-screen .purchase-header .purchase-field { width: auto; min-width: 0; gap: 1px; font-size: 12px; }
-html.is-phone .transfer-screen .purchase-header .purchase-field input,
-html.is-phone .transfer-screen .purchase-header .purchase-field select {
+html.is-phone .purchase-header.is-compact-phone .purchase-field { width: auto; min-width: 0; gap: 1px; font-size: 12px; }
+html.is-phone .purchase-header.is-compact-phone .purchase-field input,
+html.is-phone .purchase-header.is-compact-phone .purchase-field select {
   width: 100%;
   min-width: 0;
   height: 34px;
@@ -1469,8 +1470,8 @@ html.is-phone .transfer-screen .purchase-header .purchase-field select {
   padding: 0 8px;
   font-size: 14px;
 }
-html.is-phone .transfer-screen .purchase-header .purchase-number input { width: 100%; }
-html.is-phone .transfer-screen .purchase-header .purchase-total-box {
+html.is-phone .purchase-header.is-compact-phone .purchase-number input { width: 100%; }
+html.is-phone .purchase-header.is-compact-phone .purchase-total-box {
   min-width: 0;
   min-height: 34px;
   margin: 0;
@@ -1480,8 +1481,8 @@ html.is-phone .transfer-screen .purchase-header .purchase-total-box {
   gap: 6px;
   border-radius: 8px;
 }
-html.is-phone .transfer-screen .purchase-header .purchase-total-box span { font-size: 11px; }
-html.is-phone .transfer-screen .purchase-header .purchase-total-box strong { font-size: 20px; }
+html.is-phone .purchase-header.is-compact-phone .purchase-total-box span { font-size: 11px; }
+html.is-phone .purchase-header.is-compact-phone .purchase-total-box strong { font-size: 20px; }
 
 html.is-phone .transfer-screen .purchase-lines table { min-width: 0; table-layout: auto; font-size: 13px; }
 html.is-phone .transfer-screen .purchase-lines th,
@@ -1495,3 +1496,16 @@ html.is-phone .transfer-screen .purchase-lines .purchase-item { min-width: 0; }
 html.is-phone .transfer-screen .purchase-lines .purchase-item strong { font-size: 12px; }
 html.is-phone .transfer-screen .purchase-lines td:not(.purchase-item) { white-space: nowrap; }
 html.is-phone .transfer-screen .purchase-lines td input { width: 56px; padding: 0 6px; }
+html.is-phone .purchase-header.is-compact-phone .purchase-supplier input { min-width: 0; }
+html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance {
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  padding: 2px 6px;
+  border-radius: 8px;
+}
+html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance span,
+html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance small { font-size: 10px; }
+html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance strong { font-size: 16px; }
+/* المجموع وحده (بلا رصيد سابق) يبقى بنصف السطر؛ مع الرصيد يصيران خانتين متجاورتين. */
+html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance + .purchase-total-box { flex-direction: column; justify-content: center; gap: 0; }

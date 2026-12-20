@@ -806,7 +806,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
           {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
           {/* المحتوى وحده يتمرّر، ولوحة الأحرف وشريطها ثابتان أسفل الشاشة. */}
           <div className="purchase-body">
-            <div className="purchase-header">
+            <div className="purchase-header is-compact-phone">
               <label className="purchase-field purchase-number">رقم الفاتورة
                 <input value={invoice ? String(invoice.invoiceNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
               </label>

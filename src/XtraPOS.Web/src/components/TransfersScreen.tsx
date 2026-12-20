@@ -776,7 +776,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
           {loading ? <Waiting label="جاري تجهيز التحويل…" /> : null}
           {busy && busy !== "search" ? <Waiting variant="overlay" label="يرجى الانتظار…" /> : null}
           <div className="purchase-body">
-            <div className="purchase-header">
+            <div className="purchase-header is-compact-phone">
               <label className="purchase-field purchase-number">رقم التحويل
                 <input value={header ? String(header.transferNumber) : loading ? "…" : "عند الحفظ"} readOnly aria-readonly="true" tabIndex={-1} />
               </label>
