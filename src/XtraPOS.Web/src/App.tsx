@@ -1,5 +1,18 @@
 import { Home, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
+import { FollowerConnectionBadge } from "./offline/FollowerConnectionBadge";
+import { OnlineRequiredHost } from "./offline/onlineRequired";
+import { useFollowerOffline } from "./offline/useFollowerOffline";
+import { isOnline, reportUnreachable } from "./offline/connection";
+import {
+  confirmUserOnline,
+  forgetOfflineLogin,
+  offlineLogin,
+  offlineLoginMessage,
+  rememberOnlineLogin,
+  saveSignedIn,
+  signedInOffline,
+} from "./offline/offlineLogin";
 import { IncomingCashBadge } from "./components/IncomingCashBadge";
 import { SecretItemsAlarm } from "./components/SecretItems";
 import { ComplaintsBadge } from "./components/CustomerFeedback";
@@ -215,7 +228,18 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     }
     setPhase({ kind: "loading" });
     try {
-      const status = await getSetupStatus();
+      let status: Awaited<ReturnType<typeof getSetupStatus>>;
+      try {
+        status = await getSetupStatus();
+      } catch (error) {
+        // الجهاز التابع بلا اتصال (21 ديسمبر 2026): يفتح من المحفوظ على الجهاز بدل شاشة «تعذر الاتصال».
+        const storedFollower = isMobileDevice() ? null : readFollowerDevice();
+        if (storedFollower) {
+          await openFollowerOffline(storedFollower);
+          return;
+        }
+        throw error;
+      }
       // الملاحظة 21: هذه الصفحة على خادم المركز (يعمل على قاعدة المركز مباشرة، للموبايل الجهاز التابع).
       if (status.status === "CentralHost") {
         setPhase({ kind: "centralHost" });
@@ -346,15 +370,37 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
   }
 
   async function openFollower(stored: DeviceSession) {
-    const device = await currentFollower({ ...stored, follower: true });
-    if (!device) {
-      clearFollowerDevice();
-      setPhase({ kind: "choice" });
+    let device: DeviceSession | null;
+    let user: CurrentUser | null;
+    try {
+      device = await currentFollower({ ...stored, follower: true });
+      if (!device) {
+        clearFollowerDevice();
+        setPhase({ kind: "choice" });
+        return;
+      }
+      user = await getCurrentUser({ ...device, deviceToken: stored.deviceToken, follower: true });
+    } catch {
+      await openFollowerOffline(stored);
       return;
     }
     const session: DeviceSession = { ...device, deviceToken: stored.deviceToken, follower: true };
     saveFollowerDevice(session);
-    setPhase(signedInPhase(session, await getCurrentUser(session)));
+    if (user) {
+      await confirmUserOnline(session.deviceId, user);
+      await saveSignedIn(session.deviceId, user.userId);
+    } else {
+      await saveSignedIn(session.deviceId, null);
+    }
+    setPhase(signedInPhase(session, user));
+  }
+
+  /** الجهاز التابع دون اتصال: يكمل بالمستخدم الداخل إن كان محفوظاً، وإلا شاشة الدخول (دخول دون اتصال). */
+  async function openFollowerOffline(stored: DeviceSession) {
+    reportUnreachable();
+    const session: DeviceSession = { ...stored, follower: true };
+    const user = await signedInOffline(session.deviceId).catch(() => null);
+    setPhase(user ? { kind: "home", session, user, pending: false } : { kind: "login", session, pending: false, error: "" });
   }
 
   async function startSetup(input: BranchSetupInput) {
@@ -575,8 +621,29 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     setPhase({ kind: "login", session, pending: true, error: "" });
     try {
       const user = await login(session, username, password);
+      if (session.follower) {
+        // بصمة الدخول دون اتصال لهذا المستخدم على هذا الجهاز، والمستخدم الداخل حالياً.
+        await rememberOnlineLogin(session.deviceId, username, password, user).catch(() => undefined);
+        await saveSignedIn(session.deviceId, user.userId).catch(() => undefined);
+      }
       setPhase(signedInPhase(session, user));
     } catch (error) {
+      if (session.follower && (!(error instanceof SetupClientError) || !isOnline())) {
+        // لا اتصال بالمركز: الدخول بالبصمة المحفوظة على هذا الجهاز.
+        reportUnreachable();
+        const result = await offlineLogin(session.deviceId, username, password).catch(() => ({ outcome: "unknown" as const }));
+        if (result.outcome === "ok") {
+          await saveSignedIn(session.deviceId, result.user.userId).catch(() => undefined);
+          setPhase({ kind: "home", session, user: result.user, pending: false });
+          return;
+        }
+        setPhase({ kind: "login", session, pending: false, error: offlineLoginMessage(result) });
+        return;
+      }
+      if (session.follower) {
+        // المركز رفض الدخول: لا دخول دون اتصال بهذا الاسم حتى يدخل متصلاً من جديد.
+        await forgetOfflineLogin(session.deviceId, username).catch(() => undefined);
+      }
       const message = error instanceof SetupClientError ? error.message : "تعذر تسجيل الدخول.";
       setPhase({ kind: "login", session, pending: false, error: message });
     }
@@ -605,6 +672,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
 
     const session = phase.session;
     setPhase({ ...phase, pending: true });
+    if (session.follower) await saveSignedIn(session.deviceId, null).catch(() => undefined);
     try {
       await logout(session);
     } catch {
@@ -612,6 +680,11 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     }
     setPhase({ kind: "login", session, pending: false, error: "" });
   }
+
+  // الجهاز التابع: العمل دون اتصال (المحفوظ، الطابور، الإشارة، نافذة «تحتاج اتصالاً»).
+  const phaseSession = phase.kind === "login" || phase.kind === "home" || phase.kind === "passwordChange" ? phase.session : null;
+  const followerSession = phaseSession?.follower ? phaseSession : null;
+  const followerSyncAt = useFollowerOffline(followerSession, phase.kind === "home");
 
   if (phase.kind === "centralHost") {
     return <CentralHostApp onNavigate={onNavigate} />;
@@ -657,7 +730,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         {authenticated ? (
           <>
             <span className="topbar-rule" aria-hidden="true" />
-            <CentralLinkBadge />
+            {followerSession ? <FollowerConnectionBadge lastSyncAt={followerSyncAt} /> : <CentralLinkBadge />}
             {phase.kind === "home" && !isPhoneUi() ? <SecretItemsAlarm session={phase.session} /> : null}
             {phase.kind === "home" && !isPhoneUi() ? <ComplaintsBadge session={phase.session} /> : null}
             {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
@@ -670,6 +743,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         ) : <div id="app-back-slot" />}
       </header>
       <GlobalWaiting />
+      {followerSession ? <OnlineRequiredHost /> : null}
       <main className="workspace">
         {phase.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري التحقق من الإعداد" /> : null}
         {phase.kind === "handoff" ? (

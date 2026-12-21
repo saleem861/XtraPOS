@@ -21,6 +21,16 @@ export function waitingSnapshot() {
   return { userRequests, localWaits };
 }
 
+/** طلب بدأ بعد ضغطة أو كتابة من المستخدم بقليل (لا طلب تحميل أو استطلاع في الخلفية). */
+export function isUserInitiatedNow() {
+  return Date.now() - lastInteraction <= INTERACTION_WINDOW_MS;
+}
+
+/** للاختبارات: كأن المستخدم ضغط الآن. */
+export function markInteractionForTests() {
+  lastInteraction = Date.now();
+}
+
 // مؤشر داخل الشاشة ظاهر: المؤشر العام يختفي حتى لا يتكرر.
 export function registerLocalWait() {
   localWaits += 1;
@@ -31,11 +41,11 @@ export function registerLocalWait() {
   };
 }
 
-function requestUrl(input: RequestInfo | URL) {
+export function requestUrl(input: RequestInfo | URL) {
   return typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
 }
 
-function isApiRequest(input: RequestInfo | URL) {
+export function isApiRequest(input: RequestInfo | URL) {
   const url = requestUrl(input);
   return url.startsWith("/api/") || url.includes(`${window.location.origin}/api/`);
 }

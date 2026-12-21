@@ -24,6 +24,7 @@ public static class ItemEndpoints
         group.MapDelete("/{id:guid}/image", DeleteImageAsync);
         group.MapGet("/create-setup", CreateSetupAsync);
         group.MapGet("/stock-branches", StockBranchesAsync);
+        group.MapGet("/offline-snapshot", OfflineSnapshotAsync);
         group.MapPut("/{id:guid}/active", SetActiveAsync);
         group.MapGet("/next-number", NextNumberAsync);
         group.MapPost("", CreateAsync);
@@ -260,6 +261,24 @@ public static class ItemEndpoints
         }
 
         return current;
+    }
+
+    /// <summary>نسخة الأصناف للجهاز التابع بلا اتصال: صفحات حتى 2000 صنف برقم الصنف (after)، لمن يرى الأصناف.</summary>
+    private static async Task<IResult> OfflineSnapshotAsync(
+        HttpContext http,
+        AuthService auth,
+        ItemCatalogService catalog,
+        string? after,
+        int? take,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        return Results.Ok(await catalog.OfflineSnapshotPageAsync(after, take ?? OfflineItemPage.MaxTake, cancellationToken));
     }
 
     private static async Task<IResult> ListAsync(

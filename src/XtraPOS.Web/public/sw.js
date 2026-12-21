@@ -3,6 +3,12 @@
 const cardCache = "vellpos-card-v1";
 const cardPage = "/membership/card";
 
+// «الجهاز التابع بلا اتصال» (21 ديسمبر 2026): صفحة التطبيق وملفاتها تُحفظ كلما فُتحت والشبكة متاحة،
+// وتُقدَّم من المحفوظ حين تنقطع، فيفتح البرنامج ويعمل من البيانات المحفوظة على الجهاز.
+const appCache = "vellpos-app-v1";
+const appShell = "/__app-shell";
+const maxAppEntries = 300;
+
 self.addEventListener("install", (event) => {
   event.waitUntil(self.skipWaiting());
 });
@@ -36,9 +42,50 @@ async function page(request) {
   }
 }
 
+async function appSaved(key) {
+  try {
+    const cache = await caches.open(appCache);
+    return await cache.match(key);
+  } catch {
+    return undefined;
+  }
+}
+
+async function remember(key, response) {
+  try {
+    const cache = await caches.open(appCache);
+    await cache.put(key, response);
+    const keys = await cache.keys();
+    // الأقدم أولاً: يبقى آخر 300 ملف (إصدارات قليلة سابقة).
+    for (const old of keys.slice(0, Math.max(0, keys.length - maxAppEntries))) await cache.delete(old);
+  } catch {
+    // التخزين ممتلئ أو غير متاح: يعمل التطبيق كما كان.
+  }
+}
+
+// صفحة التطبيق: من الشبكة دائماً (أحدث إصدار)، ومن المحفوظ فقط إن انقطعت الشبكة.
+async function app(request) {
+  try {
+    const response = await fetch(request);
+    if (response.ok && (response.headers.get("content-type") || "").includes("text/html")) {
+      await remember(appShell, response.clone());
+    }
+    return response;
+  } catch (error) {
+    const copy = await appSaved(appShell);
+    if (copy) return copy;
+    throw error;
+  }
+}
+
 // ملفات /assets أسماؤها تتغير مع كل إصدار، فالمحفوظ منها صالح دائماً.
 async function asset(request) {
-  return (await saved(new URL(request.url).pathname)) ?? fetch(request);
+  const key = new URL(request.url).pathname;
+  const copy = (await saved(key)) ?? (await appSaved(key));
+  if (copy) return copy;
+  const response = await fetch(request);
+  if (response.ok) await remember(key, response.clone());
+  return response;
 }
 
 self.addEventListener("fetch", (event) => {
@@ -48,6 +95,8 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (request.mode === "navigate" && (url.pathname === cardPage || url.pathname.startsWith(cardPage + "/"))) {
     event.respondWith(page(request));
+  } else if (request.mode === "navigate" && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/downloads/")) {
+    event.respondWith(app(request));
   } else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
     event.respondWith(asset(request));
   }
