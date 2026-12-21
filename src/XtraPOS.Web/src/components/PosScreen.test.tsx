@@ -485,6 +485,10 @@ describe("POS cashier screen", () => {
     const qty = await screen.findByRole("button", { name: "كمية صنف منخفض" });
     await cashier.click(screen.getByRole("button", { name: "إنقاص صنف منخفض" }));
     expect(qty.textContent).toBe("1");
+    for (const [name, expected] of [["إنقاص", "-1"], ["إنقاص", "-2"], ["زيادة", "-1"], ["زيادة", "1"]]) {
+      await cashier.pointer({ keys: "[TouchA]", target: screen.getByRole("button", { name: `${name} صنف منخفض` }) });
+      await waitFor(() => expect(screen.getByRole("button", { name: "كمية صنف منخفض" }).textContent).toBe(expected));
+    }
     await cashier.click(qty);
     await cashier.click(within(screen.getByRole("dialog", { name: "تعديل الكمية" })).getByRole("button", { name: "سالب / موجب" }));
     await cashier.click(screen.getByRole("button", { name: "تأكيد" }));

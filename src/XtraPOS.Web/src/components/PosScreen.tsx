@@ -100,7 +100,7 @@ import { offlineCheckoutClient, offlineItemClient, offlinePricingClient, OFFLINE
 import { connectionState, subscribeConnection } from "../offline/connection";
 import { cartAfterSuccessfulHold, cartFromHeldSale, claimSingleHold, currentInvoiceNeedsGuard, holdSaveRequest } from "../cart/heldInvoice";
 import { createIndexedDbDraftDatabase, loadDraft, publishCartRestoreView, recordCartStorageEvent, saveDraft } from "../cart/draftStore";
-import { addDecimals, compareDecimals, formatPosMoney, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
+import { addDecimals, compareDecimals, decimalEquals, formatPosMoney, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
 import { hebronToday } from "../cart/heldDraftFilters";
 import { interpretFastEntry, sameItemNumber } from "../cart/fastEntry";
 import { POS_SEARCH_PAGE_SIZE, sortSearchResults, type SearchSortColumn } from "../cart/itemSearch";
@@ -2238,8 +2238,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                   label={line.itemName}
                   quantity={line.quantity}
                   onOpen={() => openQuantity(line.cartLineId, line.quantity)}
-                  onStep={(direction) => {
-                    const next = direction === "up" ? addDecimals(line.quantity, "1") : subtractDecimals(line.quantity, "1");
+                  onStep={(direction, touch) => {
+                    const next = stepSaleQuantity(line.quantity, direction, touch);
                     if (isNonZeroInteger(next)) void commitRepriced(updateFixedQuantity(cart, line.cartLineId, next), [line.cartLineId]).then(() => focusEntry());
                   }}
                 /></div>
@@ -2262,8 +2262,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                   label={line.referenceItemName}
                   quantity={line.quantity}
                   onOpen={() => openQuantity(line.cartLineId, line.quantity)}
-                  onStep={(direction) => {
-                    const next = direction === "up" ? addDecimals(line.quantity, "1") : subtractDecimals(line.quantity, "1");
+                  onStep={(direction, touch) => {
+                    const next = stepSaleQuantity(line.quantity, direction, touch);
                     if (isNonZeroInteger(next)) void persist(updateVariableQuantity(cart, line.cartLineId, next)).then(() => focusEntry());
                   }}
                 /></div>
@@ -2899,6 +2899,13 @@ function PriceBox({ value, manual, onClick }: { value: string; manual: boolean; 
   );
 }
 
+/** باللمس يتخطى الزر الصفر: 1 ثم -1 ثم -2 (مرتجع)، وبالعكس. بالماوس يقف عند 1 كما كان. */
+function stepSaleQuantity(quantity: string, direction: "up" | "down", touch: boolean): string {
+  const step = (value: string) => direction === "up" ? addDecimals(value, "1") : subtractDecimals(value, "1");
+  const next = step(quantity);
+  return touch && decimalEquals(next, "0") ? step(next) : next;
+}
+
 function QuantityStepper({
   label,
   quantity,
@@ -2908,13 +2915,14 @@ function QuantityStepper({
   label: string;
   quantity: string;
   onOpen: () => void;
-  onStep: (direction: "up" | "down") => void;
+  onStep: (direction: "up" | "down", touch: boolean) => void;
 }) {
+  const touch = useRef(false);
   return (
-    <div className="quantity-stepper pos-qty" dir="ltr">
-      <button type="button" aria-label={`إنقاص ${label}`} onClick={() => onStep("down")}>-</button>
+    <div className="quantity-stepper pos-qty" dir="ltr" onPointerDown={(event) => { touch.current = event.pointerType === "touch" || event.pointerType === "pen"; }}>
+      <button type="button" aria-label={`إنقاص ${label}`} onClick={() => onStep("down", touch.current)}>-</button>
       <button type="button" className="pos-qty-value" aria-label={`كمية ${label}`} onClick={onOpen}>{quantity}</button>
-      <button type="button" aria-label={`زيادة ${label}`} onClick={() => onStep("up")}>+</button>
+      <button type="button" aria-label={`زيادة ${label}`} onClick={() => onStep("up", touch.current)}>+</button>
     </div>
   );
 }
