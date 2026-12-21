@@ -23,6 +23,17 @@ public sealed class OfflineSaleTests
     }
 
     [Fact]
+    public void KeepsThePriceTheCustomerPaidWhenTheCentralPriceChanged()
+    {
+        Assert.True(OfflineSale.KeepsSoldPrice("None", 20m, 18m));
+        Assert.True(OfflineSale.KeepsSoldPrice(null, 0m, 18m));
+        Assert.False(OfflineSale.KeepsSoldPrice("None", 20m, 20m));
+        Assert.False(OfflineSale.KeepsSoldPrice("None", null, 18m));
+        Assert.False(OfflineSale.KeepsSoldPrice("None", -1m, 18m));
+        Assert.False(OfflineSale.KeepsSoldPrice("UnitPrice", 20m, 18m));
+    }
+
+    [Fact]
     public void OfflineNumbersStayInsideTheFollowerPointBlock()
     {
         var (first, last) = CentralFollowerRoute.SaleNumberRange(3);

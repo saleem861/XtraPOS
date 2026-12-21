@@ -204,6 +204,72 @@ public sealed class FollowerCentralFlowTests
     }
 
     [Fact]
+    public async Task Offline_scale_sale_is_recorded_as_sold_after_the_kilo_price_changed()
+    {
+        await using var central = await FollowerCentralDatabase.CreateAsync("OfflineScale");
+        if (central is null) return;
+        var actor = FollowerCentralDatabase.Actor;
+        var kilo = Guid.Parse("70000000-0000-4000-8000-0000000000e1");
+        var pack = Guid.Parse("70000000-0000-4000-8000-0000000000e2");
+        await central.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.Items (ItemID, ItemNumber, ItemName, IsActive, IsProhibited, IsPublishedOnline, CreatedAt, UpdatedAt) VALUES
+                 ('{kilo}', N'1300', N'معسل كيلو', 1, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME()),
+                 ('{pack}', N'1360', N'معسل وقية', 1, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.ItemUnits (ItemUnitID, ItemID, UnitsPerPackage, InternalUnitItemID, IsActive, IsBaseUnit, CreatedAt, UpdatedAt) VALUES (NEWID(), '{kilo}', 4, '{pack}', 1, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
+             SELECT NEWID(), '{kilo}', PriceTypeID, NULL, 200, 1, SYSUTCDATETIME(), SYSUTCDATETIME() FROM dbo.PriceTypes WHERE PriceCode = N'Price0';
+             INSERT INTO dbo.POSCashSessions (CashSessionID, BusinessID, BranchID, POSStationID, DeviceID, OpenedByUserID, OpenedAt, OpeningCashAmount, Status)
+             VALUES (NEWID(), '{FollowerCentralDatabase.Business}', '{FollowerCentralDatabase.Branch}', '{FollowerCentralDatabase.Device}', '{FollowerCentralDatabase.Device}', '{FollowerCentralDatabase.User}', SYSUTCDATETIME(), 0, N'Open');
+             """);
+        var connections = central.Connections;
+        var endpoints = Endpoints(central);
+        var database = new XtraPOS.Api.Data.BranchDbContext(new DbContextOptionsBuilder<XtraPOS.Api.Data.BranchDbContext>().UseSqlServer(central.ConnectionString).Options);
+        var checkout = new XtraPOS.Api.Sales.CheckoutService(
+            connections,
+            new XtraPOS.Api.Catalog.PricingResolver(connections, endpoints),
+            new XtraPOS.Api.Catalog.VariableValuePricingResolver(connections, endpoints),
+            new XtraPOS.Api.Catalog.StockPostingService(connections),
+            new XtraPOS.Api.Sales.SalePaymentService(connections),
+            new XtraPOS.Api.Security.PermissionService(database));
+
+        // بيع على الجهاز بسعر كيلو 160 وبسعر نهائي 17، ثم صار الكيلو 200 على المركز قبل وصول الفاتورة. حصتان.
+        var line = new XtraPOS.Api.Sales.CheckoutLine
+        {
+            CartLineId = Guid.NewGuid(),
+            LineType = "VariableValueByWeight",
+            EnteredScaleValue = 20m,
+            Quantity = 2m,
+            ExpectedFinalSellingPrice = 17m,
+            ExpectedReferenceBasePrice = 160m,
+            ExpectedWeightKg = 0.125m,
+            ExpectedStockOwnerQuantity = 0.5m,
+        };
+        XtraPOS.Api.Sales.CheckoutPaymentInput[] payments = [new() { ClientPaymentKey = Guid.NewGuid(), Method = "Cash", Amount = 34m, TenderedAmount = 34m }];
+        Task<XtraPOS.Api.Sales.CheckoutResult> Send(Guid cart, XtraPOS.Api.Sales.OfflineSale? offline) =>
+            checkout.CheckoutAsync(actor, cart, null, [line], payments, XtraPOS.Api.Sales.CheckoutFault.None, CancellationToken.None, offline: offline);
+
+        var sale = Guid.NewGuid();
+        await central.AsFollowerAsync(async () =>
+        {
+            // متصلاً: تغيّر السعر يُعاد للبائع كما كان.
+            Assert.IsType<XtraPOS.Api.Sales.CheckoutPriceRejected>(await Send(Guid.NewGuid(), null));
+            var offline = new XtraPOS.Api.Sales.OfflineSale(DateTime.UtcNow.AddHours(-2), null, FollowerCentralDatabase.User);
+            Assert.IsType<XtraPOS.Api.Sales.CheckoutSucceeded>(await Send(sale, offline));
+            Assert.IsType<XtraPOS.Api.Sales.CheckoutSucceeded>(await Send(sale, offline));
+        });
+
+        Assert.Equal(1, await central.CountAsync(
+            """
+            SELECT COUNT(*) FROM dbo.SaleItems
+            WHERE PricingMode = N'VariableValueByWeight' AND UnitPrice = 17 AND LineTotal = 34 AND PriceSource = N'OfflineSnapshot'
+              AND ReferenceBasePrice = 160 AND WeightKg = 0.125 AND StockOwnerQuantity = 1;
+            """));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.Sales;"));
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.BranchStockMovements WHERE ItemID = '{pack}' AND QuantityDelta = -1;"));
+    }
+
+    [Fact]
     public async Task Purchase_invoice_is_saved_approved_and_unapproved_on_central()
     {
         await using var central = await FollowerCentralDatabase.CreateAsync("Purchase");
