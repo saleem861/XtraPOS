@@ -1,6 +1,8 @@
 import type { SaveTransferRequest, TransferClient, TransferDetail, TransferDraftBackup } from "../api/transfers";
 import { TransferOfflineError } from "../api/transfers";
 import { TRANSFER_BACKUP_KEY, writeDraftBackup } from "./draftAutosave";
+import { dismissEntry, enqueue, flushOutbox, type OutboxEntry } from "../offline/outbox";
+import { offlineStore } from "../offline/store";
 
 /**
  * تثبيت تحويل البضاعة عند انقطاع الاتصال (طلب المالك 17 ديسمبر 2026):
@@ -8,6 +10,8 @@ import { TRANSFER_BACKUP_KEY, writeDraftBackup } from "./draftAutosave";
  * - صندوق صادر على الجهاز (localStorage) يبقى بعد إغلاق الشاشة أو انقطاع الكهرباء.
  * - إعادة المحاولة كل OUTBOX_RETRY_MS وعند حدث «online»، ما دام التطبيق مفتوحاً.
  * - إن وصل التثبيت للمركز ثم انقطع الرد، تكشف المحاولة التالية أن التحويل ثُبّت فلا يُثبَّت مرتين.
+ * - الحاسوب التابع (21 ديسمبر 2026): التحويل يُوضع أيضاً في طابور الجهاز (IndexedDB، offline/outbox.ts) برقم يختاره الجهاز،
+ *   فيرفعه عامل الخدمة في الخلفية فور عودة الشبكة ولو أُغلق البرنامج، كالفواتير. هنا يبقى فقط لعرض الحالة في الشاشة.
  */
 
 export const TRANSFER_OUTBOX_KEY = "xtrapos.transfer.outbox";
@@ -19,11 +23,17 @@ export interface TransferOutboxEntry {
   request: SaveTransferRequest;
   backup: TransferDraftBackup;
   queuedAt: string;
+  /** في طابور الجهاز (يُرفع في الخلفية): لا يرسله هذا الصندوق بنفسه، بل يتابع نتيجته. */
+  background?: boolean;
 }
+
+export const TRANSFER_SEND_KIND = "transfer-send";
+const backgroundId = (transferId: string) => `transfer-send:${transferId}`;
+const detailKey = (transferId: string) => `transfers:detail:${transferId}`;
 
 export type TransferOutboxEvent =
   | { kind: "sent"; id: string; detail: TransferDetail }
-  | { kind: "failed"; id: string; message: string }
+  | { kind: "failed"; id: string; message: string; transferId?: string | null }
   | { kind: "changed" };
 
 type Listener = (event: TransferOutboxEvent) => void;
@@ -61,16 +71,45 @@ export function subscribeTransferOutbox(listener: Listener): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** يضيف تحويلاً للتثبيت عند عودة الاتصال، ويبدأ المحاولة في الخلفية. */
-export function queueTransferSend(client: TransferClient, transferId: string | null, request: SaveTransferRequest, backup: TransferDraftBackup): string {
+/**
+ * يضيف تحويلاً للتثبيت عند عودة الاتصال، ويبدأ المحاولة في الخلفية.
+ * background (الحاسوب التابع): يُوضع في طابور الجهاز برقم تحويل ثابت فيرفعه عامل الخدمة ولو أُغلق البرنامج.
+ */
+export function queueTransferSend(client: TransferClient, transferId: string | null, request: SaveTransferRequest, backup: TransferDraftBackup, options: { background?: boolean } = {}): string {
   const entries = readTransferOutbox();
   const existing = entries.find((entry) => transferId && entry.transferId === transferId);
   const id = existing?.id ?? `send-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const entry: TransferOutboxEntry = { id, transferId, request: { ...request, transferId }, backup, queuedAt: new Date().toISOString() };
+  const chosenId = options.background ? (transferId ?? existing?.transferId ?? crypto.randomUUID()) : transferId;
+  const entry: TransferOutboxEntry = {
+    id,
+    transferId: chosenId,
+    request: { ...request, transferId: chosenId },
+    backup: { ...backup, transferId: chosenId },
+    queuedAt: new Date().toISOString(),
+  };
   writeOutbox([...entries.filter((candidate) => candidate.id !== id), entry]);
   emit({ kind: "changed" });
-  startTransferOutbox(client);
+  activeClient = client;
+  if (options.background && chosenId) {
+    void queueBackground(id, chosenId, entry.request).finally(() => startTransferOutbox(client));
+  } else {
+    startTransferOutbox(client);
+  }
   return id;
+}
+
+/** يضعه في طابور الجهاز؛ إن تعذر (لا IndexedDB) يبقى في هذا الصندوق ويُرسل من هنا كما كان. */
+async function queueBackground(id: string, transferId: string, request: SaveTransferRequest) {
+  try {
+    const key = backgroundId(transferId);
+    const store = offlineStore();
+    // تحويل أُعيد تثبيته بعد تعديل: تحلّ النسخة الجديدة محل السابقة.
+    if (await store.get("outbox", key)) await store.delete("outbox", key);
+    await enqueue(TRANSFER_SEND_KIND, { transferId, request }, "", key);
+    writeOutbox(readTransferOutbox().map((entry) => entry.id === id ? { ...entry, background: true } : entry));
+  } catch {
+    // يبقى للإرسال المباشر من الصفحة.
+  }
 }
 
 /** يربط عميل الجهاز بالصندوق ويستأنف ما بقي فيه (بعد إعادة فتح التطبيق مثلاً). */
@@ -98,6 +137,10 @@ export async function flushTransferOutbox(): Promise<void> {
   let offline = false;
   try {
     for (const entry of readTransferOutbox()) {
+      if (entry.background) {
+        await followBackground(client, entry);
+        continue;
+      }
       try {
         const detail = await sendOne(client, entry);
         removeEntry(entry.id);
@@ -114,6 +157,40 @@ export async function flushTransferOutbox(): Promise<void> {
     running = false;
   }
   if (offline || readTransferOutbox().length > 0) schedule(OUTBOX_RETRY_MS);
+}
+
+/** متابعة تحويل في طابور الجهاز: أُرسل (من الصفحة أو عامل الخدمة)، أو رفضه المركز، أو ما زال ينتظر. */
+async function followBackground(client: TransferClient, entry: TransferOutboxEntry) {
+  const transferId = entry.transferId;
+  if (!transferId) return;
+  const store = offlineStore();
+  let queued = await store.get<OutboxEntry>("outbox", backgroundId(transferId)).catch(() => undefined);
+  if (queued?.status === "pending") {
+    await flushOutbox().catch(() => undefined);
+    queued = await store.get<OutboxEntry>("outbox", backgroundId(transferId)).catch(() => undefined);
+  }
+  if (queued?.status === "pending") return;
+  if (queued?.status === "rejected") {
+    // ربما حُفظ مسودة على المركز ثم رُفض التثبيت (كمية، نقطة...): يُكمل عليها فلا يتكرر التحويل.
+    const saved = await client.get(transferId).then((detail) => detail.transfer.status === "Draft").catch(() => false);
+    const keep = saved ? transferId : null;
+    await dismissEntry(queued.id).catch(() => undefined);
+    removeEntry(entry.id);
+    writeDraftBackup(TRANSFER_BACKUP_KEY, { ...entry.backup, transferId: keep });
+    emit({ kind: "failed", id: entry.id, message: queued.lastError || "تعذر تثبيت التحويل.", transferId: keep });
+    return;
+  }
+  // أُرسل: التفاصيل كما ثبّتها المركز (كان وصار) محفوظة على الجهاز، أو تُقرأ منه.
+  const detail = (await store.get<TransferDetail>("meta", detailKey(transferId)).catch(() => undefined))
+    ?? (await client.get(transferId).catch(() => undefined));
+  if (!detail) return;
+  removeEntry(entry.id);
+  emit({ kind: "sent", id: entry.id, detail });
+}
+
+/** ما ينتظر في هذا الصندوق وحده (ما في طابور الجهاز يُعدّ هناك). */
+export function localTransferOutboxCount(): number {
+  return readTransferOutbox().filter((entry) => !entry.background).length;
 }
 
 function removeEntry(id: string) {

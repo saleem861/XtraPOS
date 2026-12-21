@@ -66,6 +66,19 @@ describe("service worker outbox upload", () => {
     expect(notify).toHaveBeenCalledOnce();
   });
 
+  it("sends a goods transfer confirmed offline to its offline-send route and keeps the centre's detail", async () => {
+    const request = { transferId: "4f1c", fromBranchId: "b1", toBranchId: "b2", toPosNumber: 3, notes: "", lines: [{ itemId: "i1", quantity: 5 }] };
+    const { storage, areas } = memory({ meta: { "background:device": device, "background:grant": grant }, outbox: [entry("transfer-send:4f1c", 1, "transfer-send", { transferId: "4f1c", request })] });
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetch = vi.fn(async (url: string, init: RequestInit) => { calls.push({ url, init }); return json(200, { transfer: { transferId: "4f1c", status: "InTransit" } }); });
+    const uploader = loadUploader({ storage, fetch, locks: null, now, notify: async () => undefined });
+
+    expect(await uploader.flush()).toMatchObject({ sent: 1, remaining: 0 });
+    expect(calls[0].url).toBe("/api/transfers/4f1c/offline-send");
+    expect(JSON.parse(calls[0].init.body as string)).toEqual(request);
+    expect(areas.meta.get("transfers:detail:4f1c")).toEqual({ transfer: { transferId: "4f1c", status: "InTransit" } });
+  });
+
   it("stops at the first entry that did not reach the centre and keeps the rest in order", async () => {
     const { storage, areas } = memory({ meta: { "background:device": device }, outbox: [entry("a", 1), entry("b", 2)] });
     const fetch = vi.fn(async () => { throw new TypeError("Failed to fetch"); });

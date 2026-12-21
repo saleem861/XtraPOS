@@ -22,6 +22,8 @@ import { offlineStore } from "./store";
  * إلغاء التثبيت والحذف يحتاجان المركز.
  */
 export const TRANSFER_RECEIVE_KIND = "transfer-receive";
+/** تحويل ثُبّت دون اتصال: يُحفظ ويُثبَّت على المركز بطلب واحد (من الصفحة أو عامل الخدمة في الخلفية). */
+export const TRANSFER_SEND_KIND = "transfer-send";
 export const OFFLINE_RECEIVED_TEXT = "تم تأكيد الاستلام دون اتصال — يُرسل للمركز عند عودة الاتصال";
 
 type TransferClient = ReturnType<typeof createTransferClient>;
@@ -51,7 +53,7 @@ async function reach<T>(call: () => Promise<T>): Promise<T | null> {
 
 const listKey = (filters: TransferFilters, incoming: boolean) =>
   incoming ? "transfers:incoming" : `transfers:list:${filters.from}|${filters.to}|${filters.fromBranchId}|${filters.toBranchId}|${filters.status}`;
-const detailKey = (transferId: string) => `transfers:detail:${transferId}`;
+export const detailKey = (transferId: string) => `transfers:detail:${transferId}`;
 
 async function remember<T>(key: string, value: T): Promise<T> {
   await offlineStore().put("meta", key, value).catch(() => undefined);
@@ -188,5 +190,26 @@ export function transferReceiveSender(session: DeviceSession) {
     if (response.status === 401) return { outcome: "retry", reason: "سجّل الدخول متصلاً لإرسال تأكيد الاستلام." };
     if (response.status >= 500 || response.status === 408 || response.status === 429) return { outcome: "retry", reason: body.message || "المركز غير متاح الآن." };
     return { outcome: "rejected", reason: body.message || "رفض المركز تأكيد الاستلام." };
+  };
+}
+
+/** مُرسِل التحويل المثبّت دون اتصال (inventory/transferOutbox.ts يضعه في الطابور). «كان وصار» يحسبها المركز لحظة الوصول. */
+export function transferSendSender(session: DeviceSession) {
+  return async (entry: OutboxEntry): Promise<SendResult> => {
+    const { transferId, request } = entry.payload as { transferId: string; request: unknown };
+    const response = await fetch(`/api/transfers/${encodeURIComponent(transferId)}/offline-send`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", ...deviceHeaders(session), "X-XtraPOS-Background": "1", ...(await uploadGrantHeaders()) },
+      body: JSON.stringify(request),
+    });
+    if (response.ok) {
+      await offlineStore().put("meta", detailKey(transferId), await response.json()).catch(() => undefined);
+      return { outcome: "sent" };
+    }
+    const body = (await response.json().catch(() => ({}))) as { message?: string };
+    if (response.status === 401) return { outcome: "retry", reason: "سجّل الدخول متصلاً لتثبيت التحويل." };
+    if (response.status >= 500 || response.status === 408 || response.status === 429) return { outcome: "retry", reason: body.message || "المركز غير متاح الآن." };
+    return { outcome: "rejected", reason: body.message || "رفض المركز تثبيت التحويل." };
   };
 }

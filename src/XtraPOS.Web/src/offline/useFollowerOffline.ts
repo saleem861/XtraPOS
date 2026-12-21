@@ -5,7 +5,7 @@ import { isOnline, startConnectionWatch, subscribeConnection } from "./connectio
 import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
 import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
-import { TRANSFER_RECEIVE_KIND, transferReceiveSender } from "./offlineTransfers";
+import { TRANSFER_RECEIVE_KIND, TRANSFER_SEND_KIND, transferReceiveSender, transferSendSender } from "./offlineTransfers";
 import { CUSTOMER_KIND, customerPageLoader, customerSender, MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender, syncCustomers } from "./offlineCustomers";
 import { itemPageLoader, readSyncMark, syncItems, type ItemPageLoader } from "./snapshot";
 
@@ -57,6 +57,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
       registerOutboxSender(CUSTOMER_KIND, customerSender(session)),
       registerOutboxSender(MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender(session)),
       registerOutboxSender(TRANSFER_RECEIVE_KIND, transferReceiveSender(session)),
+      registerOutboxSender(TRANSFER_SEND_KIND, transferSendSender(session)),
     ];
     let running = false;
     let wasOnline = isOnline();

@@ -4,7 +4,7 @@ import type { DeviceSession } from "../types/setup";
 import { normalizeLoose, normalizeStrict } from "./arabicSearch";
 import { reportUnreachable, resetConnectionForTests } from "./connection";
 import { handledOffline } from "./onlineRequired";
-import { OFFLINE_RECEIVED_TEXT, transferClientFor, transferReceiveSender } from "./offlineTransfers";
+import { OFFLINE_RECEIVED_TEXT, transferClientFor, transferReceiveSender, transferSendSender } from "./offlineTransfers";
 import { pendingEntries, resetOutboxForTests } from "./outbox";
 import { syncItems, type OfflineItem } from "./snapshot";
 import { setOfflineStoreForTests } from "./store";
@@ -59,6 +59,19 @@ describe("transfers offline", () => {
     vi.stubGlobal("fetch", fetchMock);
     expect(await transferReceiveSender(session)(queued)).toEqual({ outcome: "sent" });
     expect(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)).toEqual({ lines: [{ lineId: "l1", receivedQuantity: 9 }] });
+  });
+
+  it("uploads a transfer confirmed offline in one call and treats rejection and outage apart", async () => {
+    const entry = { id: "transfer-send:t1", kind: "transfer-send", payload: { transferId: "t1", request: { transferId: "t1", lines: [] } }, userId: "", createdAt: "", attempts: 0, status: "pending" as const };
+    const fetchMock = vi.fn(async () => json(detail));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await transferSendSender(session)(entry)).toEqual({ outcome: "sent" });
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/transfers/t1/offline-send");
+    expect(await transferClientFor(session).get("t1").catch(() => null)).not.toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ message: "الكمية لا تكفي" }, 400)));
+    expect(await transferSendSender(session)(entry)).toEqual({ outcome: "rejected", reason: "الكمية لا تكفي" });
+    vi.stubGlobal("fetch", vi.fn(async () => json({}, 503)));
+    expect((await transferSendSender(session)(entry)).outcome).toBe("retry");
   });
 
   it("asks for a connection to unsend, delete, or open a transfer never seen", async () => {

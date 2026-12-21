@@ -292,7 +292,31 @@ public sealed class TransferService(
     // الحفظ والحذف
     // ------------------------------------------------------------------
 
-    public async Task<object> SaveAsync(PosDeviceContext actor, SaveRequest request, bool isAdmin, CancellationToken cancellationToken)
+    /// <summary>
+    /// تثبيت تحويل حُفظ دون اتصال على الجهاز التابع (21 ديسمبر 2026): حفظ ثم تثبيت في طلب واحد يرسله الجهاز
+    /// (أو عامل الخدمة في الخلفية) برقم تحويل اختاره الجهاز، فإعادة الإرسال لا تُنشئ تحويلاً ثانياً ولا تثبّته مرتين.
+    /// «كان وصار» تُحسب هنا من كميات المركز لحظة الوصول.
+    /// </summary>
+    public async Task<object> OfflineSendAsync(PosDeviceContext actor, Guid transferId, SaveRequest request, bool isAdmin, CancellationToken cancellationToken)
+    {
+        if (transferId == Guid.Empty) throw new TransferException(NotFound, StatusCodes.Status404NotFound);
+        string? status;
+        await using (var central = await OpenCentralAsync(cancellationToken))
+        await using (var read = new SqlCommand("SELECT Status FROM dbo.StockTransfers WHERE TransferID = @id AND BusinessID = @business;", central))
+        {
+            Id(read, "@id", transferId);
+            Id(read, "@business", actor.BusinessId);
+            status = await read.ExecuteScalarAsync(cancellationToken) as string;
+        }
+
+        // وصل في محاولة سابقة وانقطع الرد: يُعاد كما هو.
+        if (status is not null && status != TransferStatuses.Draft) return await GetAsync(actor, transferId, isAdmin, cancellationToken);
+        request.TransferId = status is null ? null : transferId;
+        await SaveAsync(actor, request, isAdmin, cancellationToken, status is null ? transferId : null);
+        return await SendAsync(actor, transferId, isAdmin, cancellationToken);
+    }
+
+    public async Task<object> SaveAsync(PosDeviceContext actor, SaveRequest request, bool isAdmin, CancellationToken cancellationToken, Guid? newTransferId = null)
     {
         var fromBranch = request.FromBranchId ?? Guid.Empty;
         var toBranch = request.ToBranchId ?? Guid.Empty;
@@ -342,7 +366,7 @@ public sealed class TransferService(
         }
 
         var existingId = request.TransferId is Guid requested && requested != Guid.Empty ? requested : (Guid?)null;
-        var transferId = existingId ?? Guid.NewGuid();
+        var transferId = existingId ?? (newTransferId is Guid chosen && chosen != Guid.Empty ? chosen : Guid.NewGuid());
         await using (var save = new SqlCommand(
             """
             SET XACT_ABORT ON;

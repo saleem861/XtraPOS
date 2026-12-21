@@ -60,6 +60,8 @@
         return { url: "/api/customers/" + encodeURIComponent(payload.customerId) + "/membership/exception" };
       case "transfer-receive":
         return { url: "/api/transfers/" + encodeURIComponent(payload.transferId) + "/receive", body: JSON.stringify({ lines: payload.lines }), json: true };
+      case "transfer-send":
+        return { url: "/api/transfers/" + encodeURIComponent(payload.transferId) + "/offline-send", body: JSON.stringify(payload.request), json: true };
       default:
         return null;
     }
@@ -77,7 +79,7 @@
     } else if (entry.kind === "customer") {
       const saved = await store.get("customers", payload.customerId);
       if (saved) await store.put("customers", payload.customerId, Object.assign({}, saved, { pendingUpload: false }));
-    } else if (entry.kind === "transfer-receive") {
+    } else if (entry.kind === "transfer-receive" || entry.kind === "transfer-send") {
       const detail = await response.json().catch(() => undefined);
       if (detail !== undefined) await store.put("meta", "transfers:detail:" + payload.transferId, detail).catch(() => undefined);
     }
@@ -88,6 +90,7 @@
     customer: "رفض المركز الزبون",
     "customer-membership-exception": "تعذر تسجيل تخطي العضوية.",
     "transfer-receive": "رفض المركز تأكيد الاستلام.",
+    "transfer-send": "رفض المركز تثبيت التحويل.",
   };
 
   // ---------------------------------------------------------------- الإرسال
