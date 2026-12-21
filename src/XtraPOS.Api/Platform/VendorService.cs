@@ -38,7 +38,8 @@ public sealed record VendorDevice(
     DateTime? LastSeenAt,
     string? LastSeenIp,
     bool FingerprintBound,
-    DateTime? DuplicateFlaggedAt);
+    DateTime? DuplicateFlaggedAt,
+    string SlotState = LicenseSlots.Used);
 
 public sealed record VendorEvent(long EventId, DateTime OccurredAt, Guid? LicenseId, string? CompanyName, string EventType, string? Detail, string? Address);
 
@@ -155,10 +156,10 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT license.LicenseID, license.CompanyName, license.Kind, license.CodeHint, license.MaxBranches, license.MaxDevices,
                    (SELECT COUNT(*) FROM dbo.CompanyBranches AS branch WHERE branch.CompanyID = company.CompanyID),
-                   (SELECT COUNT(*) FROM dbo.CompanyDevices AS device WHERE device.CompanyID = company.CompanyID AND device.IsActive = 1),
+                   (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = company.CompanyID AND {LicenseSlots.CountedSql}),
                    license.ExpiresAt, license.Note, license.CentralServer, license.CentralPort, license.CentralDatabase,
                    license.CreatedAt, license.ActivatedAt, license.SuspendedAt
             FROM dbo.Licenses AS license
@@ -332,6 +333,14 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
     /// أجهزة شركة الترخيص كما يعرفها الموقع: للتأكد قبل تفعيل الحالة الموقّعة أن كل نقطة حية مسجّلة وتتصل،
     /// ولرؤية الأجهزة المكررة. البصمة نفسها لا تُعرض، فقط هل رُبطت.
     /// </summary>
+    public async Task<Guid?> CompanyIdAsync(Guid licenseId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT CompanyID FROM dbo.Companies WHERE LicenseID = @license;", connection);
+        command.Parameters.Add("@license", SqlDbType.UniqueIdentifier).Value = licenseId;
+        return await command.ExecuteScalarAsync(cancellationToken) as Guid?;
+    }
+
     public async Task<IReadOnlyList<VendorDevice>> DevicesAsync(Guid licenseId, CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
@@ -339,7 +348,7 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
             """
             SELECT device.DeviceID, device.Kind, device.Name, device.PosNumber, branch.Name, device.IsActive,
                    device.RegisteredAt, device.LastSeenAt, device.LastSeenIp,
-                   CASE WHEN device.FingerprintHash IS NULL THEN 0 ELSE 1 END, device.DuplicateFlaggedAt
+                   CASE WHEN device.FingerprintHash IS NULL THEN 0 ELSE 1 END, device.DuplicateFlaggedAt, device.SlotState
             FROM dbo.CompanyDevices AS device
             JOIN dbo.Companies AS company ON company.CompanyID = device.CompanyID
             LEFT JOIN dbo.CompanyBranches AS branch ON branch.CompanyID = device.CompanyID AND branch.BranchID = device.BranchID
@@ -363,7 +372,8 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
                 reader.IsDBNull(7) ? null : Utc(reader.GetDateTime(7)),
                 reader.IsDBNull(8) ? null : reader.GetString(8),
                 reader.GetInt32(9) == 1,
-                reader.IsDBNull(10) ? null : Utc(reader.GetDateTime(10))));
+                reader.IsDBNull(10) ? null : Utc(reader.GetDateTime(10)),
+                reader.GetString(11)));
         }
 
         return rows;

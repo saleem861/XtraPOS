@@ -138,7 +138,7 @@ describe("«فرع تابع»", () => {
 
     expect(screen.getByRole("button", { name: /إنشاء قاعدة بيانات خاصة \(جهاز مبيعات وفوترة\)/ })).toBeTruthy();
     expect(calls.some((call) => call.url === "/api/central-host/devices")).toBe(false);
-    await user.click(screen.getByRole("button", { name: /ربط بقاعدة البيانات \(جرد واستطلاع فقط\)/ }));
+    await user.click(screen.getByRole("button", { name: /ربط بقاعدة البيانات/ }));
 
     await vi.waitFor(() => expect(onRegistered).toHaveBeenCalled());
     expect(onOwnDatabase).not.toHaveBeenCalled();

@@ -16,6 +16,8 @@ export interface AdminDevice {
   kind: "Phone" | "FollowerComputer" | "Computer" | string;
   platform: string | null;
   stopped: boolean;
+  /** رُبط ولم يدخل عليه موظف بعد: لا يُحسب من الترخيص. */
+  setupPending?: boolean;
   isCurrent: boolean;
   lastSeenAt: string | null;
   lastUser: DeviceWorker | null;

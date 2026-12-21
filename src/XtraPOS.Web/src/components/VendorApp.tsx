@@ -437,6 +437,14 @@ export function LinkQrPanel({ qr, busy, onRenew, onClose }: {
   );
 }
 
+function deviceState(device: VendorDevice): string {
+  if (!device.isActive) return "موقوف";
+  if (device.slotState === "Pending") return "لم يكتمل إعداده (لا يُحسب)";
+  if (device.slotState === "Stopped") return "مفصول (لا يُحسب)";
+  if (device.slotState === "Removed") return "أُلغي ربطه (لا يُحسب)";
+  return "فعّال";
+}
+
 function DeviceList({ rows, companyName }: { rows: VendorDevice[]; companyName: string }) {
   if (rows.length === 0) return <p className="form-notice">لا أجهزة مسجّلة لشركة «{companyName}» بعد.</p>;
   return (
@@ -459,7 +467,7 @@ function DeviceList({ rows, companyName }: { rows: VendorDevice[]; companyName: 
             <td>{device.kind === "Phone" ? "موبايل" : "حاسوب"}</td>
             <td>{device.branchName ?? "—"}</td>
             <td>{device.posNumber ?? "—"}</td>
-            <td>{device.isActive ? "فعّال" : "موقوف"}</td>
+            <td>{deviceState(device)}</td>
             <td>{device.lastSeenAt ? `${formatDateTime(device.lastSeenAt)}${device.lastSeenIp ? ` (${device.lastSeenIp})` : ""}` : "لم يتصل"}</td>
             <td>
               {device.kind === "Phone" ? "—" : device.fingerprintBound ? "مربوطة" : "غير مربوطة"}

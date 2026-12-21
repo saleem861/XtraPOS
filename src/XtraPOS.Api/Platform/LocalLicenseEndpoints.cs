@@ -43,7 +43,7 @@ public static class LocalLicenseEndpoints
             {
                 var companyId = await FollowerCompanyAsync(http, cancellationToken);
                 if (companyId is null) return Results.Ok(new LocalLicenseView(false, false, SiteOrigin(http), null, null));
-                var company = await licenses.CompanyForFollowerAsync(companyId.Value, cancellationToken);
+                var company = await licenses.CompanyForFollowerAsync(companyId.Value, cancellationToken, http.RequestServices.GetService<CompanyCentralResolver>());
                 return Results.Ok(new LocalLicenseView(true, false, SiteOrigin(http), company, null));
             }));
 

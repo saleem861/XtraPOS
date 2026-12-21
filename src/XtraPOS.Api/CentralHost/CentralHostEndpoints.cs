@@ -715,10 +715,20 @@ public static class CentralHostEndpoints
             }
 
             throttle.Succeed(key);
+            await ClaimSlotAsync(http, device, cancellationToken);
             await identity.SignInAsync(http, user, device);
             await CentralHostIdentity.RecordLoginAsync(central, device.DeviceId, user.UserId, cancellationToken);
             return Results.Ok(new { user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
         });
+    }
+
+    /// <summary>أول دخول موظف يُكمل إعداد الجهاز: عنده فقط يُحسب من حد أجهزة الترخيص (المالك 21 ديسمبر 2026).</summary>
+    private static async Task ClaimSlotAsync(HttpContext http, HostDevice device, CancellationToken cancellationToken)
+    {
+        if (http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>() is { Enabled: true } companies)
+        {
+            await companies.ClaimSlotAsync(device.DeviceId, http.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        }
     }
 
     private static async Task<IResult> MeAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken) =>
@@ -887,6 +897,7 @@ public static class CentralHostEndpoints
             }
 
             throttle.Succeed(key);
+            await ClaimSlotAsync(http, device, cancellationToken);
             await identity.SignInAsync(http, user, device);
             await CentralHostIdentity.RecordLoginAsync(central, device.DeviceId, user.UserId, cancellationToken);
             return Results.Ok(new { user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });

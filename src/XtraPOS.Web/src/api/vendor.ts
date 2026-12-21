@@ -173,6 +173,8 @@ export interface VendorDevice {
   lastSeenIp: string | null;
   fingerprintBound: boolean;
   duplicateFlaggedAt: string | null;
+  /** Used = يُحسب من حد الأجهزة، وما عداه لا يُحسب. */
+  slotState?: "Used" | "Pending" | "Stopped" | "Removed" | string;
 }
 
 export const listDevices = (licenseId: string) =>
