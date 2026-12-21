@@ -126,6 +126,7 @@ export function TransfersScreen({ session, userName = "", start = "menu", onBack
         key={view.transferId ?? `new-${view.nonce}`}
         client={client}
         companyName={session.businessName}
+        background={!!session.follower}
         userName={userName}
         transferId={view.transferId}
         restore={view.restore ?? null}
@@ -213,8 +214,10 @@ interface LiveQuantity {
   to: number | null;
 }
 
-function TransferEditor({ client, companyName, userName, transferId, restore, onBack }: {
+function TransferEditor({ client, companyName, userName, transferId, restore, background = false, onBack }: {
   client: TransferClient;
+  /** الحاسوب التابع: التحويل المثبّت دون اتصال يُرفع في الخلفية (طابور الجهاز). */
+  background?: boolean;
   companyName: string;
   userName: string;
   transferId: string | null;
@@ -614,12 +617,16 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     } catch (cause) {
       if (cause instanceof TransferOfflineError) {
         // لا اتصال: لا توقف. يُحفظ على هذا الجهاز ويُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال.
-        const id = queueTransferSend(client, transferIdRef.current, { ...body, transferId: transferIdRef.current }, { ...backupData, transferId: transferIdRef.current });
+        const id = queueTransferSend(client, transferIdRef.current, { ...body, transferId: transferIdRef.current }, { ...backupData, transferId: transferIdRef.current }, { background });
         setPendingSend(id);
+        // رقم التحويل الذي اختاره الجهاز: يُرفع به، فتعديل لاحق أو إعادة تثبيت لا تُنشئ تحويلاً ثانياً.
+        transferIdRef.current = readTransferOutbox().find((entry) => entry.id === id)?.transferId ?? transferIdRef.current;
         setDirty(false);
         clearDraftBackup(TRANSFER_BACKUP_KEY);
         setAutosave({ kind: "idle" });
-        setInfo("لا اتصال بالمركز الآن: حُفظ التحويل على هذا الجهاز، وسيُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال. تابع عملك.");
+        setInfo(background
+          ? "لا اتصال بالمركز الآن: حُفظ التحويل على هذا الجهاز، ويُثبَّت تلقائياً فور عودة الاتصال ولو أُغلق البرنامج. «كان وصار» تُحسب عند وصوله للمركز. تابع عملك."
+          : "لا اتصال بالمركز الآن: حُفظ التحويل على هذا الجهاز، وسيُثبَّت ويُرحَّل تلقائياً عند عودة الاتصال. تابع عملك.");
       } else {
         setError(message(cause, "تعذر تثبيت التحويل."));
       }
@@ -639,6 +646,7 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
         setError("");
         setInfo(sentText(event.detail));
       } else {
+        if (event.transferId !== undefined) transferIdRef.current = event.transferId;
         setDirty(true);
         setInfo("");
         setError(`${event.message} لم يُثبَّت التحويل؛ عدّله أو ثبّته مرة أخرى.`);

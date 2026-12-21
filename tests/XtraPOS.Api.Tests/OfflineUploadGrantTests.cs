@@ -33,6 +33,8 @@ public sealed class OfflineUploadGrantTests
     [InlineData("POST", "/api/customers", true)]
     [InlineData("POST", "/api/customers/0b5d3a52-2f1c-4c55-9a0e-4b0a7c1d2e3f/membership/exception", true)]
     [InlineData("POST", "/api/transfers/0b5d3a52-2f1c-4c55-9a0e-4b0a7c1d2e3f/receive", true)]
+    [InlineData("POST", "/api/transfers/0b5d3a52-2f1c-4c55-9a0e-4b0a7c1d2e3f/offline-send", true)]
+    [InlineData("POST", "/api/transfers/0b5d3a52-2f1c-4c55-9a0e-4b0a7c1d2e3f/send", false)]
     [InlineData("GET", "/api/pos/checkout", false)]
     [InlineData("POST", "/api/customers/0b5d3a52-2f1c-4c55-9a0e-4b0a7c1d2e3f", false)]
     [InlineData("POST", "/api/cash/expenses", false)]

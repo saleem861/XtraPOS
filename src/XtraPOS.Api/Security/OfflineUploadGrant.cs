@@ -8,11 +8,11 @@ namespace XtraPOS.Api.Security;
 
 /// <summary>
 /// «رفع المحفوظ في الخلفية» (21 ديسمبر 2026): الجهاز التابع يرسل ما حُفظ دون اتصال (فواتير، زبائن، تخطي عضوية،
-/// تأكيد استلام) حتى وشاشة البرنامج مغلقة، من عامل الخدمة في المتصفح، حيث لا كوكي دخول غالباً
+/// تأكيد استلام، تحويل مثبّت) حتى وشاشة البرنامج مغلقة، من عامل الخدمة في المتصفح، حيث لا كوكي دخول غالباً
 /// (دخل الموظف دون اتصال، أو أُغلق المتصفح فذهب الكوكي).
 /// لذلك يأخذ الجهاز، كلما دخل موظف وهو متصل، «إذن رفع» موقّعاً من الخادم لهذا الجهاز وهذا الموظف، صالحاً 7 أيام
 /// (مدة الدخول دون اتصال نفسها). الإذن وحده لا يكفي: رأسا الجهاز (رقمه ورمزه) يُفحصان كالمعتاد، والموظف يجب أن يبقى
-/// فعالاً وله صلاحية الفرع، ولا يُقبل الإذن إلا لطرق الرفع الأربع بالضبط.
+/// فعالاً وله صلاحية الفرع، ولا يُقبل الإذن إلا لطرق الرفع هذه بالضبط.
 /// </summary>
 public static partial class OfflineUploadGrant
 {
@@ -65,7 +65,8 @@ public static partial class OfflineUploadGrant
         return path.Equals("/api/pos/checkout", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/customers", StringComparison.OrdinalIgnoreCase)
             || MembershipExceptionPath().IsMatch(path)
-            || TransferReceivePath().IsMatch(path);
+            || TransferReceivePath().IsMatch(path)
+            || TransferOfflineSendPath().IsMatch(path);
     }
 
     /// <summary>
@@ -98,4 +99,7 @@ public static partial class OfflineUploadGrant
 
     [GeneratedRegex(@"^/api/transfers/[0-9a-fA-F-]{36}/receive$")]
     private static partial Regex TransferReceivePath();
+
+    [GeneratedRegex(@"^/api/transfers/[0-9a-fA-F-]{36}/offline-send$")]
+    private static partial Regex TransferOfflineSendPath();
 }

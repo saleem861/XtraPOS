@@ -1,6 +1,6 @@
 import { Check, CloudUpload, WifiOff } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { readTransferOutbox, subscribeTransferOutbox } from "../inventory/transferOutbox";
+import { localTransferOutboxCount, subscribeTransferOutbox } from "../inventory/transferOutbox";
 import { connectionState, subscribeConnection } from "./connection";
 import { outboxCounts, refreshOutboxCounts, subscribeOutbox } from "./outbox";
 
@@ -16,11 +16,11 @@ export function followerConnectionLabel(online: boolean, pending: number, reject
 export function FollowerConnectionBadge({ lastSyncAt }: { lastSyncAt?: string | null }) {
   const connection = useSyncExternalStore(subscribeConnection, connectionState);
   const counts = useSyncExternalStore(subscribeOutbox, outboxCounts);
-  // التحويلات المثبّتة دون اتصال لها صندوقها (inventory/transferOutbox.ts): تُحسب مع ما ينتظر الإرسال.
-  const [transfers, setTransfers] = useState(() => readTransferOutbox().length);
+  // تحويلات قديمة في صندوقها (inventory/transferOutbox.ts) خارج طابور الجهاز: تُحسب مع ما ينتظر الإرسال.
+  const [transfers, setTransfers] = useState(localTransferOutboxCount);
   useEffect(() => {
     void refreshOutboxCounts();
-    return subscribeTransferOutbox(() => setTransfers(readTransferOutbox().length));
+    return subscribeTransferOutbox(() => setTransfers(localTransferOutboxCount()));
   }, []);
   const pending = counts.pending + transfers;
   const { tone, text } = followerConnectionLabel(connection.online, pending, counts.rejected);

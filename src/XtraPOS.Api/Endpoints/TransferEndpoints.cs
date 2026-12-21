@@ -29,6 +29,9 @@ public static class TransferEndpoints
             Run(http, auth, permissions, token, (actor, _) => service.DeleteAsync(actor, transferId, token)));
         group.MapPost("/{transferId:guid}/send", (Guid transferId, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
             Run(http, auth, permissions, token, (actor, access) => service.SendAsync(actor, transferId, access.IsAdmin, token)));
+        // تحويل ثُبّت دون اتصال على الجهاز التابع: حفظ وتثبيت معاً برقم من الجهاز (يُرسل من الصفحة أو في الخلفية).
+        group.MapPost("/{transferId:guid}/offline-send", (Guid transferId, TransferService.SaveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, (actor, access) => service.OfflineSendAsync(actor, transferId, body ?? new(), access.IsAdmin, token)));
         group.MapPost("/{transferId:guid}/receive", (Guid transferId, TransferService.ReceiveRequest? body, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
             Run(http, auth, permissions, token, (actor, access) => service.ReceiveAsync(actor, transferId, body ?? new(), access.IsAdmin, token)));
         group.MapPost("/{transferId:guid}/unsend", (Guid transferId, HttpContext http, AuthService auth, PermissionService permissions, TransferService service, CancellationToken token) =>
