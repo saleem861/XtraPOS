@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowLeft, CircleCheck, Pencil, Save, Send, ShieldCheck, Tag } from "lucide-react";
 import { SetupClientError, deviceHeaders } from "../api/client";
-import { createCustomerClient, type CreditPolicy, type CustomerWriteBody, type SpecialPriceRow } from "../api/customers";
+import { type CreditPolicy, type CustomerWriteBody, type SpecialPriceRow } from "../api/customers";
+import { customerClientFor, OFFLINE_CUSTOMER_SAVED, queueMembershipException } from "../offline/offlineCustomers";
+import { offlineItemClient, offlinePricingClient } from "../offline/offlineSale";
 import { createItemClient } from "../api/items";
 import { distinctBy } from "../distinct";
 import { createPricingClient } from "../api/pricing";
@@ -106,9 +108,9 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
   readOnly?: boolean;
   hideCredit?: boolean;
 }) {
-  const customers = useMemo(() => createCustomerClient(session), [session]);
-  const items = useMemo(() => createItemClient(session), [session]);
-  const pricing = useMemo(() => createPricingClient(session), [session]);
+  const customers = useMemo(() => customerClientFor(session), [session]);
+  const items = useMemo(() => offlineItemClient(session, createItemClient(session)), [session]);
+  const pricing = useMemo(() => offlinePricingClient(session, createPricingClient(session)), [session]);
   const [codes, setCodes] = useState<CallingCodeOption[]>(fallbackCallingCodes);
   const [classifications, setClassifications] = useState<{ customerClassificationId: string; name: string }[]>([]);
   const [priceTypes, setPriceTypes] = useState<{ priceTypeId: string; priceCode: string; priceName: string }[]>([]);
@@ -589,7 +591,9 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
           }
         }
         if (!customerId && skipMembership && !customerFailure) {
-          await fetch(`/api/customers/${saved.customerId}/membership/exception`, { method: "POST", credentials: "same-origin" });
+          // زبون حُفظ دون اتصال: «تخطي العضوية» يُرسل بعده بالترتيب.
+          if (saved.offline) await queueMembershipException(saved.customerId);
+          else await fetch(`/api/customers/${saved.customerId}/membership/exception`, { method: "POST", credentials: "same-origin" });
         }
       }
       let creditFailure = "";
@@ -628,6 +632,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
         else applyLoaded({ ...sent, customerNumber, priceCode: saved.priceCode, rowVersion: saved.rowVersion, priceTypeId: saved.priceTypeId ?? sent.priceTypeId });
         setRecordVersion(saved.rowVersion || fresh?.rowVersion || "");
       }
+      if (saved.offline) setMessage(OFFLINE_CUSTOMER_SAVED);
       setSaveUi("success");
     } catch (error) {
       setSaveUi("idle");

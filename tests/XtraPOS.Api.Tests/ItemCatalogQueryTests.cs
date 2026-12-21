@@ -56,6 +56,41 @@ public sealed class ItemCatalogQueryTests(BranchApiFixture fixture)
     }
 
     [Fact]
+    public async Task OfflineSnapshot_PagesByItemNumberWithUnitsAndStoppedItems()
+    {
+        await CleanupAsync();
+        var firstId = await InsertItemAsync("T5UI-OS1", "قهوة للتابع", true, false);
+        await InsertItemAsync("T5UI-OS2", "صنف موقوف للتابع", false, false);
+        await InsertItemAsync("T5UI-OS3", "شاي ممنوع للتابع", true, true);
+        await ExecuteAsync(
+            $"""
+            INSERT INTO dbo.ItemUnits (ItemUnitID, ItemID, UnitsPerPackage, IsBaseUnit, IsActive, CreatedAt, UpdatedAt)
+            VALUES (NEWID(), '{firstId}', 12, 0, 1, SYSUTCDATETIME(), SYSUTCDATETIME()),
+                   (NEWID(), '{firstId}', 6, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+            """);
+        try
+        {
+            await using var scope = fixture.Factory.Services.CreateAsyncScope();
+            var catalog = scope.ServiceProvider.GetRequiredService<ItemCatalogService>();
+
+            var page = await catalog.OfflineSnapshotPageAsync("T5UI-OR", 2, Guid.Empty, CancellationToken.None);
+            Assert.Equal(["T5UI-OS1", "T5UI-OS2"], page.Items.Select(item => item.ItemNumber).ToArray());
+            Assert.Equal("T5UI-OS2", page.Next);
+            Assert.False(page.Items[1].IsActive);
+            // الوحدة الموقوفة لا تُرسل.
+            Assert.Equal([12m], page.Items[0].Units.Select(unit => unit.UnitsPerPackage).ToArray());
+
+            var next = await catalog.OfflineSnapshotPageAsync(page.Next, 1, Guid.Empty, CancellationToken.None);
+            Assert.Equal("T5UI-OS3", next.Items.Single().ItemNumber);
+            Assert.True(next.Items.Single().IsProhibited);
+        }
+        finally
+        {
+            await CleanupAsync();
+        }
+    }
+
+    [Fact]
     public async Task CatalogList_ReturnsKnownItemsWhenInventoryTablesAreEmpty()
     {
         await ExecuteAsync("DELETE FROM dbo.Items WHERE ItemNumber IN (N'1087', N'1360', N'50', N'150');");

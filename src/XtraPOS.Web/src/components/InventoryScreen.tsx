@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import {
-  createInventoryClient,
-  errorStatus,
-  type InventoryBranch,
-  type InventoryConfiguration,
-  type InventoryItem,
-  type InventoryLookup,
-  type InventorySession,
-  type InventoryType,
-} from "../api/inventory";
+import { createInventoryClient, errorStatus, type InventoryBranch, type InventoryConfiguration, type InventoryItem, type InventoryLookup, type InventorySession, type InventoryType } from "../api/inventory";
+import { inventoryClientFor } from "../offline/offlineInventory";
 import { createBranchLocationClient, currentPosition, wrongBranchAt, type BranchLocation } from "../api/branchLocations";
 import { createInventoryReviewClient } from "../api/inventoryReview";
 import { createShortageClient } from "../api/shortages";
@@ -112,9 +104,9 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   const [wrongBranch, setWrongBranch] = useState<BranchLocation | null>(null);
   const locationCheck = useRef(0);
   const branchLocations = useRef<BranchLocation[] | null>(null);
-  const baseClient = useMemo(() => createInventoryClient(session), [session]);
+  const baseClient = useMemo(() => inventoryClientFor(session), [session]);
 
-  const client = useMemo(() => createInventoryClient(session, branch?.branchId ?? ""), [session, branch]);
+  const client = useMemo(() => inventoryClientFor(session, branch?.branchId ?? ""), [session, branch]);
   const reviewClient = useMemo(() => createInventoryReviewClient(session), [session]);
   const shortageClient = useMemo(() => createShortageClient(session), [session]);
   const panelBack = useRef<BackHandler | null>(null);
@@ -133,7 +125,7 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   // تثبيت بقي على الجهاز (أُغلقت الشاشة أو انقطع المركز): يُكمَل الآن. ورفضٌ نهائي في الخلفية يظهر هنا.
   useEffect(() => {
     for (const job of storedFinalizeJobs()) {
-      const jobClient = createInventoryClient(session, job.branchId);
+      const jobClient = inventoryClientFor(session, job.branchId);
       void runFinalizeJob(job, (next) => jobClient.finalize(next.sessionId, next.counts));
     }
     const show = (failures: FinalizeFailure[]) => {

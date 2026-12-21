@@ -50,6 +50,17 @@ public sealed class MembershipRoutingService(
     public async Task<bool> ContinueWithDiscountAsync(Guid businessId, CancellationToken cancellationToken) =>
         (await CachedRulesAsync(businessId, cancellationToken)).ContinueWithDiscount;
 
+    /// <summary>
+    /// هل قد يُطلب التحقق من زبون اليوم (قاعدة فعالة، أو «كل الأعضاء»)؟ للحاسوب التابع دون اتصال:
+    /// زبون لم يُعرف قراره يُسعَّر بالمستوى الأدنى إن كان التحقق ممكناً (قرار المالك 21 ديسمبر 2026).
+    /// </summary>
+    public async Task<bool> MayRequireVerificationAsync(Guid businessId, CancellationToken cancellationToken)
+    {
+        var set = await CachedRulesAsync(businessId, cancellationToken);
+        var today = MembershipCalendar.Today();
+        return set.AllMembers || set.Rules.Any(rule => MembershipRoutingRules.IsActiveOn(rule, today));
+    }
+
     public async Task<MembershipRoutingDecision> DecideAsync(Guid businessId, Guid customerId, CancellationToken cancellationToken)
     {
         var set = await CachedRulesAsync(businessId, cancellationToken);

@@ -265,6 +265,85 @@ public sealed class ItemCatalogService(BranchDbContext db)
         return new ItemPageResult(items, totalCount, page, pageSize);
     }
 
+    /// <summary>
+    /// نسخة الأصناف للجهاز التابع بلا اتصال (21 ديسمبر 2026): صفحات مرتبة برقم الصنف (after = آخر رقم في الصفحة السابقة).
+    /// كل الأصناف (الفعالة والموقوفة) مع أسماء البحث المطبّعة ووحداتها الفعالة، وسعر كل نوع سعر لهذا الفرع
+    /// (سعر الفرع إن وُجد، وإلا السعر العام؛ كما في PricingResolver بلا زبون). بلا تكلفة.
+    /// </summary>
+    public async Task<OfflineItemPage> OfflineSnapshotPageAsync(string? after, int take, Guid branchId, CancellationToken cancellationToken)
+    {
+        take = take is < 1 or > OfflineItemPage.MaxTake ? OfflineItemPage.MaxTake : take;
+        var query = db.Items.AsNoTracking();
+        if (!string.IsNullOrEmpty(after))
+        {
+            query = query.Where(item => string.Compare(item.ItemNumber, after) > 0);
+        }
+
+        var items = await query
+            .OrderBy(item => item.ItemNumber)
+            .Take(take)
+            .Select(item => new
+            {
+                item.ItemId,
+                item.ItemNumber,
+                item.ItemName,
+                item.ItemNameSearchStrict,
+                item.ItemNameSearchLoose,
+                item.ItemType,
+                item.Classification,
+                item.IsActive,
+                item.IsProhibited,
+                item.UpdatedAt,
+            })
+            .ToListAsync(cancellationToken);
+
+        var ids = items.Select(item => item.ItemId).ToList();
+        var units = await db.ItemUnits.AsNoTracking()
+            .Where(unit => ids.Contains(unit.ItemId) && unit.IsActive)
+            .Select(unit => new { unit.ItemId, unit.UnitsPerPackage, unit.InternalUnitItemNumber, unit.IsBaseUnit })
+            .ToListAsync(cancellationToken);
+        var unitsByItem = units.ToLookup(unit => unit.ItemId);
+        var prices = await (
+                from price in db.ItemPrices.AsNoTracking()
+                join type in db.PriceTypes.AsNoTracking() on price.PriceTypeId equals type.PriceTypeId
+                where ids.Contains(price.ItemId) && price.IsActive && type.IsActive
+                    && (price.BranchId == branchId || price.BranchId == null)
+                select new { price.ItemId, price.PriceTypeId, type.PriceCode, price.BranchId, price.Price })
+            .ToListAsync(cancellationToken);
+        var pricesByItem = prices
+            .GroupBy(price => (price.ItemId, price.PriceTypeId))
+            .Select(group => group.OrderBy(price => price.BranchId == branchId ? 0 : 1).First())
+            .ToLookup(price => price.ItemId);
+
+        var rows = items.Select(item => new OfflineItem(
+                item.ItemId,
+                item.ItemNumber,
+                item.ItemName,
+                item.ItemNameSearchStrict,
+                item.ItemNameSearchLoose,
+                item.ItemType,
+                item.Classification,
+                item.IsActive,
+                item.IsProhibited,
+                unitsByItem[item.ItemId]
+                    .OrderByDescending(unit => unit.IsBaseUnit)
+                    .ThenBy(unit => unit.UnitsPerPackage)
+                    .Select(unit => new OfflineItemUnit(unit.UnitsPerPackage, unit.InternalUnitItemNumber, unit.IsBaseUnit))
+                    .ToList(),
+                pricesByItem[item.ItemId]
+                    .OrderBy(price => price.PriceCode)
+                    .Select(price => new OfflineItemPrice(
+                        price.PriceTypeId,
+                        price.PriceCode,
+                        price.Price,
+                        price.BranchId == branchId ? PriceSources.BranchOverride : PriceSources.SharedDefault))
+                    .ToList(),
+                item.UpdatedAt))
+            .ToList();
+
+        return new OfflineItemPage(rows, rows.Count == take ? rows[^1].ItemNumber : null);
+    }
+
     public async Task<ItemDetailView?> GetItemDetailAsync(Guid itemId, CancellationToken cancellationToken)
     {
         return await (
@@ -461,4 +540,28 @@ public sealed class ItemCatalogService(BranchDbContext db)
             item.IsProhibited,
             item.IsPublishedOnline,
             item.IsActive);
+}
+
+public sealed record OfflineItemUnit(decimal UnitsPerPackage, string? InternalUnitItemNumber, bool IsBaseUnit);
+
+public sealed record OfflineItemPrice(Guid PriceTypeId, string PriceCode, decimal Price, string PriceSource);
+
+public sealed record OfflineItem(
+    Guid ItemId,
+    string ItemNumber,
+    string ItemName,
+    string NameStrict,
+    string NameLoose,
+    string? ItemType,
+    string? Classification,
+    bool IsActive,
+    bool IsProhibited,
+    IReadOnlyList<OfflineItemUnit> Units,
+    IReadOnlyList<OfflineItemPrice> Prices,
+    DateTime UpdatedAt);
+
+/// <summary>Next: رقم آخر صنف في الصفحة لطلب الصفحة التالية، أو null إن انتهت الأصناف.</summary>
+public sealed record OfflineItemPage(IReadOnlyList<OfflineItem> Items, string? Next)
+{
+    public const int MaxTake = 2000;
 }
