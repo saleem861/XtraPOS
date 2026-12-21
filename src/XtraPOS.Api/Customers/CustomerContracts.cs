@@ -89,6 +89,12 @@ public sealed class CustomerWriteRequest
     public Guid? PasskeySessionId { get; set; }
     public Guid? MembershipAttemptId { get; set; }
     public List<CustomerSpecialPriceDraft>? SpecialPrices { get; set; }
+
+    /// <summary>
+    /// زبون سُجّل على الحاسوب التابع دون اتصال (قرار المالك 21 ديسمبر 2026): معرّفه أنشأه الجهاز (فتُربط به فواتيره المحفوظة،
+    /// وإعادة الإرسال لا تكرره)، ويُحفظ «غير محقق» لأن رمز التحقق لا يُرسل دون اتصال. يُقبل من الحاسوب التابع فقط.
+    /// </summary>
+    public Guid? OfflineCustomerId { get; set; }
 }
 
 public sealed class CustomerSpecialPriceDraft

@@ -10,6 +10,7 @@ import { isOnline, reportUnreachable } from "./connection";
 import { requireOnline } from "./onlineRequired";
 import { enqueue, flushOutbox, pendingEntries, type OutboxEntry, type SendResult } from "./outbox";
 import { offlineItems, type OfflineItem } from "./snapshot";
+import { needsStepDownOffline, offlineCustomer, type OfflineCustomer } from "./offlineCustomers";
 import { offlineStore } from "./store";
 
 /**
@@ -21,7 +22,7 @@ export const SALE_KIND = "sale";
 export const DEFAULT_PRICE_CODE = "Price0";
 export const OFFLINE_SAVED_MESSAGE = "تم البيع دون اتصال: حُفظت الفاتورة على هذا الجهاز، وستُرسل للمركز تلقائياً عند عودة الاتصال.";
 
-const CUSTOMER_REASON = "بيع لزبون محدد يحتاج اتصالاً بالمركز (أسعار الزبون ورصيده). يمكنك البيع دون اتصال لزبون عام: أزل الزبون من الفاتورة.";
+const CUSTOMER_MISSING_REASON = "هذا الزبون غير محفوظ على هذا الجهاز بعد. اتصل بالإنترنت ليحدّث البرنامج الزبائن، أو بِع لزبون عام.";
 const SCALE_REASON = "أصناف الوزن (الميزان) تحتاج اتصالاً بالمركز لتسعيرها. يمكنك بيع الأصناف الأخرى دون اتصال.";
 const PAYMENT_REASON = "دون اتصال يُقبل الدفع نقداً أو بالبطاقة فقط.";
 const NO_ITEMS_REASON = "لا توجد نسخة محفوظة من الأصناف على هذا الجهاز بعد. اتصل بالإنترنت مرة واحدة ليحفظ البرنامج الأصناف، ثم يمكنك البيع دون اتصال.";
@@ -37,7 +38,32 @@ export function isConnectionFailure(error: unknown): boolean {
 }
 
 function priceOf(item: OfflineItem, code = DEFAULT_PRICE_CODE) {
-  return item.prices?.find((price) => price.priceCode === code) ?? null;
+  // «DealerPrice» و«Dealer» نفس المستوى (كما في PricingStepDown.LowerTypeAsync).
+  return item.prices?.find((price) => price.priceCode === code)
+    ?? item.prices?.find((price) => price.priceCode === `${code}Price`)
+    ?? null;
+}
+
+/** «توجيه التحقق»: المستوى الأدنى بدرجة (منقول من PricingStepDown في الخادم). */
+const LOWER: Record<string, string> = {
+  dealer: "MajorCustomer",
+  majorcustomer: "Price1",
+  price1: "Price2",
+  price2: "Price3",
+  price3: DEFAULT_PRICE_CODE,
+  specialcustomer: DEFAULT_PRICE_CODE,
+};
+
+export function normalizePriceCode(code: string | null | undefined): string {
+  let value = (code ?? "").trim();
+  if (value.length > 5 && value.toLocaleLowerCase().endsWith("price")) value = value.slice(0, -5);
+  return value || DEFAULT_PRICE_CODE;
+}
+
+export function lowerPriceCode(code: string | null | undefined): string {
+  const normal = normalizePriceCode(code);
+  if (normal.toLocaleLowerCase() === DEFAULT_PRICE_CODE.toLocaleLowerCase()) return DEFAULT_PRICE_CODE;
+  return LOWER[normal.toLocaleLowerCase()] ?? DEFAULT_PRICE_CODE;
 }
 
 /** بحث الأصناف في النسخة المحفوظة بترتيب بحث الخادم: الرقم، ثم الاسم المطابق، ثم ما يبدأ به، ثم ما يحتويه. */
@@ -90,26 +116,42 @@ export function searchItems(items: OfflineItem[], query: ItemQuery): ItemPage {
   };
 }
 
-/** تسعير صنف من النسخة المحفوظة (السعر العادي لهذا الفرع، كما يسعّر المركز بلا زبون). */
-export function offlineQuote(item: OfflineItem | undefined, customerId: string | null, now = new Date()): FixedQuote {
-  if (customerId) {
-    requireOnline(CUSTOMER_REASON);
-    throw new PricingClientError(CUSTOMER_REASON);
-  }
+/**
+ * تسعير صنف من النسخة المحفوظة كما يسعّره المركز (PricingResolver): بلا زبون السعر العادي؛ للزبون نوع سعره،
+ * وسعره الاستثنائي إن بلغت الكمية حدّه الأدنى؛ وبالمستوى الأدنى بدرجة بلا أسعار استثنائية إن رفض التحقق (stepDown).
+ */
+export function offlineQuote(
+  item: OfflineItem | undefined,
+  customer: OfflineCustomer | null,
+  options: { quantity?: string; applySpecial?: boolean; stepDown?: boolean; now?: Date } = {},
+): FixedQuote {
   if (!item) throw new PricingClientError("الصنف غير موجود في الأصناف المحفوظة على هذا الجهاز.");
   if (!item.isActive || item.isProhibited) throw new PricingClientError("الصنف غير متاح للبيع.");
-  const price = priceOf(item);
-  if (!price) throw new PricingClientError("لا يوجد سعر لهذا الصنف في البيانات المحفوظة.");
+  if (customer && !customer.isActive) throw new PricingClientError("الزبون غير فعال.");
+  const standard = priceOf(item);
+  let tier = standard;
+  if (customer) {
+    const code = options.stepDown ? lowerPriceCode(customer.priceCode) : normalizePriceCode(customer.priceCode);
+    tier = (!options.stepDown && customer.priceTypeId ? item.prices?.find((price) => price.priceTypeId === customer.priceTypeId) : undefined)
+      ?? priceOf(item, code)
+      ?? (options.stepDown ? standard : null);
+  }
+  if (!tier) throw new PricingClientError("لا يوجد سعر لهذا النوع.");
+  const quantity = Math.abs(Number(options.quantity ?? "1")) || 1;
+  const special = customer && options.applySpecial !== false && !options.stepDown
+    ? customer.specialPrices.find((price) => price.itemId === item.itemId)
+    : undefined;
+  const useSpecial = Boolean(special && special.minimumQuantity > 0 && quantity >= special.minimumQuantity);
   return {
     itemId: item.itemId,
     itemNumber: item.itemNumber,
     itemName: item.itemName,
-    priceTypeId: price.priceTypeId,
-    priceTypeCode: price.priceCode,
-    basePrice: String(price.price),
-    unitPrice: String(price.price),
-    priceSource: price.priceSource,
-    pricingResolvedAt: now.toISOString(),
+    priceTypeId: tier.priceTypeId,
+    priceTypeCode: tier.priceCode,
+    basePrice: String(standard?.price ?? tier.price),
+    unitPrice: String(useSpecial ? special!.specialPrice : tier.price),
+    priceSource: useSpecial ? "CustomerItemSpecial" : tier.priceSource,
+    pricingResolvedAt: (options.now ?? new Date()).toISOString(),
   };
 }
 
@@ -161,7 +203,18 @@ export function offlinePricingClient<T extends PricingClient>(session: DeviceSes
         }
       }
       const items = await savedItems();
-      return offlineQuote(items.find((item) => item.itemId === itemId), customerId);
+      let customer: OfflineCustomer | null = null;
+      let down = Boolean(stepDown);
+      if (customerId) {
+        customer = (await offlineCustomer(customerId)) ?? null;
+        if (!customer) {
+          requireOnline(CUSTOMER_MISSING_REASON);
+          throw new PricingClientError(CUSTOMER_MISSING_REASON);
+        }
+        // قرار المالك: من يُطلب منه التحقق عادةً يُسعَّر دون اتصال بالمستوى الأدنى.
+        down = down || await needsStepDownOffline(customerId);
+      }
+      return offlineQuote(items.find((item) => item.itemId === itemId), customer, { quantity, applySpecial, stepDown: down });
     },
     async resolveVariable(...args: never[]) {
       if (!workingOffline(session)) {
@@ -221,10 +274,6 @@ export interface OfflineSalePayload {
 
 /** فاتورة دون اتصال: يتحقق أنها مما يُباع دون اتصال، ويحسب الباقي كما يحسبه المركز. */
 export function offlineCompletedSale(cart: CartDraft, payments: CheckoutPayment[], saleNumber: number | null): CompletedSale {
-  if (cart.customerId) {
-    requireOnline(CUSTOMER_REASON);
-    throw new CheckoutClientError(CUSTOMER_REASON, "OFFLINE_CUSTOMER");
-  }
   if (cart.lines.some((line) => line.lineType !== "Fixed")) {
     requireOnline(SCALE_REASON);
     throw new CheckoutClientError(SCALE_REASON, "OFFLINE_SCALE");

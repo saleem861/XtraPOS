@@ -4,7 +4,9 @@ import { addFixedLine, createCart, type CartDraft } from "../cart/model";
 import type { DeviceSession } from "../types/setup";
 import { normalizeLoose, normalizeStrict } from "./arabicSearch";
 import { reportUnreachable, resetConnectionForTests } from "./connection";
+import type { OfflineCustomer } from "./offlineCustomers";
 import {
+  lowerPriceCode,
   offlineCheckoutClient,
   offlineQuote,
   rememberNextSaleNumber,
@@ -66,12 +68,33 @@ describe("offline pricing", () => {
     expect(() => offlineQuote(item("100", "قهوة", 1, { isProhibited: true }), null)).toThrow("الصنف غير متاح للبيع.");
   });
 
-  it("asks for a connection for a named customer", () => {
-    const shown = vi.fn();
-    window.addEventListener("vellpos-online-required", shown);
-    expect(() => offlineQuote(item("100", "قهوة"), "customer-1")).toThrow(/زبون محدد/);
-    expect(shown).toHaveBeenCalled();
-    window.removeEventListener("vellpos-online-required", shown);
+  const customer = (extra: Partial<OfflineCustomer> = {}): OfflineCustomer => ({
+    customerId: "c1", customerNumber: "55", name: "زبون", nameStrict: "", nameLoose: "", phone: null, normalizedPhone: null,
+    secondaryNormalizedPhone: null, customerClassificationId: null, classificationName: null, priceTypeId: "p1", priceCode: "Price1",
+    variableValueDiscountPercent: null, isActive: true, notes: null, whatsAppPhoneE164: null, phoneVerificationStatus: null,
+    specialPrices: [], ...extra,
+  });
+
+  it("prices a customer with his price type, and his special price from its minimum quantity", () => {
+    const coffee = item("100", "قهوة", 10);
+    expect(offlineQuote(coffee, customer())).toMatchObject({ unitPrice: "9", basePrice: "10", priceTypeCode: "Price1" });
+    const special = customer({ specialPrices: [{ customerItemSpecialPriceId: "s", itemId: coffee.itemId, specialPrice: 7, minimumQuantity: 3, bundlePrice: 21 }] });
+    expect(offlineQuote(coffee, special, { quantity: "2" }).unitPrice).toBe("9");
+    expect(offlineQuote(coffee, special, { quantity: "3" })).toMatchObject({ unitPrice: "7", priceSource: "CustomerItemSpecial" });
+  });
+
+  it("steps one level down without special prices for a customer who needs verification", () => {
+    const coffee = item("100", "قهوة", 10);
+    const special = customer({ specialPrices: [{ customerItemSpecialPriceId: "s", itemId: coffee.itemId, specialPrice: 1, minimumQuantity: 1, bundlePrice: 1 }] });
+    // Price1 ← Price2 غير موجود في الصنف ⇒ السعر العادي.
+    expect(offlineQuote(coffee, special, { stepDown: true })).toMatchObject({ unitPrice: "10", priceTypeCode: "Price0" });
+    expect(lowerPriceCode("DealerPrice")).toBe("MajorCustomer");
+    expect(lowerPriceCode("Price3")).toBe("Price0");
+    expect(lowerPriceCode("Unknown")).toBe("Price0");
+  });
+
+  it("refuses an inactive customer", () => {
+    expect(() => offlineQuote(item("100", "قهوة"), customer({ isActive: false }))).toThrow("الزبون غير فعال.");
   });
 });
 
@@ -96,12 +119,12 @@ describe("offline checkout", () => {
     expect((await client.checkout({ ...cartWith(), cartId: "cart-2" }, cash("20"))).saleNumber).toBe(300000012);
   });
 
-  it("refuses a named customer offline without using a number", async () => {
+  it("refuses another payment method offline without using a number", async () => {
     reportUnreachable();
     await rememberNextSaleNumber("d1", 300000011);
     const client = offlineCheckoutClient(session, "u1", online);
-    await expect(client.checkout({ ...cartWith(), customerId: "c1" }, cash("20"))).rejects.toThrow(/زبون محدد/);
-    expect((await client.checkout(cartWith(), cash("20"))).saleNumber).toBe(300000011);
+    await expect(client.checkout(cartWith(), [{ method: "Credit", amount: "20", tenderedAmount: null, clientPaymentKey: "k" }])).rejects.toThrow(/نقداً أو بالبطاقة/);
+    expect((await client.checkout({ ...cartWith(), customerId: "c1" }, cash("20"))).saleNumber).toBe(300000011);
   });
 
   it("sells online normally and remembers the next number", async () => {

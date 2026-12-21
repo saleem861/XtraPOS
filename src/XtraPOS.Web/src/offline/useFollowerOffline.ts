@@ -4,6 +4,8 @@ import { isOnline, startConnectionWatch, subscribeConnection } from "./connectio
 import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
 import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
+import { TRANSFER_RECEIVE_KIND, transferReceiveSender } from "./offlineTransfers";
+import { CUSTOMER_KIND, customerPageLoader, customerSender, MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender, syncCustomers } from "./offlineCustomers";
 import { itemPageLoader, readSyncMark, syncItems, type ItemPageLoader } from "./snapshot";
 
 const RESYNC_MS = 30 * 60_000;
@@ -43,8 +45,15 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
     if (!deviceId || !signedIn || !current.current) return;
     const session = current.current;
     const load = loader ?? itemPageLoader(session);
+    const customerLoad = customerPageLoader(session);
     // الفواتير المحفوظة دون اتصال تُرسل بجلسة هذا الجهاز.
-    const removeSender = registerOutboxSender(SALE_KIND, saleSender(session));
+    const removeSenders = [
+      registerOutboxSender(SALE_KIND, saleSender(session)),
+      // الزبون الجديد يُرسل قبل فواتيره (ترتيب الطابور)، و«تخطي العضوية» بعده.
+      registerOutboxSender(CUSTOMER_KIND, customerSender(session)),
+      registerOutboxSender(MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender(session)),
+      registerOutboxSender(TRANSFER_RECEIVE_KIND, transferReceiveSender(session)),
+    ];
     let running = false;
     let wasOnline = isOnline();
     const sync = async () => {
@@ -56,6 +65,8 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
         setLastSyncAt(mark.syncedAt);
         // رقم الفاتورة التالي لهذه النقطة: ترقيم فواتير دون اتصال بالتسلسل نفسه.
         await loadNextSaleNumber(session).catch(() => undefined);
+        // الزبائن: بعد الطابور، فيصل من سُجّل دون اتصال قبل أن تُستبدل النسخة.
+        await syncCustomers(customerLoad).catch(() => undefined);
       } catch {
         // تبقى النسخة السابقة؛ المحاولة التالية عند عودة الاتصال أو بعد 30 دقيقة.
       } finally {
@@ -72,7 +83,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
     return () => {
       window.clearInterval(timer);
       unsubscribe();
-      removeSender();
+      for (const remove of removeSenders) remove();
     };
   }, [deviceId, signedIn, loader]);
 

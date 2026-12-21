@@ -64,7 +64,8 @@ import { createCashSessionClient, isNonNegativeMoney, type CashSessionState } fr
 import { CheckoutClientError, createCheckoutClient, type CompletedSale } from "../api/checkout";
 import { createHeldSaleClient, HeldSaleClientError } from "../api/heldSales";
 import { createItemClient } from "../api/items";
-import { createCustomerClient, type CustomerListItem } from "../api/customers";
+import { type CustomerListItem } from "../api/customers";
+import { customerClientFor, offlineRoutingClient } from "../offline/offlineCustomers";
 import { NewCustomerScreen } from "./NewCustomerScreen";
 import { CustomerWifiDialog, customerWifiQr, loadCustomerWifi, type CustomerWifi } from "./CustomerWifiDialog";
 import { ScreenHeader } from "./ScreenHeader";
@@ -389,7 +390,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   saleCustomerRef.current = saleCustomer;
   cartIdRef.current = cart?.cartId ?? "";
   // «توجيه التحقق»: قرار القواعد لزبون البيع (يجب التحقق أو إضافة العضوية، إجباري أو اختياري).
-  const routingClient = useMemo(() => createMembershipRoutingClient(session), [session]);
+  // الحاسوب التابع دون اتصال: لا نافذة تحقق، والتسعير بالمستوى الأدنى لمن يُطلب منه التحقق (offlineCustomers.ts).
+  const routingClient = useMemo(() => offlineRoutingClient(session, createMembershipRoutingClient(session)), [session]);
   const [routing, setRouting] = useState<{ cartId: string; customerId: string; decision: RoutingDecision; open: boolean; skipped: boolean; refused?: boolean } | null>(null);
   const routingRef = useRef(routing);
   routingRef.current = routing;
@@ -436,7 +438,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const database = useMemo(() => createIndexedDbDraftDatabase(), []);
   // الحاسوب التابع: الأصناف والتسعير والبيع من المحفوظ حين لا اتصال (offlineSale.ts). غيره كما هو.
   const pricing = useMemo(() => offlinePricingClient(session, createPricingClient(session)), [session]);
-  const customers = useMemo(() => createCustomerClient(session), [session]);
+  const customers = useMemo(() => customerClientFor(session), [session]);
   const items = useMemo(() => offlineItemClient(session, createItemClient(session)), [session]);
   const cashSessions = useMemo(() => createCashSessionClient(session), [session]);
   const checkoutClient = useMemo(() => offlineCheckoutClient(session, user.userId, createCheckoutClient(session)), [session, user.userId]);

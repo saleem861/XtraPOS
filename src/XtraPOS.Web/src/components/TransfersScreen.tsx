@@ -3,7 +3,6 @@ import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { parseAmount } from "../api/purchases";
 import {
-  createTransferClient,
   differenceText,
   draftLinesFrom,
   pointText,
@@ -23,6 +22,7 @@ import {
   type TransferPoint,
   type TransferSummary,
 } from "../api/transfers";
+import { OFFLINE_RECEIVED_TEXT, transferClientFor } from "../offline/offlineTransfers";
 import { formatDate, formatDateTime, formatTime } from "../dateFormat";
 import { distinctBranches } from "../distinct";
 import { openPrintHtml } from "../inventory/followUpPrint";
@@ -98,7 +98,8 @@ function desktopKeyboardAvailable(): boolean {
 export type TransfersStart = "menu" | "new" | "browse";
 
 export function TransfersScreen({ session, userName = "", start = "menu", onBack }: { session: DeviceSession; userName?: string; start?: TransfersStart; onBack: () => void }) {
-  const client = useMemo(() => createTransferClient(session), [session]);
+  // الحاسوب التابع: الفروع والأصناف وآخر قائمة من المحفوظ دون اتصال، وتأكيد الاستلام في الطابور (offlineTransfers.ts).
+  const client = useMemo(() => transferClientFor(session), [session]);
   // فلاتر الاستعراض ونتيجته تبقى عند فتح تحويل، فيرجع «رجوع» إلى نفس القائمة لا إلى الافتراضي.
   const browseState = useRef<BrowserState | null>(null);
   const [view, setView] = useState<View>(() => start === "new"
@@ -655,9 +656,11 @@ function TransferEditor({ client, companyName, userName, transferId, restore, on
     try {
       const result = await client.receive(header.transferId, lines.map((line) => ({ lineId: line.key, receivedQuantity: parseAmount(line.received) ?? 0 })));
       fill(result);
-      setInfo(result.transfer.hasDifference
-        ? "تم الاستلام وأُضيف ما وصل فعلاً. سُجّل الفرق بين المرسَل والمستلَم ويراه المدير في الاستعراض."
-        : "تم الاستلام وأُضيفت الكميات إلى هذا الفرع.");
+      setInfo(result.transfer.statusText === OFFLINE_RECEIVED_TEXT
+        ? "لا اتصال بالمركز: حُفظ تأكيد الاستلام على هذا الجهاز، ويُرسل للمركز وتُضاف الكميات تلقائياً عند عودة الاتصال."
+        : result.transfer.hasDifference
+          ? "تم الاستلام وأُضيف ما وصل فعلاً. سُجّل الفرق بين المرسَل والمستلَم ويراه المدير في الاستعراض."
+          : "تم الاستلام وأُضيفت الكميات إلى هذا الفرع.");
     } catch (cause) {
       setError(message(cause, "تعذر تأكيد الاستلام."));
     } finally {

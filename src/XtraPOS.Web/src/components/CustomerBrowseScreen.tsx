@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { SetupClientError } from "../api/client";
-import { createCustomerClient, type CustomerListItem } from "../api/customers";
+import { type CustomerListItem } from "../api/customers";
+import { customerClientFor } from "../offline/offlineCustomers";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
@@ -17,7 +18,7 @@ interface CustomerBrowseScreenProps {
 }
 
 export function CustomerBrowseScreen({ session, permissions, onBack }: CustomerBrowseScreenProps) {
-  const customers = useMemo(() => createCustomerClient(session), [session]);
+  const customers = useMemo(() => customerClientFor(session), [session]);
   const canEdit = permissions.includes("Customers.Manage") || permissions.includes("System.Administer");
   const canDelete = canEdit;
   const [term, setTerm] = useState("");
