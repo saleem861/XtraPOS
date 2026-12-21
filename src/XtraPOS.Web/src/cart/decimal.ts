@@ -38,6 +38,46 @@ export function divideDecimals(left: string, right: string): string {
   return formatDecimal((parseDecimal(left) * FACTOR) / divisor);
 }
 
+const SERVER_LIMIT = 2n ** 96n;
+
+/** أكبر دقة يحملها decimal في الخادم (96 بت وحتى 28 منزلة، والنصف للزوجي)، ليطابق حساب الجهاز حساب المركز رقماً برقم. */
+function fitServerDecimal(numerator: bigint, denominator: bigint): string {
+  const negative = numerator < 0n !== denominator < 0n;
+  const top = numerator < 0n ? -numerator : numerator;
+  const bottom = denominator < 0n ? -denominator : denominator;
+  for (let places = SCALE; places >= 0n; places -= 1n) {
+    const rounded = divideHalfEven(top * 10n ** places, bottom);
+    if (rounded < SERVER_LIMIT) {
+      const value = rounded * 10n ** (SCALE - places);
+      return formatDecimal(negative ? -value : value);
+    }
+  }
+  throw new Error("القيمة العشرية أكبر من المسموح.");
+}
+
+function divideHalfEven(top: bigint, bottom: bigint): bigint {
+  const whole = top / bottom;
+  const twice = (top % bottom) * 2n;
+  return twice > bottom || (twice === bottom && whole % 2n === 1n) ? whole + 1n : whole;
+}
+
+/** القسمة كما يحسبها الخادم (decimal). */
+export function divideAsServer(left: string, right: string): string {
+  const divisor = parseDecimal(right);
+  if (divisor === 0n) throw new Error("لا يمكن القسمة على صفر.");
+  return fitServerDecimal(parseDecimal(left), divisor);
+}
+
+/** الضرب كما يحسبه الخادم (decimal). */
+export function multiplyAsServer(left: string, right: string): string {
+  return fitServerDecimal(parseDecimal(left) * parseDecimal(right), FACTOR * FACTOR);
+}
+
+/** تقريب سعر الميزان (LegacyVariableValueV1 في الخادم): لأقرب نصف (النصف للزوجي) ثم إسقاط الكسر. القيمة موجبة. */
+export function roundScaleValue(value: string): string {
+  return (divideHalfEven(parseDecimal(value) * 2n, FACTOR) / 2n).toString();
+}
+
 export function subtractDecimals(left: string, right: string): string {
   return formatDecimal(parseDecimal(left) - parseDecimal(right));
 }

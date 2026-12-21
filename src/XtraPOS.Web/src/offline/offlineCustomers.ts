@@ -1,5 +1,5 @@
 import { deviceHeaders, SetupClientError } from "../api/client";
-import { createCustomerClient, type CustomerListItem, type CustomerWriteBody, type SavedCustomer } from "../api/customers";
+import { createCustomerClient, mapClassification, type CustomerClassification, type CustomerListItem, type CustomerWriteBody, type SavedCustomer } from "../api/customers";
 import type { RoutingDecision } from "../api/membershipRouting";
 import type { DeviceSession } from "../types/setup";
 import { normalizeDigits, normalizeLoose, normalizeStrict } from "./arabicSearch";
@@ -200,8 +200,37 @@ export function offlineRoutingClient<T extends RoutingClient>(session: DeviceSes
 
 type CustomerClient = ReturnType<typeof createCustomerClient>;
 
-async function savedLists(): Promise<{ classifications: { customerClassificationId: string; name: string }[]; priceTypes: { priceTypeId: string; priceCode: string; priceName: string }[]; callingCodes: { code: string; name: string }[] }> {
+async function savedLists(): Promise<{ classifications: CustomerClassification[]; priceTypes: { priceTypeId: string; priceCode: string; priceName: string }[]; callingCodes: { code: string; name: string }[] }> {
   return (await offlineStore().get("meta", LISTS)) ?? { classifications: [], priceTypes: [], callingCodes: [] };
+}
+
+/** التصنيفات وأنواع الأسعار مع نسخة الزبائن (طلب خلفي): لخصم الوزن دون اتصال، ولشاشة زبون جديد وإن لم تُفتح من قبل. */
+export async function syncCustomerLists(session: DeviceSession): Promise<void> {
+  const load = async (path: string) => {
+    const response = await fetch(path, { credentials: "include", headers: { ...deviceHeaders(session), "X-XtraPOS-Background": "1" } });
+    if (!response.ok) throw new Error(`customer lists ${response.status}`);
+    return response.json();
+  };
+  const { classifications } = (await load("/api/customers/classifications")) as { classifications?: Record<string, unknown>[] };
+  if (Array.isArray(classifications)) {
+    await rememberList("classifications", classifications.map(mapClassification).filter((row) => row.customerClassificationId && row.name));
+  }
+  const priceTypes = (await load("/api/customers/price-types")) as unknown;
+  if (Array.isArray(priceTypes)) await rememberList("priceTypes", priceTypes);
+}
+
+/** أقل نسبة خصم وزن بين التصنيفات المحفوظة التي سعرها هذا المستوى، أو null إن لم يُحفظ تصنيف له. */
+export async function classificationScaleDiscount(priceCode: string): Promise<number | null> {
+  const { classifications, priceTypes } = await savedLists();
+  const code = priceCode.toLocaleLowerCase();
+  const types = new Set(priceTypes
+    .filter((type) => [code, `${code}price`].includes(type.priceCode.toLocaleLowerCase()))
+    .map((type) => type.priceTypeId));
+  const discounts = classifications
+    .filter((entry) => entry.defaultPriceTypeId && types.has(entry.defaultPriceTypeId))
+    .map((entry) => entry.defaultVariableValueDiscountPercent)
+    .filter((discount): discount is number => typeof discount === "number");
+  return discounts.length ? Math.min(...discounts) : null;
 }
 
 async function rememberList(key: "classifications" | "priceTypes" | "callingCodes", value: unknown[]) {

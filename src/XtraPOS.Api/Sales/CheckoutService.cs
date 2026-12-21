@@ -40,6 +40,10 @@ public sealed record OfflineSale(DateTime SoldAtUtc, long? SaleNumber, Guid? Cas
     /// <summary>مصدر السعر في سطر بيع دون اتصال اختلف سعره عن سعر المركز وقت الإرسال.</summary>
     public const string PriceSource = "OfflineSnapshot";
 
+    /// <summary>هل يُسجَّل السطر بالسعر الذي بيع به على الجهاز لأنه يختلف عن سعر المركز الآن (السعر اليدوي له طريقه).</summary>
+    public static bool KeepsSoldPrice(string? overrideMode, decimal? soldPrice, decimal currentPrice) =>
+        !PriceOverrideModes.IsManual(overrideMode) && soldPrice is >= 0m && soldPrice != currentPrice;
+
     /// <summary>وقت البيع: لا يتجاوز الآن (ساعة جهاز متقدمة).</summary>
     public DateTime SoldAt(DateTime nowUtc) => SoldAtUtc > nowUtc || SoldAtUtc == default ? nowUtc : SoldAtUtc;
 }
@@ -310,11 +314,7 @@ public sealed class CheckoutService(
             var owner = StockOwnership.Resolve(itemId, await ReadLinksAsync(connection, cancellationToken));
             var ownerQuantity = line.Quantity * owner.BaseQuantityFactor;
             // بيع دون اتصال: بيع فعلاً بسعر النسخة المحفوظة، فيُسجَّل به ولو تغيّر سعر المركز بعدها.
-            var soldOffline = acceptExpectedPrice
-                && !PriceOverrideModes.IsManual(line.PriceOverrideMode)
-                && line.ExpectedUnitPrice is decimal offlinePrice
-                && offlinePrice >= 0m
-                && offlinePrice != price.ResolvedPrice;
+            var soldOffline = acceptExpectedPrice && OfflineSale.KeepsSoldPrice(line.PriceOverrideMode, line.ExpectedUnitPrice, price.ResolvedPrice);
             if (!PriceOverrideModes.IsManual(line.PriceOverrideMode) && !soldOffline)
             {
                 Compare(changes, line.CartLineId, "UnitPrice", line.ExpectedUnitPrice, price.ResolvedPrice);
@@ -383,19 +383,27 @@ public sealed class CheckoutService(
             throw new CheckoutException(SaleCodes.InvalidQuantity, "عدد الحصص يجب أن يكون عدداً صحيحاً غير الصفر.", StatusCodes.Status400BadRequest);
         }
 
-        var resolved = await variablePricing.ResolveAsync(entered, customerId, cancellationToken, pricingStepDown);
+        // بيع دون اتصال: يُسجَّل بسعر الكيلو والسعر النهائي اللذين بيع بهما، ولو تغيّرا على المركز بعدها (كالأصناف ثابتة السعر).
+        var resolved = await variablePricing.ResolveAsync(
+            entered, customerId, cancellationToken, pricingStepDown, acceptExpectedPrice ? line.ExpectedReferenceBasePrice : null);
         await RejectAssortmentParentAsync(connection, resolved.ReferenceItemId, cancellationToken);
-        if (!PriceOverrideModes.IsManual(line.PriceOverrideMode))
+        var weighedOffline = acceptExpectedPrice && OfflineSale.KeepsSoldPrice(line.PriceOverrideMode, line.ExpectedFinalSellingPrice, resolved.FinalSellingPrice);
+        if (!PriceOverrideModes.IsManual(line.PriceOverrideMode) && !weighedOffline)
         {
             Compare(changes, line.CartLineId, "FinalSellingPrice", line.ExpectedFinalSellingPrice, resolved.FinalSellingPrice);
         }
-        Compare(changes, line.CartLineId, "ReferenceBasePrice", line.ExpectedReferenceBasePrice, resolved.ReferenceBasePrice);
-        Compare(changes, line.CartLineId, "WeightKg", line.ExpectedWeightKg, resolved.WeightKg);
-        Compare(changes, line.CartLineId, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, resolved.ProjectedStockOwnerQuantity);
+        if (!acceptExpectedPrice)
+        {
+            Compare(changes, line.CartLineId, "ReferenceBasePrice", line.ExpectedReferenceBasePrice, resolved.ReferenceBasePrice);
+            Compare(changes, line.CartLineId, "WeightKg", line.ExpectedWeightKg, resolved.WeightKg);
+            Compare(changes, line.CartLineId, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, resolved.ProjectedStockOwnerQuantity);
+        }
         var portions = line.Quantity;
         var referenceName = await ReadItemNameAsync(connection, resolved.ReferenceItemId, cancellationToken);
         var lineCost = resolved.ProjectedCost is null ? (decimal?)null : decimal.Round(resolved.ProjectedCost.Value * portions, 4, MidpointRounding.AwayFromZero);
-        var weighedCharge = Charge(line, resolved.FinalSellingPrice, resolved.ReferencePriceSource, portions);
+        var weighedCharge = weighedOffline
+            ? new ChargedPrice(line.ExpectedFinalSellingPrice!.Value, decimal.Round(line.ExpectedFinalSellingPrice.Value * portions, 4, MidpointRounding.AwayFromZero), OfflineSale.PriceSource, PriceOverrideModes.None)
+            : Charge(line, resolved.FinalSellingPrice, resolved.ReferencePriceSource, portions);
         var variableMoney = SaleLineEconomics.FromQuantityCost(weighedCharge.UnitPrice, portions, weighedCharge.LineTotal, lineCost);
         return new PreparedLine(
             Guid.NewGuid(),

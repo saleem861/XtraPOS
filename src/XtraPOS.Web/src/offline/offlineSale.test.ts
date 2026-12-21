@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckoutClientError, NETWORK_FAILURE, type CompletedSale } from "../api/checkout";
-import { addFixedLine, createCart, type CartDraft } from "../cart/model";
+import { divideAsServer, multiplyAsServer, roundScaleValue } from "../cart/decimal";
+import { addFixedLine, addVariableLine, createCart, type CartDraft } from "../cart/model";
 import type { DeviceSession } from "../types/setup";
 import { normalizeLoose, normalizeStrict } from "./arabicSearch";
 import { reportUnreachable, resetConnectionForTests } from "./connection";
@@ -8,7 +9,9 @@ import type { OfflineCustomer } from "./offlineCustomers";
 import {
   lowerPriceCode,
   offlineCheckoutClient,
+  offlinePricingClient,
   offlineQuote,
+  offlineScaleQuote,
   rememberNextSaleNumber,
   saleSender,
   searchItems,
@@ -95,6 +98,70 @@ describe("offline pricing", () => {
 
   it("refuses an inactive customer", () => {
     expect(() => offlineQuote(item("100", "قهوة"), customer({ isActive: false }))).toThrow("الزبون غير فعال.");
+  });
+});
+
+describe("offline scale pricing", () => {
+  const box = item("1300", "معسل فرنسي 1 كيلو", 180, { units: [{ unitsPerPackage: 4, internalUnitItemNumber: "1360", isBaseUnit: false }] });
+  const items = [box, item("1360", "معسل فرنسي وقية", 45)];
+  const buyer: OfflineCustomer = {
+    customerId: "c1", customerNumber: "55", name: "زبون", nameStrict: "", nameLoose: "", phone: null, normalizedPhone: null,
+    secondaryNormalizedPhone: null, customerClassificationId: null, classificationName: null, priceTypeId: "p1", priceCode: "Price1",
+    variableValueDiscountPercent: 22, isActive: true, notes: null, whatsAppPhoneE164: null, phoneVerificationStatus: null, specialPrices: [],
+  };
+
+  it("computes with the server's decimal precision", () => {
+    expect(divideAsServer("20", "180")).toBe("0.1111111111111111111111111111");
+    // فوق 7.9 لا تتسع 28 منزلة في decimal الخادم.
+    expect(divideAsServer("200", "3")).toBe("66.666666666666666666666666667");
+    expect(multiplyAsServer("0.1111111111111111111111111111", "4")).toBe("0.4444444444444444444444444444");
+  });
+
+  it("rounds like the server: to the nearest half (ties to even), then drops the fraction", () => {
+    expect(["15.6", "15.75", "16", "15.2", "0.4", "15.7499"].map(roundScaleValue)).toEqual(["15", "16", "16", "15", "0", "15"]);
+  });
+
+  it("prices the entered value by the kilo price, the unit chain and the customer's weight discount", () => {
+    expect(offlineScaleQuote(items, "20", null)).toMatchObject({
+      referenceItemNumber: "1300", referenceItemName: "معسل فرنسي 1 كيلو", stockOwnerItemNumber: "1360", stockOwnerConversionFactor: "4",
+      referenceBasePrice: "180", weightKg: "0.1111111111111111111111111111", projectedStockOwnerQuantity: "0.4444444444444444444444444444",
+      finalSellingPrice: "20",
+    });
+    expect(offlineScaleQuote(items, "20", buyer)).toMatchObject({ rawDiscountedValue: "15.6", finalSellingPrice: "15", variableValueDiscountPercent: "22" });
+    expect(offlineScaleQuote(items, "20", buyer, { stepDownDiscount: 18 })).toMatchObject({ rawDiscountedValue: "16.4", finalSellingPrice: "16" });
+    // النزول لا يرفع نسبة الزبون أبداً.
+    expect(offlineScaleQuote(items, "20", { ...buyer, variableValueDiscountPercent: 5 }, { stepDownDiscount: 18 }).variableValueDiscountPercent).toBe("5");
+  });
+
+  it("refuses when the kilo item is missing, stopped or has no price", () => {
+    expect(() => offlineScaleQuote([], "20", null)).toThrow("غير موجود");
+    expect(() => offlineScaleQuote([{ ...box, isProhibited: true }], "20", null)).toThrow("غير متاح");
+    expect(() => offlineScaleQuote([{ ...box, prices: [] }], "20", null)).toThrow("لا يوجد سعر كيلو");
+    expect(() => offlineScaleQuote(items, "0", null)).toThrow("قيمة الميزان غير صالحة");
+  });
+
+  it("uses the discount of the lower class when verification is required", async () => {
+    const store = setOfflineStoreForTests();
+    for (const saved of items) await store.put("items", saved.itemId, saved);
+    await store.put("customers", "c1", buyer);
+    reportUnreachable();
+    const pricing = offlinePricingClient(session, { resolveFixed: vi.fn(), resolveVariable: vi.fn() });
+    expect((await pricing.resolveVariable("20", "c1", "", true)).variableValueDiscountPercent).toBe("18");
+    await store.put("meta", "customers:lists", {
+      classifications: [{ customerClassificationId: "k", name: "فضي", defaultPriceTypeId: "p2", defaultVariableValueDiscountPercent: 15 }],
+      priceTypes: [{ priceTypeId: "p2", priceCode: "Price2", priceName: "فضي" }], callingCodes: [],
+    });
+    expect((await pricing.resolveVariable("20", "c1", "", true)).variableValueDiscountPercent).toBe("15");
+    expect((await pricing.resolveVariable("20", "c1", "")).variableValueDiscountPercent).toBe("22");
+  });
+
+  it("queues the scale sale with the price and weight it was sold at", async () => {
+    reportUnreachable();
+    const cart = addVariableLine(createCart(scope, "cart-9"), offlineScaleQuote(items, "20", null));
+    const completed = await offlineCheckoutClient(session, "u1", { checkout: vi.fn() }).checkout(cart, cash("20"));
+    expect(completed).toMatchObject({ offline: true, total: "20" });
+    const body = JSON.parse(((await pendingEntries())[0].payload as OfflineSalePayload).body);
+    expect(body.lines[0]).toMatchObject({ lineType: "VariableValueByWeight", enteredScaleValue: 20, expectedFinalSellingPrice: 20, expectedReferenceBasePrice: 180 });
   });
 });
 

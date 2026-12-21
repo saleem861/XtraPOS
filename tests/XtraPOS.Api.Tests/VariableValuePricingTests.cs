@@ -89,6 +89,12 @@ public sealed class VariableValuePricingTests(BranchApiFixture fixture)
             Assert.Equal(VariableValuePricing.CostUnavailable, plain.CostSource);
             Assert.Equal(branchId, plain.BranchId);
 
+            // بيع دون اتصال بسعر كيلو أقدم: الوزن والكمية بسعر الكيلو وقت البيع.
+            var soldEarlier = await resolver.ResolveAsync(20m, null, CancellationToken.None, soldBasePrice: 160m);
+            Assert.Equal(160m, soldEarlier.ReferenceBasePrice);
+            Assert.Equal(20m / 160m, soldEarlier.WeightKg);
+            Assert.Equal(20m / 160m * 4m, soldEarlier.ProjectedStockOwnerQuantity);
+
             var reduced = await resolver.ResolveAsync(20m, discounted, CancellationToken.None);
             Assert.Equal(plain.WeightKg, reduced.WeightKg);
             Assert.Equal(plain.ProjectedStockOwnerQuantity, reduced.ProjectedStockOwnerQuantity);

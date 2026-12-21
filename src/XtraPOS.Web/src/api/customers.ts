@@ -118,6 +118,25 @@ interface CustomerPage {
   customers: CustomerPayload[];
 }
 
+export interface CustomerClassification {
+  customerClassificationId: string;
+  name: string;
+  /** سعر التصنيف ونسبة خصم الوزن له: يحتاجهما تسعير الميزان دون اتصال. */
+  defaultPriceTypeId?: string | null;
+  defaultVariableValueDiscountPercent?: number | null;
+}
+
+export function mapClassification(row: Record<string, unknown>): CustomerClassification {
+  const priceType = row.defaultPriceTypeId ?? row.DefaultPriceTypeId;
+  const discount = row.defaultVariableValueDiscountPercent ?? row.DefaultVariableValueDiscountPercent;
+  return {
+    customerClassificationId: String(row.customerClassificationId ?? row.CustomerClassificationId ?? ""),
+    name: String(row.name ?? row.Name ?? ""),
+    defaultPriceTypeId: priceType ? String(priceType) : null,
+    defaultVariableValueDiscountPercent: discount == null ? null : Number(discount),
+  };
+}
+
 export function createCustomerClient(session: DeviceSession) {
   return {
     async search(search: string, page = 1): Promise<{ customers: CustomerListItem[]; totalCount: number; syncState: string | null }> {
@@ -128,14 +147,11 @@ export function createCustomerClient(session: DeviceSession) {
       const body = await response.json() as CustomerPage & { syncState?: string | null };
       return { customers: (body.customers ?? []).map(mapCustomer), totalCount: body.totalCount ?? 0, syncState: body.syncState ?? null };
     },
-    async classifications(): Promise<{ customerClassificationId: string; name: string }[]> {
+    async classifications(): Promise<CustomerClassification[]> {
       const response = await fetch("/api/customers/classifications", { headers: deviceHeaders(session) });
       if (!response.ok) throw new SetupClientError("تعذر تحميل أنواع الزبائن.");
       const body = await response.json() as { classifications?: Record<string, unknown>[]; Classifications?: Record<string, unknown>[] };
-      return (body.classifications ?? body.Classifications ?? []).map((row) => ({
-        customerClassificationId: String(row.customerClassificationId ?? row.CustomerClassificationId ?? ""),
-        name: String(row.name ?? row.Name ?? ""),
-      })).filter((row) => row.customerClassificationId && row.name);
+      return (body.classifications ?? body.Classifications ?? []).map(mapClassification).filter((row) => row.customerClassificationId && row.name);
     },
     async priceTypes(): Promise<{ priceTypeId: string; priceCode: string; priceName: string }[]> {
       const response = await fetch("/api/customers/price-types", { headers: deviceHeaders(session) });

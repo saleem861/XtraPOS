@@ -7,7 +7,7 @@ import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
 import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
 import { TRANSFER_RECEIVE_KIND, TRANSFER_SEND_KIND, transferReceiveSender, transferSendSender } from "./offlineTransfers";
-import { CUSTOMER_KIND, customerPageLoader, customerSender, MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender, syncCustomers } from "./offlineCustomers";
+import { CUSTOMER_KIND, customerPageLoader, customerSender, MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender, syncCustomerLists, syncCustomers } from "./offlineCustomers";
 import { itemPageLoader, readSyncMark, syncItems, type ItemPageLoader } from "./snapshot";
 
 const RESYNC_MS = 30 * 60_000;
@@ -77,6 +77,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
         await loadNextSaleNumber(session).catch(() => undefined);
         // الزبائن: بعد الطابور، فيصل من سُجّل دون اتصال قبل أن تُستبدل النسخة.
         await syncCustomers(customerLoad).catch(() => undefined);
+        await syncCustomerLists(session).catch(() => undefined);
         // صفحة البرنامج نفسها: مرة في كل فتح.
         shellSaved = shellSaved || await saveAppShell().catch(() => false);
         syncedAt = Date.now();

@@ -1,8 +1,8 @@
 import { checkoutBody, CheckoutClientError, NETWORK_FAILURE, type CheckoutPayment, type CompletedSale } from "../api/checkout";
 import { deviceHeaders } from "../api/client";
 import { PricingClientError } from "../api/pricing";
-import { addDecimals, compareDecimals, subtractDecimals } from "../cart/decimal";
-import { cartTotals, type CartDraft, type FixedQuote } from "../cart/model";
+import { addDecimals, compareDecimals, divideAsServer, isPositiveDecimal, multiplyAsServer, roundScaleValue, subtractDecimals } from "../cart/decimal";
+import { cartTotals, type CartDraft, type FixedQuote, type VariableQuote } from "../cart/model";
 import type { ItemCatalogClient, ItemListItem, ItemPage, ItemQuery } from "../catalog/types";
 import type { DeviceSession } from "../types/setup";
 import { normalizeDigits, normalizeLoose, normalizeStrict } from "./arabicSearch";
@@ -10,21 +10,20 @@ import { isOnline, reportUnreachable } from "./connection";
 import { requireOnline } from "./onlineRequired";
 import { enqueue, flushOutbox, pendingEntries, type OutboxEntry, type SendResult } from "./outbox";
 import { offlineItems, type OfflineItem } from "./snapshot";
-import { needsStepDownOffline, offlineCustomer, type OfflineCustomer } from "./offlineCustomers";
+import { classificationScaleDiscount, needsStepDownOffline, offlineCustomer, type OfflineCustomer } from "./offlineCustomers";
 import { uploadGrantHeaders } from "./backgroundUpload";
 import { offlineStore } from "./store";
 
 /**
- * البيع دون اتصال على الحاسوب التابع (المرحلة 2، 21 ديسمبر 2026): بيع نقدي (أو بطاقة) بلا زبون،
- * بأصناف ثابتة السعر من النسخة المحفوظة. الفاتورة تُحفظ في الطابور وتُرسل للمركز بالترتيب حين يعود الاتصال.
- * ما يحتاج المركز (زبون محدد، صنف بالوزن، الآجل) يُرفض بنافذة «تحتاج اتصالاً».
+ * البيع دون اتصال على الجهاز التابع (21 ديسمبر 2026): بيع نقدي (أو بطاقة) لزبون عام أو محفوظ،
+ * بالأصناف ثابتة السعر وأصناف الميزان، من النسخة المحفوظة. الفاتورة تُحفظ في الطابور وتُرسل للمركز بالترتيب
+ * حين يعود الاتصال. ما يحتاج المركز (الآجل، زبون غير محفوظ) يُرفض بنافذة «تحتاج اتصالاً».
  */
 export const SALE_KIND = "sale";
 export const DEFAULT_PRICE_CODE = "Price0";
 export const OFFLINE_SAVED_MESSAGE = "تم البيع دون اتصال: حُفظت الفاتورة على هذا الجهاز، وستُرسل للمركز تلقائياً عند عودة الاتصال.";
 
 const CUSTOMER_MISSING_REASON = "هذا الزبون غير محفوظ على هذا الجهاز بعد. اتصل بالإنترنت ليحدّث البرنامج الزبائن، أو بِع لزبون عام.";
-const SCALE_REASON = "أصناف الوزن (الميزان) تحتاج اتصالاً بالمركز لتسعيرها. يمكنك بيع الأصناف الأخرى دون اتصال.";
 const PAYMENT_REASON = "دون اتصال يُقبل الدفع نقداً أو بالبطاقة فقط.";
 const NO_ITEMS_REASON = "لا توجد نسخة محفوظة من الأصناف على هذا الجهاز بعد. اتصل بالإنترنت مرة واحدة ليحفظ البرنامج الأصناف، ثم يمكنك البيع دون اتصال.";
 
@@ -156,6 +155,102 @@ export function offlineQuote(
   };
 }
 
+/** صنف سعر كيلو الميزان (VariableValuePricing.ReferenceItemNumber في الخادم). */
+export const SCALE_ITEM_NUMBER = "1300";
+
+/** نِسب خصم الوزن المعروفة لكل مستوى (PricingStepDown.DefaultDiscounts) حين لا تصنيف محفوظ لذلك المستوى. */
+const SCALE_DISCOUNT: Record<string, number> = {
+  dealer: 31.8182,
+  majorcustomer: 26.2626,
+  price1: 22,
+  price2: 18,
+  price3: 12,
+  specialcustomer: 10,
+};
+
+/** صاحب المخزون ومعامل التحويل: سلسلة الوحدات من الصنف إلى وحدته الأصغر (StockOwnership.Resolve). */
+function stockOwner(items: OfflineItem[], item: OfflineItem): { owner: OfflineItem; factor: string } {
+  const seen = new Set<string>();
+  let owner = item;
+  let factor = "1";
+  while (!seen.has(owner.itemId)) {
+    seen.add(owner.itemId);
+    const number = owner.itemNumber;
+    const link = owner.units.find((unit) => unit.internalUnitItemNumber && unit.internalUnitItemNumber !== number && unit.unitsPerPackage > 0);
+    const next = link && items.find((candidate) => candidate.itemNumber === link.internalUnitItemNumber);
+    if (!link || !next) return { owner, factor };
+    factor = multiplyAsServer(factor, String(link.unitsPerPackage));
+    owner = next;
+  }
+  throw new PricingClientError("وحدات صنف الميزان غير صالحة.");
+}
+
+/**
+ * تسعير الميزان من المحفوظ كما يسعّره المركز (VariableValuePricingResolver): الوزن = القيمة ÷ سعر الكيلو،
+ * والسعر = القيمة بعد خصم الوزن للزبون ثم التقريب. stepDownDiscount: نسبة المستوى الأدنى إن وجب النزول.
+ */
+export function offlineScaleQuote(
+  items: OfflineItem[],
+  enteredScaleValue: string,
+  customer: OfflineCustomer | null,
+  options: { stepDownDiscount?: number | null; referenceItemName?: string; branchId?: string; now?: Date } = {},
+): VariableQuote {
+  if (!isPositiveDecimal(enteredScaleValue)) throw new PricingClientError("قيمة الميزان غير صالحة.");
+  const reference = items.find((item) => item.itemNumber === SCALE_ITEM_NUMBER);
+  if (!reference) throw new PricingClientError("صنف القيمة المتغيرة غير موجود.");
+  if (!reference.isActive || reference.isProhibited) throw new PricingClientError("صنف القيمة المتغيرة غير متاح للبيع.");
+  if (customer && !customer.isActive) throw new PricingClientError("الزبون غير فعال.");
+  const price = priceOf(reference);
+  if (!price) throw new PricingClientError("لا يوجد سعر كيلو مرجعي.");
+  if (price.price <= 0) throw new PricingClientError("سعر الكيلو المرجعي غير صالح.");
+  let discount = customer?.variableValueDiscountPercent ?? 0;
+  if (customer && options.stepDownDiscount != null) discount = Math.min(Math.max(0, discount), options.stepDownDiscount);
+
+  const { owner, factor } = stockOwner(items, reference);
+  const weightKg = divideAsServer(enteredScaleValue, String(price.price));
+  const raw = multiplyAsServer(enteredScaleValue, subtractDecimals("1", divideAsServer(String(discount), "100")));
+  return {
+    referenceItemId: reference.itemId,
+    referenceItemNumber: reference.itemNumber,
+    referenceItemName: options.referenceItemName || reference.itemName,
+    stockOwnerItemId: owner.itemId,
+    stockOwnerItemNumber: owner.itemNumber,
+    enteredScaleValue,
+    referenceBasePrice: String(price.price),
+    referencePriceSource: price.priceSource,
+    weightKg,
+    weightGrams: multiplyAsServer(weightKg, "1000"),
+    stockOwnerConversionFactor: factor,
+    projectedStockOwnerQuantity: multiplyAsServer(weightKg, factor),
+    variableValueDiscountPercent: String(discount),
+    rawDiscountedValue: raw,
+    finalSellingPrice: roundScaleValue(raw),
+    roundingPolicy: "LegacyVariableValueV1",
+    projectedCost: null,
+    costSource: "Unavailable",
+    branchId: options.branchId ?? "",
+    pricingResolvedAt: (options.now ?? new Date()).toISOString(),
+  };
+}
+
+/** نسبة خصم الوزن للمستوى الأدنى بدرجة (PricingStepDown.LowerDiscountAsync). */
+async function stepDownScaleDiscount(customer: OfflineCustomer): Promise<number> {
+  const lower = lowerPriceCode(customer.priceCode);
+  if (lower === DEFAULT_PRICE_CODE) return 0;
+  return (await classificationScaleDiscount(lower)) ?? SCALE_DISCOUNT[lower.toLocaleLowerCase()] ?? 0;
+}
+
+/** الزبون المحفوظ وهل يُسعَّر بالمستوى الأدنى. قرار المالك: من يُطلب منه التحقق عادةً يُسعَّر دون اتصال بالمستوى الأدنى. */
+async function savedCustomer(customerId: string | null, stepDown?: boolean): Promise<{ customer: OfflineCustomer | null; down: boolean }> {
+  if (!customerId) return { customer: null, down: Boolean(stepDown) };
+  const customer = await offlineCustomer(customerId);
+  if (!customer) {
+    requireOnline(CUSTOMER_MISSING_REASON);
+    throw new PricingClientError(CUSTOMER_MISSING_REASON);
+  }
+  return { customer, down: Boolean(stepDown) || await needsStepDownOffline(customerId) };
+}
+
 async function savedItems(): Promise<OfflineItem[]> {
   const items = await offlineItems();
   if (items.length === 0) {
@@ -186,10 +281,10 @@ export function offlineItemClient(session: DeviceSession, base: ItemCatalogClien
 
 type PricingClient = {
   resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity?: string, applySpecial?: boolean, stepDown?: boolean): Promise<FixedQuote>;
-  resolveVariable(...args: never[]): Promise<unknown>;
+  resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean): Promise<VariableQuote>;
 };
 
-/** عميل التسعير: من المركز، ومن المحفوظ دون اتصال (الأصناف ثابتة السعر فقط). */
+/** عميل التسعير: من المركز، ومن المحفوظ دون اتصال (الأصناف ثابتة السعر وأصناف الميزان). */
 export function offlinePricingClient<T extends PricingClient>(session: DeviceSession, base: T): T {
   if (!session.follower) return base;
   return {
@@ -204,30 +299,25 @@ export function offlinePricingClient<T extends PricingClient>(session: DeviceSes
         }
       }
       const items = await savedItems();
-      let customer: OfflineCustomer | null = null;
-      let down = Boolean(stepDown);
-      if (customerId) {
-        customer = (await offlineCustomer(customerId)) ?? null;
-        if (!customer) {
-          requireOnline(CUSTOMER_MISSING_REASON);
-          throw new PricingClientError(CUSTOMER_MISSING_REASON);
-        }
-        // قرار المالك: من يُطلب منه التحقق عادةً يُسعَّر دون اتصال بالمستوى الأدنى.
-        down = down || await needsStepDownOffline(customerId);
-      }
+      const { customer, down } = await savedCustomer(customerId, stepDown);
       return offlineQuote(items.find((item) => item.itemId === itemId), customer, { quantity, applySpecial, stepDown: down });
     },
-    async resolveVariable(...args: never[]) {
+    async resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean) {
       if (!workingOffline(session)) {
         try {
-          return await base.resolveVariable(...args);
+          return await base.resolveVariable(enteredScaleValue, customerId, referenceItemName, stepDown);
         } catch (error) {
           if (!(error instanceof TypeError) && isOnline()) throw error;
           reportUnreachable();
         }
       }
-      requireOnline(SCALE_REASON);
-      throw new PricingClientError(SCALE_REASON);
+      const items = await savedItems();
+      const { customer, down } = await savedCustomer(customerId, stepDown);
+      return offlineScaleQuote(items, enteredScaleValue, customer, {
+        stepDownDiscount: customer && down ? await stepDownScaleDiscount(customer) : null,
+        referenceItemName,
+        branchId: session.branchId,
+      });
     },
   } as T;
 }
@@ -275,10 +365,6 @@ export interface OfflineSalePayload {
 
 /** فاتورة دون اتصال: يتحقق أنها مما يُباع دون اتصال، ويحسب الباقي كما يحسبه المركز. */
 export function offlineCompletedSale(cart: CartDraft, payments: CheckoutPayment[], saleNumber: number | null): CompletedSale {
-  if (cart.lines.some((line) => line.lineType !== "Fixed")) {
-    requireOnline(SCALE_REASON);
-    throw new CheckoutClientError(SCALE_REASON, "OFFLINE_SCALE");
-  }
   if (payments.some((payment) => payment.method !== "Cash" && payment.method !== "Card")) {
     requireOnline(PAYMENT_REASON);
     throw new CheckoutClientError(PAYMENT_REASON, "OFFLINE_PAYMENT");

@@ -61,7 +61,8 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
         decimal enteredScaleValue,
         Guid? customerId,
         CancellationToken cancellationToken,
-        bool stepDown = false)
+        bool stepDown = false,
+        decimal? soldBasePrice = null)
     {
         if (enteredScaleValue <= 0m)
         {
@@ -119,6 +120,12 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
         }
 
         var price = await ReadPrice0Async(connection, reference.Value.ItemId, branchId, cancellationToken);
+        if (soldBasePrice is decimal sold && sold > 0m && sold != price?.Price)
+        {
+            // بيع دون اتصال: الوزن الذي خرج فعلاً محسوب بسعر الكيلو وقت البيع، لا بسعره وقت وصول الفاتورة.
+            price = (price?.BranchId, sold);
+        }
+
         if (price is null)
         {
             throw new PricingException(VariableValueCodes.BasePriceNotFound, "لا يوجد سعر كيلو مرجعي.");
