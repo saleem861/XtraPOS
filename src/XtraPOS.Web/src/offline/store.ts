@@ -2,11 +2,12 @@
  * تخزين الجهاز التابع بلا اتصال (21 ديسمبر 2026): IndexedDB في المتصفح، بأقسام ثابتة.
  * حيث لا يوجد IndexedDB (الاختبارات، متصفح مقيّد) يُستعمل تخزين في الذاكرة لهذه الجلسة.
  */
-export type OfflineArea = "meta" | "items" | "users" | "outbox";
+export type OfflineArea = "meta" | "items" | "users" | "outbox" | "customers" | "inventory";
 
-const AREAS: OfflineArea[] = ["meta", "items", "users", "outbox"];
+const AREAS: OfflineArea[] = ["meta", "items", "users", "outbox", "customers", "inventory"];
 const DATABASE = "vellpos-offline";
-const VERSION = 1;
+// 2: الزبائن والجرد (المرحلة 3). الترقية تضيف الأقسام الناقصة وتبقي الموجود.
+const VERSION = 2;
 
 export interface OfflineStore {
   get<T>(area: OfflineArea, key: string): Promise<T | undefined>;

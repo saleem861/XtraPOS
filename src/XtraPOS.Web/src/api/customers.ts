@@ -42,6 +42,8 @@ export interface SavedCustomer {
   customerClassificationId: string | null;
   notes: string | null;
   variableValueDiscountPercent: number | null;
+  /** حُفظ على الحاسوب التابع دون اتصال، ويُرسل للمركز عند عودته. */
+  offline?: boolean;
 }
 
 export interface CustomerWriteBody {

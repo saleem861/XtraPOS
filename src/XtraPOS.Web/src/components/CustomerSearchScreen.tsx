@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useRef, useState } from "react";
-import { createCustomerClient, type CustomerListItem } from "../api/customers";
+import { type CustomerListItem } from "../api/customers";
+import { customerClientFor } from "../offline/offlineCustomers";
 import type { DeviceSession } from "../types/setup";
 import { sortCustomers, type CustomerSortColumn } from "../cart/customerSearch";
 import { FullKeyboard } from "./FullKeyboard";
@@ -25,7 +26,7 @@ export function CustomerSearchScreen({ session, permissions, onClose, onChoose }
   onClose: () => void;
   onChoose: (customer: CustomerListItem | null) => void;
 }) {
-  const customers = createCustomerClient(session);
+  const customers = customerClientFor(session);
   const inputRef = useRef<HTMLInputElement>(null);
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const [keyboardOpen] = useFullKeyboardVisible();
