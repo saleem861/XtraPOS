@@ -1,3 +1,4 @@
+import { requestBackgroundSync, withOutboxLock } from "./backgroundUpload";
 import { offlineStore } from "./store";
 
 /**
@@ -79,6 +80,8 @@ export async function enqueue<T>(kind: string, payload: T, userId: string, id: s
   const entry: OutboxEntry<T> = { id, kind, payload, userId, createdAt: now.toISOString(), seq, attempts: 0, status: "pending" };
   await store.put("outbox", id, entry);
   await refreshOutboxCounts();
+  // يرسلها عامل الخدمة فور عودة الشبكة ولو أُغلقت الشاشة (backgroundUpload.ts).
+  void requestBackgroundSync();
   return entry;
 }
 
@@ -98,7 +101,8 @@ export async function dismissEntry(id: string): Promise<void> {
 
 /** يرسل العمليات المعلّقة بالترتيب، واحدة تلو الأخرى. طلب ثانٍ أثناء الإرسال ينتظر الأول. */
 export function flushOutbox(): Promise<FlushResult> {
-  flushing ??= run().finally(() => { flushing = null; });
+  // القفل نفسه يأخذه عامل الخدمة (sw-outbox.js): لا يرسلان الطابور معاً فلا تتكرر عملية ولا يختلّ الترتيب.
+  flushing ??= withOutboxLock(run).finally(() => { flushing = null; });
   return flushing;
 }
 
@@ -135,6 +139,7 @@ async function run(): Promise<FlushResult> {
     break;
   }
   await refreshOutboxCounts();
+  if (counts.pending > 0) void requestBackgroundSync();
   return { sent, rejected, remaining: counts.pending };
 }
 

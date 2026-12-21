@@ -101,3 +101,24 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(asset(request));
   }
 });
+
+// «رفع المحفوظ في الخلفية» (21 ديسمبر 2026): الفواتير والعمليات المحفوظة دون اتصال تُرسل من هنا فور عودة الشبكة،
+// ولو أُغلقت شاشة البرنامج، ما دام المتصفح يعمل (Chrome/Edge: Background Sync). المنطق في sw-outbox.js.
+// إن تعذر تحميل الملف لا يتعطل باقي العامل (حفظ الصفحة والبطاقة)؛ ترسل الصفحة الطابور حين تُفتح.
+let outboxUploader = null;
+try {
+  importScripts("/sw-outbox.js");
+  outboxUploader = self.VellposOutbox.createOutboxUploader();
+} catch {
+  outboxUploader = null;
+}
+
+self.addEventListener("sync", (event) => {
+  if (event.tag !== "vellpos-outbox" || !outboxUploader) return;
+  event.waitUntil(outboxUploader.handleSync(event.lastChance, () => self.registration.sync.register("vellpos-outbox")));
+});
+
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag !== "vellpos-outbox-periodic" || !outboxUploader) return;
+  event.waitUntil(outboxUploader.flush().catch(() => undefined));
+});

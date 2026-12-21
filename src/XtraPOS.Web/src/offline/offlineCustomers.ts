@@ -6,6 +6,7 @@ import { normalizeDigits, normalizeLoose, normalizeStrict } from "./arabicSearch
 import { isOnline, reportUnreachable } from "./connection";
 import { requireOnline } from "./onlineRequired";
 import { enqueue, type OutboxEntry, type SendResult } from "./outbox";
+import { uploadGrantHeaders } from "./backgroundUpload";
 import { offlineStore } from "./store";
 
 /**
@@ -351,7 +352,7 @@ export function customerSender(session: DeviceSession) {
     const response = await fetch("/api/customers", {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json", ...deviceHeaders(session), "X-XtraPOS-Background": "1" },
+      headers: { "Content-Type": "application/json", ...deviceHeaders(session), "X-XtraPOS-Background": "1", ...(await uploadGrantHeaders()) },
       body: JSON.stringify({ ...payload.body, offlineCustomerId: payload.customerId }),
     });
     if (!response.ok) return failure(response, `رفض المركز الزبون (${response.status}).`);
@@ -368,7 +369,7 @@ export function membershipExceptionSender(session: DeviceSession) {
     const response = await fetch(`/api/customers/${encodeURIComponent(customerId)}/membership/exception`, {
       method: "POST",
       credentials: "include",
-      headers: { ...deviceHeaders(session), "X-XtraPOS-Background": "1" },
+      headers: { ...deviceHeaders(session), "X-XtraPOS-Background": "1", ...(await uploadGrantHeaders()) },
     });
     return response.ok ? { outcome: "sent" } : failure(response, "تعذر تسجيل تخطي العضوية.");
   };

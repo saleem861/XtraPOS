@@ -12,6 +12,7 @@ import { isOnline, reportUnreachable } from "./connection";
 import { requireOnline } from "./onlineRequired";
 import { enqueue, type OutboxEntry, type SendResult } from "./outbox";
 import { offlineItems, type OfflineItem } from "./snapshot";
+import { uploadGrantHeaders } from "./backgroundUpload";
 import { offlineStore } from "./store";
 
 /**
@@ -176,7 +177,7 @@ export function transferReceiveSender(session: DeviceSession) {
     const response = await fetch(`/api/transfers/${encodeURIComponent(transferId)}/receive`, {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json", ...deviceHeaders(session), "X-XtraPOS-Background": "1" },
+      headers: { "Content-Type": "application/json", ...deviceHeaders(session), "X-XtraPOS-Background": "1", ...(await uploadGrantHeaders()) },
       body: JSON.stringify({ lines }),
     });
     if (response.ok) {

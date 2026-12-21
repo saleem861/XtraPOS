@@ -220,7 +220,7 @@ if ($Mode -eq "Rollback") {
 
 $package = Join-Path $Root "artifacts\frontend-only\$identity"
 New-Item -ItemType Directory -Force -Path (Join-Path $package "assets") | Out-Null
-foreach ($name in @("index.html", "favicon.svg", "sw.js", "manifest.webmanifest")) {
+foreach ($name in @("index.html", "favicon.svg", "sw.js", "sw-outbox.js", "manifest.webmanifest")) {
     Copy-Item (Join-Path $dist $name) (Join-Path $package $name)
 }
 foreach ($file in $assetFiles) {
