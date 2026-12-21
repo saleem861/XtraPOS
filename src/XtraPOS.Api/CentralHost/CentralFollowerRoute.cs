@@ -55,32 +55,64 @@ public sealed record CentralFollowerRoute(
     /// أمر إدخال فاتورة يستعمل تسلسل الفرع: من الحاسوب التابع يُستبدل التسلسل (غير موجود على المركز) برقم النقطة.
     /// يُستدعى بعد ضبط معاملة الأمر.
     /// </summary>
-    public static async Task ApplySaleNumberAsync(SqlCommand insert, Guid branchId, CancellationToken cancellationToken)
+    public static async Task ApplySaleNumberAsync(SqlCommand insert, Guid branchId, CancellationToken cancellationToken, long? preferredNumber = null)
     {
         if (Current is null) return;
         insert.CommandText = insert.CommandText.Replace("NEXT VALUE FOR dbo.SaleNumberSequence", "@followerSaleNumber", StringComparison.Ordinal);
-        await AddSaleNumberAsync(insert, branchId, cancellationToken);
+        await AddSaleNumberAsync(insert, branchId, cancellationToken, preferredNumber);
     }
 
-    /// <summary>يضيف @followerSaleNumber للأمر عند البيع من الحاسوب التابع: أكبر رقم في كتلة النقطة + 1.</summary>
-    public static async Task AddSaleNumberAsync(SqlCommand insert, Guid branchId, CancellationToken cancellationToken)
+    /// <summary>
+    /// يضيف @followerSaleNumber للأمر عند البيع من الحاسوب التابع: أكبر رقم في كتلة النقطة + 1.
+    /// بيع دون اتصال (preferredNumber): الرقم المطبوع على فاتورته إن كان في كتلة النقطة وغير مستعمل.
+    /// </summary>
+    public static async Task AddSaleNumberAsync(SqlCommand insert, Guid branchId, CancellationToken cancellationToken, long? preferredNumber = null)
     {
         if (Current is not { } route) return;
         var (first, last) = SaleNumberRange(route.PosNumber);
         await using var next = new SqlCommand(
             """
-            SELECT ISNULL(MAX(SaleNumber), @first - 1) + 1
-            FROM dbo.Sales WITH (UPDLOCK, HOLDLOCK)
-            WHERE BranchID = @branch AND SaleNumber BETWEEN @first AND @last;
+            IF @preferred BETWEEN @first AND @last
+               AND NOT EXISTS (SELECT 1 FROM dbo.Sales WITH (UPDLOCK, HOLDLOCK) WHERE BranchID = @branch AND SaleNumber = @preferred)
+                SELECT @preferred;
+            ELSE
+                SELECT ISNULL(MAX(SaleNumber), @first - 1) + 1
+                FROM dbo.Sales WITH (UPDLOCK, HOLDLOCK)
+                WHERE BranchID = @branch AND SaleNumber BETWEEN @first AND @last;
             """,
             insert.Connection,
             insert.Transaction);
         next.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
         next.Parameters.Add("@first", SqlDbType.BigInt).Value = first;
         next.Parameters.Add("@last", SqlDbType.BigInt).Value = last;
+        next.Parameters.Add("@preferred", SqlDbType.BigInt).Value = (object?)preferredNumber ?? DBNull.Value;
         var number = Convert.ToInt64(await next.ExecuteScalarAsync(cancellationToken));
         if (number > last) throw new InvalidOperationException("Follower point sale numbers are exhausted.");
         insert.Parameters.Add("@followerSaleNumber", SqlDbType.BigInt).Value = number;
+    }
+
+    /// <summary>
+    /// الرقم التالي لفاتورة هذه النقطة التابعة (للقراءة فقط): يحفظه الحاسوب ليرقّم فواتيره دون اتصال بالترتيب نفسه.
+    /// null خارج الحاسوب التابع.
+    /// </summary>
+    public static async Task<long?> NextSaleNumberAsync(Guid branchId, CancellationToken cancellationToken)
+    {
+        if (Current is not { } route) return null;
+        var (first, _) = SaleNumberRange(route.PosNumber);
+        await using var connection = new SqlConnection(route.ConnectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var next = new SqlCommand(
+            """
+            SELECT ISNULL(MAX(SaleNumber), @first - 1) + 1
+            FROM dbo.Sales
+            WHERE BranchID = @branch AND SaleNumber BETWEEN @first AND @last;
+            """,
+            connection);
+        var (_, last) = SaleNumberRange(route.PosNumber);
+        next.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = branchId;
+        next.Parameters.Add("@first", SqlDbType.BigInt).Value = first;
+        next.Parameters.Add("@last", SqlDbType.BigInt).Value = last;
+        return Convert.ToInt64(await next.ExecuteScalarAsync(cancellationToken));
     }
 
     /// <summary>

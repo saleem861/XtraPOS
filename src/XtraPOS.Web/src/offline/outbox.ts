@@ -12,6 +12,8 @@ export interface OutboxEntry<T = unknown> {
   payload: T;
   userId: string;
   createdAt: string;
+  /** ترتيب الحفظ على هذا الجهاز (لا يتأثر بتغيير ساعة الجهاز). */
+  seq?: number;
   attempts: number;
   status: OutboxStatus;
   lastError?: string;
@@ -54,7 +56,7 @@ export function subscribeOutbox(listener: () => void): () => void {
 
 async function entries(): Promise<OutboxEntry[]> {
   const all = await offlineStore().all<OutboxEntry>("outbox");
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return all.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
 export async function refreshOutboxCounts(): Promise<void> {
@@ -69,8 +71,13 @@ export async function refreshOutboxCounts(): Promise<void> {
 }
 
 export async function enqueue<T>(kind: string, payload: T, userId: string, id: string = crypto.randomUUID(), now = new Date()): Promise<OutboxEntry<T>> {
-  const entry: OutboxEntry<T> = { id, kind, payload, userId, createdAt: now.toISOString(), attempts: 0, status: "pending" };
-  await offlineStore().put("outbox", id, entry);
+  const store = offlineStore();
+  const existing = await store.get<OutboxEntry<T>>("outbox", id);
+  if (existing) return existing;
+  const seq = ((await store.get<number>("meta", "outboxSeq")) ?? 0) + 1;
+  await store.put("meta", "outboxSeq", seq);
+  const entry: OutboxEntry<T> = { id, kind, payload, userId, createdAt: now.toISOString(), seq, attempts: 0, status: "pending" };
+  await store.put("outbox", id, entry);
   await refreshOutboxCounts();
   return entry;
 }

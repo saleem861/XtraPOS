@@ -1,5 +1,6 @@
 import { Check, CloudUpload, WifiOff } from "lucide-react";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { readTransferOutbox, subscribeTransferOutbox } from "../inventory/transferOutbox";
 import { connectionState, subscribeConnection } from "./connection";
 import { outboxCounts, refreshOutboxCounts, subscribeOutbox } from "./outbox";
 
@@ -15,15 +16,19 @@ export function followerConnectionLabel(online: boolean, pending: number, reject
 export function FollowerConnectionBadge({ lastSyncAt }: { lastSyncAt?: string | null }) {
   const connection = useSyncExternalStore(subscribeConnection, connectionState);
   const counts = useSyncExternalStore(subscribeOutbox, outboxCounts);
+  // التحويلات المثبّتة دون اتصال لها صندوقها (inventory/transferOutbox.ts): تُحسب مع ما ينتظر الإرسال.
+  const [transfers, setTransfers] = useState(() => readTransferOutbox().length);
   useEffect(() => {
     void refreshOutboxCounts();
+    return subscribeTransferOutbox(() => setTransfers(readTransferOutbox().length));
   }, []);
-  const { tone, text } = followerConnectionLabel(connection.online, counts.pending, counts.rejected);
+  const pending = counts.pending + transfers;
+  const { tone, text } = followerConnectionLabel(connection.online, pending, counts.rejected);
   const title = lastSyncAt ? `${text}\nآخر تحديث للبيانات المحفوظة: ${new Date(lastSyncAt).toLocaleString("ar")}` : text;
   return (
     <span className={`central-link central-link-${tone}`} role="status" title={title}>
-      {tone === "connected" && counts.pending === 0 ? <Check aria-hidden="true" /> : null}
-      {tone === "connected" && counts.pending > 0 ? <CloudUpload aria-hidden="true" /> : null}
+      {tone === "connected" && pending === 0 ? <Check aria-hidden="true" /> : null}
+      {tone === "connected" && pending > 0 ? <CloudUpload aria-hidden="true" /> : null}
       {tone === "disconnected" ? <WifiOff aria-hidden="true" /> : null}
       {text}
     </span>

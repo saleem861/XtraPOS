@@ -42,6 +42,96 @@ public sealed class CustomerMasterService(
         }
     }
 
+    /// <summary>
+    /// نسخة الزبائن للحاسوب التابع دون اتصال (21 ديسمبر 2026): صفحات مرتبة بمعرّف الزبون (after)،
+    /// مع الأسعار الاستثنائية الفعالة اليوم. الرصيد والنقاط لا تُرسل (تحتاج المركز).
+    /// </summary>
+    public async Task<OfflineCustomerPage> OfflineSnapshotPageAsync(Guid? after, int take, CancellationToken cancellationToken)
+    {
+        take = take is < 1 or > OfflineCustomerPage.MaxTake ? OfflineCustomerPage.MaxTake : take;
+        var (connectionString, _, _) = await CustomerReadTargetAsync(cancellationToken);
+        await using var connection = new SqlConnection(connectionString);
+        await connection.OpenAsync(cancellationToken);
+        var businessId = await BusinessIdAsync(connection, null, cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT TOP (@take)
+                   customer.CustomerID, customer.CustomerNumber, customer.Name, customer.NameSearchStrict, customer.NameSearchLoose,
+                   customer.Phone, customer.NormalizedPhone, customer.SecondaryNormalizedPhone,
+                   customer.CustomerClassificationID, classification.Name, customer.PriceTypeID, priceType.PriceCode,
+                   customer.VariableValueDiscountPercent, customer.IsActive, customer.Notes, customer.WhatsAppPhoneE164, customer.PhoneVerificationStatus
+            FROM dbo.Customers AS customer
+            LEFT JOIN dbo.CustomerClassifications AS classification ON classification.CustomerClassificationID = customer.CustomerClassificationID
+            LEFT JOIN dbo.PriceTypes AS priceType ON priceType.PriceTypeID = customer.PriceTypeID
+            WHERE customer.BusinessID = @business AND (@after IS NULL OR customer.CustomerID > @after)
+            ORDER BY customer.CustomerID;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@take", take);
+        command.Parameters.AddWithValue("@business", businessId);
+        command.Parameters.AddWithValue("@after", (object?)after ?? DBNull.Value);
+        var customers = new List<OfflineCustomer>();
+        await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                string? Text(int index) => reader.IsDBNull(index) ? null : reader.GetValue(index).ToString();
+                customers.Add(new OfflineCustomer(
+                    reader.GetGuid(0),
+                    Text(1),
+                    reader.GetString(2),
+                    Text(3) ?? "",
+                    Text(4) ?? "",
+                    Text(5),
+                    Text(6),
+                    Text(7),
+                    reader.IsDBNull(8) ? null : reader.GetGuid(8),
+                    Text(9),
+                    reader.IsDBNull(10) ? null : reader.GetGuid(10),
+                    Text(11),
+                    reader.IsDBNull(12) ? null : reader.GetDecimal(12),
+                    reader.GetBoolean(13),
+                    Text(14),
+                    Text(15),
+                    Text(16),
+                    []));
+            }
+        }
+
+        if (customers.Count > 0)
+        {
+            var ids = string.Join(",", customers.Select((_, index) => $"@c{index}"));
+            await using var specials = new SqlCommand(
+                $"""
+                SELECT CustomerID, CustomerItemSpecialPriceID, ItemID, SpecialPrice, MinimumQuantity, BundlePrice
+                FROM dbo.CustomerItemSpecialPrices
+                WHERE CustomerID IN ({ids}) AND IsActive = 1
+                  AND (ValidFrom IS NULL OR ValidFrom <= SYSUTCDATETIME())
+                  AND (ValidTo IS NULL OR ValidTo >= SYSUTCDATETIME());
+                """,
+                connection);
+            for (var index = 0; index < customers.Count; index++)
+            {
+                specials.Parameters.AddWithValue($"@c{index}", customers[index].CustomerId);
+            }
+
+            var byCustomer = new Dictionary<Guid, List<OfflineSpecialPrice>>();
+            await using var reader = await specials.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var customerId = reader.GetGuid(0);
+                if (!byCustomer.TryGetValue(customerId, out var list)) byCustomer[customerId] = list = [];
+                list.Add(new OfflineSpecialPrice(reader.GetGuid(1), reader.GetGuid(2), reader.GetDecimal(3), reader.GetDecimal(4), reader.GetDecimal(5)));
+            }
+
+            customers = customers
+                .Select(customer => byCustomer.TryGetValue(customer.CustomerId, out var list) ? customer with { SpecialPrices = list } : customer)
+                .ToList();
+        }
+
+        return new OfflineCustomerPage(customers, customers.Count == take ? customers[^1].CustomerId : null, businessId);
+    }
+
     public async Task<CustomerRecord?> GetAsync(Guid customerId, CancellationToken cancellationToken)
     {
         try
@@ -171,7 +261,18 @@ public sealed class CustomerMasterService(
             }
         }
 
-        var customerId = claimedCustomerId ?? Guid.NewGuid();
+        // زبون سُجّل دون اتصال على الحاسوب التابع: بمعرّف الجهاز، و«غير محقق». إن وصل من قبل، يُعاد كما هو.
+        var offlineId = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null
+            && claimedCustomerId is null
+            && request?.OfflineCustomerId is Guid sentId && sentId != Guid.Empty
+                ? sentId
+                : (Guid?)null;
+        if (offlineId is Guid alreadySent && await ExistsAsync(alreadySent, cancellationToken))
+        {
+            return await MutationAsync(alreadySent, cancellationToken);
+        }
+
+        var customerId = claimedCustomerId ?? offlineId ?? Guid.NewGuid();
         var membershipVerified = await MembershipAllowsSaveAsync(request?.MembershipAttemptId, cancellationToken);
         await WriteAsync(
             actorUserId,
@@ -188,7 +289,7 @@ public sealed class CustomerMasterService(
                 await EnsurePriceTypeAsync(connection, transaction, writeDraft.PriceTypeId, cancellationToken);
                 await EnsureClassificationAsync(connection, transaction, businessId, writeDraft.ClassificationId, cancellationToken);
                 await EnsureCustomerNumberAvailableAsync(connection, transaction, businessId, writeDraft.CustomerNumber, cancellationToken);
-                var verifiedPhone = claimedCustomerId is null && !membershipVerified
+                var verifiedPhone = claimedCustomerId is null && !membershipVerified && offlineId is null
                     ? await LockRegistrationAsync(connection, transaction, request, businessId, draft.CustomerNumber, draft.WhatsAppPhoneE164, cancellationToken)
                     : null;
                 await using var command = Command(
@@ -221,6 +322,15 @@ public sealed class CustomerMasterService(
             },
             cancellationToken);
         return await MutationAsync(customerId, cancellationToken);
+    }
+
+    private async Task<bool> ExistsAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT COUNT(*) FROM dbo.Customers WHERE CustomerID = @id;", connection);
+        command.Parameters.AddWithValue("@id", customerId);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
     public async Task<CustomerMutationResult> UpdateAsync(Guid actorUserId, Guid customerId, CustomerWriteRequest? request, CancellationToken cancellationToken)
@@ -1741,4 +1851,35 @@ public sealed class CustomerMasterService(
         byte[] RowVersion,
         string? WhatsAppPhoneE164,
         bool WhatsAppConsent);
+}
+
+public sealed record OfflineSpecialPrice(Guid CustomerItemSpecialPriceId, Guid ItemId, decimal SpecialPrice, decimal MinimumQuantity, decimal BundlePrice);
+
+public sealed record OfflineCustomer(
+    Guid CustomerId,
+    string? CustomerNumber,
+    string Name,
+    string NameStrict,
+    string NameLoose,
+    string? Phone,
+    string? NormalizedPhone,
+    string? SecondaryNormalizedPhone,
+    Guid? CustomerClassificationId,
+    string? ClassificationName,
+    Guid? PriceTypeId,
+    string? PriceCode,
+    decimal? VariableValueDiscountPercent,
+    bool IsActive,
+    string? Notes,
+    string? WhatsAppPhoneE164,
+    string? PhoneVerificationStatus,
+    IReadOnlyList<OfflineSpecialPrice> SpecialPrices);
+
+/// <summary>Next: معرّف آخر زبون لطلب الصفحة التالية، أو null إن انتهت.</summary>
+public sealed record OfflineCustomerPage(IReadOnlyList<OfflineCustomer> Customers, Guid? Next, Guid BusinessId)
+{
+    public const int MaxTake = 1000;
+
+    /// <summary>هل قد يُطلب التحقق من زبون (قواعد «توجيه التحقق» فعالة).</summary>
+    public bool MayRequireVerification { get; init; }
 }

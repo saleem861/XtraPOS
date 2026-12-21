@@ -3,7 +3,7 @@ import { CentralLinkBadge } from "./components/CentralLinkBadge";
 import { FollowerConnectionBadge } from "./offline/FollowerConnectionBadge";
 import { OnlineRequiredHost } from "./offline/onlineRequired";
 import { useFollowerOffline } from "./offline/useFollowerOffline";
-import { isOnline, reportUnreachable } from "./offline/connection";
+import { isOnline, reportUnreachable, subscribeConnection } from "./offline/connection";
 import {
   confirmUserOnline,
   forgetOfflineLogin,
@@ -685,6 +685,32 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
   const phaseSession = phase.kind === "login" || phase.kind === "home" || phase.kind === "passwordChange" ? phase.session : null;
   const followerSession = phaseSession?.follower ? phaseSession : null;
   const followerSyncAt = useFollowerOffline(followerSession, phase.kind === "home");
+  const homeFollower = phase.kind === "home" && followerSession ? followerSession : null;
+  useEffect(() => {
+    if (!homeFollower) return;
+    // عاد الاتصال بعد دخول دون اتصال: إن انتهت جلسة المركز، يُطلب الدخول لإرسال الفواتير المحفوظة باسم صحيح.
+    let wasOnline = isOnline();
+    let stopped = false;
+    const unsubscribe = subscribeConnection(() => {
+      const online = isOnline();
+      if (online && !wasOnline) {
+        void getCurrentUser(homeFollower).then(async (current) => {
+          if (stopped) return;
+          if (current) {
+            await confirmUserOnline(homeFollower.deviceId, current).catch(() => undefined);
+            return;
+          }
+          await saveSignedIn(homeFollower.deviceId, null).catch(() => undefined);
+          setPhase({ kind: "login", session: homeFollower, pending: false, error: "عاد الاتصال بالمركز. سجّل الدخول ليُرسل البرنامج الفواتير المحفوظة على هذا الجهاز." });
+        }).catch(() => undefined);
+      }
+      wasOnline = online;
+    });
+    return () => {
+      stopped = true;
+      unsubscribe();
+    };
+  }, [homeFollower]);
 
   if (phase.kind === "centralHost") {
     return <CentralHostApp onNavigate={onNavigate} />;

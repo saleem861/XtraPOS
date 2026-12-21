@@ -9,6 +9,19 @@ public static class CheckoutEndpoints
     public static void MapCheckoutEndpoints(this WebApplication app)
     {
         app.MapPost("/api/pos/checkout", CheckoutAsync);
+        app.MapGet("/api/pos/checkout/offline-next-number", OfflineNextNumberAsync);
+    }
+
+    /// <summary>الحاسوب التابع: رقم الفاتورة التالي لنقطته، ليرقّم فواتيره دون اتصال. null لغيره.</summary>
+    private static async Task<IResult> OfflineNextNumberAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        var actor = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        if (actor is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        return Results.Ok(new { next = await XtraPOS.Api.CentralHost.CentralFollowerRoute.NextSaleNumberAsync(actor.BranchId, cancellationToken) });
     }
 
     private static async Task<IResult> CheckoutAsync(
@@ -36,6 +49,24 @@ public static class CheckoutEndpoints
             return Results.Unauthorized();
         }
 
+        OfflineSale? offline = null;
+        if (request.Offline is { } sold && XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null)
+        {
+            offline = new OfflineSale(sold.SoldAt?.UtcDateTime ?? DateTime.UtcNow, sold.SaleNumber, sold.CashierUserId);
+            // البيع دون اتصال يُسجَّل باسم من باع، ولو أرسله مستخدم آخر بعد عودة الاتصال، بشرط أن يملك صلاحية البيع.
+            if (sold.CashierUserId is Guid cashier && cashier != actor.UserId)
+            {
+                if (!await permissions.HasPermissionAsync(cashier, PermissionCodes.PosSell, cancellationToken))
+                {
+                    return Results.Json(
+                        new { code = "OFFLINE_CASHIER_FORBIDDEN", message = "من باع هذه الفاتورة دون اتصال لم يعد يملك صلاحية البيع." },
+                        statusCode: StatusCodes.Status403Forbidden);
+                }
+
+                actor = actor with { UserId = cashier };
+            }
+        }
+
         try
         {
             var result = await checkout.CheckoutAsync(
@@ -46,7 +77,8 @@ public static class CheckoutEndpoints
                 request.Payments ?? [],
                 CheckoutFault.None,
                 cancellationToken,
-                request.PricingStepDown);
+                request.PricingStepDown,
+                offline);
             return result switch
             {
                 CheckoutSucceeded succeeded => Results.Ok(succeeded.Sale),
@@ -86,5 +118,14 @@ public static class CheckoutEndpoints
         public List<CheckoutLine>? Lines { get; set; }
         public List<CheckoutPaymentInput>? Payments { get; set; }
         public bool PricingStepDown { get; set; }
+        public OfflineBody? Offline { get; set; }
+    }
+
+    /// <summary>بيع تم على الحاسوب التابع دون اتصال: وقته الفعلي، ورقم فاتورته المطبوع، ومن باعه.</summary>
+    private sealed class OfflineBody
+    {
+        public DateTimeOffset? SoldAt { get; set; }
+        public long? SaleNumber { get; set; }
+        public Guid? CashierUserId { get; set; }
     }
 }

@@ -11,9 +11,11 @@ afterEach(() => resetOutboxForTests());
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 21, 9, minute));
 
 describe("outbox", () => {
-  it("sends in order and removes what was sent", async () => {
-    await enqueue("sale", { n: 2 }, "u1", "b", at(2));
-    await enqueue("sale", { n: 1 }, "u1", "a", at(1));
+  it("sends in the order saved (even if the device clock went back) and removes what was sent", async () => {
+    await enqueue("sale", { n: 1 }, "u1", "b", at(2));
+    await enqueue("sale", { n: 2 }, "u1", "a", at(1));
+    // حفظ العملية نفسها مرة ثانية لا يكررها.
+    await enqueue("sale", { n: 1 }, "u1", "b", at(3));
     expect(outboxCounts()).toEqual({ pending: 2, rejected: 0 });
     const seen: unknown[] = [];
     registerOutboxSender("sale", async (entry) => { seen.push(entry.payload); return { outcome: "sent" }; });

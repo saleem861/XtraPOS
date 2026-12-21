@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
 import { ScanButton, ScanWrap } from "./ScanButton";
 import QRCode from "qrcode";
 import {
@@ -64,7 +64,8 @@ import { createCashSessionClient, isNonNegativeMoney, type CashSessionState } fr
 import { CheckoutClientError, createCheckoutClient, type CompletedSale } from "../api/checkout";
 import { createHeldSaleClient, HeldSaleClientError } from "../api/heldSales";
 import { createItemClient } from "../api/items";
-import { createCustomerClient, type CustomerListItem } from "../api/customers";
+import { type CustomerListItem } from "../api/customers";
+import { customerClientFor, offlineRoutingClient } from "../offline/offlineCustomers";
 import { NewCustomerScreen } from "./NewCustomerScreen";
 import { CustomerWifiDialog, customerWifiQr, loadCustomerWifi, type CustomerWifi } from "./CustomerWifiDialog";
 import { ScreenHeader } from "./ScreenHeader";
@@ -95,6 +96,8 @@ import { canOpenInventory } from "../inventory/inventoryRules";
 import { QuickItemsStrip } from "./QuickItemsStrip";
 import { createDeviceSettingsClient, CUSTOMER_DISPLAY_ENABLED, settingValue } from "../api/deviceSettings";
 import { createPricingClient, PricingClientError } from "../api/pricing";
+import { offlineCheckoutClient, offlineItemClient, offlinePricingClient, OFFLINE_SAVED_MESSAGE } from "../offline/offlineSale";
+import { connectionState, subscribeConnection } from "../offline/connection";
 import { cartAfterSuccessfulHold, cartFromHeldSale, claimSingleHold, currentInvoiceNeedsGuard, holdSaveRequest } from "../cart/heldInvoice";
 import { createIndexedDbDraftDatabase, loadDraft, publishCartRestoreView, recordCartStorageEvent, saveDraft } from "../cart/draftStore";
 import { addDecimals, compareDecimals, formatPosMoney, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
@@ -387,7 +390,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   saleCustomerRef.current = saleCustomer;
   cartIdRef.current = cart?.cartId ?? "";
   // «توجيه التحقق»: قرار القواعد لزبون البيع (يجب التحقق أو إضافة العضوية، إجباري أو اختياري).
-  const routingClient = useMemo(() => createMembershipRoutingClient(session), [session]);
+  // الحاسوب التابع دون اتصال: لا نافذة تحقق، والتسعير بالمستوى الأدنى لمن يُطلب منه التحقق (offlineCustomers.ts).
+  const routingClient = useMemo(() => offlineRoutingClient(session, createMembershipRoutingClient(session)), [session]);
   const [routing, setRouting] = useState<{ cartId: string; customerId: string; decision: RoutingDecision; open: boolean; skipped: boolean; refused?: boolean } | null>(null);
   const routingRef = useRef(routing);
   routingRef.current = routing;
@@ -428,13 +432,16 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [priceEdit, setPriceEdit] = useState<{ lineId: string; kind: "unit" | "total"; value: string } | null>(null);
   const [priceError, setPriceError] = useState("");
   const searchInputRef = useRef<HTMLInputElement>(null);
+  // الحاسوب التابع: الاتصال بالمركز كما تراه طبقة العمل دون اتصال.
+  const centre = useSyncExternalStore(subscribeConnection, connectionState);
   const [cashSession, setCashSession] = useState<CashSessionState | null>(null);
   const database = useMemo(() => createIndexedDbDraftDatabase(), []);
-  const pricing = useMemo(() => createPricingClient(session), [session]);
-  const customers = useMemo(() => createCustomerClient(session), [session]);
-  const items = useMemo(() => createItemClient(session), [session]);
+  // الحاسوب التابع: الأصناف والتسعير والبيع من المحفوظ حين لا اتصال (offlineSale.ts). غيره كما هو.
+  const pricing = useMemo(() => offlinePricingClient(session, createPricingClient(session)), [session]);
+  const customers = useMemo(() => customerClientFor(session), [session]);
+  const items = useMemo(() => offlineItemClient(session, createItemClient(session)), [session]);
   const cashSessions = useMemo(() => createCashSessionClient(session), [session]);
-  const checkoutClient = useMemo(() => createCheckoutClient(session), [session]);
+  const checkoutClient = useMemo(() => offlineCheckoutClient(session, user.userId, createCheckoutClient(session)), [session, user.userId]);
   const heldSales = useMemo(() => createHeldSaleClient(session), [session]);
   const holdBusy = useRef({ busy: false });
   const [heldOpen, setHeldOpen] = useState(false);
@@ -1355,7 +1362,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       setPaying(false);
       setTendered("");
       setCashPart("");
-      setMessage("");
+      setMessage(completed.offline ? OFFLINE_SAVED_MESSAGE : "");
       const saleReceipt: ReceiptData | null = receiptSource ? {
         businessName: receiptSource.businessName,
         branchName: receiptSource.branchName,
@@ -2111,7 +2118,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
           <button className="nav-button" type="submit"><CirclePlus className="pos-pro-icon" aria-hidden="true" />إضافة</button>
         </form>
         <button className="nav-button pos-item-search" type="button" aria-keyshortcuts={phone ? undefined : "F2"} onClick={() => setSearchOpen((open) => !open)}><Search className="pos-pro-icon" aria-hidden="true" />بحث عن صنف{phone ? null : <kbd className="pos-key-hint pos-key-hint-big" aria-hidden="true">F2</kbd>}</button>
-        <p className="pos-meta">{!cart.customerId ? "الزبون: زبون عادي · " : customerIdentity ? `الزبون: ${customerIdentity} · ` : null}<span className={connected ? "status-ok" : "status-error"}>{connected ? "متصل بخادم الفرع" : "خادم الفرع غير متاح. السلة محفوظة."}</span></p>
+        <p className="pos-meta">{!cart.customerId ? "الزبون: زبون عادي · " : customerIdentity ? `الزبون: ${customerIdentity} · ` : null}{session.follower
+          ? <span className={centre.online ? "status-ok" : "status-error"}>{centre.online ? "متصل بالمركز" : "دون اتصال — البيع النقدي من الأصناف المحفوظة"}</span>
+          : <span className={connected ? "status-ok" : "status-error"}>{connected ? "متصل بخادم الفرع" : "خادم الفرع غير متاح. السلة محفوظة."}</span>}</p>
       </div>
       <p id="pos-fast-help" className="pos-help">من 1 إلى 300 تُحسب قيمة ميزان. لإضافة صنف برقمه استخدم # مثل #224.</p>
       </div>

@@ -15,6 +15,7 @@ public static class CustomerEndpoints
         group.MapGet("/price-types", PriceTypesAsync);
         group.MapGet("/calling-codes", CallingCodesAsync);
         group.MapGet("", ListAsync);
+        group.MapGet("/offline-snapshot", OfflineSnapshotAsync);
         group.MapGet("/{id:guid}", GetAsync);
         group.MapPost("", CreateAsync);
         group.MapPut("/{id:guid}", UpdateAsync);
@@ -138,6 +139,34 @@ public static class CustomerEndpoints
         return customer is null
             ? Results.NotFound(new { message = "الزبون غير موجود." })
             : Results.Ok(customer);
+    }
+
+    /// <summary>نسخة الزبائن للحاسوب التابع دون اتصال: صفحات حتى 1000 زبون، لمن يبيع أو يرى الزبائن.</summary>
+    private static async Task<IResult> OfflineSnapshotAsync(
+        HttpContext http,
+        AuthService auth,
+        PermissionService permissions,
+        CustomerMasterService customers,
+        XtraPOS.Api.Membership.MembershipRoutingService routing,
+        Guid? after,
+        int? take,
+        CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.PosSell, PermissionCodes.CustomersView, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        try
+        {
+            var page = await customers.OfflineSnapshotPageAsync(after, take ?? OfflineCustomerPage.MaxTake, cancellationToken);
+            return Results.Ok(page with { MayRequireVerification = await routing.MayRequireVerificationAsync(page.BusinessId, cancellationToken) });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
     }
 
     private static async Task<IResult> CreateAsync(

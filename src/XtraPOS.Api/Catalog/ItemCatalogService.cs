@@ -267,9 +267,10 @@ public sealed class ItemCatalogService(BranchDbContext db)
 
     /// <summary>
     /// نسخة الأصناف للجهاز التابع بلا اتصال (21 ديسمبر 2026): صفحات مرتبة برقم الصنف (after = آخر رقم في الصفحة السابقة).
-    /// كل الأصناف (الفعالة والموقوفة) مع أسماء البحث المطبّعة ووحداتها الفعالة، بلا تكلفة ولا أسعار.
+    /// كل الأصناف (الفعالة والموقوفة) مع أسماء البحث المطبّعة ووحداتها الفعالة، وسعر كل نوع سعر لهذا الفرع
+    /// (سعر الفرع إن وُجد، وإلا السعر العام؛ كما في PricingResolver بلا زبون). بلا تكلفة.
     /// </summary>
-    public async Task<OfflineItemPage> OfflineSnapshotPageAsync(string? after, int take, CancellationToken cancellationToken)
+    public async Task<OfflineItemPage> OfflineSnapshotPageAsync(string? after, int take, Guid branchId, CancellationToken cancellationToken)
     {
         take = take is < 1 or > OfflineItemPage.MaxTake ? OfflineItemPage.MaxTake : take;
         var query = db.Items.AsNoTracking();
@@ -302,6 +303,17 @@ public sealed class ItemCatalogService(BranchDbContext db)
             .Select(unit => new { unit.ItemId, unit.UnitsPerPackage, unit.InternalUnitItemNumber, unit.IsBaseUnit })
             .ToListAsync(cancellationToken);
         var unitsByItem = units.ToLookup(unit => unit.ItemId);
+        var prices = await (
+                from price in db.ItemPrices.AsNoTracking()
+                join type in db.PriceTypes.AsNoTracking() on price.PriceTypeId equals type.PriceTypeId
+                where ids.Contains(price.ItemId) && price.IsActive && type.IsActive
+                    && (price.BranchId == branchId || price.BranchId == null)
+                select new { price.ItemId, price.PriceTypeId, type.PriceCode, price.BranchId, price.Price })
+            .ToListAsync(cancellationToken);
+        var pricesByItem = prices
+            .GroupBy(price => (price.ItemId, price.PriceTypeId))
+            .Select(group => group.OrderBy(price => price.BranchId == branchId ? 0 : 1).First())
+            .ToLookup(price => price.ItemId);
 
         var rows = items.Select(item => new OfflineItem(
                 item.ItemId,
@@ -317,6 +329,14 @@ public sealed class ItemCatalogService(BranchDbContext db)
                     .OrderByDescending(unit => unit.IsBaseUnit)
                     .ThenBy(unit => unit.UnitsPerPackage)
                     .Select(unit => new OfflineItemUnit(unit.UnitsPerPackage, unit.InternalUnitItemNumber, unit.IsBaseUnit))
+                    .ToList(),
+                pricesByItem[item.ItemId]
+                    .OrderBy(price => price.PriceCode)
+                    .Select(price => new OfflineItemPrice(
+                        price.PriceTypeId,
+                        price.PriceCode,
+                        price.Price,
+                        price.BranchId == branchId ? PriceSources.BranchOverride : PriceSources.SharedDefault))
                     .ToList(),
                 item.UpdatedAt))
             .ToList();
@@ -524,6 +544,8 @@ public sealed class ItemCatalogService(BranchDbContext db)
 
 public sealed record OfflineItemUnit(decimal UnitsPerPackage, string? InternalUnitItemNumber, bool IsBaseUnit);
 
+public sealed record OfflineItemPrice(Guid PriceTypeId, string PriceCode, decimal Price, string PriceSource);
+
 public sealed record OfflineItem(
     Guid ItemId,
     string ItemNumber,
@@ -535,6 +557,7 @@ public sealed record OfflineItem(
     bool IsActive,
     bool IsProhibited,
     IReadOnlyList<OfflineItemUnit> Units,
+    IReadOnlyList<OfflineItemPrice> Prices,
     DateTime UpdatedAt);
 
 /// <summary>Next: رقم آخر صنف في الصفحة لطلب الصفحة التالية، أو null إن انتهت الأصناف.</summary>
