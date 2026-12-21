@@ -69,6 +69,7 @@ public sealed class CreditOutboxWorker(
         await branch.OpenAsync(cancellationToken);
         await central.OpenAsync(cancellationToken);
         await EnsureCentralSchemaAsync(scope.ServiceProvider, centralConnection, cancellationToken);
+        await EnsureCounterSaleNumbersAsync(branch, central, cancellationToken);
         await BranchOperationLog.PurgeAsync(branch, cancellationToken);
         var processor = scope.ServiceProvider.GetRequiredService<CreditOutboxProcessor>();
         var collection = scope.ServiceProvider.GetRequiredService<CreditCollectionService>();
@@ -110,6 +111,25 @@ public sealed class CreditOutboxWorker(
 
         logger.LogInformation("Credit outbox recovery finished with {Outcome}.", outcome);
         return TimeSpan.FromSeconds(2);
+    }
+
+    private bool _counterSaleNumbers;
+
+    /// <summary>كاونتر بقاعدة خاصة: مرة واحدة بعد كل تشغيل. الفشل لا يوقف الترحيل ويُعاد في الدورة التالية.</summary>
+    private async Task EnsureCounterSaleNumbersAsync(SqlConnection branch, SqlConnection central, CancellationToken cancellationToken)
+    {
+        if (_counterSaleNumbers) return;
+        try
+        {
+            await XtraPOS.Api.Sales.CounterSaleNumbers.PrepareIfCounterAsync(branch, cancellationToken);
+            var moved = await XtraPOS.Api.Sales.CounterSaleNumbers.MoveAheadOfBranchAsync(branch, central, cancellationToken);
+            _counterSaleNumbers = true;
+            if (moved > 0) logger.LogInformation("{Moved} counter sales moved to the point's own number block.", moved);
+        }
+        catch (SqlException exception)
+        {
+            logger.LogWarning(exception, "Counter sale numbers were not moved yet.");
+        }
     }
 
     private static int _centralSchema;

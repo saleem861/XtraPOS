@@ -9,6 +9,8 @@ public static class SaleCentralRelay
 {
     public const string OperationType = "CompletedSale";
 
+    public static string Description(long number) => string.Create(CultureInfo.InvariantCulture, $"ترحيل بيعة {number}");
+
     public static async Task EnqueueCompletedAsync(SqlConnection branch, SqlTransaction transaction, Guid saleId, CancellationToken cancellationToken)
     {
         await using var table = new SqlCommand("SELECT OBJECT_ID(N'dbo.BranchOperationLog', N'U');", branch, transaction);
@@ -37,7 +39,7 @@ public static class SaleCentralRelay
             saleId,
             OperationType,
             saleId.ToString("N"),
-            string.Create(CultureInfo.InvariantCulture, $"ترحيل بيعة {number}"),
+            Description(number),
             "Sales",
             saleId,
             branchId,
@@ -67,6 +69,7 @@ public static class SaleCentralRelay
         await reader.CloseAsync();
         try
         {
+            await CounterSaleNumbers.MoveUnsentAsync(branch, central, saleId, cancellationToken);
             await CopyAsync(branch, central, saleId, cancellationToken);
             await BranchOperationLog.MarkAsync(branch, null, operationId, "Completed", "تم ترحيل البيعة إلى المركز.", cancellationToken);
             return "Completed";
