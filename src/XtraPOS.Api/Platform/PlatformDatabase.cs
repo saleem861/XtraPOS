@@ -156,6 +156,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
         ("001_PlatformFoundation", "XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql"),
         ("002_CompanyActivation", "XtraPOS.Api.Platform.Migrations.002_CompanyActivation.sql"),
         ("003_DevicePasskeys", "XtraPOS.Api.Platform.Migrations.003_DevicePasskeys.sql"),
+        ("004_DeviceSlots", "XtraPOS.Api.Platform.Migrations.004_DeviceSlots.sql"),
     ];
 
     private static async Task<string> ReadResourceAsync(string name)

@@ -87,18 +87,68 @@ public static class DeviceAdminEndpoints
             RunAsync(http, auth, devices, cancellationToken, async current =>
             {
                 await admin.SetStoppedAsync(posNumber, true, current, cancellationToken);
+                await SyncSlotsAsync(http, cancellationToken);
                 return Results.Ok(new { stopped = true });
             }));
 
         group.MapPost("/{posNumber:int}/resume", (int posNumber, HttpContext http, AuthService auth, DeviceService devices, DeviceAdminService admin, CancellationToken cancellationToken) =>
             RunAsync(http, auth, devices, cancellationToken, async current =>
             {
+                await EnsureRoomToResumeAsync(http, cancellationToken);
                 await admin.SetStoppedAsync(posNumber, false, current, cancellationToken);
+                await SyncSlotsAsync(http, cancellationToken);
                 return Results.Ok(new { stopped = false });
             }));
 
         group.MapPost("/link-qr", (HttpContext http, AuthService auth, DeviceService devices, CancellationToken cancellationToken) =>
             RunAsync(http, auth, devices, cancellationToken, async _ => Results.Ok(await LinkQrAsync(http, cancellationToken))));
+    }
+
+    /// <summary>الجهاز المفصول لا يُحسب من الترخيص، فإعادة تشغيله تحتاج مكاناً في حد الأجهزة.</summary>
+    private static async Task EnsureRoomToResumeAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        if (await SiteCompanyAsync(http, cancellationToken) is var (companies, companyId))
+        {
+            await companies.EnsureDeviceRoomAsync(await companies.ForCompanyAsync(companyId, cancellationToken), cancellationToken);
+            return;
+        }
+
+        if (http.RequestServices.GetService<LocalLicenseService>() is not { } local) return;
+        LocalLicenseView license;
+        try
+        {
+            license = await local.StatusAsync(cancellationToken);
+        }
+        catch (PlatformException)
+        {
+            // تعذّر سؤال موقع الترخيص: لا يمنع إعادة التشغيل، والموقع يحسب الجهاز عند أول مطابقة.
+            return;
+        }
+
+        if (license is { Offline: false, Company: { } company } && company.UsedDevices >= company.MaxDevices)
+        {
+            throw new DeviceAdminException(CompanyCentralResolver.DeviceLimitReached, StatusCodes.Status409Conflict);
+        }
+    }
+
+    /// <summary>على الموقع يتحدّث عدد الأجهزة فوراً. من حاسوب الفرع: عند فتح شاشة الترخيص أو ربط جهاز جديد.</summary>
+    private static async Task SyncSlotsAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        if (await SiteCompanyAsync(http, cancellationToken) is var (companies, companyId))
+        {
+            await companies.SyncSlotsAsync(companyId, cancellationToken, force: true);
+        }
+    }
+
+    private static async Task<(CompanyCentralResolver Companies, Guid CompanyId)?> SiteCompanyAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        if (CentralFollowerRoute.Current is null
+            || http.RequestServices.GetService<CompanyCentralResolver>() is not { Enabled: true } companies)
+        {
+            return null;
+        }
+
+        return await LocalLicenseEndpoints.FollowerCompanyAsync(http, cancellationToken) is Guid companyId ? (companies, companyId) : null;
     }
 
     /// <summary>

@@ -150,7 +150,8 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                         {device.branchName ? ` · ${device.branchName}` : ""}
                         {device.isCurrent ? " · هذا الجهاز" : ""}
                       </span>
-                      {device.stopped ? <span className="license-device-badge">مفصول</span> : null}
+                      {device.stopped ? <span className="license-device-badge">مفصول</span>
+                        : device.setupPending ? <span className="license-device-badge">لم يكتمل إعداده</span> : null}
                     </p>
                   )}
                   <p className="license-device-users">
@@ -193,7 +194,7 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
                           type="button"
                           className="danger-button"
                           disabled={rowBusy}
-                          onClick={() => void act(device.posNumber, () => stopAdminDevice(session, device.posNumber), `فُصل «${device.name}»: لن يُفتح حتى تعيد تشغيله.`)}
+                          onClick={() => void act(device.posNumber, () => stopAdminDevice(session, device.posNumber), `فُصل «${device.name}»: لن يُفتح حتى تعيد تشغيله، ولا يُحسب من الترخيص.`)}
                         >
                           {rowBusy ? "جاري الفصل…" : "تأكيد الفصل"}
                         </button>

@@ -359,10 +359,15 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
     /// <summary>
     /// حالة الشركة لحاسوبها (بمفتاح الشركة). مع معرّف الجهاز وبصمته: يتحقق الموقع من الجهاز ويوقّع حالته.
     /// </summary>
-    public async Task<CompanyLicenseView> CompanyAsync(CompanyAuthRequest request, CancellationToken cancellationToken, string? address = null)
+    public async Task<CompanyLicenseView> CompanyAsync(CompanyAuthRequest request, CancellationToken cancellationToken, string? address = null, CompanyCentralResolver? centrals = null)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         var view = await ReadCompanyAsync(connection, null, request, cancellationToken);
+        if (centrals is not null && await centrals.SyncSlotsAsync(request.CompanyId, cancellationToken))
+        {
+            view = await ReadCompanyAsync(connection, null, request, cancellationToken);
+        }
+
         if (request.DeviceId is not Guid deviceId || deviceId == Guid.Empty) return view;
 
         var deviceStatus = await TouchDeviceAsync(connection, request.CompanyId, deviceId, request.Fingerprint, address, cancellationToken);
@@ -604,8 +609,9 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
     /// الجهاز التابع على الموقع (موبايل/حاسوب بلا برنامج فرع): شركته معروفة من سجل أجهزتها (CompanyCentralResolver)،
     /// فلا يحمل مفتاح الشركة. حالة ترخيص شركته للقراءة، ومدير النظام فقط (تتحقق منه نقطة النهاية).
     /// </summary>
-    public async Task<CompanyLicenseView> CompanyForFollowerAsync(Guid companyId, CancellationToken cancellationToken)
+    public async Task<CompanyLicenseView> CompanyForFollowerAsync(Guid companyId, CancellationToken cancellationToken, CompanyCentralResolver? centrals = null)
     {
+        if (centrals is not null) await centrals.SyncSlotsAsync(companyId, cancellationToken);
         await using var connection = await platform.OpenAsync(cancellationToken);
         return await ReadCompanyByIdAsync(connection, null, companyId, null, cancellationToken);
     }
@@ -657,11 +663,11 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
     private async Task<CompanyLicenseView> ReadCompanyByIdAsync(SqlConnection connection, SqlTransaction? transaction, Guid companyId, byte[]? keyHash, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT company.Name, license.Kind, license.MaxBranches, license.MaxDevices, license.ExpiresAt,
                    license.ActivatedAt, license.SuspendedAt, company.JoinCodeProtected,
                    (SELECT COUNT(*) FROM dbo.CompanyBranches AS branch WHERE branch.CompanyID = company.CompanyID),
-                   (SELECT COUNT(*) FROM dbo.CompanyDevices AS device WHERE device.CompanyID = company.CompanyID AND device.IsActive = 1)
+                   (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = company.CompanyID AND {LicenseSlots.CountedSql})
             FROM dbo.Companies AS company
             JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
             WHERE company.CompanyID = @company AND (@key IS NULL OR company.CompanyKeyHash = @key);

@@ -24,6 +24,12 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
     public const string UnknownJoinCode = "رمز الشركة غير صحيح أو جُدِّد. اطلب الرمز الحالي من مدير الشركة.";
     public const string LimitReached = "تم بلوغ حد الترخيص. تواصل مع مزوّد الخدمة.";
 
+    public const string DeviceLimitReached = "اكتمل عدد الأجهزة في الترخيص. افصل جهازاً لا تستعمله من «أجهزة الشركة» في شاشة الترخيص، أو تواصل مع مزوّد الخدمة.";
+
+    private static readonly TimeSpan SyncEvery = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan SyncTimeout = TimeSpan.FromSeconds(8);
+    private static readonly ConcurrentDictionary<Guid, DateTime> SlotsSyncedAt = new();
+
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
     private static readonly ConcurrentDictionary<Guid, (CompanyCentral? Company, string? Problem, DateTime ExpiresAt)> DeviceCache = new();
 
@@ -195,7 +201,7 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         return entry.CompanyId;
     }
 
-    private async Task<CompanyCentral> ForCompanyAsync(Guid companyId, CancellationToken cancellationToken)
+    public async Task<CompanyCentral> ForCompanyAsync(Guid companyId, CancellationToken cancellationToken)
     {
         try
         {
@@ -271,24 +277,188 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
     /// <summary>قبل ربط موبايل جديد: هل بقي مكان في حد الأجهزة؟</summary>
     public async Task EnsureDeviceRoomAsync(CompanyCentral company, CancellationToken cancellationToken)
     {
-        await using var connection = await platform.OpenAsync(cancellationToken);
-        await using var command = new SqlCommand(
-            "SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND IsActive = 1;",
-            connection);
-        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = company.CompanyId;
-        var used = Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
-        if (used >= company.MaxDevices) throw new CentralHostException(LimitReached, StatusCodes.Status409Conflict);
+        if (await UsedDevicesAsync(company.CompanyId, cancellationToken) < company.MaxDevices) return;
+        await SyncSlotsAsync(company.CompanyId, cancellationToken, force: true);
+        if (await UsedDevicesAsync(company.CompanyId, cancellationToken) >= company.MaxDevices)
+        {
+            throw new CentralHostException(DeviceLimitReached, StatusCodes.Status409Conflict);
+        }
     }
 
-    /// <summary>بعد ربط الموبايل على مركز شركته: يُسجَّل في المنصّة (يُحسب من الحد، ويعرف الموقع مركزه).</summary>
+    private async Task<int> UsedDevicesAsync(Guid companyId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            $"SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND {LicenseSlots.CountedSql};",
+            connection);
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// دخول موظف على جهاز تابع: هنا يكتمل إعداده ويأخذ مكانه في الترخيص. جهاز محسوب من قبل يدخل بلا فحص.
+    /// لا مكان ← 409 قبل فتح الجلسة. تعذّر المنصّة لا يمنع العمل (يُعاد الفحص في الدخول التالي).
+    /// </summary>
+    public async Task ClaimSlotAsync(Guid deviceId, string? address, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var claim = await TryClaimSlotAsync(deviceId, cancellationToken);
+            if (claim is { Claimed: false } full)
+            {
+                await SyncSlotsAsync(full.CompanyId, cancellationToken, force: true);
+                claim = await TryClaimSlotAsync(deviceId, cancellationToken);
+            }
+
+            if (claim is not { Claimed: false } refused) return;
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            await VendorService.LogAsync(connection, null, refused.CompanyId, "LimitReached", refused.Name, address, cancellationToken);
+        }
+        catch (Exception exception) when (exception is SqlException or PlatformException)
+        {
+            return;
+        }
+
+        throw new CentralHostException(DeviceLimitReached, StatusCodes.Status409Conflict);
+    }
+
+    /// <summary>null = لا حاجة (غير مسجّل في المنصّة أو محسوب). قفل سطر الترخيص يمنع جهازين من أخذ آخر مكان.</summary>
+    private async Task<(bool Claimed, Guid CompanyId, string Name)?> TryClaimSlotAsync(Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        Guid companyId;
+        string name;
+        await using (var read = new SqlCommand("SELECT CompanyID, Name, SlotState FROM dbo.CompanyDevices WHERE DeviceID = @device;", connection))
+        {
+            read.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+            await using var reader = await read.ExecuteReaderAsync(cancellationToken);
+            if (!await reader.ReadAsync(cancellationToken) || reader.GetString(2) == LicenseSlots.Used) return null;
+            companyId = reader.GetGuid(0);
+            name = reader.GetString(1);
+        }
+
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await using var claim = new SqlCommand(
+            $"""
+            DECLARE @max int = (
+                SELECT license.MaxDevices
+                FROM dbo.Licenses AS license WITH (UPDLOCK, HOLDLOCK)
+                JOIN dbo.Companies AS company ON company.LicenseID = license.LicenseID
+                WHERE company.CompanyID = @company);
+            UPDATE dbo.CompanyDevices SET SlotState = N'Used', LastSeenAt = SYSUTCDATETIME()
+            WHERE DeviceID = @device
+              AND (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND {LicenseSlots.CountedSql}) < @max;
+            SELECT @@ROWCOUNT;
+            """,
+            connection,
+            transaction);
+        claim.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+        claim.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        var claimed = Convert.ToInt32(await claim.ExecuteScalarAsync(cancellationToken)) > 0;
+        await transaction.CommitAsync(cancellationToken);
+        return (claimed, companyId, name);
+    }
+
+    /// <summary>
+    /// يطابق أجهزة الترخيص مع مركز الشركة: المفصول والملغى ربطه لا يُحسبان، والمعاد تشغيله يُحسب.
+    /// «فصل» يُكتب على المركز من أي جهاز (حتى حاسوب فرع لا يصل المنصّة)، فالمركز هو المرجع.
+    /// تعذّر المركز ← تبقى الحالة المحفوظة. ترجع true إن تغيّر شيء.
+    /// </summary>
+    public async Task<bool> SyncSlotsAsync(Guid companyId, CancellationToken cancellationToken, bool force = false)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && SlotsSyncedAt.TryGetValue(companyId, out var last) && now - last < SyncEvery) return false;
+        SlotsSyncedAt[companyId] = now;
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limited.CancelAfter(SyncTimeout);
+        try
+        {
+            var company = await ForCompanyAsync(companyId, limited.Token);
+            var devices = new List<(Guid DeviceId, string State)>();
+            await using var connection = await platform.OpenAsync(limited.Token);
+            await using (var read = new SqlCommand("SELECT DeviceID, SlotState FROM dbo.CompanyDevices WHERE CompanyID = @company AND IsActive = 1;", connection))
+            {
+                read.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+                await using var reader = await read.ExecuteReaderAsync(limited.Token);
+                while (await reader.ReadAsync(limited.Token)) devices.Add((reader.GetGuid(0), reader.GetString(1)));
+            }
+
+            var central = await CentralSlotsAsync(company, limited.Token);
+            var changed = false;
+            foreach (var (deviceId, state) in devices)
+            {
+                var next = LicenseSlots.Next(state, central.GetValueOrDefault(deviceId) ?? new CentralSlotFacts(null, null, false, false));
+                if (next == state) continue;
+                await using var update = new SqlCommand(
+                    "UPDATE dbo.CompanyDevices SET SlotState = @next WHERE DeviceID = @device AND SlotState = @state;",
+                    connection);
+                update.Parameters.Add("@next", SqlDbType.NVarChar, 20).Value = next;
+                update.Parameters.Add("@state", SqlDbType.NVarChar, 20).Value = state;
+                update.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+                changed |= await update.ExecuteNonQueryAsync(limited.Token) > 0;
+            }
+
+            return changed;
+        }
+        catch (Exception exception) when (exception is SqlException or PlatformException or CentralHostException
+            || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return false;
+        }
+    }
+
+    private static async Task<Dictionary<Guid, CentralSlotFacts>> CentralSlotsAsync(CompanyCentral company, CancellationToken cancellationToken)
+    {
+        var facts = new Dictionary<Guid, CentralSlotFacts>();
+        await using var central = new SqlConnection(company.Central.BuildConnectionString(company.Central.DatabaseName));
+        await central.OpenAsync(cancellationToken);
+        var hasLogin = false;
+        await using (var check = new SqlCommand("SELECT CASE WHEN COL_LENGTH(N'dbo.CentralMobileDevices', N'LastLoginAt') IS NULL THEN 0 ELSE 1 END;", central))
+        {
+            hasLogin = Convert.ToInt32(await check.ExecuteScalarAsync(cancellationToken)) == 1;
+        }
+
+        await using var command = new SqlCommand(
+            $"""
+            SELECT DeviceID FROM dbo.Devices;
+            SELECT DeviceID, IsActive, {(hasLogin ? "CASE WHEN LastLoginAt IS NULL THEN 0 ELSE 1 END" : "1")} FROM dbo.CentralMobileDevices;
+            SELECT DeviceID, Status FROM dbo.CentralPosRegistry WHERE DeviceID IS NOT NULL;
+            """,
+            central);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            facts[reader.GetGuid(0)] = new CentralSlotFacts(null, null, true, true);
+        }
+
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            facts[reader.GetGuid(0)] = new CentralSlotFacts(null, reader.GetBoolean(1), reader.GetInt32(2) == 1, true);
+        }
+
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var known = facts.GetValueOrDefault(reader.GetGuid(0)) ?? new CentralSlotFacts(null, null, true, true);
+            facts[reader.GetGuid(0)] = known with { RegistryStatus = reader.GetString(1) };
+        }
+
+        return facts;
+    }
+
+    /// <summary>
+    /// بعد ربط الموبايل على مركز شركته: يُسجَّل في المنصّة ليعرف الموقع مركزه، ولا يُحسب من الحد
+    /// حتى يدخل عليه موظف (ClaimSlotAsync).
+    /// </summary>
     public async Task RegisterPhoneAsync(CompanyCentral company, HostDevice device, string? address, CancellationToken cancellationToken, string kind = "Phone")
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using (var command = new SqlCommand(
             """
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
-                INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp)
-                VALUES (@device, @company, @branch, @kind, @pos, @name, SYSUTCDATETIME(), @address);
+                INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp, SlotState)
+                VALUES (@device, @company, @branch, @kind, @pos, @name, SYSUTCDATETIME(), @address, N'Pending');
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch)
                 INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @branchName);
             """,
@@ -375,12 +545,13 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
             throw new PlatformException("تعذر الوصول إلى مركز الشركة للتحقق من هذا الحاسوب. أعد المحاولة لاحقاً.", StatusCodes.Status503ServiceUnavailable);
         }
 
+        await SyncSlotsAsync(company.CompanyId, cancellationToken);
         int maxBranches, usedDevices, usedBranches;
         bool knownBranch;
         await using (var counts = new SqlCommand(
-            """
+            $"""
             SELECT license.MaxBranches,
-                   (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND IsActive = 1),
+                   (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND {LicenseSlots.CountedSql}),
                    (SELECT COUNT(*) FROM dbo.CompanyBranches WHERE CompanyID = @company),
                    CASE WHEN EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch) THEN 1 ELSE 0 END
             FROM dbo.Companies AS company
@@ -402,7 +573,7 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         if (usedDevices >= company.MaxDevices || (!knownBranch && usedBranches >= maxBranches))
         {
             await VendorService.LogAsync(connection, null, company.CompanyId, "LimitReached", $"{posName} — {branchName}", address, cancellationToken);
-            throw new PlatformException(LimitReached, StatusCodes.Status409Conflict);
+            throw new PlatformException(usedDevices >= company.MaxDevices ? DeviceLimitReached : LimitReached, StatusCodes.Status409Conflict);
         }
 
         await using (var insert = new SqlCommand(

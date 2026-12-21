@@ -492,6 +492,9 @@
     <EmbeddedResource Include="Platform\Migrations\001_PlatformFoundation.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\004_DeviceSlots.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.004_DeviceSlots.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\003_DevicePasskeys.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.003_DevicePasskeys.sql</LogicalName>
     </EmbeddedResource>

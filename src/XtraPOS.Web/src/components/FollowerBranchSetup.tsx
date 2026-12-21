@@ -41,7 +41,7 @@ export function counterDatabaseName(pointNumber: number | null): string {
  * الفرع واسم ورقم النقطة الجديدة ← الربط. الشركة المركزية: يعمل الحاسوب على قاعدة المركز مباشرة
  * باسم الفرع المختار واسم ورقم النقطة الجديدة، ويتوقف بانقطاع الإنترنت.
  * بعد اختيار الفرع (المالك 14 ديسمبر 2026): «إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)» ← قاعدة فرع محلية
- * على هذا الحاسوب كنقطة مبيعات جديدة (كاونتر جديد) للفرع، أو «ربط بقاعدة البيانات (جرد واستطلاع فقط)» كما كان.
+ * على هذا الحاسوب كنقطة مبيعات جديدة (كاونتر جديد) للفرع، أو «ربط بقاعدة البيانات» كما كان.
  */
 export function FollowerBranchSetup({
   linkTicket,
@@ -184,7 +184,7 @@ export function FollowerBranchSetup({
     else linkCentral(number);
   }
 
-  /** «ربط بقاعدة البيانات (جرد واستطلاع فقط)»: كما كان، الحاسوب يعمل على قاعدة المركز مباشرة. */
+  /** «ربط بقاعدة البيانات»: كما كان، الحاسوب يعمل على قاعدة المركز مباشرة. */
   function linkCentral(number = parsePointNumber(pointNumber)) {
     if (!pairing || number === null) return;
     void run(async () => {
@@ -346,7 +346,7 @@ export function FollowerBranchSetup({
           </button>
           <button className="setup-choice-card" type="button" disabled={pending} onClick={() => linkCentral()}>
             <Wifi aria-hidden="true" />
-            <strong>ربط بقاعدة البيانات (جرد واستطلاع فقط)</strong>
+            <strong>ربط بقاعدة البيانات</strong>
             <span>بلا قاعدة على هذا الحاسوب: يعمل على قاعدة المركز مباشرة ويحتاج الإنترنت دائماً.</span>
           </button>
         </div>

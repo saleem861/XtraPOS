@@ -26,7 +26,8 @@ public static class LicenseEndpoints
             Guarded(http, "code", async address => Results.Ok(await licenses.ActivateAsync(request, address, cancellationToken))));
 
         group.MapPost("/company", (CompanyAuthRequest request, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
-            Guarded(http, "company", async address => Results.Ok(await licenses.CompanyAsync(request, cancellationToken, address))));
+            Guarded(http, "company", async address => Results.Ok(await licenses.CompanyAsync(
+                request, cancellationToken, address, http.RequestServices.GetService<CompanyCentralResolver>()))));
 
         group.MapPost("/device", (DeviceStatusRequest request, HttpContext http, LicenseService licenses, CancellationToken cancellationToken) =>
             Guarded(http, "device", async address => Results.Ok(await licenses.DeviceAsync(

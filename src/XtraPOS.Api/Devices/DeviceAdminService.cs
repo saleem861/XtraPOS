@@ -23,7 +23,8 @@ public sealed record DeviceAdminRow(
     DeviceAdminWorker? LastUser,
     DeviceAdminWorker? TopUser,
     bool Managed = true,
-    Guid? DeviceId = null);
+    Guid? DeviceId = null,
+    bool SetupPending = false);
 
 public sealed record DeviceAdminList(IReadOnlyList<DeviceAdminRow> Devices, int ActivityDays);
 
@@ -86,6 +87,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
                 Guid? deviceId = reader.IsDBNull(5) ? null : reader.GetGuid(5);
                 var platform = reader.IsDBNull(6) ? null : reader.GetString(6);
                 var lastLogin = reader.IsDBNull(8) ? (DateTime?)null : Utc(reader.GetDateTime(8));
+                var neverLoggedIn = hasLastUser && platform is not null && lastLogin is null;
                 var lastName = reader.IsDBNull(9) ? null : reader.GetString(9);
                 rows.Add(new DeviceAdminRow(
                     number,
@@ -100,7 +102,8 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
                     lastName is null ? null : new DeviceAdminWorker(lastName, lastLogin, 0),
                     null,
                     true,
-                    deviceId));
+                    deviceId,
+                    neverLoggedIn));
             }
         }
 
@@ -547,7 +550,7 @@ public sealed class DeviceAdminService(CentralConnectionFileStore centrals, ISer
             ? login
             : lastSale with { Sales = 0 };
         var seen = new[] { row.LastSeenAt, lastSale.At }.Max();
-        return row with { LastUser = last, TopUser = top, LastSeenAt = seen };
+        return row with { LastUser = last, TopUser = top, LastSeenAt = seen, SetupPending = false };
     }
 
     private sealed record Point(Guid BranchId, Guid? DeviceId);
