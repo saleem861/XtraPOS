@@ -71,16 +71,20 @@ export function startConnectionWatch(probe: () => Promise<boolean> = probeHealth
   const onOnline = () => void check();
   window.addEventListener("offline", onOffline);
   window.addEventListener("online", onOnline);
+  // الهاتف يجمّد التطبيق في الخلفية: عند الرجوع إليه يُفحص الاتصال فوراً لا بعد دقيقة.
+  const onVisible = () => { if (document.visibilityState === "visible") void check(); };
+  document.addEventListener("visibilitychange", onVisible);
   void check();
   return () => {
     stopped = true;
     window.clearTimeout(timer);
     window.removeEventListener("offline", onOffline);
     window.removeEventListener("online", onOnline);
+    document.removeEventListener("visibilitychange", onVisible);
   };
 }
 
-async function probeHealth(): Promise<boolean> {
+export async function probeHealth(): Promise<boolean> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 5000);
   try {

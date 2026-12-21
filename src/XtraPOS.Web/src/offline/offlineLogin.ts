@@ -13,8 +13,11 @@ export interface OfflineUser {
   /** الاسم أو رقم الموظف كما يُكتب في شاشة الدخول (بأحرف صغيرة). */
   keys: string[];
   user: CurrentUser;
-  salt: string;
-  hash: string;
+  /** غير موجودين لمن لم يكتب كلمة مروره على هذا الجهاز (دخل بالبصمة، أو كان داخلاً قبل هذه الميزة). */
+  salt?: string;
+  hash?: string;
+  /** بصمات الجهاز (WebAuthn) التي دخل بها هذا المستخدم متصلاً. */
+  passkeys?: string[];
   /** آخر مرة أكّد فيها المركز هذا المستخدم. */
   confirmedAt: string;
 }
@@ -23,6 +26,7 @@ export type OfflineLoginResult =
   | { outcome: "ok"; user: CurrentUser }
   | { outcome: "unknown" }
   | { outcome: "wrongPassword" }
+  | { outcome: "noPassword" }
   | { outcome: "expired" };
 
 const userKey = (deviceId: string, userId: string) => `${deviceId}:${userId}`;
@@ -58,8 +62,43 @@ function sameText(a: string, b: string): boolean {
 export async function rememberOnlineLogin(deviceId: string, typed: string, password: string, user: CurrentUser, now = new Date()): Promise<void> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const keys = [...new Set([loginKey(typed), loginKey(user.username)].filter(Boolean))];
-  const record: OfflineUser = { keys, user, salt: toBase64(salt), hash: await derive(password, salt), confirmedAt: now.toISOString() };
-  await offlineStore().put("users", userKey(deviceId, user.userId), record);
+  const hash = await derive(password, salt);
+  const store = offlineStore();
+  const known = await store.get<OfflineUser>("users", userKey(deviceId, user.userId));
+  const record: OfflineUser = { keys, user, salt: toBase64(salt), hash, passkeys: known?.passkeys, confirmedAt: now.toISOString() };
+  await store.put("users", userKey(deviceId, user.userId), record);
+}
+
+/** بعد دخول ناجح بالبصمة على المركز (أو تفعيلها): يفتح المستخدم نفسه دون اتصال بالبصمة نفسها. كلمة المرور المحفوظة تبقى. */
+export async function rememberPasskeyLogin(deviceId: string, credentialId: string, user: CurrentUser, now = new Date()): Promise<void> {
+  const store = offlineStore();
+  const key = userKey(deviceId, user.userId);
+  const known = await store.get<OfflineUser>("users", key);
+  await store.put<OfflineUser>("users", key, {
+    ...known,
+    keys: known?.keys ?? [loginKey(user.username)],
+    user,
+    passkeys: [...new Set([...(known?.passkeys ?? []), credentialId])],
+    confirmedAt: now.toISOString(),
+  });
+}
+
+/** البصمات التي يُقبل بها الدخول دون اتصال على هذا الجهاز الآن (لم تمضِ 7 أيام على تأكيد أصحابها). */
+export async function offlinePasskeys(deviceId: string, now = new Date()): Promise<{ credentialId: string; user: CurrentUser }[]> {
+  const store = offlineStore();
+  const found: { credentialId: string; user: CurrentUser }[] = [];
+  for (const id of await store.keys("users")) {
+    if (!id.startsWith(`${deviceId}:`)) continue;
+    const record = await store.get<OfflineUser>("users", id);
+    if (!record || !stillConfirmed(record, now)) continue;
+    for (const credentialId of record.passkeys ?? []) found.push({ credentialId, user: record.user });
+  }
+  return found;
+}
+
+function stillConfirmed(record: OfflineUser, now: Date): boolean {
+  const age = now.getTime() - Date.parse(record.confirmedAt);
+  return Number.isFinite(age) && age <= OFFLINE_LOGIN_DAYS * 86_400_000;
 }
 
 /** المركز أكّد المستخدم (قراءة «من أنا» نجحت): تتجدد مدة الدخول دون اتصال وتُحدَّث صلاحياته. */
@@ -67,8 +106,8 @@ export async function confirmUserOnline(deviceId: string, user: CurrentUser, now
   const store = offlineStore();
   const key = userKey(deviceId, user.userId);
   const record = await store.get<OfflineUser>("users", key);
-  if (!record) return;
-  await store.put("users", key, { ...record, user, confirmedAt: now.toISOString() });
+  // داخل ومؤكَّد من المركز بلا سجل محفوظ: يُفتح له البرنامج دون اتصال ما دام داخلاً (بلا دخول بكلمة مرور).
+  await store.put<OfflineUser>("users", key, { ...record, keys: record?.keys ?? [loginKey(user.username)], user, confirmedAt: now.toISOString() });
 }
 
 /** المركز رفض دخول هذا الاسم (كلمة مرور خاطئة، موقوف...): لا دخول دون اتصال به بعد الآن. */
@@ -89,8 +128,8 @@ export async function offlineLogin(deviceId: string, typed: string, password: st
     if (!id.startsWith(`${deviceId}:`)) continue;
     const record = await store.get<OfflineUser>("users", id);
     if (!record?.keys.includes(key)) continue;
-    const age = now.getTime() - Date.parse(record.confirmedAt);
-    if (!Number.isFinite(age) || age > OFFLINE_LOGIN_DAYS * 86_400_000) return { outcome: "expired" };
+    if (!stillConfirmed(record, now)) return { outcome: "expired" };
+    if (!record.salt || !record.hash) return { outcome: "noPassword" };
     const hash = await derive(password, fromBase64(record.salt));
     return sameText(hash, record.hash) ? { outcome: "ok", user: record.user } : { outcome: "wrongPassword" };
   }
@@ -102,6 +141,8 @@ export function offlineLoginMessage(result: Exclude<OfflineLoginResult, { outcom
   switch (result.outcome) {
     case "wrongPassword":
       return "كلمة المرور غير صحيحة.";
+    case "noPassword":
+      return "لا اتصال بالمركز، ولم تُكتب كلمة مرور هذا المستخدم على هذا الجهاز من قبل وهو متصل. ادخل بالبصمة إن كانت مفعّلة، أو حين يعود الاتصال.";
     case "expired":
       return `لا اتصال بالمركز، ومضى أكثر من ${OFFLINE_LOGIN_DAYS} أيام على آخر اتصال لهذا المستخدم على هذا الجهاز. اتصل بالإنترنت ثم سجّل الدخول.`;
     default:
@@ -123,7 +164,5 @@ export async function signedInOffline(deviceId: string, now = new Date()): Promi
   const userId = await store.get<string>("meta", `${SIGNED_IN}:${deviceId}`);
   if (!userId) return null;
   const record = await store.get<OfflineUser>("users", userKey(deviceId, userId));
-  if (!record) return null;
-  const age = now.getTime() - Date.parse(record.confirmedAt);
-  return Number.isFinite(age) && age <= OFFLINE_LOGIN_DAYS * 86_400_000 ? record.user : null;
+  return record && stillConfirmed(record, now) ? record.user : null;
 }

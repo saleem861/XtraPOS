@@ -1,5 +1,23 @@
 import type { CurrentUser, DeviceSession, SetupStreamEvent } from "../types/setup";
 import { deviceHeaders, readSetupStream, SetupClientError } from "./client";
+import { isGatewayFailure } from "../offline/connection";
+import { offlinePasskeys, rememberPasskeyLogin } from "../offline/offlineLogin";
+
+/** لم يصل الطلب إلى خادم المركز (لا إنترنت، أو الموقع متوقف)، لا رفض منه: الجهاز التابع يكمل من المحفوظ. */
+export class CentralUnreachableError extends SetupClientError {
+  constructor() {
+    super("تعذر الاتصال بخادم المركز. تأكد من الإنترنت ثم أعد المحاولة.");
+  }
+}
+
+/** شبكة ضعيفة تُبقي الطلب معلقاً: بعد المهلة يُعدّ الخادم غير متاح. */
+export function orUnreachable<T>(work: Promise<T>, ms = 6000): Promise<T> {
+  let timer = 0;
+  return Promise.race([
+    work,
+    new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new CentralUnreachableError()), ms); }),
+  ]).finally(() => window.clearTimeout(timer));
+}
 
 /** الملاحظة 21: خادم المركز الذي يتصل به الموبايل «الجهاز التابع» مباشرة. */
 export interface CentralHostStatus {
@@ -119,8 +137,9 @@ async function send<T>(url: string, init: RequestInit, fallback: string): Promis
   try {
     response = await fetch(url, init);
   } catch {
-    throw new SetupClientError("تعذر الاتصال بخادم المركز. تأكد من الإنترنت ثم أعد المحاولة.");
+    throw new CentralUnreachableError();
   }
+  if (isGatewayFailure(response.status)) throw new CentralUnreachableError();
   if (!response.ok) throw new SetupClientError(await message(response, fallback));
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -218,8 +237,9 @@ export async function currentFollower(session: DeviceSession): Promise<DeviceSes
   try {
     response = await fetch("/api/central-host/devices/current", { headers: { ...deviceHeaders(session), Accept: "application/json" } });
   } catch {
-    throw new SetupClientError("تعذر الاتصال بخادم المركز. تأكد من الإنترنت ثم أعد المحاولة.");
+    throw new CentralUnreachableError();
   }
+  if (isGatewayFailure(response.status)) throw new CentralUnreachableError();
   if (response.status === 401) return null;
   if (!response.ok) throw new SetupClientError(await message(response, "تعذر التحقق من هذا الجهاز."));
   return (await response.json()) as DeviceSession;
@@ -235,7 +255,13 @@ export async function followerLogin(session: DeviceSession, username: string, pa
 }
 
 export async function followerMe(session: DeviceSession): Promise<CurrentUser | null> {
-  const response = await fetch("/api/central-host/auth/me", { headers: { ...deviceHeaders(session), Accept: "application/json" } });
+  let response: Response;
+  try {
+    response = await fetch("/api/central-host/auth/me", { headers: { ...deviceHeaders(session), Accept: "application/json" } });
+  } catch {
+    throw new CentralUnreachableError();
+  }
+  if (isGatewayFailure(response.status)) throw new CentralUnreachableError();
   if (!response.ok) return null;
   return (await response.json()) as CurrentUser;
 }
@@ -337,7 +363,7 @@ function forgetFingerprint(deviceId: string): void {
 }
 
 /** بعد الدخول بكلمة المرور: تسجيل بصمة هذا الموبايل لهذا المستخدم. */
-export async function enableFingerprint(session: DeviceSession): Promise<void> {
+export async function enableFingerprint(session: DeviceSession, user?: CurrentUser): Promise<void> {
   const options = await send<{ challenge: string; rpId: string; userHandle: string; userName: string; displayName: string }>(
     "/api/central-host/passkey/register/options",
     { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" },
@@ -374,6 +400,8 @@ export async function enableFingerprint(session: DeviceSession): Promise<void> {
     },
     "تعذر تفعيل الدخول بالبصمة.",
   );
+  // البصمة نفسها تفتح البرنامج دون اتصال.
+  if (user) await rememberPasskeyLogin(session.deviceId, toBase64Url(credential.rawId), user).catch(() => undefined);
   try {
     localStorage.setItem(PASSKEY_KEY(session.deviceId), options.displayName || options.userName);
   } catch {
@@ -387,7 +415,8 @@ export async function fingerprintLogin(session: DeviceSession): Promise<CurrentU
   try {
     options = await send("/api/central-host/passkey/login/options", { method: "POST", headers: { ...json, ...deviceHeaders(session) }, body: "{}" }, "تعذر الدخول بالبصمة.");
   } catch (error) {
-    forgetFingerprint(session.deviceId);
+    // لا اتصال ليس رفضاً: يبقى زر البصمة.
+    if (!(error instanceof CentralUnreachableError)) forgetFingerprint(session.deviceId);
     throw error;
   }
   let credential: PublicKeyCredential | null;
@@ -421,7 +450,42 @@ export async function fingerprintLogin(session: DeviceSession): Promise<CurrentU
     },
     "تعذر الدخول بالبصمة.",
   );
+  await rememberPasskeyLogin(session.deviceId, toBase64Url(credential.rawId), body.user).catch(() => undefined);
   return body.user;
+}
+
+/**
+ * الدخول بالبصمة دون اتصال: الجهاز نفسه يتحقق من البصمة أو الوجه (WebAuthn، بلا خادم)، ويُقبل فقط مفتاح
+ * دخل به المستخدم على هذا الجهاز وهو متصل خلال آخر 7 أيام. null: لا بصمة محفوظة صالحة.
+ */
+export async function offlineFingerprintLogin(session: DeviceSession): Promise<CurrentUser | null> {
+  const known = await offlinePasskeys(session.deviceId);
+  if (known.length === 0) return null;
+  const challenge = crypto.getRandomValues(new Uint8Array(32));
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        allowCredentials: known.map((entry) => ({ type: "public-key" as const, id: fromBase64Url(entry.credentialId) })),
+        userVerification: "required",
+        timeout: 60000,
+      },
+    })) as PublicKeyCredential | null;
+  } catch {
+    throw new SetupClientError("لم يتم التحقق بالبصمة. أعد المحاولة أو ادخل بكلمة المرور.");
+  }
+  if (!credential) throw new SetupClientError("لم يتم التحقق بالبصمة.");
+  const response = credential.response as AuthenticatorAssertionResponse;
+  const client = JSON.parse(new TextDecoder().decode(response.clientDataJSON)) as { type?: string; challenge?: string; origin?: string };
+  // البايت 32: الإشارة 0x04 = تحقق الجهاز من المستخدم نفسه (بصمة أو وجه أو قفل الشاشة).
+  const verified = (new Uint8Array(response.authenticatorData)[32] & 0x04) !== 0;
+  const id = toBase64Url(credential.rawId);
+  const match = known.find((entry) => entry.credentialId === id);
+  if (!match || !verified || client.type !== "webauthn.get" || client.challenge !== toBase64Url(challenge.buffer) || client.origin !== window.location.origin) {
+    throw new SetupClientError("لم يتم التحقق بالبصمة. أعد المحاولة أو ادخل بكلمة المرور.");
+  }
+  return match.user;
 }
 
 /** iPhone في Safari: رمز لمرة واحدة تحمله الأيقونة المثبتة لتأخذ ربط هذا الجهاز. */

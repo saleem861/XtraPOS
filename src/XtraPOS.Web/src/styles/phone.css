@@ -1511,3 +1511,23 @@ html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance strong { 
 html.is-phone .purchase-header.is-compact-phone .purchase-prev-balance + .purchase-total-box { flex-direction: column; justify-content: center; gap: 0; }
 
 html.is-phone .new-customer-actions.is-save-only .save-button { width: 100%; }
+
+/* ── شريط العمل دون اتصال: تحت الهيدر، يظهر فقط حين يوجد ما يقال (offline/FollowerOfflineStrip.tsx) ── */
+.follower-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+}
+.follower-strip svg { flex: 0 0 auto; width: 18px; height: 18px; }
+.follower-strip.is-preparing { background: #d5e4ef; color: #143049; }
+.follower-strip.is-connected { background: #d8f3df; color: #166534; }
+.follower-strip.is-disconnected { background: #fdecc8; color: #7a4100; }
+.follower-strip.is-rejected { background: #f3c7c7; color: #6e2222; }

@@ -2,6 +2,7 @@ import { Home, LogOut, UserRound } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useState, type FormEvent } from "react";
 import {
+  CentralUnreachableError,
   clearFollowerDevice,
   currentFollower,
   dismissFingerprint,
@@ -18,6 +19,8 @@ import {
   clearLinkTicketFromUrl,
   joinCodeFromUrl,
   linkTicketFromUrl,
+  offlineFingerprintLogin,
+  orUnreachable,
   readFollowerDevice,
   registerFollower,
   saveCentralHostSetup,
@@ -29,6 +32,20 @@ import {
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
 import { isMobileDevice, isPhoneUi, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+import { isOnline, reportUnreachable } from "../offline/connection";
+import { FollowerOfflineStrip } from "../offline/FollowerOfflineStrip";
+import {
+  confirmUserOnline,
+  forgetOfflineLogin,
+  offlineLogin,
+  offlineLoginMessage,
+  rememberOnlineLogin,
+  saveSignedIn,
+  signedInOffline,
+} from "../offline/offlineLogin";
+import { OnlineRequiredHost } from "../offline/onlineRequired";
+import { useFollowerOffline } from "../offline/useFollowerOffline";
+import { RECONNECT_LOGIN_MESSAGE, useFollowerReconnect } from "../offline/useFollowerReconnect";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
@@ -54,7 +71,7 @@ type View =
   | { kind: "follower" }
   | { kind: "pair" }
   | { kind: "choose"; pairing: Pairing }
-  | { kind: "login"; session: DeviceSession }
+  | { kind: "login"; session: DeviceSession; notice?: string }
   | { kind: "fingerprint"; session: DeviceSession; user: CurrentUser }
   | { kind: "home"; session: DeviceSession; user: CurrentUser; inventory: boolean; pos?: boolean };
 
@@ -102,10 +119,28 @@ export function CentralHostApp({
     void refresh();
   }, []);
 
+  // العمل دون اتصال كالحاسوب التابع (21 ديسمبر 2026): المحفوظ، والطابور، والرفع في الخلفية، ونافذة «تحتاج اتصالاً».
+  const followerSession = view.kind === "login" || view.kind === "fingerprint" || view.kind === "home" ? view.session : null;
+  const signedIn = view.kind === "home" || view.kind === "fingerprint";
+  const lastSyncAt = useFollowerOffline(followerSession, signedIn);
+  useFollowerReconnect(view.kind === "home" ? view.session : null, followerMe, (session) =>
+    setView({ kind: "login", session, notice: RECONNECT_LOGIN_MESSAGE }));
+
+  /** دون اتصال: يكمل بالموظف الداخل إن كان محفوظاً، وإلا شاشة الدخول (دخول دون اتصال). */
+  async function openOffline(stored: DeviceSession) {
+    reportUnreachable();
+    const session: DeviceSession = { ...stored, follower: true };
+    const user = await signedInOffline(session.deviceId).catch(() => null);
+    setView(user ? homeView(session, user) : { kind: "login", session });
+  }
+
   async function refresh() {
     setView({ kind: "loading" });
+    const linked = readFollowerDevice();
+    // جهاز مربوط على شبكة ضعيفة لا ينتظر المركز طويلاً، ثم يفتح من المحفوظ. إن عرف التطبيق أن الموقع لا يرد فأقصر.
+    const limit = <T,>(work: Promise<T>) => (linked ? orUnreachable(work, isOnline() ? undefined : 2000) : work);
     try {
-      const next = await getCentralHostStatus();
+      const next = await limit(getCentralHostStatus());
       setStatus(next);
       if (!next.configured) {
         setView(phone
@@ -133,7 +168,7 @@ export function CentralHostApp({
         setView(phone ? { kind: "choice" } : { kind: "follower" });
         return;
       }
-      const device = await currentFollower(stored);
+      const device = await limit(currentFollower({ ...stored, follower: true }));
       if (!device) {
         clearFollowerDevice();
         setView(phone ? { kind: "choice" } : { kind: "follower" });
@@ -142,15 +177,22 @@ export function CentralHostApp({
       const session = { ...device, deviceToken: stored.deviceToken, follower: true };
       saveFollowerDevice(session);
       void prepareAppleInstall(session);
-      const user = await followerMe(session);
+      const user = await limit(followerMe(session));
+      if (user) await confirmUserOnline(session.deviceId, user).catch(() => undefined);
+      await saveSignedIn(session.deviceId, user?.userId ?? null).catch(() => undefined);
       setView(user ? homeView(session, user) : { kind: "login", session });
     } catch (error) {
+      if (linked && error instanceof CentralUnreachableError) {
+        await openOffline(linked);
+        return;
+      }
       setView({ kind: "error", message: errorText(error, "تعذر الاتصال بخادم المركز.") });
     }
   }
 
   async function logout(session: DeviceSession) {
-    await followerLogout(session);
+    await saveSignedIn(session.deviceId, null).catch(() => undefined);
+    if (isOnline()) await orUnreachable(followerLogout(session)).catch(() => undefined);
     setView({ kind: "login", session });
   }
 
@@ -202,7 +244,9 @@ export function CentralHostApp({
           ) : null}
         </div>
       </header>
+      {followerSession ? <FollowerOfflineStrip lastSyncAt={lastSyncAt} signedIn={signedIn} /> : null}
       <GlobalWaiting />
+      {followerSession ? <OnlineRequiredHost /> : null}
       <main className="workspace">
         {view.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري الاتصال بالمركز" /> : null}
         {view.kind === "error" ? (
@@ -261,6 +305,7 @@ export function CentralHostApp({
         {view.kind === "login" ? (
           <FollowerLoginScreen
             session={view.session}
+            notice={view.notice}
             onSignedIn={(signedIn, withPassword) => {
               const session = view.session;
               const home = () => setView(homeView(session, signedIn));
@@ -276,6 +321,7 @@ export function CentralHostApp({
         {view.kind === "fingerprint" ? (
           <EnableFingerprintScreen
             session={view.session}
+            user={view.user}
             onDone={() => setView(homeView(view.session, view.user))}
           />
         ) : null}
@@ -580,11 +626,11 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   );
 }
 
-function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
+function FollowerLoginScreen({ session, notice = "", onSignedIn }: { session: DeviceSession; notice?: string; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(notice);
   const [fingerprint, setFingerprint] = useState<string | null>(null);
 
   useEffect(() => {
@@ -599,7 +645,23 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
     setPending(true);
     setError("");
     try {
-      onSignedIn(await fingerprintLogin(session), false);
+      let user: CurrentUser | null = null;
+      if (isOnline()) {
+        try {
+          user = await fingerprintLogin(session);
+        } catch (failure) {
+          if (!(failure instanceof CentralUnreachableError)) throw failure;
+          reportUnreachable();
+        }
+      }
+      user ??= await offlineFingerprintLogin(session);
+      if (!user) {
+        setError("لا اتصال بالمركز، ولم تُستعمل البصمة على هذا الجهاز وهو متصل خلال آخر 7 أيام. اتصل بالإنترنت ثم ادخل.");
+        setPending(false);
+        return;
+      }
+      await saveSignedIn(session.deviceId, user.userId).catch(() => undefined);
+      onSignedIn(user, false);
     } catch (failure) {
       setError(errorText(failure, "تعذر الدخول بالبصمة."));
       if (!fingerprintOwner(session.deviceId)) setFingerprint(null);
@@ -612,8 +674,26 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
     setPending(true);
     setError("");
     try {
-      onSignedIn(await followerLogin(session, username.trim(), password), true);
+      const user = await orUnreachable(followerLogin(session, username.trim(), password), 15_000);
+      await rememberOnlineLogin(session.deviceId, username, password, user).catch(() => undefined);
+      await saveSignedIn(session.deviceId, user.userId).catch(() => undefined);
+      onSignedIn(user, true);
     } catch (failure) {
+      if (failure instanceof CentralUnreachableError) {
+        reportUnreachable();
+        const result = await offlineLogin(session.deviceId, username, password).catch(() => ({ outcome: "unknown" as const }));
+        if (result.outcome === "ok") {
+          await saveSignedIn(session.deviceId, result.user.userId).catch(() => undefined);
+          // «false»: تفعيل البصمة يحتاج المركز، فلا يُعرض الآن.
+          onSignedIn(result.user, false);
+          return;
+        }
+        setError(offlineLoginMessage(result));
+        setPending(false);
+        return;
+      }
+      // المركز رفض الدخول: لا دخول دون اتصال بهذا الاسم حتى يدخل متصلاً من جديد.
+      await forgetOfflineLogin(session.deviceId, username).catch(() => undefined);
       setError(errorText(failure, "تعذر تسجيل الدخول."));
       setPending(false);
     }
@@ -644,7 +724,7 @@ function FollowerLoginScreen({ session, onSignedIn }: { session: DeviceSession; 
 }
 
 /** كما في التطبيق القديم: «تفعيل الدخول بالبصمة» بعد الدخول بكلمة المرور، مرة لكل جهاز. */
-function EnableFingerprintScreen({ session, onDone }: { session: DeviceSession; onDone: () => void }) {
+function EnableFingerprintScreen({ session, user, onDone }: { session: DeviceSession; user: CurrentUser; onDone: () => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -652,7 +732,7 @@ function EnableFingerprintScreen({ session, onDone }: { session: DeviceSession; 
     setPending(true);
     setError("");
     try {
-      await enableFingerprint(session);
+      await enableFingerprint(session, user);
       onDone();
     } catch (failure) {
       setError(errorText(failure, "تعذر تفعيل الدخول بالبصمة."));
