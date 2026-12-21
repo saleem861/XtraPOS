@@ -1,6 +1,6 @@
 // «مسح الرمز» من بطاقة العضوية (19 ديسمبر 2026): الزبون فتح بطاقته ببصمته، فيمسح بكاميرا هاتفه رمز شاشة الزبون
 // وتصل بطاقته ذلك الكاشير بلا بصمة ثانية. يعمل في المتصفح وفي الأيقونة المثبتة (على iPhone أيضاً).
-// القراءة بـ BarcodeDetector إن وُجد، وإلا بمكتبة jsQR المرفقة مع الموقع (public/vendor/jsQR.js، Apache-2.0).
+// القراءة بـ BarcodeDetector إن وُجد، وإلا بمكتبة jsQR المرفقة مع الموقع (public/lib/jsQR.js، Apache-2.0).
 
 export interface DisplayCode {
   token: string;
@@ -31,7 +31,7 @@ function loadJsQr(): Promise<JsQr | null> {
   if (ready) return Promise.resolve(ready);
   jsQrLoading ??= new Promise<JsQr | null>((resolve) => {
     const script = document.createElement("script");
-    script.src = "/vendor/jsQR.js";
+    script.src = "/lib/jsQR.js";
     script.async = true;
     script.onload = () => resolve((globalThis as { jsQR?: JsQr }).jsQR ?? null);
     script.onerror = () => { jsQrLoading = null; resolve(null); };
