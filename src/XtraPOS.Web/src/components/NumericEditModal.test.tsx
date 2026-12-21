@@ -52,11 +52,41 @@ it("makes the quantity negative with the ± key or the minus key when allowed", 
   await cashier.click(screen.getByRole("button", { name: "سالب / موجب" }));
   expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-3");
   await cashier.click(screen.getByRole("button", { name: "2" }));
-  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-32");
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-2");
+  await cashier.keyboard("4");
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("-24");
   await cashier.keyboard("-");
-  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("32");
+  expect((screen.getByLabelText("الكمية") as HTMLInputElement).value).toBe("24");
   await cashier.keyboard("-{Enter}");
-  expect(onConfirm).toHaveBeenCalledWith("-32");
+  expect(onConfirm).toHaveBeenCalledWith("-24");
+});
+
+it.each([
+  ["-5{Enter}", "-5"],
+  ["5-{Enter}", "-5"],
+  ["-15{Enter}", "-15"],
+  ["-{Enter}", "-1"],
+  ["--5{Enter}", "5"],
+])("replaces the old quantity when minus is pressed first: %s", async (keys, expected) => {
+  stubPointer(true);
+  const cashier = userEvent.setup();
+  const onConfirm = vi.fn();
+  render(<NumericEditModal title="الكمية" ariaLabel="تعديل الكمية" inputLabel="الكمية" initialValue="1" allowDecimal={false} allowNegative error="" onConfirm={onConfirm} onCancel={() => undefined} />);
+  await cashier.keyboard(keys);
+  expect(onConfirm).toHaveBeenCalledWith(expected);
+});
+
+it("replaces the old quantity after the touch sign button and keeps the minus", async () => {
+  stubPointer(false);
+  const cashier = userEvent.setup();
+  render(<NumericEditModal title="الكمية" ariaLabel="تعديل الكمية" inputLabel="الكمية" initialValue="1" allowDecimal={false} allowNegative error="" onConfirm={() => undefined} onCancel={() => undefined} />);
+  await cashier.click(screen.getByRole("button", { name: "سالب / موجب" }));
+  const input = screen.getByLabelText("الكمية") as HTMLInputElement;
+  expect(document.activeElement).toBe(input);
+  await cashier.keyboard("5");
+  expect(input.value).toBe("-5");
+  await cashier.keyboard("2");
+  expect(input.value).toBe("-52");
 });
 
 it("has no ± key when negative values are not allowed", () => {
