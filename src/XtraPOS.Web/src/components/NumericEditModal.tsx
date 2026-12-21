@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { NumericKeypad } from "./NumericKeypad";
 
 function prefersFinePointer(): boolean {
@@ -51,6 +51,9 @@ export function NumericEditModal({
   const [finePointer, setFinePointer] = useState(prefersFinePointer);
   const [value, setValue] = useState(initialValue);
   const [fresh, setFresh] = useState(true);
+  // عدد مرات ضغط الإشارة قبل كتابة أي رقم: الرقم القديم يبقى مظللاً ويستبدله أول رقم مع حفظ الإشارة.
+  const [freshSigns, setFreshSigns] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [frame, setFrame] = useState<{ top: number; height: number } | null>(null);
 
   useEffect(() => {
@@ -74,18 +77,25 @@ export function NumericEditModal({
     };
   }, [finePointer]);
 
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!freshSigns || !input) return;
+    input.focus();
+    input.setSelectionRange(input.value.startsWith("-") ? 1 : 0, input.value.length);
+  }, [freshSigns]);
+
   function push(digit: string) {
     setValue((current) => {
       const negative = current.startsWith("-");
       const next = appendDigit(negative ? current.slice(1) : current, digit, fresh, allowDecimal);
-      return negative && !fresh ? `-${next}` : next;
+      return negative && (!fresh || freshSigns > 0) ? `-${next}` : next;
     });
     setFresh(false);
   }
 
   function toggleSign() {
     setValue((current) => (current.startsWith("-") ? current.slice(1) : `-${current}`));
-    setFresh(false);
+    if (fresh) setFreshSigns((count) => count + 1);
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLFormElement>) {
@@ -151,6 +161,7 @@ export function NumericEditModal({
         {finePointer ? <button className="pos-num-close" type="button" aria-label="إغلاق" onClick={onCancel}>×</button> : null}
         <h3 className="pos-qty-title">{title}</h3>
         <input
+          ref={inputRef}
           className="pos-qty-figure"
           aria-label={inputLabel}
           type="text"
@@ -159,7 +170,7 @@ export function NumericEditModal({
           autoFocus
           placeholder={placeholder}
           value={value}
-          onFocus={(event) => { if (fresh) event.currentTarget.select(); }}
+          onFocus={(event) => { if (fresh && !freshSigns) event.currentTarget.select(); }}
           onChange={(event) => onInput(event.target.value)}
         />
         {allowNegative && !finePointer ? (
