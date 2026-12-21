@@ -1,7 +1,7 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { distanceMeters, wrongBranchAt, type BranchLocation } from "../api/branchLocations";
+import { distanceMeters, formatDistance, stocktakeLocationWarning, wrongBranchAt, type BranchLocation } from "../api/branchLocations";
 import type { DeviceSession } from "../types/setup";
 import { BranchLocationsScreen } from "./BranchLocationsScreen";
 import { InventoryScreen } from "./InventoryScreen";
@@ -45,6 +45,35 @@ describe("wrongBranchAt", () => {
     expect(wrongBranchAt({ latitude: 31.5327, longitude: 35.0999, accuracy: 2000 }, "b2", [first, second])).toBeNull();
     const twin = { ...first, branchId: "b1x" };
     expect(wrongBranchAt({ latitude: 31.5327, longitude: 35.0999, accuracy: 15 }, "b1x", [first, twin])).toBeNull();
+  });
+});
+
+describe("stocktakeLocationWarning", () => {
+  it("warns when far from the chosen branch even if no other shop is near", () => {
+    const far = stocktakeLocationWarning({ latitude: 31.6, longitude: 35.2, accuracy: 10 }, "b1", [first, second, store]);
+    expect(far?.kind).toBe("far");
+    expect(far && far.kind === "far" ? far.meters : 0).toBeGreaterThan(10000);
+    const near = { latitude: 31.5326, longitude: 35.1020, accuracy: 10 }; // نحو 210 م شرق الفرع الأول
+    expect(stocktakeLocationWarning(near, "b1", [first, second])?.kind).toBe("far");
+  });
+
+  it("names another branch when standing in it, and stays silent at the branch, without its location, or with rough GPS", () => {
+    const here = { latitude: 31.5327, longitude: 35.0999, accuracy: 15 };
+    const other = stocktakeLocationWarning(here, "b2", [first, second]);
+    expect(other?.kind === "otherBranch" ? other.branch.branchName : "").toBe("الفرع الأول");
+    expect(stocktakeLocationWarning(here, "b1", [first, second])).toBeNull();
+    expect(stocktakeLocationWarning(here, "w", [first, second, store])?.kind).toBe("otherBranch");
+    expect(stocktakeLocationWarning({ latitude: 31.6, longitude: 35.2, accuracy: 10 }, "w", [first, second, store])).toBeNull();
+    expect(stocktakeLocationWarning({ latitude: 31.6, longitude: 35.2, accuracy: 2000 }, "b1", [first, second])).toBeNull();
+    // صف مكرر بلا موقع يأخذ موقع توأمه بنفس الاسم.
+    const twin = { ...first, branchId: "b1x", latitude: null, longitude: null };
+    expect(stocktakeLocationWarning(here, "b1x", [first, twin])).toBeNull();
+    expect(stocktakeLocationWarning({ latitude: 31.6, longitude: 35.2, accuracy: 10 }, "b1x", [first, twin])?.kind).toBe("far");
+  });
+
+  it("formats the distance in metres or kilometres", () => {
+    expect(formatDistance(213)).toBe("210 متر");
+    expect(formatDistance(2440)).toBe("2.4 كم");
   });
 });
 
@@ -110,5 +139,34 @@ describe("stocktake at the wrong branch", () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(within(same).queryByRole("alert")).toBeNull();
     expect(within(same).getByRole("button", { name: "متابعة" })).toBeTruthy();
+  });
+
+  it("warns with the distance when the phone is far from the chosen branch and near no other shop", async () => {
+    stubPosition(31.5326, 35.1100, 10); // نحو 970 م من الفرع الأول
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/api/inventory/branches") {
+        return reply({
+          notice: null,
+          central: true,
+          branches: [
+            { branchId: "b1", branchName: "الفرع الأول", current: true, lastPushAt: null, stale: false },
+            { branchId: "b2", branchName: "الفرع الثاني", current: false, lastPushAt: null, stale: false },
+          ],
+        });
+      }
+      if (url === "/api/inventory/branch-locations") return reply({ notice: null, branches: [first, store] });
+      if (url.startsWith("/api/inventory/configuration")) {
+        return reply({ businessDate: "2026-12-21", periodType: "AM", cutoff: "16:00", pageCount: 12, defaultPage: null, importantItems: 2, pageItems: [] });
+      }
+      return reply({});
+    }));
+    render(<InventoryScreen session={{ ...session, branchId: "b1" }} permissions={["Inventory.Count"]} onBack={() => undefined} />);
+    await userEvent.click(screen.getByRole("button", { name: /^الجرد/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /الفرع الأول/ }));
+    const chosen = await screen.findByRole("group", { name: "تم اختيار الفرع" });
+    const alert = await within(chosen).findByRole("alert");
+    expect(alert.textContent).toContain("أنت بعيد عن الفرع الأول نحو 970 متر");
+    expect(alert.textContent).toContain("تحقق من مكانك قبل البدء بعملية الجرد");
+    expect(within(chosen).getByRole("button", { name: "متابعة رغم ذلك" })).toBeTruthy();
   });
 });

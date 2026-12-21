@@ -93,6 +93,37 @@ export function wrongBranchAt(position: GeoPoint, chosenBranchId: string, locati
   return nearest.entry;
 }
 
+/** تحذير الجرد: إما الجهاز داخل فرع آخر، أو بعيد عن الفرع المختار نفسه (طلب المالك 21 ديسمبر 2026). */
+export type StocktakeLocationWarning =
+  | { kind: "otherBranch"; branch: BranchLocation }
+  | { kind: "far"; meters: number };
+
+/**
+ * يُحذَّر من يجرد فرعاً محفوظ موقعه وهو أبعد من max(150 م، دقة GPS) عنه، حتى لو لم يكن قرب أي فرع آخر.
+ * إن كان داخل فرع آخر محفوظ يُسمّى ذلك الفرع. لا تحذير إن كان الموقع غير دقيق أو لم يُحفظ موقع الفرع المختار.
+ */
+export function stocktakeLocationWarning(position: GeoPoint, chosenBranchId: string, locations: BranchLocation[]): StocktakeLocationWarning | null {
+  if (position.accuracy != null && position.accuracy > MAX_ACCURACY_METERS) return null;
+  const other = wrongBranchAt(position, chosenBranchId, locations);
+  if (other) return { kind: "otherBranch", branch: other };
+  const chosen = locations.find((entry) => entry.branchId === chosenBranchId);
+  if (!chosen) return null;
+  // الفرع المختار أو صف مكرر بنفس اسمه يحمل الموقع.
+  const saved = [chosen, ...locations.filter((entry) => entry.branchName.trim() === chosen.branchName.trim())]
+    .filter((entry) => entry.latitude != null && entry.longitude != null)
+    .map((entry) => distanceMeters(position, { latitude: entry.latitude as number, longitude: entry.longitude as number }));
+  if (saved.length === 0) return null;
+  const meters = Math.min(...saved);
+  const limit = Math.max(AT_BRANCH_METERS, position.accuracy ?? 0);
+  return meters > limit ? { kind: "far", meters } : null;
+}
+
+/** «نحو 350 متر» أو «نحو 2.4 كم». */
+export function formatDistance(meters: number) {
+  if (meters < 1000) return `${Math.round(meters / 10) * 10} متر`;
+  return `${(Math.round(meters / 100) / 10).toLocaleString("en-US")} كم`;
+}
+
 /** موقع الجهاز الحالي من المتصفح؛ null إن رُفض الإذن أو تعذر خلال المهلة. */
 export function currentPosition(timeoutMs = 10000): Promise<GeoPoint | null> {
   return new Promise((resolve) => {
