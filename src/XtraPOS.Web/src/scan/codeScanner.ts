@@ -62,6 +62,12 @@ function zxingReader(): Promise<FrameReader> {
   return zxingLoading;
 }
 
+/** يحمّل قارئ الباركود مسبقاً (حيث لا قارئ مدمج في المتصفح)، فيُحفظ على الجهاز ويعمل المسح دون اتصال. */
+export async function preloadScanner(): Promise<void> {
+  if (!scanAvailable() || (await nativeReader())) return;
+  await Promise.all([zxingReader(), fetch(wasmUrl)]);
+}
+
 export function cameraAvailable() {
   return typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
 }

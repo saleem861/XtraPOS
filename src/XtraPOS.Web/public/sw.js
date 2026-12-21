@@ -63,18 +63,49 @@ async function remember(key, response) {
   }
 }
 
-// صفحة التطبيق: من الشبكة دائماً (أحدث إصدار)، ومن المحفوظ فقط إن انقطعت الشبكة.
-async function app(request) {
+const appTimeoutMs = 4000;
+
+/** ملف من ملفات الإصدار محفوظ فعلاً (يُنزَّل إن لم يكن)؛ وإلا خطأ. */
+async function ensureAsset(path) {
+  if ((await saved(path)) ?? (await appSaved(path))) return;
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`asset ${response.status}`);
+  await remember(path, response);
+  if (!(await appSaved(path))) throw new Error("asset not saved");
+}
+
+// الصفحة لا تحل محل المحفوظة إلا بعد أن تُحفظ كل ملفاتها: انقطاع أثناء تحديث الإصدار يُبقي السابق كاملاً.
+async function saveShell(response) {
+  if (!response.ok || !(response.headers.get("content-type") || "").includes("text/html")) return false;
+  const shell = response.clone();
+  const html = await response.text();
+  const files = [...new Set(html.match(/\/assets\/[^"'\s<>)]+/g) ?? [])];
+  // صفحات أخرى على الموقع (فاتورة مشتركة مثلاً) ليست صفحة التطبيق.
+  if (!html.includes('id="root"') || files.length === 0) return false;
+  for (const file of files) await ensureAsset(file);
+  await remember(appShell, shell);
+  return true;
+}
+
+// صفحة التطبيق: من الشبكة (أحدث إصدار)، ومن المحفوظ إن انقطعت أو كان الموقع متوقفاً،
+// أو لم يرد خلال 4 ثوانٍ (شبكة هاتف ضعيفة أو Wi-Fi بلا إنترنت).
+async function app(event) {
+  const controller = new AbortController();
+  const network = fetch(event.request, { signal: controller.signal });
+  const copy = await appSaved(appShell);
+  if (!copy) return network;
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), appTimeoutMs); });
   try {
-    const response = await fetch(request);
-    if (response.ok && (response.headers.get("content-type") || "").includes("text/html")) {
-      await remember(appShell, response.clone());
-    }
-    return response;
-  } catch (error) {
-    const copy = await appSaved(appShell);
-    if (copy) return copy;
-    throw error;
+    const response = await Promise.race([network, late]);
+    return response && ![502, 503, 504].includes(response.status) ? response : copy;
+  } catch {
+    return copy;
+  } finally {
+    clearTimeout(timer);
+    // طلب بلا رد يُلغى بعد قليل حتى لا يحبس طلبات البرنامج؛ أما ما وصل رده فيُقرأ كاملاً.
+    const drop = setTimeout(() => controller.abort(), 6000);
+    network.then(() => clearTimeout(drop), () => clearTimeout(drop));
   }
 }
 
@@ -96,10 +127,30 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate" && (url.pathname === cardPage || url.pathname.startsWith(cardPage + "/"))) {
     event.respondWith(page(request));
   } else if (request.mode === "navigate" && !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/downloads/")) {
-    event.respondWith(app(request));
+    const answer = app(event);
+    event.respondWith(answer);
+    // تُحفظ نسخة الصفحة مع كل ملفاتها بعد تقديمها، فلا تنتظرها الشاشة.
+    event.waitUntil(answer.then((response) => saveShell(response.clone())).catch(() => undefined));
   } else if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
     event.respondWith(asset(request));
   }
+});
+
+// أول فتح على جهاز جديد يجري قبل أن يعمل هذا العامل، فلا تمر الصفحة وملفاتها به: الجهاز التابع يطلب حفظها صراحةً
+// (src/offline/deviceReady.ts)، فيفتح دون اتصال من المرة الأولى.
+self.addEventListener("message", (event) => {
+  if (event.data?.type !== "vellpos-save-app") return;
+  const files = (Array.isArray(event.data.files) ? event.data.files : []).filter((file) => typeof file === "string" && /^\/(assets|icons)\//.test(file));
+  event.waitUntil((async () => {
+    let ok = false;
+    try {
+      ok = await saveShell(await fetch("/", { cache: "no-cache" }));
+      for (const file of files) await ensureAsset(file).catch(() => undefined);
+    } catch {
+      ok = false;
+    }
+    event.ports?.[0]?.postMessage({ ok });
+  })());
 });
 
 // «رفع المحفوظ في الخلفية» (21 ديسمبر 2026): الفواتير والعمليات المحفوظة دون اتصال تُرسل من هنا فور عودة الشبكة،

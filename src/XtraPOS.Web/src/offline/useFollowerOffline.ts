@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "../types/setup";
 import { listenForBackgroundUpload, refreshUploadGrant, saveBackgroundDevice } from "./backgroundUpload";
 import { isOnline, startConnectionWatch, subscribeConnection } from "./connection";
+import { requestPersistentStorage, saveAppShell } from "./deviceReady";
 import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
 import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
@@ -60,6 +61,8 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
       registerOutboxSender(TRANSFER_SEND_KIND, transferSendSender(session)),
     ];
     let running = false;
+    let syncedAt = 0;
+    let shellSaved = false;
     let wasOnline = isOnline();
     const sync = async () => {
       if (running || !isOnline()) return;
@@ -70,18 +73,27 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
         await refreshUploadGrant(session).catch(() => false);
         await flushOutbox();
         const mark = await syncItems(load);
-        setLastSyncAt(mark.syncedAt);
         // رقم الفاتورة التالي لهذه النقطة: ترقيم فواتير دون اتصال بالتسلسل نفسه.
         await loadNextSaleNumber(session).catch(() => undefined);
         // الزبائن: بعد الطابور، فيصل من سُجّل دون اتصال قبل أن تُستبدل النسخة.
         await syncCustomers(customerLoad).catch(() => undefined);
+        // صفحة البرنامج نفسها: مرة في كل فتح.
+        shellSaved = shellSaved || await saveAppShell().catch(() => false);
+        syncedAt = Date.now();
+        setLastSyncAt(mark.syncedAt);
       } catch {
         // تبقى النسخة السابقة؛ المحاولة التالية عند عودة الاتصال أو بعد 30 دقيقة.
       } finally {
         running = false;
       }
     };
+    void requestPersistentStorage();
     void sync();
+    // الهاتف يوقف المؤقتات والتطبيق في الخلفية: عند الرجوع إليه تُحدَّث النسخة إن مضى وقتها.
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - syncedAt >= RESYNC_MS) void sync();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => void sync(), RESYNC_MS);
     const unsubscribe = subscribeConnection(() => {
       const online = isOnline();
@@ -90,6 +102,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
     });
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       unsubscribe();
       for (const remove of removeSenders) remove();
     };

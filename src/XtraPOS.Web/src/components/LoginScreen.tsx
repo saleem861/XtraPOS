@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import { fetchLoginEmployees } from "../api/client";
 import { exactEmployee, suggestEmployees, type LoginEmployee } from "../login/employeeSuggestions";
 import type { DeviceSession } from "../types/setup";
+import { mobilePlatform } from "../centralHost/mobile";
+import { InstallAppButton } from "./InstallAppButton";
 import { ScreenHeader } from "./ScreenHeader";
 
 interface LoginScreenProps {
@@ -261,6 +263,8 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
         <button className="ghost-button" type="button" disabled={updating} onClick={() => void updateApp()}>
           تحديث التطبيق
         </button>
+        {/* تابليت أندرويد: التطبيق المثبّت يحفظ بياناته ولا يمسحها المتصفح. */}
+        {session.follower && mobilePlatform() ? <InstallAppButton /> : null}
       </form>
       {updating ? (
         <div className="update-timer" role="status" aria-live="polite">

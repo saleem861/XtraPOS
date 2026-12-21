@@ -1,4 +1,6 @@
 import type { DeviceSession } from "../types/setup";
+import { isGatewayFailure } from "../offline/connection";
+import { offlineStore } from "../offline/store";
 import { deviceHeaders, SetupClientError } from "./client";
 
 export interface QuickItem {
@@ -45,8 +47,19 @@ export function createQuickItemsClient(session: DeviceSession) {
   const headers = deviceHeaders(session);
   return {
     async current() {
-      const response = await fetch("/api/quick-items/current", { headers });
-      return readJson<{ lines: QuickItem[] }>(response, "تعذر قراءة الأصناف السريعة.");
+      const read = (response: Response) => readJson<{ lines: QuickItem[] }>(response, "تعذر قراءة الأصناف السريعة.");
+      if (!session.follower) return read(await fetch("/api/quick-items/current", { headers }));
+      // الجهاز التابع: آخر أزرار سريعة تبقى على الجهاز، فتظهر في شاشة البيع دون اتصال.
+      const key = `quickItems:${session.branchId}`;
+      const response = await fetch("/api/quick-items/current", { headers }).catch(() => null);
+      if (!response || isGatewayFailure(response.status)) {
+        const saved = await offlineStore().get<{ lines: QuickItem[] }>("meta", key).catch(() => undefined);
+        if (saved) return saved;
+        throw new SetupClientError("تعذر قراءة الأصناف السريعة.");
+      }
+      const current = await read(response);
+      await offlineStore().put("meta", key, current).catch(() => undefined);
+      return current;
     },
     async manage(branchId: string | null) {
       const query = branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";

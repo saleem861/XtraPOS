@@ -1,9 +1,10 @@
 import { Home, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
 import { FollowerConnectionBadge } from "./offline/FollowerConnectionBadge";
-import { OnlineRequiredHost } from "./offline/onlineRequired";
+import { installOfflineGuard, OnlineRequiredHost } from "./offline/onlineRequired";
 import { useFollowerOffline } from "./offline/useFollowerOffline";
-import { isOnline, reportUnreachable, subscribeConnection } from "./offline/connection";
+import { RECONNECT_LOGIN_MESSAGE, useFollowerReconnect } from "./offline/useFollowerReconnect";
+import { isOnline, reportUnreachable } from "./offline/connection";
 import {
   confirmUserOnline,
   forgetOfflineLogin,
@@ -67,6 +68,7 @@ import {
   clearLinkTicketFromUrl,
   currentFollower,
   linkTicketFromUrl,
+  orUnreachable,
   readFollowerDevice,
   saveFollowerDevice,
   createCounterDatabase,
@@ -217,6 +219,9 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
 
+  // جهاز تابع: مراقبة الطلبات تبدأ قبل أول طلب، فلا يبقى طلب معلّق على شبكة ضعيفة يحبس ما بعده.
+  useEffect(() => (readFollowerDevice() ? installOfflineGuard() : undefined), []);
+
   useEffect(() => {
     void refresh();
   }, []);
@@ -230,11 +235,19 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     try {
       let status: Awaited<ReturnType<typeof getSetupStatus>>;
       try {
-        status = await getSetupStatus();
+        const starting = getSetupStatus();
+        // جهاز تابع على شبكة ضعيفة: لا ينتظر الموقع طويلاً.
+        status = await (readFollowerDevice() ? orUnreachable(starting) : starting);
       } catch (error) {
         // الجهاز التابع بلا اتصال (21 ديسمبر 2026): يفتح من المحفوظ على الجهاز بدل شاشة «تعذر الاتصال».
-        const storedFollower = isMobileDevice() ? null : readFollowerDevice();
+        const storedFollower = readFollowerDevice();
         if (storedFollower) {
+          // الهاتف له واجهته، وهي تفتح من المحفوظ بنفسها.
+          if (isMobileDevice()) {
+            reportUnreachable();
+            setPhase({ kind: "phone" });
+            return;
+          }
           await openFollowerOffline(storedFollower);
           return;
         }
@@ -373,13 +386,13 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
     let device: DeviceSession | null;
     let user: CurrentUser | null;
     try {
-      device = await currentFollower({ ...stored, follower: true });
+      device = await orUnreachable(currentFollower({ ...stored, follower: true }));
       if (!device) {
         clearFollowerDevice();
         setPhase({ kind: "choice" });
         return;
       }
-      user = await getCurrentUser({ ...device, deviceToken: stored.deviceToken, follower: true });
+      user = await orUnreachable(getCurrentUser({ ...device, deviceToken: stored.deviceToken, follower: true }));
     } catch {
       await openFollowerOffline(stored);
       return;
@@ -686,31 +699,8 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
   const followerSession = phaseSession?.follower ? phaseSession : null;
   const followerSyncAt = useFollowerOffline(followerSession, phase.kind === "home");
   const homeFollower = phase.kind === "home" && followerSession ? followerSession : null;
-  useEffect(() => {
-    if (!homeFollower) return;
-    // عاد الاتصال بعد دخول دون اتصال: إن انتهت جلسة المركز، يُطلب الدخول لإرسال الفواتير المحفوظة باسم صحيح.
-    let wasOnline = isOnline();
-    let stopped = false;
-    const unsubscribe = subscribeConnection(() => {
-      const online = isOnline();
-      if (online && !wasOnline) {
-        void getCurrentUser(homeFollower).then(async (current) => {
-          if (stopped) return;
-          if (current) {
-            await confirmUserOnline(homeFollower.deviceId, current).catch(() => undefined);
-            return;
-          }
-          await saveSignedIn(homeFollower.deviceId, null).catch(() => undefined);
-          setPhase({ kind: "login", session: homeFollower, pending: false, error: "عاد الاتصال بالمركز. سجّل الدخول ليُرسل البرنامج الفواتير المحفوظة على هذا الجهاز." });
-        }).catch(() => undefined);
-      }
-      wasOnline = online;
-    });
-    return () => {
-      stopped = true;
-      unsubscribe();
-    };
-  }, [homeFollower]);
+  useFollowerReconnect(homeFollower, getCurrentUser, (session) =>
+    setPhase({ kind: "login", session, pending: false, error: RECONNECT_LOGIN_MESSAGE }));
 
   if (phase.kind === "centralHost") {
     return <CentralHostApp onNavigate={onNavigate} />;
