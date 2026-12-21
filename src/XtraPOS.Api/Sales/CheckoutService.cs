@@ -30,6 +30,20 @@ public static class CheckoutCodes
     public const string CartAlreadyUsed = "CART_ALREADY_USED";
 }
 
+/// <summary>
+/// بيع تم على الحاسوب التابع دون اتصال (21 ديسمبر 2026)، وأُرسل حين عاد الاتصال. يُقبل من الحاسوب التابع فقط:
+/// يُسجَّل بوقت البيع الفعلي، وبالسعر الذي بيع به من النسخة المحفوظة، وبرقم الفاتورة المطبوع إن كان متاحاً في كتلة النقطة،
+/// وباسم الكاشير الذي باع.
+/// </summary>
+public sealed record OfflineSale(DateTime SoldAtUtc, long? SaleNumber, Guid? CashierUserId)
+{
+    /// <summary>مصدر السعر في سطر بيع دون اتصال اختلف سعره عن سعر المركز وقت الإرسال.</summary>
+    public const string PriceSource = "OfflineSnapshot";
+
+    /// <summary>وقت البيع: لا يتجاوز الآن (ساعة جهاز متقدمة).</summary>
+    public DateTime SoldAt(DateTime nowUtc) => SoldAtUtc > nowUtc || SoldAtUtc == default ? nowUtc : SoldAtUtc;
+}
+
 public sealed record CheckoutPriceChange(Guid CartLineId, string Field, decimal Preview, decimal Authoritative);
 
 public sealed record CheckoutPaymentResult(string Method, decimal Amount, decimal? TenderedAmount, decimal ChangeAmount);
@@ -90,8 +104,11 @@ public sealed class CheckoutService(
         IReadOnlyList<CheckoutPaymentInput> payments,
         CheckoutFault fault,
         CancellationToken cancellationToken,
-        bool pricingStepDown = false)
+        bool pricingStepDown = false,
+        OfflineSale? offline = null)
     {
+        // البيع دون اتصال يُقبل من الحاسوب التابع وحده.
+        offline = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null ? null : offline;
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
         var existing = await FindSaleAsync(connection, actor.BranchId, cartId, cancellationToken);
@@ -131,7 +148,7 @@ public sealed class CheckoutService(
         var changes = new List<CheckoutPriceChange>();
         foreach (var line in lines)
         {
-            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken, pricingStepDown));
+            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken, pricingStepDown, offline is not null));
         }
 
         if (changes.Count > 0)
@@ -150,7 +167,7 @@ public sealed class CheckoutService(
                     ?? throw new CheckoutException(CheckoutCodes.CashSessionRequired, "يجب فتح الصندوق أولاً.", StatusCodes.Status409Conflict);
                 await EnsureProfitColumnsAsync(session, token);
                 var saleId = Guid.NewGuid();
-                var saleNumber = await InsertSaleAsync(session, actor, cartId, customerId, sessionId, saleId, total, token);
+                var saleNumber = await InsertSaleAsync(session, actor, cartId, customerId, sessionId, saleId, total, token, preferredNumber: offline?.SaleNumber);
                 await FailAsync(fault, CheckoutFault.AfterSale);
                 var lineNumber = 1;
                 foreach (var line in prepared)
@@ -184,12 +201,17 @@ public sealed class CheckoutService(
                 await using var complete = new SqlCommand(
                     """
                     UPDATE dbo.Sales
-                    SET Status = N'Completed', CompletedAt = SYSUTCDATETIME()
+                    SET Status = N'Completed',
+                        CompletedAt = COALESCE(@soldAt, SYSUTCDATETIME()),
+                        CreatedAt = COALESCE(@soldAt, CreatedAt)
                     WHERE SaleID = @id AND Status = N'Draft';
                     """,
                     session.Connection,
                     session.Transaction);
                 complete.Parameters.AddWithValue("@id", saleId);
+                // البيع دون اتصال يُسجَّل بوقت البيع الفعلي، لا بوقت الإرسال.
+                complete.Parameters.Add("@soldAt", System.Data.SqlDbType.DateTime2).Value =
+                    offline is null ? DBNull.Value : offline.SoldAt(DateTime.UtcNow);
                 if (await complete.ExecuteNonQueryAsync(token) != 1)
                 {
                     throw new InvalidOperationException("Could not complete the sale.");
@@ -266,7 +288,8 @@ public sealed class CheckoutService(
         CheckoutLine line,
         List<CheckoutPriceChange> changes,
         CancellationToken cancellationToken,
-        bool pricingStepDown = false)
+        bool pricingStepDown = false,
+        bool acceptExpectedPrice = false)
     {
         if (line.CartLineId == Guid.Empty)
         {
@@ -286,13 +309,24 @@ public sealed class CheckoutService(
             var item = await ReadItemAsync(connection, itemId, cancellationToken);
             var owner = StockOwnership.Resolve(itemId, await ReadLinksAsync(connection, cancellationToken));
             var ownerQuantity = line.Quantity * owner.BaseQuantityFactor;
-            if (!PriceOverrideModes.IsManual(line.PriceOverrideMode))
+            // بيع دون اتصال: بيع فعلاً بسعر النسخة المحفوظة، فيُسجَّل به ولو تغيّر سعر المركز بعدها.
+            var soldOffline = acceptExpectedPrice
+                && !PriceOverrideModes.IsManual(line.PriceOverrideMode)
+                && line.ExpectedUnitPrice is decimal offlinePrice
+                && offlinePrice >= 0m
+                && offlinePrice != price.ResolvedPrice;
+            if (!PriceOverrideModes.IsManual(line.PriceOverrideMode) && !soldOffline)
             {
                 Compare(changes, line.CartLineId, "UnitPrice", line.ExpectedUnitPrice, price.ResolvedPrice);
             }
-            Compare(changes, line.CartLineId, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, ownerQuantity);
+            if (!acceptExpectedPrice)
+            {
+                Compare(changes, line.CartLineId, "StockOwnerQuantity", line.ExpectedStockOwnerQuantity, ownerQuantity);
+            }
             var ownerCost = await ItemUnitCost.ReadAsync(connection, actor.BranchId, itemId, owner.StockOwnerItemId, owner.BaseQuantityFactor, cancellationToken);
-            var charged = Charge(line, price.ResolvedPrice, price.PriceSource, line.Quantity);
+            var charged = soldOffline
+                ? new ChargedPrice(line.ExpectedUnitPrice!.Value, decimal.Round(line.ExpectedUnitPrice.Value * line.Quantity, 4, MidpointRounding.AwayFromZero), OfflineSale.PriceSource, PriceOverrideModes.None)
+                : Charge(line, price.ResolvedPrice, price.PriceSource, line.Quantity);
             var fixedMoney = SaleLineEconomics.FromOwnerUnit(charged.UnitPrice, line.Quantity, charged.LineTotal, ownerCost.UnitCost, ownerQuantity);
             return new PreparedLine(
                 Guid.NewGuid(),
@@ -582,7 +616,8 @@ public sealed class CheckoutService(
         Guid saleId,
         decimal total,
         CancellationToken cancellationToken,
-        string status = "Draft")
+        string status = "Draft",
+        long? preferredNumber = null)
     {
         await using var command = new SqlCommand(
             """
@@ -611,7 +646,7 @@ public sealed class CheckoutService(
         command.Parameters.AddWithValue("@session", cashSessionId == Guid.Empty ? DBNull.Value : cashSessionId);
         AddMoney(command, "@total", total);
         command.Parameters.AddWithValue("@status", status);
-        await XtraPOS.Api.CentralHost.CentralFollowerRoute.ApplySaleNumberAsync(command, actor.BranchId, cancellationToken);
+        await XtraPOS.Api.CentralHost.CentralFollowerRoute.ApplySaleNumberAsync(command, actor.BranchId, cancellationToken, preferredNumber);
         return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
     }
 

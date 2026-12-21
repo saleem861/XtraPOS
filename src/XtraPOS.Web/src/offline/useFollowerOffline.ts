@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "../types/setup";
 import { isOnline, startConnectionWatch, subscribeConnection } from "./connection";
 import { installOfflineGuard } from "./onlineRequired";
-import { flushOutbox, refreshOutboxCounts } from "./outbox";
+import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
+import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
 import { itemPageLoader, readSyncMark, syncItems, type ItemPageLoader } from "./snapshot";
 
 const RESYNC_MS = 30 * 60_000;
@@ -40,7 +41,10 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
 
   useEffect(() => {
     if (!deviceId || !signedIn || !current.current) return;
-    const load = loader ?? itemPageLoader(current.current);
+    const session = current.current;
+    const load = loader ?? itemPageLoader(session);
+    // الفواتير المحفوظة دون اتصال تُرسل بجلسة هذا الجهاز.
+    const removeSender = registerOutboxSender(SALE_KIND, saleSender(session));
     let running = false;
     let wasOnline = isOnline();
     const sync = async () => {
@@ -50,6 +54,8 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
         await flushOutbox();
         const mark = await syncItems(load);
         setLastSyncAt(mark.syncedAt);
+        // رقم الفاتورة التالي لهذه النقطة: ترقيم فواتير دون اتصال بالتسلسل نفسه.
+        await loadNextSaleNumber(session).catch(() => undefined);
       } catch {
         // تبقى النسخة السابقة؛ المحاولة التالية عند عودة الاتصال أو بعد 30 دقيقة.
       } finally {
@@ -66,6 +72,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
     return () => {
       window.clearInterval(timer);
       unsubscribe();
+      removeSender();
     };
   }, [deviceId, signedIn, loader]);
 

@@ -2,7 +2,15 @@ import { deviceHeaders } from "../api/client";
 import type { DeviceSession } from "../types/setup";
 import { offlineStore } from "./store";
 
-/** صنف كما يُحفظ على الجهاز التابع للعمل دون اتصال (بلا تكلفة ولا أسعار). */
+/** سعر نوع سعر لهذا الفرع (سعر الفرع إن وُجد، وإلا السعر العام). */
+export interface OfflineItemPrice {
+  priceTypeId: string;
+  priceCode: string;
+  price: number;
+  priceSource: string;
+}
+
+/** صنف كما يُحفظ على الجهاز التابع للعمل دون اتصال (بلا تكلفة). */
 export interface OfflineItem {
   itemId: string;
   itemNumber: string;
@@ -14,6 +22,8 @@ export interface OfflineItem {
   isActive: boolean;
   isProhibited: boolean;
   units: { unitsPerPackage: number; internalUnitItemNumber: string | null; isBaseUnit: boolean }[];
+  /** نسخة قديمة قبل المرحلة 2 لا تحمل الأسعار: تُكمل في التحديث التالي. */
+  prices?: OfflineItemPrice[];
   updatedAt: string;
 }
 

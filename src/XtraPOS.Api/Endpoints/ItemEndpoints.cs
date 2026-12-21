@@ -278,7 +278,7 @@ public static class ItemEndpoints
             return caller.Result;
         }
 
-        return Results.Ok(await catalog.OfflineSnapshotPageAsync(after, take ?? OfflineItemPage.MaxTake, cancellationToken));
+        return Results.Ok(await catalog.OfflineSnapshotPageAsync(after, take ?? OfflineItemPage.MaxTake, caller.Caller!.BranchId, cancellationToken));
     }
 
     private static async Task<IResult> ListAsync(

@@ -73,14 +73,14 @@ public sealed class ItemCatalogQueryTests(BranchApiFixture fixture)
             await using var scope = fixture.Factory.Services.CreateAsyncScope();
             var catalog = scope.ServiceProvider.GetRequiredService<ItemCatalogService>();
 
-            var page = await catalog.OfflineSnapshotPageAsync("T5UI-OR", 2, CancellationToken.None);
+            var page = await catalog.OfflineSnapshotPageAsync("T5UI-OR", 2, Guid.Empty, CancellationToken.None);
             Assert.Equal(["T5UI-OS1", "T5UI-OS2"], page.Items.Select(item => item.ItemNumber).ToArray());
             Assert.Equal("T5UI-OS2", page.Next);
             Assert.False(page.Items[1].IsActive);
             // الوحدة الموقوفة لا تُرسل.
             Assert.Equal([12m], page.Items[0].Units.Select(unit => unit.UnitsPerPackage).ToArray());
 
-            var next = await catalog.OfflineSnapshotPageAsync(page.Next, 1, CancellationToken.None);
+            var next = await catalog.OfflineSnapshotPageAsync(page.Next, 1, Guid.Empty, CancellationToken.None);
             Assert.Equal("T5UI-OS3", next.Items.Single().ItemNumber);
             Assert.True(next.Items.Single().IsProhibited);
         }
