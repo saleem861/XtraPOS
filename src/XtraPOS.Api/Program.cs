@@ -1185,6 +1185,18 @@ if (savedBranch is not null && OperationalDatabaseGuard.IsProductionCatalog(save
     {
         app.Logger.LogWarning(exception, "Branch schema update will retry.");
     }
+
+    try
+    {
+        // كاونتر بقاعدة خاصة أُعد قبل كتلة الأرقام: قبل أول بيعة بعد التحديث.
+        await using var counterNumbers = new SqlConnection(app.Services.GetRequiredService<SqlConnectionFactory>().CreateBranchConnectionString());
+        await counterNumbers.OpenAsync(CancellationToken.None);
+        await XtraPOS.Api.Sales.CounterSaleNumbers.PrepareIfCounterAsync(counterNumbers, CancellationToken.None);
+    }
+    catch (Exception exception)
+    {
+        app.Logger.LogWarning(exception, "Counter sale numbers will be prepared by the relay worker.");
+    }
 }
 
 if (centralHostMode is not null)

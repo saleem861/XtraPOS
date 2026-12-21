@@ -9,6 +9,16 @@ namespace XtraPOS.Api.Tests;
 public sealed class CounterDatabaseTests
 {
     [Fact]
+    public void Counter_sale_numbers_live_in_the_points_own_block()
+    {
+        var (first, last) = CentralFollowerRoute.SaleNumberRange(23);
+        Assert.Equal(2_300_000_017, XtraPOS.Api.Sales.CounterSaleNumbers.Moved(23, 17));
+        Assert.Equal(first, XtraPOS.Api.Sales.CounterSaleNumbers.Moved(23, 1));
+        Assert.InRange(XtraPOS.Api.Sales.CounterSaleNumbers.Moved(23, 17), first, last);
+        Assert.NotInRange(XtraPOS.Api.Sales.CounterSaleNumbers.Moved(24, 1), first, last);
+    }
+
+    [Fact]
     public void Counter_marker_is_a_positive_point_number()
     {
         Assert.Equal(12, CounterDatabase.Parse("12"));

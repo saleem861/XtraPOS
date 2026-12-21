@@ -399,6 +399,11 @@ public sealed class SetupService(
                     await using var local = new SqlConnection(connections.CreateBranchConnectionString());
                     await local.OpenAsync(cancellationToken);
                     await CounterDatabase.MarkAsync(local, installed.Input.StationNumber, cancellationToken);
+                    await using var centralNumbers = new SqlConnection(topology.Central!.BuildConnectionString(topology.Central.DatabaseName));
+                    await centralNumbers.OpenAsync(cancellationToken);
+                    var lastUsed = await XtraPOS.Api.Sales.CounterSaleNumbers.LastUsedOnCentralAsync(
+                        centralNumbers, installed.BranchId, installed.Input.StationNumber, cancellationToken);
+                    await XtraPOS.Api.Sales.CounterSaleNumbers.PrepareAsync(local, installed.Input.StationNumber, cancellationToken, lastUsed);
                 }
             }
 
