@@ -1446,6 +1446,12 @@ if (isCentralHost)
 
 app.UseCors("LocalWeb");
 app.UseAuthentication();
+// رفع ما حُفظ دون اتصال من الجهاز التابع في الخلفية، بإذن رفع بدل الكوكي (OfflineUploadGrant).
+app.Use((http, next) =>
+{
+    OfflineUploadGrant.Apply(http, http.RequestServices.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(), DateTimeOffset.UtcNow);
+    return next(http);
+});
 app.UseAuthorization();
 
 app.MapGet("/api/device/local-registration", async (HttpContext http, LocalPosSessionStore sessions, LocalAppHostState host, IServiceScopeFactory scopes, CancellationToken cancellationToken) =>

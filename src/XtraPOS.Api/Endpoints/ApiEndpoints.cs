@@ -353,6 +353,27 @@ public static class ApiEndpoints
             return Results.Ok(employees ?? []);
         });
 
+        // الجهاز التابع: إذن رفع ما يُحفظ دون اتصال في الخلفية، لهذا الجهاز والموظف الداخل، 7 أيام (OfflineUploadGrant).
+        app.MapPost("/api/auth/offline-upload-grant", async (HttpContext http, AuthService auth, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider protection, CancellationToken cancellationToken) =>
+        {
+            if (!string.Equals(http.Request.Headers[XtraPOS.Api.CentralHost.CentralHostIdentity.FollowerHeader], XtraPOS.Api.CentralHost.CentralHostIdentity.FollowerValue, StringComparison.Ordinal))
+            {
+                return Results.NotFound();
+            }
+
+            var current = await auth.GetCurrentAsync(http, cancellationToken);
+            if (current is null
+                || !Guid.TryParse(http.User.FindFirst(AuthClaimTypes.DeviceId)?.Value, out var deviceId)
+                || !Guid.TryParse(http.Request.Headers["X-Device-Id"], out var headerDevice)
+                || headerDevice != deviceId)
+            {
+                return Results.Unauthorized();
+            }
+
+            var grant = OfflineUploadGrant.Issue(protection, current.UserId, deviceId, DateTimeOffset.UtcNow);
+            return Results.Ok(new { grant = grant.Token, expiresAt = grant.ExpiresAt, userId = current.UserId });
+        });
+
         app.MapPost("/api/auth/logout", async (HttpContext http, AuthService auth) =>
         {
             await auth.LogoutAsync(http);

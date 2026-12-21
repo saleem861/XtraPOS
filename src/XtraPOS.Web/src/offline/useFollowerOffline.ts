@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DeviceSession } from "../types/setup";
+import { listenForBackgroundUpload, refreshUploadGrant, saveBackgroundDevice } from "./backgroundUpload";
 import { isOnline, startConnectionWatch, subscribeConnection } from "./connection";
 import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
@@ -39,6 +40,9 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
     if (!deviceId) return;
     void readSyncMark("items").then((mark) => setLastSyncAt(mark?.syncedAt ?? null));
     void refreshOutboxCounts();
+    if (current.current) void saveBackgroundDevice(current.current).catch(() => undefined);
+    // ما يرسله عامل الخدمة في الخلفية يُحدِّث «ينتظر الإرسال» هنا.
+    return listenForBackgroundUpload(() => void refreshOutboxCounts());
   }, [deviceId]);
 
   useEffect(() => {
@@ -60,6 +64,9 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
       if (running || !isOnline()) return;
       running = true;
       try {
+        // إذن الرفع في الخلفية يُجدَّد مع كل دخول متصل (يبقى السابق إن كان الدخول دون اتصال).
+        await saveBackgroundDevice(session).catch(() => undefined);
+        await refreshUploadGrant(session).catch(() => false);
         await flushOutbox();
         const mark = await syncItems(load);
         setLastSyncAt(mark.syncedAt);
