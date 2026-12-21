@@ -4,6 +4,7 @@ import { isOnline, startConnectionWatch, subscribeConnection } from "./connectio
 import { installOfflineGuard } from "./onlineRequired";
 import { flushOutbox, refreshOutboxCounts, registerOutboxSender } from "./outbox";
 import { loadNextSaleNumber, SALE_KIND, saleSender } from "./offlineSale";
+import { TRANSFER_RECEIVE_KIND, transferReceiveSender } from "./offlineTransfers";
 import { CUSTOMER_KIND, customerPageLoader, customerSender, MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender, syncCustomers } from "./offlineCustomers";
 import { itemPageLoader, readSyncMark, syncItems, type ItemPageLoader } from "./snapshot";
 
@@ -51,6 +52,7 @@ export function useFollowerOffline(session: DeviceSession | null, signedIn: bool
       // الزبون الجديد يُرسل قبل فواتيره (ترتيب الطابور)، و«تخطي العضوية» بعده.
       registerOutboxSender(CUSTOMER_KIND, customerSender(session)),
       registerOutboxSender(MEMBERSHIP_EXCEPTION_KIND, membershipExceptionSender(session)),
+      registerOutboxSender(TRANSFER_RECEIVE_KIND, transferReceiveSender(session)),
     ];
     let running = false;
     let wasOnline = isOnline();

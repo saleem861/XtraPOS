@@ -12,6 +12,25 @@ export const DEFAULT_ONLINE_REASON = "لا اتصال بالإنترنت أو ب
 
 const EVENT = "vellpos-online-required";
 
+/**
+ * مسارات لها عمل دون اتصال (البيع، الأصناف، التسعير، الزبائن، الجرد، التحويلات، توجيه التحقق):
+ * شاشاتها تحفظ على الجهاز أو تُظهر النافذة بنفسها بسبب محدد، فلا تُظهرها المراقبة العامة مرة ثانية.
+ */
+const HANDLED_OFFLINE = [
+  "/api/pos/checkout",
+  "/api/items",
+  "/api/pricing",
+  "/api/customers",
+  "/api/inventory",
+  "/api/transfers",
+  "/api/pos/membership-routing",
+];
+
+export function handledOffline(url: string): boolean {
+  const path = url.startsWith("http") ? new URL(url).pathname : url.split("?")[0];
+  return HANDLED_OFFLINE.some((prefix) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`));
+}
+
 /** يطلب إظهار النافذة: السبب بجملة واضحة (ما الذي يحتاج الاتصال ولماذا). */
 export function requireOnline(reason: string = DEFAULT_ONLINE_REASON): void {
   window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: reason }));
@@ -38,7 +57,7 @@ export function installOfflineGuard(): () => void {
   const wrapped: typeof window.fetch = async (input, init) => {
     const api = isApiRequest(input);
     // يُقرأ عند بدء الطلب: طلب بدأه المستخدم (ضغطة حفظ، فتح شاشة) لا تحميل في الخلفية.
-    const byUser = api && !isBackgroundRequest(input, init) && isUserInitiatedNow();
+    const byUser = api && !isBackgroundRequest(input, init) && isUserInitiatedNow() && !handledOffline(requestUrl(input));
     if (!api && !requestUrl(input).includes("/health")) return original(input, init);
     try {
       const response = await original(input, init);
