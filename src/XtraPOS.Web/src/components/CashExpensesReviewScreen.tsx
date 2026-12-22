@@ -16,10 +16,11 @@ import {
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import { distinctBy } from "../distinct";
 import type { CurrentUser, DeviceSession } from "../types/setup";
-import { formatDateTime } from "../dateFormat";
+import { formatDateTime, periodText } from "../dateFormat";
 import { DateInput } from "./DateInput";
 import { FullKeyboard } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
@@ -34,6 +35,8 @@ function stateClass(item: ExpenseReviewItem) {
   if (item.reversedBy) return "is-waived";
   return "is-settled";
 }
+
+const EXPENSE_STATUS_TEXT: Record<string, string> = { Active: "فعّالة", Reversed: "معكوسة", Reversal: "قيود العكس" };
 
 /** «التدقيق والمراجعة ← النفقات»: استعراض نفقات الجرار وعكسها. لا يوجد حذف. */
 export function CashExpensesReviewScreen({ session, user, onBack }: { session: DeviceSession; user: CurrentUser; onBack: () => void }) {
@@ -86,6 +89,16 @@ export function CashExpensesReviewScreen({ session, user, onBack }: { session: D
   const destinations = useMemo(() => distinctBy(data?.options.destinations, (row) => row.name), [data]);
   const items = data?.items ?? [];
 
+  const empty = emptyExpenseFilters();
+  const filtering = (Object.keys(empty) as (keyof ExpenseReviewFilters)[]).some((key) => filters[key] !== empty[key]);
+  const summary = [
+    periodText(filters.from, filters.to, today()),
+    filters.destinationId ? destinations.find((row) => row.id === filters.destinationId)?.name ?? "" : "",
+    filters.userId ? users.find((row) => row.id === filters.userId)?.name ?? "" : "",
+    filters.status ? EXPENSE_STATUS_TEXT[filters.status] : "",
+    filters.search.trim() ? `«${filters.search.trim()}»` : "",
+  ].filter(Boolean).join(" · ");
+
   function change(patch: Partial<ExpenseReviewFilters>) {
     setInfo("");
     setFilters((current) => ({ ...current, ...patch }));
@@ -114,30 +127,39 @@ export function CashExpensesReviewScreen({ session, user, onBack }: { session: D
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard cash-errors" : "new-customer sales-review cash-errors"} dir="rtl" aria-label="النفقات">
       <ScreenHeader title="النفقات" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
-        <div className="cash-errors-filters">
-          <label>من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label>إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <div className="cash-errors-presets">
-            <button type="button" onClick={() => shiftDays(0)}>اليوم</button>
-            <button type="button" onClick={() => shiftDays(-1)}>أمس</button>
-            <button type="button" onClick={() => {
-              const start = new Date();
-              start.setDate(1);
-              change({ from: today(start), to: today() });
-            }}>هذا الشهر</button>
-          </div>
-          <label>الفرع
-            <select value={filters.branchId} disabled={!data?.canManageAll} onChange={(event) => change({ branchId: event.target.value, stationId: "" })}>
-              <option value="">{data?.canManageAll ? "كل الفروع" : "فرعي"}</option>
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-          </label>
-          <label>النقطة
-            <select value={filters.stationId} onChange={(event) => change({ stationId: event.target.value })}>
-              <option value="">كل النقاط</option>
-              {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
-            </select>
-          </label>
+        <FloatingFilters
+          className="cash-errors-filters"
+          active={filtering}
+          summary={summary}
+          resetKey={JSON.stringify(filters)}
+          lead={<>
+            <label>من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+            <label>إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+            <div className="cash-errors-presets floating-wide">
+              <button type="button" onClick={() => shiftDays(0)}>اليوم</button>
+              <button type="button" onClick={() => shiftDays(-1)}>أمس</button>
+              <button type="button" onClick={() => {
+                const start = new Date();
+                start.setDate(1);
+                change({ from: today(start), to: today() });
+              }}>هذا الشهر</button>
+            </div>
+          </>}
+          main={<>
+            <label>الفرع
+              <select value={filters.branchId} disabled={!data?.canManageAll} onChange={(event) => change({ branchId: event.target.value, stationId: "" })}>
+                <option value="">{data?.canManageAll ? "كل الفروع" : "فرعي"}</option>
+                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>
+            <label>النقطة
+              <select value={filters.stationId} onChange={(event) => change({ stationId: event.target.value })}>
+                <option value="">كل النقاط</option>
+                {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
+              </select>
+            </label>
+          </>}
+        >
           <label>وجهة الإنفاق
             <select value={filters.destinationId} onChange={(event) => change({ destinationId: event.target.value })}>
               <option value="">كل الوجهات</option>
@@ -161,12 +183,12 @@ export function CashExpensesReviewScreen({ session, user, onBack }: { session: D
           <label>بحث
             <input value={filters.search} placeholder="ملاحظة أو وجهة" onChange={(event) => change({ search: event.target.value })} style={{ minWidth: 140, width: 160 }} />
           </label>
-          <div className="cash-errors-tools">
+          <div className="cash-errors-tools floating-wide">
             <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
             <button type="button" className="is-danger" onClick={() => setFilters(emptyExpenseFilters())}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
             <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
           </div>
-        </div>
+        </FloatingFilters>
 
         {data?.notice ? <p className="cash-errors-notice">{data.notice}</p> : null}
         {data?.truncated ? <p className="cash-errors-notice">تظهر أحدث 2000 نفقة فقط. ضيّق الفترة أو الفلاتر.</p> : null}

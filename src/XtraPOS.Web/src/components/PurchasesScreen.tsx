@@ -45,7 +45,8 @@ import {
 import { createItemClient } from "../api/items";
 import { createSupplierPaymentClient, type SupplierPaymentClient } from "../api/supplierPayments";
 import { createItemCreateClient } from "../api/itemCreate";
-import { formatDate, formatDateTime } from "../dateFormat";
+import { isPhoneUi } from "../centralHost/mobile";
+import { formatDate, formatDateTime, periodText } from "../dateFormat";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { buildPurchaseInvoiceHtml } from "../inventory/purchaseInvoicePrint";
 import {
@@ -1215,6 +1216,18 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
   }, [load, filters.from, filters.to, filters.status]);
 
   const change = (patch: Partial<InvoiceFilters>) => setFilters((current) => ({ ...current, ...patch }));
+  const isMonth = filters.from === monthStart() && filters.to === today();
+  const filtering = !isMonth || !!filters.supplier.trim() || !!filters.status || !!filters.search.trim();
+  const summary = [
+    isMonth ? "هذا الشهر" : periodText(filters.from, filters.to, today()),
+    filters.status === "Draft" ? "غير مثبّتة" : filters.status === "Approved" ? "مثبّتة" : "",
+    filters.search.trim() ? `«${filters.search.trim()}»` : "",
+  ].filter(Boolean).join(" · ");
+  function chooseSupplier(value: string) {
+    change({ supplier: value });
+    // على الموبايل زر «بحث» داخل الستارة: اختيار التاجر من القائمة أو مسحه يكفي لتحديث النتائج.
+    if (isPhoneUi() && (!value || exactSupplier(suppliers, value) === value)) void load({ ...filters, supplier: value });
+  }
   const total = (rows ?? []).filter((row) => row.status === "Approved").reduce((sum, row) => sum + row.totalCost, 0);
   // «لوحة المفاتيح الكاملة القابلة للإخفاء»: الحروف يساراً والأرقام يميناً، وحالتها مشتركة مع كل الشاشات.
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
@@ -1225,10 +1238,18 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
     <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="استعراض الفواتير">
       <ScreenHeader title="استعراض الفواتير" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
-        <form className="purchase-filters" onSubmit={(event) => { event.preventDefault(); void load(filters); }}>
-          <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <SupplierField value={filters.supplier} suppliers={suppliers} onChange={(value) => change({ supplier: value })} />
+        <FloatingFilters
+          className="purchase-filters"
+          active={filtering}
+          summary={summary}
+          resetKey={JSON.stringify([filters.from, filters.to, filters.status, rows === null])}
+          onSubmit={() => void load(filters)}
+          lead={<>
+            <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+            <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          </>}
+          main={<SupplierField value={filters.supplier} suppliers={suppliers} onChange={chooseSupplier} />}
+        >
           <label className="purchase-field">الحالة
             <select value={filters.status} onChange={(event) => change({ status: event.target.value as InvoiceFilters["status"] })}>
               <option value="">الكل</option>
@@ -1239,11 +1260,11 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
           <label className="purchase-field">رقم
             <input value={filters.search} placeholder="الفاتورة، فاتورة التاجر، أو الصنف" onChange={(event) => change({ search: event.target.value })} />
           </label>
-          <div className="purchase-filter-tools">
+          <div className="purchase-filter-tools floating-wide">
             <button type="submit"><Search aria-hidden="true" />بحث</button>
             <button type="button" onClick={() => setFilters({ from: "", to: "", supplier: "", status: "", search: "" })}><X aria-hidden="true" />كل الفواتير</button>
           </div>
-        </form>
+        </FloatingFilters>
 
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {loading && !rows ? <Waiting label="جاري تحميل الفواتير…" /> : null}
@@ -1390,6 +1411,9 @@ function LedgerEntryDialog({ entry, client, imageVersion, busy, onImage, onError
   );
 }
 
+const LEDGER_KIND_TEXT: Record<string, string> = { invoices: "فواتير", returns: "مرتجعات", payments: "دفعات", opening: "رصيد افتتاحي" };
+const LEDGER_METHOD_TEXT: Record<string, string> = { Cash: "نقدي", Cheque: "شيكات", ExternalCheque: "شيكات خارجية" };
+
 function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBack }: {
   client: PurchaseClient;
   session: DeviceSession;
@@ -1458,6 +1482,13 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
 
   const change = (patch: Partial<LedgerFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtering = ledgerFiltersActive(filters);
+  const ledgerSummary = [
+    filters.from || filters.to ? periodText(filters.from, filters.to, today()) : "",
+    filters.kind ? LEDGER_KIND_TEXT[filters.kind] : "",
+    filters.method ? LEDGER_METHOD_TEXT[filters.method] : "",
+    filters.cheque?.trim() ? `شيك ${filters.cheque.trim()}` : "",
+    filters.invoice.trim() ? `فاتورة ${filters.invoice.trim()}` : "",
+  ].filter(Boolean).join(" · ");
   // تاجر آخر أو فلتر آخر: تعود القائمة إلى أولها على الموبايل.
   const ledgerView = JSON.stringify([data?.supplierName ?? "", filters]);
   const shown = data ? filterLedger(data.entries, filters) : [];
@@ -1468,10 +1499,12 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
       <ScreenHeader title="رصيد التاجر" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
         <FloatingFilters
+          className="purchase-filters"
           active={filtering}
+          summary={ledgerSummary}
           resetKey={ledgerView}
           onSubmit={() => void load(supplier)}
-          head={<SupplierField value={supplier} suppliers={suppliers} onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }} />}
+          main={<SupplierField value={supplier} suppliers={suppliers} onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }} />}
         >
           <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
           <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
@@ -1503,7 +1536,7 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
           <label className="purchase-field">رقم الفاتورة
             <input value={filters.invoice} inputMode="numeric" placeholder="رقمنا أو رقم التاجر" onChange={(event) => change({ invoice: event.target.value })} />
           </label>
-          <div className="purchase-filter-tools">
+          <div className="purchase-filter-tools floating-wide">
             <button type="submit"><Search aria-hidden="true" />عرض</button>
             <button type="button" disabled={!filtering} onClick={() => setFilters(EMPTY_LEDGER_FILTERS)}><X aria-hidden="true" />مسح الفلاتر</button>
           </div>

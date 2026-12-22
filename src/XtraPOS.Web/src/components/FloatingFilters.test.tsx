@@ -5,8 +5,8 @@ import { curtainOpens, FloatingFilters, nextBarOffset } from "./FloatingFilters"
 
 function setup(onSubmit = vi.fn()) {
   render(
-    <div data-testid="list">
-      <FloatingFilters head={<input aria-label="التاجر" />} active={false} resetKey="a" onSubmit={onSubmit}>
+    <div data-testid="list" style={{ overflowY: "auto" }}>
+      <FloatingFilters className="desk" main={<input aria-label="التاجر" />} lead={<input aria-label="من" />} active={false} summary="اليوم" resetKey="a" onSubmit={onSubmit}>
         <button type="submit">عرض</button>
       </FloatingFilters>
       <p>قيد</p>
@@ -70,6 +70,26 @@ describe("FloatingFilters", () => {
     fireEvent.pointerDown(screen.getByText("قيد"));
     scrollTo(200);
     expect(handle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("keeps the main filter outside the curtain and the rest inside it, with the summary on the handle", () => {
+    const { bar, handle } = setup();
+    expect(screen.getByLabelText("التاجر").closest(".floating-filters-main")).toBeTruthy();
+    expect(screen.getByLabelText("من").closest(".floating-filters-fields")).toBeTruthy();
+    expect(handle.textContent).toContain("اليوم");
+    expect(bar.classList.contains("desk")).toBe(false);
+  });
+
+  it("is a plain row of fields off the phone: lead, main, then the rest", () => {
+    resetPhoneUi(false);
+    const { container } = render(
+      <FloatingFilters className="desk" main={<input aria-label="التاجر" />} lead={<input aria-label="من" />} active={false} resetKey="a">
+        <button type="submit">عرض</button>
+      </FloatingFilters>,
+    );
+    const form = container.querySelector("form.desk")!;
+    expect([...form.children].map((child) => child.getAttribute("aria-label") ?? child.textContent)).toEqual(["من", "التاجر", "عرض"]);
+    expect(screen.queryByRole("button", { name: /فلاتر/ })).toBeNull();
   });
 
   it("folds after «عرض»", () => {

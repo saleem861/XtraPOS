@@ -3,11 +3,12 @@ import { createHeldSaleClient, HeldSaleClientError, type HeldSaleSummary } from 
 import { dateRangeError, draftRange, hebronToday } from "../cart/heldDraftFilters";
 import type { DeviceSession } from "../types/setup";
 import { ArrowLeft } from "lucide-react";
+import { FloatingFilters } from "./FloatingFilters";
 import { FullKeyboard } from "./FullKeyboard";
 import { Waiting } from "./Waiting";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { DateInput } from "./DateInput";
-import { formatDateTime } from "../dateFormat";
+import { formatDateTime, periodText } from "../dateFormat";
 
 export function HeldDraftsScreen({
   session,
@@ -98,23 +99,31 @@ export function HeldDraftsScreen({
       </header>
       <div className="held-drafts-content">
         <p className="held-drafts-note">افتراضياً يتم عرض المسودات المحفوظة اليوم</p>
-        <form className="held-drafts-filters" onSubmit={(event) => { event.preventDefault(); setPreset("custom"); void load(); }}>
-          <label>ابحث برقم الزبون / اسم الزبون
-            <input ref={searchRef} aria-label="ابحث برقم الزبون / اسم الزبون" value={customer} onChange={(event) => setCustomer(event.target.value)} />
-          </label>
+        <FloatingFilters
+          className="held-drafts-filters"
+          active={!!customer.trim() || preset !== "today"}
+          summary={periodText(from, to, today)}
+          resetKey={`${from}|${to}`}
+          onSubmit={() => { setPreset("custom"); void load(); }}
+          main={
+            <label>ابحث برقم الزبون / اسم الزبون
+              <input ref={searchRef} aria-label="ابحث برقم الزبون / اسم الزبون" value={customer} onChange={(event) => setCustomer(event.target.value)} />
+            </label>
+          }
+        >
           <label>من تاريخ<DateInput aria-label="من تاريخ" value={from} onChange={(event) => { setFrom(event.target.value); setPreset("custom"); }} /></label>
           <label>إلى تاريخ<DateInput aria-label="إلى تاريخ" value={to} onChange={(event) => { setTo(event.target.value); setPreset("custom"); }} /></label>
           <button className="primary-button" type="submit">بحث</button>
-          <button className="nav-button" type="button" onClick={() => { setCustomer(""); void load("", from, to); }}>مسح البحث</button>
-          <button className="nav-button" type="button" onClick={reset}>إعادة تعيين</button>
-          <div className="held-drafts-presets" role="group" aria-label="فترات سريعة">
+          <button className="nav-button floating-half" type="button" onClick={() => { setCustomer(""); void load("", from, to); }}>مسح البحث</button>
+          <button className="nav-button floating-half" type="button" onClick={reset}>إعادة تعيين</button>
+          <div className="held-drafts-presets floating-wide" role="group" aria-label="فترات سريعة">
             {(["today", "yesterday", "week", "month"] as const).map((item) => (
               <button key={item} type="button" className={preset === item ? "is-selected" : ""} onClick={() => applyPreset(item)}>
                 {item === "today" ? "اليوم" : item === "yesterday" ? "أمس" : item === "week" ? "آخر 7 أيام" : "آخر 30 يوم"}
               </button>
             ))}
           </div>
-        </form>
+        </FloatingFilters>
         <div className="held-drafts-main">
           <section className="held-drafts-results">
             {loading ? <Waiting compact label="جاري تحميل المسودات…" /> : <p>{`${rows.length} مسودة`}</p>}

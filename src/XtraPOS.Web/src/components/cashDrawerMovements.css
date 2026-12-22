@@ -69,9 +69,6 @@ html.is-phone .drawer-moves .cash-errors-tools { flex: 1 1 100%; flex-wrap: wrap
 html.is-phone .drawer-moves .cash-errors-presets button,
 html.is-phone .drawer-moves .cash-errors-tools button { flex: 1 1 0; justify-content: center; min-height: 44px; }
 /* التاريخان «من» و«إلى» جنباً إلى جنب على الموبايل، والحقل يملأ عرضه. */
-html.is-phone .drawer-moves .cash-errors-filters label.drawer-moves-date { flex: 1 1 40%; }
-html.is-phone .drawer-moves .drawer-moves-date .date-input { flex: 1 1 auto; min-width: 0; }
-html.is-phone .drawer-moves .drawer-moves-date .date-input input { width: 100%; min-width: 0; }
 @media (max-width: 760px) {
   .drawer-moves .cash-errors-filters label.drawer-moves-date { flex: 1 1 40%; }
   .drawer-moves .drawer-moves-date .date-input { flex: 1 1 auto; min-width: 0; }

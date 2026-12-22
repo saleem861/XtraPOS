@@ -1,4 +1,4 @@
-import { CalendarClock, CheckCheck, FileSpreadsheet, HandCoins, Printer, RefreshCw, Scale, SlidersHorizontal, StickyNote, Trash2, UserRound, X } from "lucide-react";
+import { CalendarClock, CheckCheck, FileSpreadsheet, HandCoins, Printer, RefreshCw, Scale, StickyNote, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ACTION_TEXT,
@@ -27,11 +27,12 @@ import { distinctBy } from "../distinct";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { FullKeyboard } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import { DateInput } from "./DateInput";
-import { formatDate, formatDateTime } from "../dateFormat";
+import { formatDate, formatDateTime, shortDate } from "../dateFormat";
 
 function stamp(value: string) {
   const date = new Date(value);
@@ -59,12 +60,6 @@ const emptyFilters = (): CashErrorFilters => ({
   status: "",
 });
 
-/** «2026-12-17» ← «17/12» لسطر ملخّص الفلاتر على الموبايل. */
-function shortDay(value: string) {
-  const [, month, day] = value.split("-");
-  return day && month ? `${day}/${month}` : "…";
-}
-
 const TYPE_TEXT: Record<string, string> = { Shortage: "نقص", Surplus: "زيادة" };
 const FILTER_STATUS_TEXT: Record<string, string> = {
   Unsettled: "غير مسوّى (مع المؤجل)", Open: "غير مسوّى", Deferred: "مؤجل", Settled: "مسوّى", Offset: "مُقاص", Waived: "معفى",
@@ -81,8 +76,6 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   // افتراضياً: أخطاء فرع هذا الجهاز (مثل الميزانيات، طلب المالك 17 ديسمبر 2026).
   const defaults = useCallback((): CashErrorFilters => ({ ...emptyFilters(), branchId: session.branchId ?? "" }), [session.branchId]);
   const [filters, setFilters] = useState<CashErrorFilters>(defaults);
-  // على الموبايل تُطوى الفلاتر خلف زر «فلاتر» ليظهر الجدول.
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const [data, setData] = useState<CashErrorList | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -148,14 +141,9 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   const isThisMonth = filters.from === monthStart() && filters.to === monthEnd();
   const filtering = !isThisMonth || (!!data?.canManageAll && filters.branchId !== (session.branchId ?? ""))
     || !!filters.stationId || !!filters.employeeId || !!filters.type || !!filters.status;
-  const branchText = !data?.canManageAll && data
-    ? data.scopedBranchName ?? session.branchName ?? "فرعي"
-    : filters.branchId ? branches.find((branch) => branch.id === filters.branchId)?.name ?? session.branchName ?? "" : "كل الفروع";
   const summary = [
-    isThisMonth ? "هذا الشهر" : `${shortDay(filters.from)} – ${shortDay(filters.to)}`,
-    branchText,
+    isThisMonth ? "هذا الشهر" : `${shortDate(filters.from)} – ${shortDate(filters.to)}`,
     filters.stationId ? `نقطة ${stations.find((station) => station.id === filters.stationId)?.stationNumber ?? ""}` : "",
-    filters.employeeId ? users.find((row) => row.id === filters.employeeId)?.name ?? "" : "",
     filters.type ? TYPE_TEXT[filters.type] ?? "" : "",
     filters.status ? FILTER_STATUS_TEXT[filters.status] ?? "" : "",
   ].filter(Boolean).join(" · ");
@@ -204,51 +192,54 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
     <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard cash-errors" : "new-customer sales-review cash-errors"} dir="rtl" aria-label="أخطاء الموظفين">
       <ScreenHeader title="أخطاء الموظفين" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
-        <div className={filtersOpen ? "cash-errors-filters cash-filters-fold is-open" : "cash-errors-filters cash-filters-fold"}>
-          <div className="cash-filters-head">
-            <span className="cash-filters-summary">{summary}</span>
-            <button type="button" className={filtering ? "ledger-filters-toggle is-active" : "ledger-filters-toggle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
-              <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
-            </button>
-          </div>
-          <label className="cash-filters-date">من تاريخ<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label className="cash-filters-date">إلى تاريخ<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <div className="cash-errors-presets">
-            <button type="button" onClick={() => change({ from: monthStart(), to: monthEnd() })}>هذا الشهر</button>
-            <button type="button" onClick={() => {
-              const last = new Date();
-              last.setDate(1);
-              last.setMonth(last.getMonth() - 1);
-              change({ from: monthStart(last), to: monthEnd(last) });
-            }}>الشهر الماضي</button>
-          </div>
-          <label>رقم الموظف
-            <input
-              inputMode="numeric"
-              value={numberSearch}
-              placeholder="ابحث بالرقم"
-              onChange={(event) => {
-                const value = event.target.value;
-                setNumberSearch(value);
-                const match = Object.entries(numbers).find(([, number]) => number === value.trim());
-                if (match) change({ employeeId: match[0] });
-                else if (!value.trim()) change({ employeeId: "" });
-              }}
-              style={{ minWidth: 110, width: 110 }}
-            />
-          </label>
-          <label>الموظف
-            <select value={filters.employeeId} onChange={(event) => { setNumberSearch(numbers[event.target.value] ?? ""); change({ employeeId: event.target.value }); }}>
-              <option value="">كل الموظفين</option>
-              {distinctBy(users, (row) => row.name).map((row) => <option key={row.id} value={row.id}>{numbers[row.id] ? `${row.name} — ${numbers[row.id]}` : row.name}</option>)}
-            </select>
-          </label>
-          <label>الفرع
-            <select value={filters.branchId} disabled={!data?.canManageAll} onChange={(event) => change({ branchId: event.target.value, stationId: "" })}>
-              <option value="">{data?.canManageAll ? "كل الفروع" : "فرعي"}</option>
-              {distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-          </label>
+        <FloatingFilters
+          className="cash-errors-filters"
+          active={filtering}
+          summary={summary}
+          resetKey={JSON.stringify(filters)}
+          lead={<>
+            <label>من تاريخ<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+            <label>إلى تاريخ<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+            <div className="cash-errors-presets floating-wide">
+              <button type="button" onClick={() => change({ from: monthStart(), to: monthEnd() })}>هذا الشهر</button>
+              <button type="button" onClick={() => {
+                const last = new Date();
+                last.setDate(1);
+                last.setMonth(last.getMonth() - 1);
+                change({ from: monthStart(last), to: monthEnd(last) });
+              }}>الشهر الماضي</button>
+            </div>
+            <label>رقم الموظف
+              <input
+                inputMode="numeric"
+                value={numberSearch}
+                placeholder="ابحث بالرقم"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setNumberSearch(value);
+                  const match = Object.entries(numbers).find(([, number]) => number === value.trim());
+                  if (match) change({ employeeId: match[0] });
+                  else if (!value.trim()) change({ employeeId: "" });
+                }}
+                style={{ minWidth: 110, width: 110 }}
+              />
+            </label>
+          </>}
+          main={<>
+            <label>الموظف
+              <select value={filters.employeeId} onChange={(event) => { setNumberSearch(numbers[event.target.value] ?? ""); change({ employeeId: event.target.value }); }}>
+                <option value="">كل الموظفين</option>
+                {distinctBy(users, (row) => row.name).map((row) => <option key={row.id} value={row.id}>{numbers[row.id] ? `${row.name} — ${numbers[row.id]}` : row.name}</option>)}
+              </select>
+            </label>
+            <label>الفرع
+              <select value={filters.branchId} disabled={!data?.canManageAll} onChange={(event) => change({ branchId: event.target.value, stationId: "" })}>
+                <option value="">{data?.canManageAll ? "كل الفروع" : "فرعي"}</option>
+                {distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>
+          </>}
+        >
           <label>النقطة
             <select value={filters.stationId} onChange={(event) => change({ stationId: event.target.value })}>
               <option value="">كل النقاط</option>
@@ -273,12 +264,12 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
               <option value="Waived">معفى</option>
             </select>
           </label>
-          <div className="cash-errors-tools">
+          <div className="cash-errors-tools floating-wide">
             <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
             <button type="button" className="is-danger" onClick={() => { setSelected([]); setNumberSearch(""); setMessage(""); setInfo(""); setFilters(defaults()); }}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
             <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
           </div>
-        </div>
+        </FloatingFilters>
 
         {data?.notice ? <p className="cash-errors-notice">{data.notice}</p> : null}
         {data ? <SummaryCards summary={data.summary} /> : null}

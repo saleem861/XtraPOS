@@ -1,30 +1,120 @@
-/* فلاتر تطفو على الموبايل (FloatingFilters). على الحاسوب والتابلت الأغلفة شفافة فتبقى الحقول متجاورة كما هي. */
-.floating-filters-slot,
-.floating-filters-curtain,
-.floating-filters-panel,
-.floating-filters-fields { display: contents; }
-.floating-filters-handle { display: none; }
+/* شريط الفلاتر العائم على الموبايل (FloatingFilters، المالك 22 ديسمبر 2026): الفلتر الرئيسي ثم مقبض «فلاتر»
+   ثم ستارة بباقي الفلاتر. لا يُرسم على الحاسوب والتابلت. القواعد هنا بصنفين على الأقل لأن phone.css يأتي
+   بعد هذا الملف في نسخة البناء فيغلب ما يساويه قوة. */
 
-html.is-phone .purchases-body:has(> .floating-filters) { padding-top: 0; overscroll-behavior-y: contain; }
-html.is-phone .purchases-body:has(> .floating-filters) > * { flex-shrink: 0; }
+/* الحاوية التي تُمرَّر: بلا هامش أعلى حتى يلتصق الشريط، ولا ينضغط ما بداخلها. */
+html.is-phone :is(.purchases-body, .cash-errors-body, .customer-purchases-body, .sales-review-body):has(.floating-filters) { padding-top: 0; overscroll-behavior-y: contain; }
+html.is-phone :is(.purchases-body, .cash-errors-body, .customer-purchases-body):has(> .floating-filters) > * { flex-shrink: 0; }
+/* شاشات البطاقة: الصفحة نفسها تُمرَّر، والشريط أول البطاقة بعرضها. */
+html.is-phone .card:has(> .floating-filters) { padding-top: 0; overflow: visible; }
 
-/* .purchase-filters مع الصنف: phone.css يأتي بعد هذا الملف في نسخة البناء، فقاعدته بعمودين كانت تغلب وتجعل خانة التاجر نصف العرض. */
-html.is-phone .purchase-filters.floating-filters {
+html.is-phone .floating-filters.floating-filters {
+  --bleed: 10px;
   position: sticky;
   top: 0;
   z-index: 25;
   display: block;
-  margin: 0 -10px;
-  padding: 8px 10px 0;
-  border: 0;
-  border-radius: 0;
+  box-sizing: border-box;
+  width: auto;
+  margin: 0 calc(-1 * var(--bleed));
+  padding: 8px var(--bleed) 0;
   background: #fff;
   will-change: transform;
 }
+html.is-phone .cash-errors-body > .floating-filters.floating-filters,
+html.is-phone .customer-purchases-body > .floating-filters.floating-filters { --bleed: 8px; }
+html.is-phone .card > .floating-filters.floating-filters { --bleed: var(--phone-pad); border-radius: 16px 16px 0 0; }
+html.is-phone .floating-filters.floating-filters[data-page] { top: calc(56px + env(safe-area-inset-top)); }
 html.is-phone .floating-filters[data-settling] { transition: transform 200ms ease-out; }
 
+/* الخانات: العنوان فوق الحقل، اثنتان في السطر، والوحيدة في سطرها تأخذ العرض كله. */
+html.is-phone .floating-filters-main,
+html.is-phone .floating-filters-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; }
+html.is-phone .floating-filters :is(.floating-filters-main, .floating-filters-fields) > * {
+  display: flex;
+  flex: 1 1 calc(50% - 5px);
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #14365c;
+  font-size: 14px;
+  font-weight: 700;
+}
+html.is-phone .floating-filters .scan-wrap.scan-wrap { width: 100%; min-width: 0; margin: 0; }
+html.is-phone .floating-filters :is(input:not([type="checkbox"]), select, summary, .date-input) {
+  box-sizing: border-box;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: none;
+  height: 46px;
+  min-height: 46px;
+  font-weight: 600;
+}
+html.is-phone .floating-filters :is(input:not([type="checkbox"], [type="date"]), select, summary) {
+  padding-block: 0;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background-color: #f8fbff;
+}
+html.is-phone .floating-filters select { padding-inline: 10px; text-overflow: ellipsis; }
+/* حقل بلا عنوان فوقه (إدارة المستخدمين): الحقل نفسه هو الخانة. */
+html.is-phone .floating-filters :is(.floating-filters-main, .floating-filters-fields) > :is(input, select) { flex-direction: row; align-items: center; height: 46px; padding-inline: 10px; border: 1px solid #c9d7e8; background-color: #f8fbff; font-size: 15px; font-weight: 600; }
+
+/* خانة لها مربع تفعيل (مراجعة المبيعات)، وخيار مربع وحده. */
+html.is-phone .floating-filters .sales-review-filter > label { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0; }
+html.is-phone .floating-filters .floating-filters-fields > label:has(> input[type="checkbox"]) { flex-direction: row; align-items: center; gap: 8px; min-height: 46px; font-size: 15px; }
+html.is-phone .floating-filters .floating-filters-fields > .sales-review-when { flex: 1 1 100%; gap: 10px; }
+html.is-phone .floating-filters .sales-review-when > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 0; border: 0; }
+html.is-phone .floating-filters .sales-review-when > div > label:first-child { flex: 1 1 100%; }
+html.is-phone .floating-filters .sales-review-when .sales-review-field { display: block; flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; }
+html.is-phone .floating-filters .sales-review-when .sales-review-field > svg { display: none; }
+html.is-phone .floating-filters .sales-review-class-menu { width: 100%; }
+html.is-phone .floating-filters .sales-review-class-menu[open] > .sales-review-class-pop { position: static; width: 100%; margin-top: 4px; }
+html.is-phone .floating-filters .floating-filters-fields > .sales-review-filter:has(details[open]) { flex-basis: 100%; }
+
+/* سطر أزرار بكامل العرض: الأزرار متساوية، والتنفيذ مميّز. */
+html.is-phone .floating-filters .floating-filters-fields > .floating-wide { flex: 1 1 100%; flex-flow: row wrap; gap: 8px; }
+html.is-phone .floating-filters .floating-wide > button,
+html.is-phone .floating-filters .floating-filters-fields > button {
+  display: inline-flex;
+  flex: 1 1 auto;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 0;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 1px solid #c9d7e8;
+  border-radius: 10px;
+  background: #f4f8fc;
+  color: #14365c;
+  font-size: 15px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+html.is-phone .floating-filters .floating-filters-fields > button { flex: 1 1 100%; }
+html.is-phone .floating-filters .floating-filters-fields > button.floating-half { flex-basis: calc(50% - 5px); }
+html.is-phone .floating-filters .floating-filters-fields button svg { flex: none; width: 18px; height: 18px; }
+html.is-phone .floating-filters .floating-filters-fields button:disabled { opacity: 0.55; }
+html.is-phone .floating-filters .floating-filters-fields button.is-danger { color: #b42318; }
+html.is-phone .floating-filters .floating-filters-fields button.is-excel { color: #067647; }
+html.is-phone .floating-filters .floating-filters-fields button:is([type="submit"], .is-active, .is-on, .is-selected, [aria-pressed="true"]) { border-color: #0b6bcb; background: #0b6bcb; color: #fff; }
+
 /* المقبض يحجز ارتفاعه في الشريط، والستارة تنزل فوق النتائج فلا تقفز القائمة عند الفتح والطي. */
-html.is-phone .floating-filters-slot { position: relative; display: block; height: 44px; margin: 0 -10px; }
+html.is-phone .floating-filters-slot { position: relative; display: block; height: 44px; margin: 0 calc(-1 * var(--bleed)); }
 html.is-phone .floating-filters-curtain {
   position: absolute;
   inset: 0 0 auto;
@@ -46,20 +136,12 @@ html.is-phone .floating-filters-panel {
 }
 html.is-phone .floating-filters.is-open .floating-filters-panel { visibility: visible; transition-delay: 0s; }
 html.is-phone .floating-filters.is-dragging .floating-filters-panel { visibility: visible; transition: none; }
-
-html.is-phone .floating-filters-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 10px;
+html.is-phone .floating-filters .floating-filters-fields {
   box-sizing: border-box;
-  padding: 8px 10px 4px;
+  padding: 8px var(--bleed) 4px;
   overflow: hidden auto;
   overscroll-behavior: contain;
 }
-/* خانة وحيدة في سطرها الأخير تأخذ العرض كله. */
-html.is-phone .floating-filters-fields > :nth-child(odd):has(+ .purchase-filter-tools) { grid-column: 1 / -1; }
-html.is-phone .floating-filters-fields > .purchase-filter-tools { display: flex; grid-column: 1 / -1; gap: 8px; margin: 0; }
-html.is-phone .floating-filters-fields > .purchase-filter-tools button { flex: 1 1 0; }
 
 html.is-phone .floating-filters .floating-filters-handle {
   display: flex;
@@ -69,7 +151,7 @@ html.is-phone .floating-filters .floating-filters-handle {
   width: 100%;
   height: 43px;
   min-height: 0;
-  padding: 7px 0 6px;
+  padding: 7px 12px 6px;
   border: 0;
   border-radius: 0 0 18px 18px;
   background: transparent;
@@ -84,12 +166,18 @@ html.is-phone .floating-filters .floating-filters-handle {
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-html.is-phone .floating-filters-handle.is-active { color: #0f766e; }
-html.is-phone .floating-filters-label { display: inline-flex; align-items: center; gap: 6px; }
-html.is-phone .floating-filters-dot { width: 8px; height: 8px; border-radius: 50%; background: #0f766e; }
+html.is-phone .floating-filters .floating-filters-handle.is-active { color: #0f766e; }
+html.is-phone .floating-filters-label { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+html.is-phone .floating-filters-label > svg { flex: none; width: 18px; height: 18px; }
+html.is-phone .floating-filters-summary { overflow: hidden; min-width: 0; color: #5c6d7c; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+html.is-phone .floating-filters-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #0f766e; }
 html.is-phone .floating-filters-chevron { transition: transform 260ms ease; }
 html.is-phone .floating-filters.is-open .floating-filters-chevron { transform: rotate(180deg); }
 html.is-phone .floating-filters-grip { width: 40px; height: 4px; border-radius: 999px; background: #b9c9db; }
+
+/* مراجعة المبيعات ومراجعة الجرد: الشريط أول الصفحة قبل الإجراءات السريعة، ويلتصق بالصفحة كلها لا بعموده. */
+html.is-phone .sales-review-main:has(> .floating-filters) { display: contents; }
+html.is-phone .sales-review-body .floating-filters.floating-filters { order: -1; }
 
 @media (prefers-reduced-motion: reduce) {
   html.is-phone .floating-filters,

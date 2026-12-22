@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
+import { periodText } from "../dateFormat";
+import { isPhoneUi } from "../centralHost/mobile";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 
 export interface ProfitLossExpense {
@@ -116,26 +119,37 @@ export function ProfitLossScreen({ session, onBack, onFixedCosts }: { session: D
 
   useEffect(() => {
     void load();
-  }, [session]);
+    // على الموبايل زر «عرض التقرير» داخل الستارة: تغيير الفرع في الأعلى يكفي وحده.
+  }, [session, isPhoneUi() ? branchId : ""]);
 
   return (
     <section className="card settings-screen profit-loss" dir="rtl" aria-label="تقرير الربح والخسارة">
       <ScreenHeader title="تقرير الربح والخسارة" onBack={onBack} />
-      <form className="profit-loss-filters" onSubmit={(event) => { event.preventDefault(); void load(); }}>
-        <label>من
-          <DateInput aria-label="من تاريخ" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
-        </label>
-        <label>إلى
-          <DateInput aria-label="إلى تاريخ" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
-        </label>
-        <label>الفرع
-          <select aria-label="الفرع" value={branchId} onChange={(event) => setBranchId(event.target.value)}>
-            <option value="">الكل</option>
-            {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
-          </select>
-        </label>
-        <button className="primary-button" type="submit" disabled={pending}>{pending ? "جاري الحساب…" : "عرض التقرير"}</button>
-      </form>
+      <FloatingFilters
+        className="profit-loss-filters"
+        active={dateFrom !== today() || dateTo !== today() || !!branchId}
+        summary={periodText(dateFrom, dateTo, today())}
+        resetKey={`${report?.from}|${report?.to}|${report?.branchLabel}`}
+        onSubmit={() => void load()}
+        lead={<>
+          <label>من
+            <DateInput aria-label="من تاريخ" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} />
+          </label>
+          <label>إلى
+            <DateInput aria-label="إلى تاريخ" value={dateTo} onChange={(event) => setDateTo(event.target.value)} />
+          </label>
+        </>}
+        main={
+          <label>الفرع
+            <select aria-label="الفرع" value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+              <option value="">الكل</option>
+              {branches.map((branch) => <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>)}
+            </select>
+          </label>
+        }
+      >
+        <button className="primary-button floating-wide" type="submit" disabled={pending}>{pending ? "جاري الحساب…" : "عرض التقرير"}</button>
+      </FloatingFilters>
       {message ? <p className="form-error" role="alert">{message}</p> : null}
       {report ? <ProfitLossBody report={report} onFixedCosts={onFixedCosts} /> : pending ? <p className="profit-loss-muted">جاري الحساب…</p> : null}
     </section>

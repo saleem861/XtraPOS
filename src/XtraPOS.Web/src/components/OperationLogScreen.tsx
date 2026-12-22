@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { DateInput } from "./DateInput";
-import { formatDate, formatTime } from "../dateFormat";
+import { formatDate, formatTime, periodText } from "../dateFormat";
 
 interface OperationLogRow {
   serial: number;
@@ -201,23 +202,32 @@ export function OperationLogScreen({ session, onBack }: { session: DeviceSession
   return (
     <section className="card operation-log-screen">
       <ScreenHeader title="سجل الترحيل" onBack={onBack} />
-      <div className="operation-log-tools">
-        <label>من<DateInput value={from} onChange={(event) => setFrom(event.target.value)} /></label>
-        <label>إلى<DateInput value={to} onChange={(event) => setTo(event.target.value)} /></label>
-        <label>الوجهة
-          <select value={destination} onChange={(event) => setDestination(event.target.value)}>
-            <option value="">الكل</option>
-            {distinctBy(page.destinations, (name) => name).map((name) => <option key={name} value={name}>{name}</option>)}
-          </select>
-        </label>
-        <div className="operation-log-buttons">
+      <FloatingFilters
+        className="operation-log-tools"
+        active={!!from || !!to || !!destination}
+        summary={from || to ? periodText(from, to, "") : ""}
+        resetKey={`${from}|${to}|${destination}|${view}`}
+        lead={<>
+          <label>من<DateInput value={from} onChange={(event) => setFrom(event.target.value)} /></label>
+          <label>إلى<DateInput value={to} onChange={(event) => setTo(event.target.value)} /></label>
+        </>}
+        main={
+          <label>الوجهة
+            <select value={destination} onChange={(event) => setDestination(event.target.value)}>
+              <option value="">الكل</option>
+              {distinctBy(page.destinations, (name) => name).map((name) => <option key={name} value={name}>{name}</option>)}
+            </select>
+          </label>
+        }
+      >
+        <div className="operation-log-buttons floating-wide">
           <button className="ghost-button" type="button" onClick={() => void load()}>تحديث</button>
           <button className={live ? "primary-button" : "ghost-button"} type="button" aria-pressed={live} onClick={() => setLive((value) => !value)}>
             {live ? "المباشر يعمل" : "مباشر"}
           </button>
           <button className="ghost-button" type="button" disabled={rows.length === 0} onClick={exportCsv}>تصدير CSV</button>
         </div>
-      </div>
+      </FloatingFilters>
       <div className="operation-log-chips" role="tablist" aria-label="تصفية الحالة">
         {chips.map((chip) => (
           <button

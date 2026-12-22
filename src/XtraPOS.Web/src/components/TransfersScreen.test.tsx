@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TransferDetail, TransferItemInfo, TransferSummary } from "../api/transfers";
+import { resetPhoneUi } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { HomeScreen } from "./HomeScreen";
 import { TransfersScreen } from "./TransfersScreen";
@@ -9,6 +10,7 @@ import { resetTransferOutboxForTests } from "../inventory/transferOutbox";
 
 afterEach(() => {
   cleanup();
+  resetPhoneUi();
   resetTransferOutboxForTests();
   vi.unstubAllGlobals();
   window.localStorage.clear();
@@ -205,6 +207,7 @@ describe("TransfersScreen", () => {
   });
 
   it("filters the review by sending and receiving branch, with «إلى» on this branch by default", async () => {
+    resetPhoneUi(true);
     const calls: Call[] = [];
     stub(calls);
     const user = userEvent.setup();
@@ -221,7 +224,8 @@ describe("TransfersScreen", () => {
     fireEvent.change(screen.getByLabelText("من"), { target: { value: "nablus" } });
     await waitFor(() => expect(lists().at(-1)?.url).toContain("fromBranchId=nablus"));
     expect(lists().at(-1)?.url).toContain("toBranchId=store");
-    expect(screen.getByText("اليوم · من فرع نابلس · إلى المستودع")).toBeTruthy();
+    expect(screen.getByLabelText("من").closest(".floating-filters-main")).toBeTruthy();
+    expect(screen.getByText("اليوم", { selector: "small" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /فلاتر/ }).classList.contains("is-active")).toBe(true);
 
     fireEvent.change(screen.getByLabelText("إلى"), { target: { value: "" } });
@@ -261,6 +265,7 @@ describe("TransfersScreen", () => {
   });
 
   it("receives an incoming transfer with the quantity that arrived", async () => {
+    resetPhoneUi(true);
     const calls: Call[] = [];
     const incoming: TransferSummary = {
       transferId: "t1", transferNumber: 12, createdAt: "2026-12-09T08:00:00Z", fromBranchId: "nablus", fromBranchName: "فرع نابلس",
@@ -281,7 +286,7 @@ describe("TransfersScreen", () => {
     await user.click(screen.getByRole("button", { name: /الواردة إليّ/ }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("incoming=true"))).toBe(true));
     expect(toggle.classList.contains("is-active")).toBe(true);
-    expect(screen.getByText("اليوم · إلى المستودع · الواردة إليّ")).toBeTruthy();
+    expect(screen.getByText("اليوم · الواردة إليّ")).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "اختر" }));
 
     const received = await screen.findByLabelText("المستلمة 100");

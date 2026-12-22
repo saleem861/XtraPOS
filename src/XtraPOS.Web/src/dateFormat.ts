@@ -41,3 +41,16 @@ export function formatDateTime(value: string | number | Date | null | undefined)
 export function displayIsoDate(value: string | null | undefined): string {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? formatDate(value) : "";
 }
+
+/** «2026-12-17» ← «17/12» لسطر ملخّص الفلاتر على الموبايل. */
+export function shortDate(value: string): string {
+  const [, month, day] = value.split("-");
+  return day && month ? `${day}/${month}` : "…";
+}
+
+/** الفترة المعروضة بكلمات قصيرة: «اليوم» أو «01/12 – 17/12» أو «كل الفترات». */
+export function periodText(from: string, to: string, today: string): string {
+  if (!from && !to) return "كل الفترات";
+  if (from === to) return from === today ? "اليوم" : shortDate(from);
+  return `${from ? shortDate(from) : "البداية"} – ${to ? shortDate(to) : "اليوم"}`;
+}

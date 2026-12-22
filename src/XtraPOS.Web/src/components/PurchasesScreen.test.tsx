@@ -2,12 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PurchaseInvoice, PurchaseItemInfo } from "../api/purchases";
+import { resetPhoneUi } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { HomeScreen } from "./HomeScreen";
 import { PurchasesScreen } from "./PurchasesScreen";
 
 afterEach(() => {
   cleanup();
+  resetPhoneUi();
   vi.unstubAllGlobals();
   window.localStorage.clear();
 });
@@ -443,6 +445,7 @@ describe("PurchasesScreen", () => {
         { ...base, entryId: "i7", entryType: "Invoice", amount: 500, balance: 500, invoiceId: "inv7", invoiceNumber: 7, entryDate: "2026-12-04", createdByName: "مشرف", payment: null },
       ],
     };
+    resetPhoneUi(true);
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
       if (url.startsWith("/api/purchases/suppliers/balance")) return reply(balance);

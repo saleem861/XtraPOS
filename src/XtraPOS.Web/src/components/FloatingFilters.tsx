@@ -21,21 +21,54 @@ export function curtainOpens(startedOpen: boolean, fraction: number, speed: numb
   return startedOpen ? fraction > 0.75 : fraction > 0.25;
 }
 
-/**
- * فلاتر شاشة قائمة. على الحاسوب حقول عادية متجاورة. على الموبايل: الفلتر الأساسي (head) وتحته مقبض
- * «فلاتر» يُنقر أو يُسحب للأسفل فتنزل باقي الفلاتر كستارة فوق النتائج، ويُسحب للأعلى فتُطوى.
- * والشريط كله يمر مع النتائج: يختفي عند سحبها للأعلى ويعود عائماً مطوياً عند سحبها للأسفل.
- * العنصر الأب هو الذي يُمرَّر.
- */
-export function FloatingFilters({ head, children, active, resetKey, onSubmit }: {
-  head: ReactNode;
-  children: ReactNode;
-  /** فلتر مفعّل: نقطة على المقبض. */
+interface FloatingFiltersProps {
+  /** أصناف الحاوية على الحاسوب والتابلت فقط. */
+  className: string;
+  /** الفلتر الرئيسي أو الفلتران الرئيسيان: ظاهران دائماً أعلى شاشة الموبايل. */
+  main: ReactNode;
+  /** فلاتر تسبق الرئيسي على الحاسوب (التاريخ عادة)، وهي أول الستارة على الموبايل. */
+  lead?: ReactNode;
+  children?: ReactNode;
+  /** فلتر مفعّل غير الافتراضي: نقطة على المقبض. */
   active: boolean;
-  /** عند تغيّره تعود القائمة إلى أولها. */
-  resetKey: unknown;
-  onSubmit: () => void;
-}) {
+  /** ما هو معروض الآن بكلمات قليلة («اليوم · كل الفروع»)، يظهر على المقبض. */
+  summary?: string;
+  /** نص يصف الفلاتر الحالية: عند تغيّره تعود القائمة إلى أولها. */
+  resetKey: string;
+  onSubmit?: () => void;
+}
+
+/**
+ * فلاتر شاشات الاستعراض والتقارير. على الحاسوب حقول عادية متجاورة بترتيبها (lead ثم main ثم children).
+ * على الموبايل: الفلتر الرئيسي وتحته مقبض «فلاتر» يُنقر أو يُسحب للأسفل فتنزل باقي الفلاتر كستارة
+ * فوق النتائج، ويُسحب للأعلى فتُطوى. والشريط كله يمر مع النتائج: يختفي عند سحبها للأعلى ويعود
+ * عائماً مطوياً عند سحبها للأسفل (طلب المالك 22 ديسمبر 2026).
+ */
+export function FloatingFilters(props: FloatingFiltersProps) {
+  if (isPhoneUi()) return <PhoneFilters {...props} />;
+  return (
+    <form className={props.className} onSubmit={(event) => { event.preventDefault(); props.onSubmit?.(); }}>
+      {props.lead}
+      {props.main}
+      {props.children}
+    </form>
+  );
+}
+
+/** أقرب عنصر يُمرَّر عمودياً، وهو نفسه الذي يلتصق به الشريط؛ وإلا فالصفحة. */
+function scrollerOf(element: HTMLElement): HTMLElement {
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return (document.scrollingElement as HTMLElement | null) ?? document.documentElement;
+}
+
+/** بُعد الشريط الملتصق عن أعلى المُمرَّر (الشريط العلوي حين تُمرَّر الصفحة كلها). */
+function stickyTop(bar: HTMLElement): number {
+  return Number.parseFloat(getComputedStyle(bar).top) || 0;
+}
+
+function PhoneFilters({ main, lead, children, active, summary, resetKey, onSubmit }: FloatingFiltersProps) {
   const [open, setOpen] = useState(false);
   // أثناء السحب فقط: نسبة الستارة المكشوفة (0 مطوية، 1 مفتوحة).
   const [dragged, setDragged] = useState<number | null>(null);
@@ -43,6 +76,7 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
   const form = useRef<HTMLFormElement>(null);
   const fields = useRef<HTMLDivElement>(null);
   const showBar = useRef<() => void>(() => undefined);
+  const raiseBar = useRef<() => void>(() => undefined);
   const openNow = useRef(false);
   const drag = useRef<{ y: number; open: boolean; moved: boolean; lastY: number; lastTime: number; speed: number } | null>(null);
   const swallowClick = useRef(false);
@@ -53,15 +87,22 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
     if (lowered) showBar.current();
   }, [lowered]);
 
+  useEffect(() => {
+    if (!open) return;
+    // بعد أن يستقر الشريط في مكانه (انتقال 200 مللي ثانية) حتى يُقاس بُعده الصحيح.
+    const timer = window.setTimeout(() => raiseBar.current(), 220);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
   // ارتفاع الستارة من محتواها: يتبع خانة تظهر وهي مفتوحة (رقم الشيك) أو دوران الهاتف.
   useEffect(() => {
     const bar = form.current;
     const content = fields.current;
-    const list = bar?.parentElement;
-    if (!bar || !content || !list || !isPhoneUi() || typeof ResizeObserver === "undefined") return;
+    if (!bar || !content || typeof ResizeObserver === "undefined") return;
+    const list = scrollerOf(bar);
     const observer = new ResizeObserver(() => {
       // لا تتجاوز أسفل الشاشة (الوضع الأفقي ولوحة المفاتيح): يبقى المقبض ظاهراً وتُمرَّر الخانات داخلها.
-      content.style.maxHeight = `${Math.max(90, list.clientHeight - bar.offsetHeight - 6)}px`;
+      content.style.maxHeight = `${Math.max(90, list.clientHeight - stickyTop(bar) - bar.offsetHeight - 6)}px`;
       setFullHeight(content.offsetHeight);
     });
     observer.observe(content);
@@ -71,15 +112,25 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
 
   useEffect(() => {
     const bar = form.current;
-    const list = bar?.parentElement;
-    if (!bar || !list || !isPhoneUi()) return;
+    if (!bar) return;
+    const list = scrollerOf(bar);
+    const page = list === document.scrollingElement || list === document.documentElement;
+    const events: HTMLElement | Document = page ? document : list;
+    // الصفحة نفسها تُمرَّر: الشريط يلتصق تحت الشريط العلوي لا خلفه.
+    bar.toggleAttribute("data-page", page);
+    // ما يُمرَّر قبل أن يلتصق الشريط (بطاقة فوقه أو هامش): حتى ذلك الحد يمر طبيعياً مع الصفحة.
+    let start = 0;
+    const measure = () => {
+      if (list.scrollTop > 0 || offset > 0) return;
+      start = Math.max(0, bar.getBoundingClientRect().top - (page ? 0 : list.getBoundingClientRect().top) - stickyTop(bar));
+    };
     let offset = 0;
-    let last = list.scrollTop;
+    let last = 0;
     let touching = false;
     let touchedList = false;
     let timer = 0;
 
-    const position = () => Math.max(0, Math.min(list.scrollTop, list.scrollHeight - list.clientHeight));
+    const position = () => Math.max(0, Math.min(list.scrollTop, list.scrollHeight - list.clientHeight) - start);
     const place = (next: number, settle: boolean) => {
       offset = next;
       // سمات لا أصناف: className يكتبه React فيمحو ما أُضيف خارجه.
@@ -110,32 +161,41 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
       place(pinned ? 0 : nextBarOffset(offset, delta, bar.offsetHeight, top), false);
       settleSoon();
     };
-    const onPointerDown = (event: PointerEvent) => { touchedList = !bar.contains(event.target as Node); };
-    const onTouchStart = () => { touching = true; };
+    measure();
+    last = position();
+    const onPointerDown = (event: Event) => { touchedList = !bar.contains(event.target as Node); };
+    const onTouchStart = () => { touching = true; measure(); };
     const onTouchEnd = () => { touching = false; settleSoon(); };
     showBar.current = () => { touchedList = false; if (offset > 0) place(0, true); };
+    // شيء فوق الشريط (بطاقة الزبون): يصعد الشريط إلى أعلى الشاشة قبل نزول الستارة حتى تتسع لها.
+    raiseBar.current = () => {
+      const above = bar.getBoundingClientRect().top - (page ? 0 : list.getBoundingClientRect().top) - stickyTop(bar);
+      if (offset === 0 && above > 1) list.scrollBy?.({ top: above, behavior: "smooth" });
+    };
     const onFocus = () => showBar.current();
 
-    list.addEventListener("scroll", onScroll, { passive: true });
-    list.addEventListener("pointerdown", onPointerDown);
-    list.addEventListener("touchstart", onTouchStart, { passive: true });
-    list.addEventListener("touchend", onTouchEnd);
-    list.addEventListener("touchcancel", onTouchEnd);
+    events.addEventListener("scroll", onScroll, { passive: true });
+    events.addEventListener("pointerdown", onPointerDown);
+    events.addEventListener("touchstart", onTouchStart, { passive: true });
+    events.addEventListener("touchend", onTouchEnd);
+    events.addEventListener("touchcancel", onTouchEnd);
     bar.addEventListener("focusin", onFocus);
     return () => {
       window.clearTimeout(timer);
-      list.removeEventListener("scroll", onScroll);
-      list.removeEventListener("pointerdown", onPointerDown);
-      list.removeEventListener("touchstart", onTouchStart);
-      list.removeEventListener("touchend", onTouchEnd);
-      list.removeEventListener("touchcancel", onTouchEnd);
+      events.removeEventListener("scroll", onScroll);
+      events.removeEventListener("pointerdown", onPointerDown);
+      events.removeEventListener("touchstart", onTouchStart);
+      events.removeEventListener("touchend", onTouchEnd);
+      events.removeEventListener("touchcancel", onTouchEnd);
       bar.removeEventListener("focusin", onFocus);
     };
   }, []);
 
+  const shownKey = useRef(resetKey);
   useEffect(() => {
-    const list = form.current?.parentElement;
-    if (list && isPhoneUi()) list.scrollTop = 0;
+    if (shownKey.current === resetKey) return;
+    shownKey.current = resetKey;
+    if (form.current) scrollerOf(form.current).scrollTop = 0;
   }, [resetKey]);
 
   function startDrag(event: ReactPointerEvent<HTMLButtonElement>) {
@@ -174,14 +234,14 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
     setDragged(null);
   }
 
-  const className = ["purchase-filters floating-filters", open ? "is-open" : "", dragged !== null ? "is-dragging" : ""].filter(Boolean).join(" ");
+  const className = ["floating-filters", open ? "is-open" : "", dragged !== null ? "is-dragging" : ""].filter(Boolean).join(" ");
   return (
-    <form ref={form} className={className} onSubmit={(event) => { event.preventDefault(); setOpen(false); onSubmit(); }}>
-      {head}
+    <form ref={form} className={className} onSubmit={(event) => { event.preventDefault(); setOpen(false); onSubmit?.(); }}>
+      <div className="floating-filters-main">{main}</div>
       <div className="floating-filters-slot">
         <div className="floating-filters-curtain">
           <div className="floating-filters-panel" style={{ height: (dragged ?? (open ? 1 : 0)) * fullHeight }}>
-            <div className="floating-filters-fields" ref={fields}>{children}</div>
+            <div className="floating-filters-fields" ref={fields}>{lead}{children}</div>
           </div>
           <button
             type="button"
@@ -195,6 +255,7 @@ export function FloatingFilters({ head, children, active, resetKey, onSubmit }: 
           >
             <span className="floating-filters-label">
               <SlidersHorizontal aria-hidden="true" />فلاتر
+              {summary ? <small className="floating-filters-summary">{summary}</small> : null}
               {active ? <span className="floating-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
               <ChevronDown className="floating-filters-chevron" aria-hidden="true" />
             </span>

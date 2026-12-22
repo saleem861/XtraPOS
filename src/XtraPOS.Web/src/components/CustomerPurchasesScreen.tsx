@@ -18,12 +18,13 @@ import {
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CustomerSearchScreen } from "./CustomerSearchScreen";
 import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import "./customerPurchases.css";
 import { DateInput } from "./DateInput";
-import { formatDateTime } from "../dateFormat";
+import { formatDateTime, periodText } from "../dateFormat";
 
 export interface PurchaseCustomerSeed {
   customerId: string;
@@ -211,15 +212,20 @@ export function CustomerPurchasesScreen({ session, user, initialCustomer, onBack
           ) : null}
         </div>
 
-        <div className="customer-purchases-filters">
-          <label className="customer-purchases-item">رقم الصنف<ScanWrap onScan={(code) => setFilters((current) => ({ ...current, item: code }))}><input ref={itemInput} value={filters.item} inputMode="search" enterKeyHint="search" placeholder="كل الأصناف" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></ScanWrap></label>
+        <FloatingFilters
+          className="customer-purchases-filters"
+          active={!!filters.from || !!filters.to || !!filters.item.trim()}
+          summary={periodText(filters.from, filters.to, "")}
+          resetKey={JSON.stringify(filters)}
+          main={<label className="customer-purchases-item">رقم الصنف<ScanWrap onScan={(code) => setFilters((current) => ({ ...current, item: code }))}><input ref={itemInput} value={filters.item} inputMode="search" enterKeyHint="search" placeholder="كل الأصناف" onChange={(event) => setFilters((current) => ({ ...current, item: event.target.value }))} /></ScanWrap></label>}
+        >
           <label className="customer-purchases-date">من<DateInput value={filters.from} onChange={(event) => setFilters((current) => ({ ...current, from: event.target.value }))} /></label>
           <label className="customer-purchases-date">إلى<DateInput value={filters.to} onChange={(event) => setFilters((current) => ({ ...current, to: event.target.value }))} /></label>
-          <div className="customer-purchases-filter-actions">
+          <div className="customer-purchases-filter-actions floating-wide">
             <button type="button" onClick={() => setFilters({ from: "", to: "", item: "" })}>مسح الفلترة</button>
             <button type="button" disabled={!customer} onClick={() => customer && void load(customer, filters, pageNumber)}><RefreshCw aria-hidden="true" />تحديث</button>
           </div>
-        </div>
+        </FloatingFilters>
 
         {page?.notice ? <p className="cash-errors-notice customer-purchases-notice">{page.notice}</p> : null}
 
