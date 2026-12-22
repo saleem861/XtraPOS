@@ -1,4 +1,5 @@
-import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, SlidersHorizontal, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -1402,8 +1403,6 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [filters, setFilters] = useState<LedgerFilters>(EMPTY_LEDGER_FILTERS);
-  // على الموبايل تُطوى الفلاتر (التاريخ والنوع والرقم) خلف زر «فلاتر» ليأخذ الدفتر الارتفاع.
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const payments = useMemo<SupplierPaymentClient>(() => createSupplierPaymentClient(session), [session]);
   // «عرض القيد»: تفاصيل السطر وصورة الشيك. imageVersion يعيد تحميل الصورة بعد تعديلها.
   const [shownEntry, setShownEntry] = useState<LedgerEntry | null>(null);
@@ -1459,6 +1458,8 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
 
   const change = (patch: Partial<LedgerFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const filtering = ledgerFiltersActive(filters);
+  // تاجر آخر أو فلتر آخر: تعود القائمة إلى أولها على الموبايل.
+  const ledgerView = JSON.stringify([data?.supplierName ?? "", filters]);
   const shown = data ? filterLedger(data.entries, filters) : [];
   const shownTotal = shown.reduce((sum, entry) => sum + entry.amount, 0);
 
@@ -1466,16 +1467,15 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
     <section className={withKeyboard ? "new-customer sales-review purchases has-keyboard" : "new-customer sales-review purchases"} dir="rtl" aria-label="رصيد التاجر">
       <ScreenHeader title="رصيد التاجر" onBack={onBack} />
       <div className="purchases-body" style={{ position: "relative" }}>
-        <form className={filtersOpen ? "purchase-filters ledger-filters is-open" : "purchase-filters ledger-filters"} onSubmit={(event) => { event.preventDefault(); void load(supplier); }}>
-          <div className="ledger-filters-head">
-            <SupplierField value={supplier} suppliers={suppliers} onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }} />
-            <button type="button" className={filtering ? "ledger-filters-toggle is-active" : "ledger-filters-toggle"} aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
-              <SlidersHorizontal aria-hidden="true" />فلاتر{filtering ? <span className="ledger-filters-dot" aria-label="فلاتر مفعّلة" /> : null}
-            </button>
-          </div>
-          <label className="purchase-field ledger-extra">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
-          <label className="purchase-field ledger-extra">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <label className="purchase-field ledger-extra">نوع القيد
+        <FloatingFilters
+          active={filtering}
+          resetKey={ledgerView}
+          onSubmit={() => void load(supplier)}
+          head={<SupplierField value={supplier} suppliers={suppliers} onChange={(value) => { setSupplier(value); if (exactSupplier(suppliers, value) === value) void load(value); }} />}
+        >
+          <label className="purchase-field">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
+          <label className="purchase-field">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
+          <label className="purchase-field">نوع القيد
             <select value={filters.kind} onChange={(event) => change({ kind: event.target.value as LedgerKind })}>
               <option value="">الكل</option>
               <option value="invoices">فواتير</option>
@@ -1484,7 +1484,7 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
               <option value="opening">رصيد افتتاحي</option>
             </select>
           </label>
-          <label className="purchase-field ledger-extra">طريقة الدفع
+          <label className="purchase-field">طريقة الدفع
             <select value={filters.method ?? ""} onChange={(event) => {
               const method = event.target.value as LedgerMethod;
               change({ method, cheque: method === "Cash" ? "" : filters.cheque });
@@ -1496,18 +1496,18 @@ function SupplierBalanceView({ client, session, suppliers, initial, onOpen, onBa
             </select>
           </label>
           {filters.method === "Cheque" || filters.method === "ExternalCheque" ? (
-            <label className="purchase-field ledger-extra">رقم الشيك
+            <label className="purchase-field">رقم الشيك
               <input value={filters.cheque ?? ""} inputMode="numeric" placeholder="فارغ = كل الشيكات" onChange={(event) => change({ cheque: event.target.value })} />
             </label>
           ) : null}
-          <label className="purchase-field ledger-extra">رقم الفاتورة
+          <label className="purchase-field">رقم الفاتورة
             <input value={filters.invoice} inputMode="numeric" placeholder="رقمنا أو رقم التاجر" onChange={(event) => change({ invoice: event.target.value })} />
           </label>
-          <div className="purchase-filter-tools ledger-extra">
+          <div className="purchase-filter-tools">
             <button type="submit"><Search aria-hidden="true" />عرض</button>
             <button type="button" disabled={!filtering} onClick={() => setFilters(EMPTY_LEDGER_FILTERS)}><X aria-hidden="true" />مسح الفلاتر</button>
           </div>
-        </form>
+        </FloatingFilters>
         {suppliers.length === 0 ? <p className="purchase-empty">لا يوجد تجار بعد. يظهر التاجر هنا بعد أول فاتورة له.</p> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         {notice ? <p className="purchase-status is-approved" role="status"><CircleCheck aria-hidden="true" />{notice}</p> : null}
