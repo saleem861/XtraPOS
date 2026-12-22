@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { markCustomerPhone } from "../membership/customerApp";
+import { androidScanPath, androidStaffPath, inAndroidApp } from "../membership/androidApp";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
 import { cacheCardShell, checkOfflinePin, confirmOwner, makeOfflinePin, offlineCode, offlineCodeSeconds, readCardPasswordId, readOfflineCard, saveCardPasswordId, saveOfflineCard, type OfflinePin } from "../membership/offlineCard";
@@ -339,6 +340,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [installed, setInstalled] = useState(() => isInstalled());
   const [fromApp] = useState(openedFromApp);
   const [hasApp] = useState(phoneHasApp);
+  const [android] = useState(inAndroidApp);
   const started = useRef(false);
   // «تفعيل بطاقة جديدة» بعد أن عُرفت بطاقة الهاتف: لا تُستثنى بطاقته هذه المرة.
   const another = useRef(false);
@@ -652,6 +654,17 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
 
   const back = fromApp ? (
     <div className="mp-actions"><button type="button" className="mcp-back" onClick={() => { try { sessionStorage.removeItem(fromAppKey); } catch { /* بلا تخزين */ } window.location.assign("/"); }}>العودة إلى التطبيق</button></div>
+  ) : android ? (
+    <div className="mp-actions">
+      {hasApp ? (
+        <button type="button" className="mcp-back" onClick={() => window.location.assign("/")}>العودة إلى التطبيق</button>
+      ) : (
+        <>
+          {view.kind === "card" ? null : <button type="button" className="mcp-back" onClick={() => window.location.assign(androidScanPath)}>مسح رمز شاشة المحل</button>}
+          <button type="button" className="mcp-switch mcp-staff" onClick={() => window.location.assign(androidStaffPath)}>دخول الموظفين</button>
+        </>
+      )}
+    </div>
   ) : null;
 
   if (view.kind === "loading") {
@@ -662,6 +675,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       <MembershipPhoneShell tone="error" title="تعذّر الإكمال">
         <p className="mp-text">{view.text}</p>
         <div className="mp-actions"><button type="button" className="mp-button" onClick={() => window.location.reload()}>إعادة المحاولة</button></div>
+        {back}
       </MembershipPhoneShell>
     );
   }

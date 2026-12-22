@@ -90,3 +90,5 @@
   .mp-page:has(.mc-card) { padding: 8px 12px; gap: 6px; }
   .mp-card:has(.mc-card) .mc-live img { width: 104px; }
 }
+/* تطبيق أندرويد: «دخول الموظفين» زر صغير أسفل شاشة العضوية. */
+.mcp-staff { min-height: 44px; font-size: 13px; font-weight: 600; color: #5b7189; }

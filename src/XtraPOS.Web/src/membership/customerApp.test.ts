@@ -18,6 +18,7 @@ describe("customer phone home icon", () => {
     expect(opensCustomerCard("/", "")).toBe(true);
     expect(opensCustomerCard("/", "?setup=1")).toBe(false);
     expect(opensCustomerCard("/membership/card", "")).toBe(false);
+    expect(opensCustomerCard("/", "?link=XQ-abcdefghijklmnop")).toBe(false);
   });
 
   it("keeps setup in a browser tab", () => {

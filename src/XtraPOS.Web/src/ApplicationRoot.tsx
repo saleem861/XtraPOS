@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { NewWindowMenu } from "./components/OpenInNewWindow";
 import { traceUi } from "./diagnostics/trace";
 import App from "./App";
@@ -12,6 +12,8 @@ import { MembershipPhonePage } from "./components/MembershipPhonePage";
 import { PasskeyPhonePage } from "./components/PasskeyPhonePage";
 import { isSetupPreviewEnabled } from "./setup/setupPreview";
 import { opensCustomerCard } from "./membership/customerApp";
+import { androidStart } from "./membership/androidApp";
+import { AndroidStartPage } from "./components/AndroidStartPage";
 
 const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
 
@@ -28,6 +30,8 @@ export function ApplicationRoot({
   pathname: string;
   onNavigate?: (url: string) => void;
 }) {
+  // مرة عند الفتح: ربط الجهاز يزيل رمزه من العنوان، فلا يتغير القرار بعده.
+  const [android] = useState(() => androidStart(pathname));
   useEffect(() => {
     if (!pathname.startsWith("/setup-preview")) traceUi("page", "open", pathname);
     const onClick = (event: MouseEvent) => {
@@ -48,7 +52,8 @@ export function ApplicationRoot({
   }
 
   // أيقونة مثبتة في هاتف زبون تبدأ من «/»: تفتح بطاقته لا شاشة إعداد الجهاز.
-  if (opensCustomerCard(pathname, window.location.search)) {
+  if (android === "start" || android === "staff") return <AndroidStartPage staff={android === "staff"} />;
+  if (android === "card" || (android === null && opensCustomerCard(pathname, window.location.search))) {
     window.history.replaceState(null, "", "/membership/card");
     return <MembershipCardPage pathname="/membership/card" />;
   }
