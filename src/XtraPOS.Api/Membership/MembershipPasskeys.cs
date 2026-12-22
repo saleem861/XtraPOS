@@ -323,6 +323,27 @@ public sealed class MembershipPasskeyStore
         }
     }
 
+    /// <summary>حد المتصفحات (Chromium) لقائمة المفاتيح المستثناة في طلب واحد.</summary>
+    public const int KnownCredentialLimit = 64;
+
+    /// <summary>
+    /// مفاتيح بصمة الشركة، الأحدث استعمالاً أولاً: الهاتف الذي يحمل أحدها يرفض إنشاء بطاقة ثانية فتُفتح بطاقته.
+    /// (22 ديسمبر 2026: iPhone يفتح الرمز بلا تخزين الصفحة السابق، فلا يبقى فيه ما يدل على البطاقة إلا مفتاح البصمة.)
+    /// </summary>
+    public string[] KnownCredentials(Guid? businessId)
+    {
+        if (businessId is null) return [];
+        lock (_gate)
+        {
+            return _entries
+                .Where(item => item.BusinessId == businessId && item.Face is not null && string.IsNullOrEmpty(item.Secret))
+                .OrderByDescending(item => item.UsedAtUtc)
+                .Take(KnownCredentialLimit)
+                .Select(item => item.Id)
+                .ToArray();
+        }
+    }
+
     public bool HasPasskey(string? number)
     {
         lock (_gate)

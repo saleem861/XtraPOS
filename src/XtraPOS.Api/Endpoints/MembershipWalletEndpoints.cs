@@ -196,6 +196,7 @@ public static class MembershipWalletEndpoints
             user = new { id = challenge.UserId, name = challenge.UserName, displayName = challenge.UserName },
             pubKeyCredParams = new[] { new { type = "public-key", alg = -7 } },
             authenticatorSelection = new { authenticatorAttachment = "platform", residentKey = "required", requireResidentKey = true, userVerification = "required" },
+            excludeCredentials = challenge.Known.Select(id => new { type = "public-key", id }).ToArray(),
             attestation = "none",
             timeout = 120000,
         },
@@ -206,7 +207,7 @@ public static class MembershipWalletEndpoints
         if (OwnOrigin(http, out var failure) is not string own) return failure!;
         try
         {
-            return Results.Ok(CreateOptions(await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken, body?.Stamp)));
+            return Results.Ok(CreateOptions(await wallet.PasskeyCreateOptionsAsync(token, body?.Name, body?.Ticket, own, cancellationToken, body?.Stamp, body?.Another == true)));
         }
         catch (MembershipException exception)
         {
@@ -553,6 +554,8 @@ public static class MembershipWalletEndpoints
         public string? Ticket { get; set; }
         public string? Stamp { get; set; }
         public string? Password { get; set; }
+        /// <summary>«تفعيل بطاقة جديدة» على هاتف له بطاقة: طلبها الزبون صراحة.</summary>
+        public bool? Another { get; set; }
     }
 
     private sealed class PasskeyBody

@@ -26,7 +26,11 @@ public sealed record MembershipUpgradeOffer(MembershipMemberFace Member, Members
 public sealed record MembershipWalletIssued(MembershipWalletCardFace Face, string Ticket, string? GoogleUrl, bool Apple, bool Delivered, string Kind);
 
 /// <summary>ما يُرسل للمتصفح ليطلب البصمة: التحدي، رقم البطاقة (معرّف المستخدم عند التسجيل)، والحالة المشفّرة التي يعيدها مع الرد.</summary>
-public sealed record MembershipPasskeyChallenge(string Challenge, string RpId, string State, string? UserId, string? UserName, string? Title);
+public sealed record MembershipPasskeyChallenge(string Challenge, string RpId, string State, string? UserId, string? UserName, string? Title)
+{
+    /// <summary>مفاتيح بطاقات المحل (excludeCredentials): هاتف يحمل أحدها صاحبه زبون عائد.</summary>
+    public IReadOnlyList<string> Known { get; init; } = [];
+}
 
 /// <summary>بطاقة فُتحت بالبصمة: وجهها، جلسة قصيرة لتجديد الرمز، وأول رمز متغير.</summary>
 public sealed record MembershipPasskeyOpened(MembershipWalletCardFace Face, string Ticket, string Session, string Code, string? Otp, int Seconds, MembershipWalletIssued? Issued)
@@ -585,7 +589,7 @@ public sealed class MembershipWalletService(
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(15);
 
     /// <summary>تحدي تسجيل البصمة لبطاقة تُنشأ من هذا الرمز. يرمي الأخطاء نفسها التي يرميها الإنشاء (رمز منتهٍ أو مستعمل).</summary>
-    public async Task<MembershipPasskeyChallenge> PasskeyCreateOptionsAsync(string token, string? name, string? ticket, string origin, CancellationToken cancellationToken, string? stamp = null)
+    public async Task<MembershipPasskeyChallenge> PasskeyCreateOptionsAsync(string token, string? name, string? ticket, string origin, CancellationToken cancellationToken, string? stamp = null, bool another = false)
     {
         var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         if (context.Kind == "Expired" || !StampOk(context, token, stamp)) throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
@@ -605,7 +609,11 @@ public sealed class MembershipWalletService(
             Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Text.Encoding.ASCII.GetBytes(number)),
             // اسم المفتاح في قائمة مفاتيح الهاتف: بلا اسم للزبون يُكتب اسم المحل.
             MembershipWalletCard.KnownName(cardName) ?? face.Title,
-            face.Title);
+            face.Title)
+        {
+            // رمز التسجيل من شاشة الزبون يُنشئ بطاقة لذلك الزبون دائماً، و«بطاقة جديدة» طلبها الزبون صراحة.
+            Known = another || context.Kind != "Counter" ? [] : passkeys.KnownCredentials(context.BusinessId),
+        };
     }
 
     /// <summary>الزبون لمس البصمة: يُتحقق من الرد، تُنشأ البطاقة وتُسلَّم للبائع، ويُحفظ مفتاحها.</summary>
