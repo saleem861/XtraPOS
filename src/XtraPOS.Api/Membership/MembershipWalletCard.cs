@@ -103,6 +103,15 @@ public static partial class MembershipWalletCard
         return text.Length <= MaxName ? text : text[..MaxName];
     }
 
+    /// <summary>
+    /// دخول مباشر (المالك، 22 ديسمبر 2026): الزبون لا يكتب اسمه، فبطاقته بهذا الاسم حتى يربطها البائع بزبون.
+    /// للبطاقة وحدها: لا يظهر للبائع اسماً ولا يُعبأ في شاشة إضافة زبون.
+    /// </summary>
+    public const string GuestName = "عضو";
+
+    /// <summary>الاسم الذي كتبه الزبون أو عُرف من البيع، أو null لبطاقة بلا اسم.</summary>
+    public static string? KnownName(string? value) => CleanName(value) is string name && name != GuestName ? name : null;
+
     /// <summary>رقم الجوال اختياري: أرقام فقط (مع + في أوله)، من 7 إلى 15 رقماً، وإلا null.</summary>
     public static string? CleanPhone(string? value)
     {
@@ -116,7 +125,7 @@ public static partial class MembershipWalletCard
     public static string Display(string number, string? name, string? phone)
     {
         var parts = new List<string> { "بطاقة عضوية" };
-        if (!string.IsNullOrWhiteSpace(name)) parts.Add(name.Trim());
+        if (KnownName(name) is string known) parts.Add(known);
         if (!string.IsNullOrWhiteSpace(phone)) parts.Add(phone.Trim());
         parts.Add("…" + (number.Length > 4 ? number[^4..] : number));
         return string.Join(" · ", parts);

@@ -328,8 +328,6 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [scanning, setScanning] = useState(false);
   const [sent, setSent] = useState(false);
   const [view, setView] = useState<View>({ kind: "loading" });
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // هاتف زبون (لا تطبيق موظف): أيقونته المثبتة إن بدأت من «/» تعود إلى البطاقة.
@@ -385,14 +383,14 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     if (issued.passkey && token) window.history.replaceState(null, "", "/membership/card");
   }
 
-  /** «تفعيل العضوية بكلمة السر»: تُنشأ البطاقة وتُسلَّم للبائع، وتُفتح بعدها بكلمة السر من هذا الهاتف. */
-  async function activatePassword(body: { name?: string; phone?: string }) {
+  /** «ادخل بكلمة السر»: تُنشأ البطاقة وتُسلَّم للبائع، وتُفتح بعدها بكلمة السر من هذا الهاتف. */
+  async function activatePassword() {
     if (password.length < passwordMin) return `اكتب كلمة سر من ${passwordMin} خانات على الأقل.`;
     setBusy(true);
     setError("");
     try {
       pin.current = await makeOfflinePin(password);
-      const result = await post<Issued>(`${resource}/password`, { ...body, ticket: readTicket(), ...(stamp ? { stamp } : {}), password });
+      const result = await post<Issued>(`${resource}/password`, { ticket: readTicket(), ...(stamp ? { stamp } : {}), password });
       if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       setPassword("");
       show(result.body);
@@ -454,12 +452,12 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
     }
   }
 
-  /** «تفعيل العضوية بالبصمة»: يسجّل مفتاح البصمة وينشئ البطاقة ويسلّمها للبائع. */
-  async function activate(body: { name?: string; phone?: string }) {
+  /** «ادخل إلى بطاقتي» (المالك، 22 ديسمبر 2026: دخول مباشر بلا اسم ولا جوال): يسجّل مفتاح البصمة وينشئ البطاقة ويسلّمها للبائع. */
+  async function activate() {
     setBusy(true);
     setError("");
     try {
-      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ...body, ticket: readTicket(), ...(stamp ? { stamp } : {}) });
+      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ticket: readTicket(), ...(stamp ? { stamp } : {}) });
       if (!options.ok || !options.body.publicKey || !options.body.state) return options.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       let created: Awaited<ReturnType<typeof createPasskey>>;
       let failure: unknown = null;
@@ -477,7 +475,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         return "لم تكتمل البصمة على هذا الهاتف. اختر كلمة سر لتفعيل بطاقتك، أو عد إلى البصمة وحاول مرة أخرى.";
       }
       credential.current = created.id;
-      const result = await post<Issued>(`${resource}/passkey`, { ...body, ...created, state: options.body.state });
+      const result = await post<Issued>(`${resource}/passkey`, { ...created, state: options.body.state });
       if (!result.ok || !result.body.card) return result.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       show(result.body);
       return "";
@@ -636,7 +634,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const failure = mode === "fingerprint" ? await activate({ name, phone }) : await activatePassword({ name, phone });
+    const failure = mode === "fingerprint" ? await activate() : await activatePassword();
     if (failure) setError(failure);
   }
 
@@ -696,21 +694,9 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       <MembershipPhoneShell tone="welcome" title={known ? "بطاقة عضويتك" : "بطاقة عضويتك المجانية"} shop={!known && shop ? { name: shop } : null} shopLabel="عضوية">
         {known && preview ? <MembershipCardFace card={preview} /> : null}
         <p className="mp-text">{mode === "fingerprint"
-          ? (known ? "فعّل بطاقتك بلمسة بصمة واحدة. في زيارتك القادمة تفتحها بالبصمة ويمسح البائع رمزها." : "اكتب اسمك ثم فعّل بطاقتك بلمسة بصمة. في زيارتك القادمة يمسحها البائع فيعرفك فوراً.")
-          : (known ? "اختر كلمة سر لبطاقتك. في زيارتك القادمة تفتحها بها من هذا الهاتف ويمسح البائع رمزها." : "اكتب اسمك واختر كلمة سر لبطاقتك. في زيارتك القادمة تفتحها بها من هذا الهاتف.")}</p>
+          ? "اضغط الزر وأكّد ببصمتك أو وجهك، فتظهر بطاقتك فوراً."
+          : "اختر كلمة سر لبطاقتك، وبها تفتحها من هذا الهاتف في كل زيارة."}</p>
         <form className="mcp-form" onSubmit={(event) => void submit(event)}>
-          {known ? null : (
-            <>
-              <label>
-                <span>الاسم</span>
-                <input aria-label="الاسم" autoComplete="name" enterKeyHint="next" maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
-              </label>
-              <label>
-                <span>رقم الجوال <small>(اختياري)</small></span>
-                <input aria-label="رقم الجوال" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" enterKeyHint="done" maxLength={20} value={phone} onChange={(event) => setPhone(event.target.value)} />
-              </label>
-            </>
-          )}
           {mode === "password" ? (
             <label>
               <span>كلمة السر <small>({passwordMin} خانات على الأقل، احفظها)</small></span>
@@ -718,15 +704,15 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
             </label>
           ) : null}
           {error ? <p className="mcp-error" role="alert">{error}</p> : null}
-          <button type="submit" className="mp-button" disabled={busy || (!known && name.trim().length < 2) || (mode === "password" && password.length < passwordMin)}>
-            {busy ? "جارٍ الإنشاء…" : mode === "fingerprint" ? "تفعيل العضوية بالبصمة" : "تفعيل العضوية بكلمة السر"}
+          <button type="submit" className="mp-button" disabled={busy || (mode === "password" && password.length < passwordMin)}>
+            {busy ? "جارٍ الدخول…" : mode === "fingerprint" ? "ادخل إلى بطاقتي" : "ادخل بكلمة السر"}
           </button>
           {mode === "fingerprint"
-            ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("password"); }}>البصمة لا تعمل؟ فعّل بكلمة سر</button>
-            : canFingerprint ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("fingerprint"); }}>التفعيل بالبصمة بدل كلمة السر</button> : null}
+            ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("password"); }}>البصمة لا تعمل؟ ادخل بكلمة سر</button>
+            : canFingerprint ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("fingerprint"); }}>الدخول بالبصمة بدل كلمة السر</button> : null}
           {passwordId
-            ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "open", context: view.context }); }}>عندي بطاقة مفعّلة: افتحها بكلمة السر</button>
-            : passkeys ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
+            ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "open", context: view.context }); }}>عندي بطاقة مفعّلة: افتحها بكلمة السر</button>
+            : passkeys ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
         </form>
       </MembershipPhoneShell>
     );
