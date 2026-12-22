@@ -8,7 +8,8 @@
 html.is-phone .purchases-body:has(> .floating-filters) { padding-top: 0; overscroll-behavior-y: contain; }
 html.is-phone .purchases-body:has(> .floating-filters) > * { flex-shrink: 0; }
 
-html.is-phone .floating-filters {
+/* .purchase-filters مع الصنف: phone.css يأتي بعد هذا الملف في نسخة البناء، فقاعدته بعمودين كانت تغلب وتجعل خانة التاجر نصف العرض. */
+html.is-phone .purchase-filters.floating-filters {
   position: sticky;
   top: 0;
   z-index: 25;
