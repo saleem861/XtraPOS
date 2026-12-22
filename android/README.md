@@ -11,7 +11,7 @@
 ## APK جديد (نادراً: الاسم أو الأيقونة أو إصدار أندرويد المستهدف)
 
 1. زد `versionCode` و`versionName` في `app/build.gradle`، ورقم `?apk=` في `AndroidManifest.xml`.
-2. يبني `.github/workflows/android.yml` نسخة بلا توقيع (artifact باسم `vellpos-android-…`) ويفتحها على محاكي.
+2. يبني `.github/workflows/android.yml` نسخة بلا توقيع (في مسودة release باسم `VELLPOS Android unsigned`) ويفتحها على محاكي.
 3. وقّعها بالمفتاح المحفوظ خارج المستودع (المستودع عام، لا يُرفع المفتاح ولا كلمة سره):
    `zipalign -p 4 app-release-unsigned.apk aligned.apk` ثم `apksigner sign --ks vellpos-upload.jks --out vellpos.apk aligned.apk`.
 4. ضع الناتج في `src/XtraPOS.Web/public/downloads/vellpos.apk`.

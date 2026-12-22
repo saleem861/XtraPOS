@@ -12,6 +12,8 @@ jobs:
   build:
     name: Build VELLPOS (unsigned)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,6 +32,15 @@ jobs:
           path: android/app/build/outputs/apk/**/*.apk
           retention-days: 14
           if-no-files-found: error
+      # مسودة واحدة لا يراها غير صاحب المستودع (ولا محدّث أجهزة الفروع): منها تُؤخذ النسخة للتوقيع.
+      - name: Keep the unsigned APK in one draft release
+        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" -q '.[]|select(.draft and .name=="VELLPOS Android unsigned")|.id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done
+          gh release create android-unsigned --draft --target "$GITHUB_SHA" --title "VELLPOS Android unsigned" --notes "$GITHUB_SHA" android/app/build/outputs/apk/release/app-release-unsigned.apk
 
   emulator:
     name: Open the app on an emulator
