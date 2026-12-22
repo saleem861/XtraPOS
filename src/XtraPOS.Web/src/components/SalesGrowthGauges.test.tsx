@@ -44,6 +44,27 @@ describe("SalesGrowthGauges", () => {
     expect(String(fetchMock.mock.calls[0][0])).toContain("formula=legacy");
   });
 
+  it.each([
+    ["no frame timestamp", undefined, undefined],
+    ["a broken performance clock", 16, Number.NaN],
+  ])("never shows NaN with %s", async (_name, timestamp, clock) => {
+    const animated = () => ({ matches: false }) as MediaQueryList;
+    vi.stubGlobal("matchMedia", animated);
+    vi.spyOn(window, "matchMedia").mockImplementation(animated);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((step) => window.setTimeout(() => step(timestamp as unknown as number), 5));
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+    if (clock !== undefined) vi.spyOn(performance, "now").mockReturnValue(clock);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      formula: "legacy", calendar: "gregorian", basis: "مقابل متوسط نفس اليوم", source: "central", asOf: "22:38",
+      day: { label: "اليوم", actual: 4695, baseline: 3979, baselineFull: 4185, growthPercent: 18, progressPercent: 112, samples: 3 },
+      shift: { label: "الوردية المسائية", actual: 2831, baseline: 2574, baselineFull: 2828, growthPercent: 10, progressPercent: 100, samples: 3 },
+    }), { status: 200 })));
+    const { container } = render(<SalesGrowthGauges session={session} config={readGrowthConfig(undefined)} refreshKey={0} />);
+    await waitFor(() => expect(container.querySelectorAll(".pos-growth-value")).toHaveLength(2));
+    await waitFor(() => expect([...container.querySelectorAll(".pos-growth-value")].map((value) => value.textContent)).toEqual(["112%", "100%"]), { timeout: 4000 });
+    expect(container.innerHTML).not.toContain("NaN");
+  }, 10000);
+
   it("renders nothing when turned off", () => {
     const { container } = render(<SalesGrowthGauges session={session} config={{ ...readGrowthConfig(undefined), enabled: false }} refreshKey={0} />);
     expect(container.innerHTML).toBe("");

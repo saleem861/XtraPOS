@@ -51,11 +51,14 @@ function useAnimatedNumber(target: number, duration = ANIMATION_MS) {
   useEffect(() => {
     const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduce || typeof window.requestAnimationFrame !== "function") { from.current = target; setValue(target); return undefined; }
-    const start = from.current;
+    const start = Number.isFinite(from.current) ? from.current : 0;
     const began = performance.now();
     let frame = 0;
-    const step = (now: number) => {
-      const t = Math.min(1, (now - began) / duration);
+    // لا نعتمد على الوقت الذي يمرره requestAnimationFrame: على جهاز الفرع الأول ظهر NaN% لأن وقت الحركة لم يكن رقماً.
+    // وإن تعذر قياس الوقت تُلغى الحركة ويظهر الرقم النهائي مباشرة.
+    const step = () => {
+      const elapsed = performance.now() - began;
+      const t = Number.isFinite(elapsed) ? Math.max(0, Math.min(1, elapsed / duration)) : 1;
       const eased = 1 - Math.pow(1 - t, 3);
       const current = start + (target - start) * eased;
       from.current = current;
