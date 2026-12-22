@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createInventoryClient, errorStatus, type InventoryBranch, type InventoryConfiguration, type InventoryItem, type InventoryLookup, type InventorySession, type InventoryType } from "../api/inventory";
 import { inventoryClientFor } from "../offline/offlineInventory";
 import { createBranchLocationClient, currentPosition, formatDistance, stocktakeLocationWarning, type BranchLocation, type StocktakeLocationWarning } from "../api/branchLocations";
@@ -8,6 +8,7 @@ import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import {
   defaultPages,
   filterItems,
+  itemAfterSave,
   formatDifference,
   formatQuantity,
   hasPermission,
@@ -863,6 +864,16 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
   const paging = usePaging(visible, `${listTab}|${listQuery}`);
   /** الموبايل: الصنف التالي بعد الحفظ يظهر ويُميَّز، ولوحة الجهاز لا تُفتح إلا بالنقر على المربع. */
   const [nextId, setNextId] = useState<string | null>(null);
+  /** الموبايل: البطاقة التالية تأخذ مكان البطاقة المحفوظة على الشاشة، فلا تقفز القائمة إلى أعلى. */
+  const keepPlace = useRef<{ itemId: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const place = keepPlace.current;
+    keepPlace.current = null;
+    if (!place) return;
+    const card = document.querySelector<HTMLElement>(`[data-count-card='${place.itemId}']`);
+    const list = card?.closest<HTMLElement>(".inv-phone-list");
+    if (card && list) list.scrollTop += card.getBoundingClientRect().top - place.top;
+  }, [items]);
 
   // الموبايل: «تم حفظ العد» داخل البطاقة 1.8 ثانية.
   useEffect(() => {
@@ -1047,21 +1058,17 @@ function CountingPanel({ client, session, canReview, phone = false, branchName =
       // كما في القديم: البحث المطابق لهذا الصنف يُمسح. والصنف التالي يظهر ويُميَّز بلا تركيز.
       if (query.trim().toLowerCase() === base.itemNumber.trim().toLowerCase()) setQuery("");
       if (!quiet && !manual && tab === "current") {
-        const next = visible.find((item) => item.itemId !== itemId && !item.isCounted);
+        const next = itemAfterSave(visible, itemId);
         setNextId(next?.itemId ?? null);
-        if (next) {
-          window.setTimeout(() => {
-            const card = document.querySelector<HTMLElement>(`[data-count-card='${next.itemId}']`);
-            if (card && typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center", behavior: "smooth" });
-          }, 0);
-        }
+        const saved = document.querySelector<HTMLElement>(`[data-count-card='${itemId}']`);
+        keepPlace.current = next && saved ? { itemId: next.itemId, top: saved.getBoundingClientRect().top } : null;
       }
       return;
     }
 
     // الصنف التالي في «لم يتم الجرد» يأخذ التركيز مباشرة.
     if (!manual && tab === "current") {
-      const next = visible.find((item) => item.itemId !== itemId);
+      const next = itemAfterSave(visible, itemId);
       if (next) window.setTimeout(() => document.querySelector<HTMLInputElement>(`[data-count-item='${next.itemId}']`)?.focus(), 0);
     }
   }
