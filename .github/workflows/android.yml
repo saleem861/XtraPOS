@@ -46,6 +46,8 @@ jobs:
     name: Open the app on an emulator
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -70,3 +72,8 @@ jobs:
           name: vellpos-android-screens-${{ github.sha }}
           path: screens
           retention-days: 14
+      - name: Add the screens to the draft release
+        if: always() && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload android-unsigned screens/* --clobber
