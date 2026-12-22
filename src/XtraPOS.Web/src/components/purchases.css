@@ -416,11 +416,6 @@
 .draft-restore span { flex: 1 1 260px; font-weight: 600; }
 .draft-restore button { min-height: 40px; padding: 0 16px; border-radius: 10px; }
 
-/* زر «فلاتر» في شاشات الاستعراض يظهر على الموبايل فقط (انظر phone.css)، وعلى الحاسوب الحقول كما هي. */
-.ledger-filters-head { display: contents; }
-.ledger-filters-toggle { display: none; }
-.transfer-filters-summary { display: none; }
-
 /* دفع التجار: نقدي / شيك / شيك خارجي (طلب المالك 17 ديسمبر 2026). */
 .supplier-payments .supplier-method-options { display: inline-flex; gap: 0; border: 1px solid #8fb3dc; border-radius: 10px; overflow: hidden; }
 .supplier-payments .supplier-method-options button { min-width: 78px; height: 36px; padding: 0 12px; border: 0; border-inline-start: 1px solid #c9dbef; background: #fff; color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }

@@ -293,6 +293,3 @@
 }
 .cash-errors-row-action:hover { background: #eef4fb; border-color: #0d63d8; }
 .cash-errors-row-action svg { width: 16px; height: 16px; }
-
-/* الميزانيات وأخطاء الموظفين: سطر الملخّص وزر «فلاتر» للموبايل فقط (انظر phone.css)، وعلى الحاسوب الفلاتر كما هي. */
-.cash-filters-head { display: none; }

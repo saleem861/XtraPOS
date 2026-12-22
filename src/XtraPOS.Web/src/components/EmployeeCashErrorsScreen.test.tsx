@@ -2,12 +2,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CashErrorItem, CashErrorList } from "../api/cashErrors";
+import { resetPhoneUi } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { HomeScreen } from "./HomeScreen";
 
 afterEach(() => {
   cleanup();
+  resetPhoneUi();
   vi.unstubAllGlobals();
 });
 
@@ -50,7 +52,8 @@ function list(items: CashErrorItem[]): CashErrorList {
 }
 
 describe("EmployeeCashErrorsScreen", () => {
-  it("defaults to this device's branch and folds the filters behind «فلاتر» with a summary", async () => {
+  it("on the phone keeps the branch on top and folds the rest behind «فلاتر» with a summary", async () => {
+    resetPhoneUi(true);
     const urls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       urls.push(url);
@@ -58,21 +61,21 @@ describe("EmployeeCashErrorsScreen", () => {
       return Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
     }));
     render(<EmployeeCashErrorsScreen session={{ ...session, branchId: "b2" }} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
-    expect(await screen.findByText("هذا الشهر · Sharbel")).toBeTruthy();
-    expect(urls[0]).toContain("branchId=b2");
+    expect(await screen.findByText(/^هذا الشهر/, { selector: "small" })).toBeTruthy();
+    await waitFor(() => expect(urls[0]).toContain("branchId=b2"));
     const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
     expect(toggle.classList.contains("is-active")).toBe(false);
     fireEvent.click(toggle);
-    expect(toggle.closest(".cash-filters-fold")?.classList.contains("is-open")).toBe(true);
-    expect(screen.getByLabelText("من تاريخ")).toBeTruthy();
+    expect(toggle.closest(".floating-filters")?.classList.contains("is-open")).toBe(true);
+    expect(screen.getByLabelText("من تاريخ").closest(".floating-filters-fields")).toBeTruthy();
+    expect(screen.getByLabelText(/الفرع/, { selector: "select" }).closest(".floating-filters-main")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/الفرع/, { selector: "select" }), { target: { value: "" } });
-    expect(await screen.findByText("هذا الشهر · كل الفروع")).toBeTruthy();
-    expect(toggle.classList.contains("is-active")).toBe(true);
     await waitFor(() => expect(urls.at(-1)).not.toContain("branchId="));
+    expect(toggle.classList.contains("is-active")).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: /إلغاء الفلاتر/ }));
-    expect(await screen.findByText("هذا الشهر · Sharbel")).toBeTruthy();
+    await waitFor(() => expect(urls.at(-1)).toContain("branchId=b2"));
   });
 
   it("shows the branch copy with a notice, offsets two errors and reloads", async () => {

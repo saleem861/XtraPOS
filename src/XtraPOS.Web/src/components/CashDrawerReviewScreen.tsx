@@ -1,14 +1,16 @@
 import { RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { deviceHeaders } from "../api/client";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
 import { FullKeyboard } from "./FullKeyboard";
+import { isPhoneUi } from "../centralHost/mobile";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { DateInput } from "./DateInput";
-import { formatDateTime } from "../dateFormat";
+import { formatDateTime, periodText } from "../dateFormat";
 import { CARD_LABEL, DEFERRED_LABEL } from "./CashDrawerScreen";
 import { ShiftReportDialog, countTypeLabel, isShiftType, printShiftReport } from "./CashShiftReport";
 
@@ -119,6 +121,29 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
     setPage(0);
     void load(0);
   }
+
+  function reset() {
+    setBranchId("");
+    setStationId("");
+    setUserId("");
+    setDateFrom("");
+    setDateTo("");
+    setStatus("");
+    setDecision("");
+    setCountType("");
+    setPage(0);
+  }
+
+  const phone = isPhoneUi();
+  const filterKey = JSON.stringify([branchId, stationId, userId, dateFrom, dateTo, status, decision, countType]);
+  const loadedKey = useRef(filterKey);
+  useEffect(() => {
+    // على الموبايل يُطبَّق الفلتر فور تغييره؛ على الحاسوب بزر «تحديث» أو Enter كما هو.
+    if (!phone || loadedKey.current === filterKey) return;
+    const timer = window.setTimeout(() => { loadedKey.current = filterKey; apply(); }, 350);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey]);
 
   function move(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== "Enter") return;
@@ -257,21 +282,32 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
         <aside className="sales-review-actions">
           <h3>إجراءات سريعة</h3>
           <button type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" />تحديث</button>
-          <button type="button" className="is-danger" onClick={() => { setBranchId(""); setStationId(""); setUserId(""); setDateFrom(""); setDateTo(""); setStatus(""); setDecision(""); setCountType(""); setPage(0); }}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
+          {phone ? null : <button type="button" className="is-danger" onClick={reset}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>}
           <article className="is-sales"><div><span>عدد عمليات الجرد</span><strong>{total}</strong></div></article>
           <article className="is-profit"><div><span>مجموع النقص المحسوم</span><strong>₪ {money(shortage)}</strong></div></article>
         </aside>
         <div className="sales-review-main">
-          <div className="sales-review-filters drawer-filters">
-            <label>من تاريخ<DateInput data-review-field value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-            <label>إلى تاريخ<DateInput data-review-field value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-            <label>الموظف<select data-review-field value={userId} onChange={(event) => setUserId(event.target.value)}><option value="">الكل</option>{distinctBy(options.users, (user) => user.name).map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
-            <label>الفرع<select data-review-field value={branchId} onChange={(event) => { setBranchId(event.target.value); setStationId(""); }}><option value="">كل الفروع</option>{distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+          <FloatingFilters
+            className="sales-review-filters drawer-filters"
+            active={!!(branchId || stationId || userId || dateFrom || dateTo || status || decision || countType)}
+            summary={periodText(dateFrom, dateTo, "")}
+            resetKey={filterKey}
+            onSubmit={apply}
+            lead={<>
+              <label>من تاريخ<DateInput data-review-field value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+              <label>إلى تاريخ<DateInput data-review-field value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+            </>}
+            main={<>
+              <label>الموظف<select data-review-field value={userId} onChange={(event) => setUserId(event.target.value)}><option value="">الكل</option>{distinctBy(options.users, (user) => user.name).map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></label>
+              <label>الفرع<select data-review-field value={branchId} onChange={(event) => { setBranchId(event.target.value); setStationId(""); }}><option value="">كل الفروع</option>{distinctBy(branches, (branch) => branch.name).map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}</select></label>
+            </>}
+          >
             <label>النقطة<select data-review-field value={stationId} onChange={(event) => setStationId(event.target.value)}><option value="">كل النقاط</option>{distinctBy(stations, (station) => `${station.stationNumber} — ${station.name}`).map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}</select></label>
             <label>الحالة<select data-review-field value={status} onChange={(event) => setStatus(event.target.value)}><option value="">الكل</option><option value="Matched">مطابق</option><option value="Shortage">نقص</option><option value="Surplus">زيادة</option></select></label>
             <label>نوع الجرد<select data-review-field value={countType} onChange={(event) => setCountType(event.target.value)}><option value="">الكل</option><option value="ShiftReceive">استلام شيفت</option><option value="ShiftEnd">إنهاء شيفت</option><option value="Periodic">جرد طبيعي دوري</option></select></label>
             <label>القرار<select data-review-field value={decision} onChange={(event) => setDecision(event.target.value)}><option value="">الكل</option><option value="None">بلا قرار</option><option value="KeepShortage">إبقاء النقص</option><option value="KeepSurplus">اعتماد الزيادة</option><option value="Waive">إعفاء</option></select></label>
-          </div>
+            {phone ? <div className="floating-wide"><button type="button" className="is-danger" onClick={reset}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button></div> : null}
+          </FloatingFilters>
         </div>
         <div className="sales-review-results">
           {message ? <p className="form-error">{message}</p> : null}

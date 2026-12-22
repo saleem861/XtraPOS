@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { canReverseItem, emptyBudgetFilters, budgetReviewQuery, budgetStateText, type BudgetReviewItem } from "../api/cashBudgetReview";
+import { resetPhoneUi } from "../centralHost/mobile";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
 
@@ -44,6 +45,7 @@ function list(items: BudgetReviewItem[], canReverse = true) {
 
 afterEach(() => {
   cleanup();
+  resetPhoneUi();
   vi.unstubAllGlobals();
 });
 
@@ -99,8 +101,9 @@ describe("budgets review (التدقيق والمراجعة ← الميزاني
     expect(screen.queryByRole("button", { name: /^عكس ميزانية/ })).toBeNull();
   });
 
-  it("defaults to this device's branch and folds the filters behind «فلاتر» with a summary", async () => {
+  it("on the phone keeps the branch on top and folds the rest behind «فلاتر» with a summary", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    resetPhoneUi(true);
     const urls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       urls.push(url);
@@ -109,22 +112,22 @@ describe("budgets review (التدقيق والمراجعة ← الميزاني
       return Promise.resolve({ ok: true, status: 200, json: async () => body });
     }));
     render(<CashBudgetsReviewScreen session={{ ...session, branchId: "b1" }} user={user} onBack={() => undefined} />);
-    expect(await screen.findByText("اليوم · الفرع الأول")).toBeTruthy();
-    expect(urls[0]).toContain("branchId=b1");
+    expect(await screen.findByText(/^اليوم/, { selector: "small" })).toBeTruthy();
+    await waitFor(() => expect(urls[0]).toContain("branchId=b1"));
     const toggle = screen.getByRole("button", { name: /فلاتر/, expanded: false });
     expect(toggle.classList.contains("is-active")).toBe(false);
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(toggle.closest(".cash-filters-fold")?.classList.contains("is-open")).toBe(true);
-    expect(screen.getByLabelText("من تاريخ")).toBeTruthy();
+    expect(toggle.closest(".floating-filters")?.classList.contains("is-open")).toBe(true);
+    expect(screen.getByLabelText("من تاريخ").closest(".floating-filters-fields")).toBeTruthy();
+    expect(screen.getByLabelText(/الفرع/, { selector: "select" }).closest(".floating-filters-main")).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText(/الفرع/, { selector: "select" }), { target: { value: "" } });
-    expect(await screen.findByText("اليوم · كل الفروع")).toBeTruthy();
-    expect(toggle.classList.contains("is-active")).toBe(true);
     await waitFor(() => expect(urls.at(-1)).not.toContain("branchId="));
+    expect(toggle.classList.contains("is-active")).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: /إلغاء الفلاتر/ }));
-    expect(await screen.findByText("اليوم · الفرع الأول")).toBeTruthy();
+    await waitFor(() => expect(urls.at(-1)).toContain("branchId=b1"));
   });
 
   it("hides the reverse button when the user may only view", async () => {

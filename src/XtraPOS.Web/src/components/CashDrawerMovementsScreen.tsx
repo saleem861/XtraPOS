@@ -18,9 +18,10 @@ import {
   type DrawerMovesList,
   type DrawerMovesSummary,
 } from "../api/cashDrawerMovements";
-import { formatDateTime } from "../dateFormat";
+import { formatDateTime, periodText } from "../dateFormat";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
@@ -58,6 +59,8 @@ function ReceiptsNote({ item }: { item: DrawerMoveItem }) {
   const note = receiptsNote(item);
   return note ? <small className="drawer-moves-receipts">{note}</small> : null;
 }
+
+const KIND_FILTER_TEXT: Record<string, string> = { Transfer: "التحويلات", Expense: "النفقات", SupplierPayment: "دفعات التجار", Budget: "الميزانيات" };
 
 /**
  * «التدقيق والمراجعة ← حركات الجرار»: ما دخل جرار نقطة أو خرج منه غير المبيعات
@@ -154,28 +157,37 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
     setRejecting(item);
   }
 
+  const filtering = filters.from !== today() || filters.to !== today() || !!filters.kind;
+  const summary = [periodText(filters.from, filters.to, today()), filters.kind ? KIND_FILTER_TEXT[filters.kind] : ""].filter(Boolean).join(" · ");
   const pointLabel = data ? `${data.branchName ?? ""} · نقطة ${data.stationNumber ?? ""} ${data.stationName ?? ""}`.trim() : user.branchName;
 
   return (
     <section className="new-customer sales-review cash-errors drawer-moves" dir="rtl" aria-label="حركات الجرار">
       <ScreenHeader title="حركات الجرار" context={pointLabel} onBack={onBack} />
       <div className="cash-errors-body">
-        <div className="cash-errors-filters">
-          <label>الفرع
-            <select value={filters.branchId} disabled={!data?.canManageAll} aria-label="الفرع" onChange={(event) => chooseBranch(event.target.value)}>
-              {filters.branchId ? null : <option value="">{user.branchName}</option>}
-              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
-            </select>
-          </label>
-          <label>النقطة
-            <select value={filters.stationId} aria-label="النقطة" onChange={(event) => change({ stationId: event.target.value })}>
-              {filters.stationId ? null : <option value="">{filters.branchId ? "اختر النقطة" : user.stationName}</option>}
-              {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
-            </select>
-          </label>
+        <FloatingFilters
+          className="cash-errors-filters"
+          active={filtering}
+          summary={summary}
+          resetKey={JSON.stringify(filters)}
+          main={<>
+            <label>الفرع
+              <select value={filters.branchId} disabled={!data?.canManageAll} aria-label="الفرع" onChange={(event) => chooseBranch(event.target.value)}>
+                {filters.branchId ? null : <option value="">{user.branchName}</option>}
+                {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>
+            <label>النقطة
+              <select value={filters.stationId} aria-label="النقطة" onChange={(event) => change({ stationId: event.target.value })}>
+                {filters.stationId ? null : <option value="">{filters.branchId ? "اختر النقطة" : user.stationName}</option>}
+                {stations.map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}
+              </select>
+            </label>
+          </>}
+        >
           <label className="drawer-moves-date">من<DateInput value={filters.from} onChange={(event) => change({ from: event.target.value })} /></label>
           <label className="drawer-moves-date">إلى<DateInput value={filters.to} onChange={(event) => change({ to: event.target.value })} /></label>
-          <div className="cash-errors-presets">
+          <div className="cash-errors-presets floating-wide">
             <button type="button" onClick={() => shiftDays(0)}>اليوم</button>
             <button type="button" onClick={() => shiftDays(-1)}>أمس</button>
             <button type="button" onClick={() => {
@@ -193,12 +205,12 @@ export function CashDrawerMovementsScreen({ session, user, onBack }: { session: 
               <option value="Budget">الميزانيات</option>
             </select>
           </label>
-          <div className="cash-errors-tools">
+          <div className="cash-errors-tools floating-wide">
             <button type="button" onClick={() => void load(filters)}><RefreshCw aria-hidden="true" />تحديث</button>
             <button type="button" onClick={() => { loadedKey.current = null; setFilters(emptyDrawerMovesFilters()); }}><RotateCcw aria-hidden="true" />نقطتي اليوم</button>
             <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />Excel</button>
           </div>
-        </div>
+        </FloatingFilters>
 
         {data?.notice ? <p className="cash-errors-notice">{data.notice}</p> : null}
         {data?.truncated ? <p className="cash-errors-notice">تظهر أحدث 2000 حركة فقط. ضيّق الفترة.</p> : null}

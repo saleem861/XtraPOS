@@ -24,6 +24,7 @@ import {
 } from "../api/salesTargets";
 import type { DeviceSession } from "../types/setup";
 import { normalizeDigits } from "../inventory/inventoryRules";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import "./salesTargets.css";
 
@@ -454,16 +455,23 @@ export function SalesTargetsReportScreen({ session, onBack }: { session: DeviceS
   return (
     <section className="card settings-screen st-screen st-report" dir="rtl">
       <ScreenHeader title="أهداف الموظفين" onBack={onBack} />
-      <div className="st-report-filters st-panel">
-        <label className="st-field"><span>من</span><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} aria-label="من تاريخ" /></label>
-        <label className="st-field"><span>إلى</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} aria-label="إلى تاريخ" /></label>
-        <div className="st-chips" role="radiogroup" aria-label="العرض">
+      <FloatingFilters
+        className="st-report-filters st-panel"
+        active={view !== "all" || onlyMissed}
+        summary={[view === "Shift" ? "حسب الشيفت" : view === "Employee" ? "حسب الموظف" : "", onlyMissed ? "غير المحققة" : ""].filter(Boolean).join(" · ")}
+        resetKey={`${from}|${to}|${view}|${onlyMissed}`}
+        main={<>
+          <label className="st-field"><span>من</span><input type="date" value={from} max={to} onChange={(event) => setFrom(event.target.value)} aria-label="من تاريخ" /></label>
+          <label className="st-field"><span>إلى</span><input type="date" value={to} min={from} onChange={(event) => setTo(event.target.value)} aria-label="إلى تاريخ" /></label>
+        </>}
+      >
+        <div className="st-chips floating-wide" role="radiogroup" aria-label="العرض">
           {([["all", "الكل"], ["Shift", "حسب الشيفت"], ["Employee", "حسب الموظف"]] as [ReportView, string][]).map(([id, label]) => (
             <button key={id} type="button" role="radio" aria-checked={view === id} className={view === id ? "is-on" : undefined} onClick={() => setView(id)}>{label}</button>
           ))}
         </div>
         <label className="check-line st-missed"><input type="checkbox" checked={onlyMissed} onChange={(event) => setOnlyMissed(event.target.checked)} /><span>غير المحققة فقط</span></label>
-      </div>
+      </FloatingFilters>
       {message ? <p className="form-error" role="alert">{message}</p> : null}
       <div className="st-summary">
         <div className={`st-stat is-${progressTone(rate)}`}><small>نسبة التحقيق</small><strong>{rate}%</strong><span>{achieved} من {rows.length}</span></div>

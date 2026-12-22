@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createMembershipRoutingClient, localDay, routingOutcomes, type RoutingEventRow, type RoutingOutcome } from "../api/membershipRouting";
 import type { DeviceSession } from "../types/setup";
 import { DateInput } from "./DateInput";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./membershipRouting.css";
@@ -65,16 +66,22 @@ export function MembershipRoutingAuditScreen({ session, onBack }: { session: Dev
   return (
     <section className="card settings-screen routing-audit" style={{ position: "relative" }}>
       <ScreenHeader title="التحقق" onBack={onBack} />
-      <div className="routing-audit-filters">
-        <label>من <DateInput aria-label="من تاريخ" value={from} onChange={(event) => event.target.value && setFrom(event.target.value)} /></label>
-        <label>حتى <DateInput aria-label="حتى تاريخ" value={to} onChange={(event) => event.target.value && setTo(event.target.value)} /></label>
-        <div className="routing-audit-quick">
+      <FloatingFilters
+        className="routing-audit-filters"
+        active={from !== localDay() || to !== localDay()}
+        resetKey={`${from}|${to}|${only}`}
+        main={<>
+          <label>من <DateInput aria-label="من تاريخ" value={from} onChange={(event) => event.target.value && setFrom(event.target.value)} /></label>
+          <label>حتى <DateInput aria-label="حتى تاريخ" value={to} onChange={(event) => event.target.value && setTo(event.target.value)} /></label>
+        </>}
+      >
+        <div className="routing-audit-quick floating-wide">
           <button type="button" className="routing-chip" onClick={() => range(localDay(), localDay())}>اليوم</button>
           <button type="button" className="routing-chip" onClick={() => range(dayBefore(1), dayBefore(1))}>أمس</button>
           <button type="button" className="routing-chip" onClick={() => range(dayBefore(6), localDay())}>آخر 7 أيام</button>
           <button type="button" className="routing-chip" aria-label="تحديث" onClick={() => void load(from, to)}><RefreshCw size={16} aria-hidden="true" /></button>
         </div>
-      </div>
+      </FloatingFilters>
       <div className="routing-audit-summary" role="group" aria-label="النتائج">
         <button type="button" className={`routing-audit-stat${only === null ? " is-on" : ""}`} onClick={() => setOnly(null)}>
           <b>{rows?.length ?? 0}</b><span>الكل</span>

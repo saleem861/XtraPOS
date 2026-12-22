@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { createUserClient, type ManagedUser, type ManagedUserPermissions, type UserAdminCatalog, type UserDraft, type UserQuery } from "../api/users";
 import { distinctBy } from "../distinct";
 import type { DeviceSession } from "../types/setup";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { formatDateTime } from "../dateFormat";
 
@@ -322,20 +323,23 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           ? "الحفظ يتم في الإدارة المركزية، ثم تُحدَّث نسخة هذا الفرع."
           : "هذا الفرع يدير المستخدمين محلياً."}
       </p>
-      <form
+      <FloatingFilters
         className="user-filters"
-        onSubmit={(event) => {
-          event.preventDefault();
+        active={!!query.active || !!query.role || !!query.branchId}
+        resetKey={JSON.stringify(applied)}
+        onSubmit={() => {
           setApplied(query);
           void load(query);
         }}
+        main={
+          <input
+            aria-label="بحث"
+            placeholder="بحث بالاسم أو رقم الموظف أو اسم المستخدم"
+            value={query.search}
+            onChange={(event) => setQuery({ ...query, search: event.target.value })}
+          />
+        }
       >
-        <input
-          aria-label="بحث"
-          placeholder="بحث بالاسم أو رقم الموظف أو اسم المستخدم"
-          value={query.search}
-          onChange={(event) => setQuery({ ...query, search: event.target.value })}
-        />
         <select aria-label="الحالة" value={query.active} onChange={(event) => setQuery({ ...query, active: event.target.value as UserQuery["active"] })}>
           <option value="">كل الحالات</option>
           <option value="active">فعال</option>
@@ -353,8 +357,8 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
             <option key={branch.branchId} value={branch.branchId}>{branch.branchName}</option>
           ))}
         </select>
-        <button className="nav-button" type="submit" disabled={pending}>بحث</button>
-      </form>
+        <button className="nav-button floating-wide" type="submit" disabled={pending}>بحث</button>
+      </FloatingFilters>
       <div className="user-toolbar">
         <strong>{count} مستخدم</strong>
         {canManage ? (

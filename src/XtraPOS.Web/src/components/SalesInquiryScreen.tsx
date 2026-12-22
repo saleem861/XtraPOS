@@ -1,4 +1,4 @@
-import { Calendar, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
+import { Calendar, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Search, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
 import { ScanWrap } from "./ScanButton";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { deviceHeaders } from "../api/client";
@@ -7,10 +7,12 @@ import type { DeviceSession } from "../types/setup";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import { FullKeyboard } from "./FullKeyboard";
 import { OrderDetailsScreen, type DebtDocument } from "./OrderDetailsScreen";
+import { isPhoneUi } from "../centralHost/mobile";
+import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { DateInput } from "./DateInput";
-import { formatDate, formatTime } from "../dateFormat";
+import { formatDate, formatTime, periodText } from "../dateFormat";
 
 interface SalesLine {
   saleId: string;
@@ -335,86 +337,60 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
     (station) => useBranch ? String(station.stationNumber) : `${station.branchName.trim()}:${station.stationNumber}`,
   );
 
-  return (
-    <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="مراجعة المبيعات" onKeyDown={moveToNextField}>
-      <ScreenHeader title={openedOrder ? "تفاصيل الطلبية" : "مراجعة المبيعات"} onBack={openedOrder ? () => setOpenedOrder(null) : onBack} />
-      <div className="sales-review-body">
-        <aside className="sales-review-actions" aria-label="إجراءات سريعة">
-          <h3><Zap aria-hidden="true" />إجراءات سريعة</h3>
-          <div className="sales-review-action-split">
-          <div className="sales-review-action-buttons">
-          <button type="button" className={stale ? "is-stale" : undefined} onClick={applyFilters}><RefreshCw aria-hidden="true" />تحديث{stale ? <span className="sales-refresh-dot" aria-hidden="true" /> : null}</button>
-          <button type="button" onClick={() => {
-            setSumsView(true);
-            const generation = ++requestId.current;
-            const controller = new AbortController();
-            void load(true, generation, controller.signal, filters);
-          }}><Sigma aria-hidden="true" />مجموع</button>
-          <button type="button" className="is-danger" onClick={resetFilters}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
-          <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />تصدير Excel</button>
-          </div>
-          <div className="sales-review-cards">
-            <article className="is-sales">
-              <Database aria-hidden="true" />
-              <div><span>مجموع المبيعات</span><strong>₪ {money(salesTotal)}</strong></div>
-            </article>
-            {seeEarns ? (
-              <article className="is-profit">
-                <TrendingUp aria-hidden="true" />
-                <div><span>الأرباح</span><strong>₪ {money(earnTotal)}</strong></div>
-              </article>
-            ) : null}
-          </div>
-          </div>
-        </aside>
-        <div className="sales-review-main">
-          <h3 className="sales-review-panel-title"><Filter aria-hidden="true" />فلاتر</h3>
-          <div className="sales-review-when">
-            <div>
-              <label><input type="checkbox" checked={useDate} onChange={(event) => { setUseDate(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب التاريخ من</label>
-              <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="من تاريخ" disabled={!useDate} value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-              <span>إلى</span>
-              <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="إلى تاريخ" disabled={!useDate} value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-            </div>
-            <div>
-              <label><input type="checkbox" checked={useTime} onChange={(event) => { setUseTime(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب الوقت من</label>
-              <label className="sales-review-field"><Clock aria-hidden="true" /><input type="time" step={1} aria-label="من وقت" disabled={!useTime} value={timeFrom} onChange={(event) => setTimeFrom(event.target.value)} /></label>
-              <span>إلى</span>
-              <label className="sales-review-field"><Clock aria-hidden="true" /><input type="time" step={1} aria-label="إلى وقت" disabled={!useTime} value={timeTo} onChange={(event) => setTimeTo(event.target.value)} /></label>
-            </div>
-          </div>
-          <div className="sales-review-filters">
-            <div className="sales-review-line is-single">
-            <FilterCheck label="رقم الطلبية" checked={useSaleNumber} onChange={setUseSaleNumber}><input aria-label="رقم الطلبية" placeholder="رقم الطلبية" disabled={!useSaleNumber} value={saleNumber} onChange={(event) => setSaleNumber(event.target.value)} /></FilterCheck>
-            <FilterCheck label="رقم الصنف" checked={useItem} onChange={setUseItem}><ScanWrap onScan={(code) => { setUseItem(true); setItemNumber(code); }}><input aria-label="رقم الصنف" placeholder="رقم الصنف" disabled={!useItem} value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} /></ScanWrap></FilterCheck>
-            <label className="sales-review-check"><input type="checkbox" checked={matchItem} onChange={(event) => { setMatchItem(event.target.checked); if (event.target.checked) setUseItem(true); }} />مطابقة تامة</label>
-            <FilterCheck className="is-wide" label="اسم الصنف" checked={useName} onChange={setUseName}><input aria-label="اسم الصنف" placeholder="اسم الصنف" disabled={!useName} value={itemName} onChange={(event) => setItemName(event.target.value)} /></FilterCheck>
-            <FilterCheck className="is-wide" label="اسم الموظف" checked={useUser} onChange={setUseUser}>
+  const phone = isPhoneUi();
+  const branchChoices = distinctBy(options.branches?.length ? options.branches : [{ branchId: session.branchId, branchName: session.branchName }], (branch) => branch.branchName);
+  const filterCount = [useTime, useStation, useUser, useName, useSaleNumber, useCustomer, useCustomerName, useClass, matchItem, modifiedOnly].filter(Boolean).length;
+  // على الموبايل: الفلتران الرئيسيان في الأعلى يُطبَّقان وحدهما بعد لحظة، وفلاتر الستارة بزر «عرض».
+  const applySoon = useRef(false);
+  useEffect(() => {
+    if (!applySoon.current) return;
+    const timer = window.setTimeout(() => { applySoon.current = false; applyFilters(); }, 600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey]);
+
+  const saleNumberCheck = (
+    <FilterCheck label="رقم الطلبية" checked={useSaleNumber} onChange={setUseSaleNumber}><input aria-label="رقم الطلبية" placeholder="رقم الطلبية" disabled={!useSaleNumber} value={saleNumber} onChange={(event) => setSaleNumber(event.target.value)} /></FilterCheck>
+  );
+  const itemCheck = (
+    <FilterCheck label="رقم الصنف" checked={useItem} onChange={setUseItem}><ScanWrap onScan={(code) => { setUseItem(true); setItemNumber(code); }}><input aria-label="رقم الصنف" placeholder="رقم الصنف" disabled={!useItem} value={itemNumber} onChange={(event) => setItemNumber(event.target.value)} /></ScanWrap></FilterCheck>
+  );
+  const itemNameCheck = (
+    <FilterCheck className="is-wide" label="اسم الصنف" checked={useName} onChange={setUseName}><input aria-label="اسم الصنف" placeholder="اسم الصنف" disabled={!useName} value={itemName} onChange={(event) => setItemName(event.target.value)} /></FilterCheck>
+  );
+  const userCheck = (
+    <FilterCheck className="is-wide" label="اسم الموظف" checked={useUser} onChange={setUseUser}>
               <select aria-label="الموظف" disabled={!useUser} value={userId} onChange={(event) => setUserId(event.target.value)}>
                 <option value="">اختر الموظف</option>
                 {distinctBy(options.users, (user) => user.userId).map((user) => <option key={user.userId} value={user.userId}>{user.displayName}</option>)}
               </select>
             </FilterCheck>
-            </div>
-            <div className="sales-review-line is-four">
-            <FilterCheck label="الفرع" checked={useBranch} onChange={(value) => { setUseBranch(value); if (!value) setUseStation(false); }}>
+  );
+  const branchCheck = (
+    <FilterCheck label="الفرع" checked={useBranch} onChange={(value) => { setUseBranch(value); if (!value) setUseStation(false); }}>
               <select aria-label="الفرع" disabled={!useBranch} value={branchName} onChange={(event) => setBranchName(event.target.value)}>
-                {distinctBy(options.branches?.length ? options.branches : [{ branchId: session.branchId, branchName: session.branchName }], (branch) => branch.branchName).map((branch) => (
+                {branchChoices.map((branch) => (
                   <option key={branch.branchId} value={branch.branchName}>{branch.branchName}</option>
                 ))}
               </select>
             </FilterCheck>
-            <FilterCheck label="النقطة" checked={useStation} disabled={!useBranch} onChange={(value) => { if (useBranch) setUseStation(value); }}>
+  );
+  const stationCheck = (
+    <FilterCheck label="النقطة" checked={useStation} disabled={!useBranch} onChange={(value) => { if (useBranch) setUseStation(value); }}>
               <select aria-label="النقطة" disabled={!useBranch || !useStation} value={stationNumber} onChange={(event) => setStationNumber(event.target.value)}>
                 <option value="">اختر النقطة</option>
                 {distinctBy(visibleStations, (station) => `${station.stationNumber} — ${station.stationName}`).map((station) => <option key={`${station.branchId}-${station.stationNumber}`} value={`${station.branchId}:${station.stationNumber}`}>{station.stationNumber} — {station.stationName}</option>)}
               </select>
             </FilterCheck>
-            <FilterCheck label="رقم الزبون" checked={useCustomer} onChange={setUseCustomer}><input aria-label="رقم الزبون" placeholder="رقم الزبون" disabled={!useCustomer} value={customerNumber} onChange={(event) => setCustomerNumber(event.target.value)} /></FilterCheck>
-            <FilterCheck label="اسم الزبون" checked={useCustomerName} onChange={setUseCustomerName}><input aria-label="اسم الزبون" placeholder="اسم الزبون" disabled={!useCustomerName} value={customerName} onChange={(event) => setCustomerName(event.target.value)} /></FilterCheck>
-            </div>
-            <div className="sales-review-line is-two">
-            <FilterCheck label="التصنيف" checked={useClass} onChange={setUseClass}>
+  );
+  const customerNumberCheck = (
+    <FilterCheck label="رقم الزبون" checked={useCustomer} onChange={setUseCustomer}><input aria-label="رقم الزبون" placeholder="رقم الزبون" disabled={!useCustomer} value={customerNumber} onChange={(event) => setCustomerNumber(event.target.value)} /></FilterCheck>
+  );
+  const customerNameCheck = (
+    <FilterCheck label="اسم الزبون" checked={useCustomerName} onChange={setUseCustomerName}><input aria-label="اسم الزبون" placeholder="اسم الزبون" disabled={!useCustomerName} value={customerName} onChange={(event) => setCustomerName(event.target.value)} /></FilterCheck>
+  );
+  const classCheck = (
+    <FilterCheck label="التصنيف" checked={useClass} onChange={setUseClass}>
               <details ref={classMenu} className="sales-review-class-menu">
                 <summary>{options.classes.length === 0 ? "لا توجد تصنيفات" : classifications.length === 0 || allClasses ? "الكل" : classifications.join("، ")}</summary>
                 <div className="sales-review-class-pop">
@@ -432,10 +408,119 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                 </div>
               </details>
             </FilterCheck>
-            <label className="sales-review-check"><input type="checkbox" checked={modifiedOnly} onChange={(event) => setModifiedOnly(event.target.checked)} />السعر المعدل فقط</label>
+  );
+  const exactCheck = <label className="sales-review-check"><input type="checkbox" checked={matchItem} onChange={(event) => { setMatchItem(event.target.checked); if (event.target.checked) setUseItem(true); }} />مطابقة تامة</label>;
+  const modifiedCheck = <label className="sales-review-check"><input type="checkbox" checked={modifiedOnly} onChange={(event) => setModifiedOnly(event.target.checked)} />السعر المعدل فقط</label>;
+  const when = (
+    <div className="sales-review-when">
+      <div>
+        <label><input type="checkbox" checked={useDate} onChange={(event) => { setUseDate(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب التاريخ من</label>
+        <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="من تاريخ" disabled={!useDate} value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+        <span>إلى</span>
+        <label className="sales-review-field"><Calendar aria-hidden="true" /><DateInput aria-label="إلى تاريخ" disabled={!useDate} value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+      </div>
+      <div>
+        <label><input type="checkbox" checked={useTime} onChange={(event) => { setUseTime(event.target.checked); if (event.target.checked) focusFilterField(event.currentTarget.closest("div")); }} />حسب الوقت من</label>
+        <label className="sales-review-field"><Clock aria-hidden="true" /><input type="time" step={1} aria-label="من وقت" disabled={!useTime} value={timeFrom} onChange={(event) => setTimeFrom(event.target.value)} /></label>
+        <span>إلى</span>
+        <label className="sales-review-field"><Clock aria-hidden="true" /><input type="time" step={1} aria-label="إلى وقت" disabled={!useTime} value={timeTo} onChange={(event) => setTimeTo(event.target.value)} /></label>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className={desktop && keyboardOpen ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="مراجعة المبيعات" onKeyDown={moveToNextField}>
+      <ScreenHeader title={openedOrder ? "تفاصيل الطلبية" : "مراجعة المبيعات"} onBack={openedOrder ? () => setOpenedOrder(null) : onBack} />
+      <div className="sales-review-body">
+        <aside className="sales-review-actions" aria-label="إجراءات سريعة">
+          <h3><Zap aria-hidden="true" />إجراءات سريعة</h3>
+          <div className="sales-review-action-split">
+          <div className="sales-review-action-buttons">
+          {phone ? null : <button type="button" className={stale ? "is-stale" : undefined} onClick={applyFilters}><RefreshCw aria-hidden="true" />تحديث{stale ? <span className="sales-refresh-dot" aria-hidden="true" /> : null}</button>}
+          <button type="button" onClick={() => {
+            setSumsView(true);
+            const generation = ++requestId.current;
+            const controller = new AbortController();
+            void load(true, generation, controller.signal, filters);
+          }}><Sigma aria-hidden="true" />مجموع</button>
+          {phone ? null : <button type="button" className="is-danger" onClick={resetFilters}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>}
+          <button type="button" className="is-excel" onClick={() => void exportExcel()}><FileSpreadsheet aria-hidden="true" />تصدير Excel</button>
+          </div>
+          <div className="sales-review-cards">
+            <article className="is-sales">
+              <Database aria-hidden="true" />
+              <div><span>مجموع المبيعات</span><strong>₪ {money(salesTotal)}</strong></div>
+            </article>
+            {seeEarns ? (
+              <article className="is-profit">
+                <TrendingUp aria-hidden="true" />
+                <div><span>الأرباح</span><strong>₪ {money(earnTotal)}</strong></div>
+              </article>
+            ) : null}
+          </div>
+          </div>
+        </aside>
+        {phone ? (
+          <FloatingFilters
+            className=""
+            active={filterCount > 0}
+            summary={[useDate ? periodText(dateFrom, dateTo, today()) : "كل الفترات", filterCount > 0 ? `${filterCount} فلاتر` : ""].filter(Boolean).join(" · ")}
+            resetKey={appliedKey}
+            onSubmit={applyFilters}
+            main={<>
+              <label>الفرع
+                <select value={useBranch ? branchName : ""} onChange={(event) => { applySoon.current = true; setUseBranch(!!event.target.value); if (event.target.value) setBranchName(event.target.value); setUseStation(false); }}>
+                  <option value="">كل الفروع</option>
+                  {branchChoices.map((branch) => <option key={branch.branchId} value={branch.branchName}>{branch.branchName}</option>)}
+                </select>
+              </label>
+              <label>رقم الصنف
+                <ScanWrap onScan={(code) => { applySoon.current = true; setUseItem(true); setItemNumber(code); }}>
+                  <input value={useItem ? itemNumber : ""} placeholder="كل الأصناف" onChange={(event) => { applySoon.current = true; setUseItem(!!event.target.value.trim()); setItemNumber(event.target.value); }} />
+                </ScanWrap>
+              </label>
+            </>}
+          >
+            {when}
+            {stationCheck}
+            {userCheck}
+            {itemNameCheck}
+            {saleNumberCheck}
+            {customerNumberCheck}
+            {customerNameCheck}
+            {classCheck}
+            {exactCheck}
+            {modifiedCheck}
+            <div className="floating-wide">
+              <button type="submit"><Search aria-hidden="true" />عرض</button>
+              <button type="button" className="is-danger" onClick={resetFilters}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button>
+            </div>
+          </FloatingFilters>
+        ) : (
+        <div className="sales-review-main">
+          <h3 className="sales-review-panel-title"><Filter aria-hidden="true" />فلاتر</h3>
+          {when}
+          <div className="sales-review-filters">
+            <div className="sales-review-line is-single">
+            {saleNumberCheck}
+            {itemCheck}
+            {exactCheck}
+            {itemNameCheck}
+            {userCheck}
+            </div>
+            <div className="sales-review-line is-four">
+            {branchCheck}
+            {stationCheck}
+            {customerNumberCheck}
+            {customerNameCheck}
+            </div>
+            <div className="sales-review-line is-two">
+            {classCheck}
+            {modifiedCheck}
             </div>
           </div>
         </div>
+        )}
           <div className="sales-review-results">
           {sumsView ? (
             <div className="sales-review-sum-panel">
