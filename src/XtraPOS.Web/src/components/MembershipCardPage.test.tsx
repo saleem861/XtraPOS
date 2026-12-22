@@ -166,6 +166,32 @@ describe("MembershipCardPage", () => {
     expect(container.querySelector(".mc-member")).toBeNull();
   });
 
+  it("opens a returning customer's own card when the page kept nothing but the phone still has its passkey (iPhone)", async () => {
+    vi.stubGlobal("isSecureContext", true);
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
+    const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+    const create = vi.fn(async () => { throw Object.assign(new Error("excluded"), { name: "InvalidStateError" }); });
+    const get = vi.fn(async () => ({ rawId: bytes("cred"), response: { clientDataJSON: bytes("client"), authenticatorData: bytes("auth"), signature: bytes("sig") } }));
+    vi.stubGlobal("navigator", { ...navigator, userAgent: "iPhone", credentials: { create, get } });
+    const posts: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method !== "POST") return { ok: true, status: 200, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false }) };
+      posts.push(url);
+      if (url.endsWith("/passkey/options")) return { ok: true, status: 200, json: async () => ({ state: "state-1", publicKey: { challenge: "Y2hhbGxlbmdl", rp: { id: "localhost", name: "عالم المدخن" }, user: { id: "OTk0NA", name: "x", displayName: "x" }, pubKeyCredParams: [], authenticatorSelection: {}, attestation: "none", timeout: 1000, excludeCredentials: [{ type: "public-key", id: "Y3JlZA" }] } }) };
+      if (url.endsWith("/my-card/options")) return { ok: true, status: 200, json: async () => ({ state: "state-2", publicKey: { challenge: "Y2hhbGxlbmdl", rpId: "localhost", userVerification: "required", timeout: 1000 } }) };
+      return { ok: true, status: 200, json: async () => ({ kind: "Counter", delivered: true, session: "session-2", code: "9945000000000009", seconds: 60, passkey: true, card }) };
+    }));
+    render(<MembershipCardPage pathname="/membership/card/counter-token" />);
+    fireEvent.click(await screen.findByRole("button", { name: "ادخل إلى بطاقتي" }));
+    await waitFor(() => expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy());
+    expect(screen.getByText("أحمد خليل")).toBeTruthy();
+    const asked = (create.mock.calls[0] as unknown as [{ publicKey: { excludeCredentials: { id: ArrayBuffer }[] } }])[0].publicKey;
+    expect(new TextDecoder().decode(asked.excludeCredentials[0].id)).toBe("cred");
+    // لا بطاقة ثانية.
+    expect(posts.some((url) => url.endsWith("/card/counter-token/passkey"))).toBe(false);
+    expect(posts.some((url) => url.endsWith("/my-card/open"))).toBe(true);
+  });
+
   it("opens the installed card with the owner's fingerprint only", async () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() { /* متصفح يدعم البصمة */ });
@@ -397,7 +423,7 @@ describe("MembershipCardPage", () => {
     const refused = Object.assign(new Error("not allowed"), { name: "NotAllowedError" });
     expect(passkeyFailure(refused, "create")).toMatch(/قفل الشاشة بالبصمة/);
     expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe("/api/membership/config?passkey=create-NotAllowedError");
-    expect(passkeyFailure(Object.assign(new Error("exists"), { name: "InvalidStateError" }), "create")).toMatch(/عندي بطاقة مفعّلة/);
+    expect(passkeyFailure(Object.assign(new Error("exists"), { name: "InvalidStateError" }), "create")).toMatch(/عندي بطاقة من قبل/);
     expect(passkeyFailure(null, "open")).toBe("لم تكتمل البصمة. اضغط الزر وحاول مرة أخرى.");
   });
 

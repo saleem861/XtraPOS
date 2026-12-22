@@ -32,6 +32,8 @@ interface CreateOptions {
   pubKeyCredParams: { type: "public-key"; alg: number }[];
   authenticatorSelection: AuthenticatorSelectionCriteria;
   attestation: AttestationConveyancePreference;
+  /** مفاتيح بطاقات المحل: هاتف يحمل أحدها يرد InvalidStateError فتُفتح بطاقته بدل إنشاء ثانية. */
+  excludeCredentials?: { type: "public-key"; id: string }[];
   timeout: number;
 }
 
@@ -49,6 +51,7 @@ export async function createPasskey(options: CreateOptions) {
       ...options,
       challenge: fromBase64Url(options.challenge),
       user: { ...options.user, id: fromBase64Url(options.user.id) },
+      excludeCredentials: (options.excludeCredentials ?? []).map((item) => ({ type: item.type, id: fromBase64Url(item.id), transports: ["internal" as const] })),
     },
   }) as PublicKeyCredential | null;
   if (!credential) return null;

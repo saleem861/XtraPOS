@@ -137,7 +137,7 @@ export function passkeyFailure(failure: unknown, step: "create" | "open") {
   } catch {
     // السجل اختياري.
   }
-  if (name === "InvalidStateError") return "لهذا الهاتف بطاقة مفعّلة من قبل. اضغط «عندي بطاقة مفعّلة: افتحها بالبصمة».";
+  if (name === "InvalidStateError") return "لهذا الهاتف بطاقة مفعّلة من قبل. اضغط «عندي بطاقة من قبل».";
   if (name === "NotSupportedError" || name === "SecurityError") return "هذا المتصفح لا يدعم البصمة هنا. افتح الرمز من متصفح Chrome أو Samsung Internet أو Safari.";
   if (name === "NotAllowedError" || name === "AbortError") {
     return "لم تكتمل البصمة. إن لم تظهر لك نافذة البصمة: فعّل قفل الشاشة بالبصمة في إعدادات الهاتف، وعلى أندرويد تأكد أن حساب Google مضاف للهاتف (أو افتح الرمز من متصفح Samsung Internet)، ثم اضغط الزر مرة أخرى.";
@@ -340,6 +340,8 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   const [fromApp] = useState(openedFromApp);
   const [hasApp] = useState(phoneHasApp);
   const started = useRef(false);
+  // «تفعيل بطاقة جديدة» بعد أن عُرفت بطاقة الهاتف: لا تُستثنى بطاقته هذه المرة.
+  const another = useRef(false);
   // تعذر الوصول إلى الموقع في هذه الجلسة: الضغطة التالية تفتح البطاقة المحفوظة مباشرة (البصمة تحتاج لمسة حديثة).
   const unreachable = useRef(false);
   const credential = useRef<string | null>(null);
@@ -453,11 +455,11 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   }
 
   /** «ادخل إلى بطاقتي» (المالك، 22 ديسمبر 2026: دخول مباشر بلا اسم ولا جوال): يسجّل مفتاح البصمة وينشئ البطاقة ويسلّمها للبائع. */
-  async function activate() {
+  async function activate(context: Context) {
     setBusy(true);
     setError("");
     try {
-      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ticket: readTicket(), ...(stamp ? { stamp } : {}) });
+      const options = await post<{ state?: string; publicKey?: Parameters<typeof createPasskey>[0]; message?: string }>(`${resource}/passkey/options`, { ticket: readTicket(), ...(stamp ? { stamp } : {}), ...(another.current ? { another: true } : {}) });
       if (!options.ok || !options.body.publicKey || !options.body.state) return options.body.message || "تعذر إنشاء البطاقة الآن. حاول بعد قليل.";
       let created: Awaited<ReturnType<typeof createPasskey>>;
       let failure: unknown = null;
@@ -468,8 +470,13 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         failure = caught;
       }
       if (!created) {
-        const text = passkeyFailure(failure, "create");
-        if (failure instanceof Error && failure.name === "InvalidStateError") return text;
+        passkeyFailure(failure, "create");
+        if (failure instanceof Error && failure.name === "InvalidStateError") {
+          // زبون عائد: بطاقته على هذا الهاتف وإن ضاع ما حفظته الصفحة (iPhone). تُفتح هي وتصل البائع.
+          setView({ kind: "open", context });
+          void open(true);
+          return "";
+        }
         // البصمة معطلة أو رفضها الهاتف: يُعرض خيار كلمة السر فوراً، ويبقى الرجوع إلى البصمة متاحاً.
         setChoice("password");
         return "لم تكتمل البصمة على هذا الهاتف. اختر كلمة سر لتفعيل بطاقتك، أو عد إلى البصمة وحاول مرة أخرى.";
@@ -622,6 +629,11 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
         if (!readCardPasswordId()) void open(true);
         return;
       }
+      if (context.kind === "Used" && passkeys) {
+        // قد يكون صاحب البطاقة نفسه عاد من هاتف لم يحفظ الصفحة: يفتح بطاقته ببصمته.
+        setView({ kind: "open", context });
+        return;
+      }
       if (context.kind === "Used") {
         setView({ kind: "error", text: "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد." });
         return;
@@ -634,7 +646,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
-    const failure = mode === "fingerprint" ? await activate() : await activatePassword();
+    const failure = mode === "fingerprint" ? await activate(view.kind === "form" ? view.context : {}) : await activatePassword();
     if (failure) setError(failure);
   }
 
@@ -666,7 +678,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
             {error ? <p className="mcp-error" role="alert">{error}</p> : null}
             <button type="submit" className="mp-button" disabled={busy}>{busy ? "جارٍ الفتح…" : "افتح بطاقتي"}</button>
             {view.context && view.context.kind !== "Used" ? (
-              <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button>
+              <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); another.current = true; setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button>
             ) : null}
           </form>
         ) : passkeys ? (
@@ -675,7 +687,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
             {error ? <p className="mcp-error" role="alert">{error}</p> : null}
             <div className="mp-actions"><button type="button" className="mp-button" disabled={busy} onClick={() => void open()}>{busy ? "جارٍ الفتح…" : "افتح بطاقتي بالبصمة"}</button></div>
             {view.context && view.context.kind !== "Used" ? (
-              <div className="mp-actions"><button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button></div>
+              <div className="mp-actions"><button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); another.current = true; setView({ kind: "form", context: view.context! }); }}>ليست لي بطاقة على هذا الهاتف: تفعيل بطاقة جديدة</button></div>
             ) : null}
           </>
         ) : (
@@ -707,12 +719,12 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
           <button type="submit" className="mp-button" disabled={busy || (mode === "password" && password.length < passwordMin)}>
             {busy ? "جارٍ الدخول…" : mode === "fingerprint" ? "ادخل إلى بطاقتي" : "ادخل بكلمة السر"}
           </button>
+          {passwordId
+            ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "open", context: view.context }); }}>عندي بطاقة من قبل: افتحها بكلمة السر</button>
+            : passkeys ? <button type="button" className="mcp-back" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة من قبل</button> : null}
           {mode === "fingerprint"
             ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("password"); }}>البصمة لا تعمل؟ ادخل بكلمة سر</button>
             : canFingerprint ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setChoice("fingerprint"); }}>الدخول بالبصمة بدل كلمة السر</button> : null}
-          {passwordId
-            ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setPassword(""); setView({ kind: "open", context: view.context }); }}>عندي بطاقة مفعّلة: افتحها بكلمة السر</button>
-            : passkeys ? <button type="button" className="mcp-switch" disabled={busy} onClick={() => { setError(""); setView({ kind: "open", context: view.context }); void open(); }}>عندي بطاقة مفعّلة: افتحها بالبصمة</button> : null}
         </form>
       </MembershipPhoneShell>
     );

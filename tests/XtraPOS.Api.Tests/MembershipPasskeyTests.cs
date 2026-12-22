@@ -166,6 +166,35 @@ public class MembershipPasskeyTests
     }
 
     [Fact]
+    public void KnownCredentialsAreTheShopsOwnFingerprintsLastUsedFirst()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "xtrapos-passkeys-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var shop = Guid.NewGuid();
+            var now = new DateTime(2026, 12, 22, 10, 0, 0, DateTimeKind.Utc);
+            var face = MembershipWalletCardFace.From("9944000000000000", "أحمد خليل", null, "محل التجربة", null, null);
+            var store = new MembershipPasskeyStore(directory);
+            for (var index = 0; index < 70; index++) store.Save(new MembershipPasskey.Registered($"cred-{index}", [1], 0), face, now.AddMinutes(index), shop);
+            store.Save(new MembershipPasskey.Registered("other-shop", [1], 0), face, now.AddDays(1), Guid.NewGuid());
+            var password = store.SavePassword("2468", face, now.AddDays(1), shop);
+            store.Used("cred-0", 1, now.AddDays(2));
+
+            var known = store.KnownCredentials(shop);
+            Assert.Equal(MembershipPasskeyStore.KnownCredentialLimit, known.Length);
+            Assert.Equal("cred-0", known[0]);
+            Assert.Equal("cred-69", known[1]);
+            Assert.DoesNotContain("other-shop", known);
+            Assert.DoesNotContain(password, known);
+            Assert.Empty(store.KnownCredentials(null));
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Fact]
     public void PasskeysSurviveARestartAndKeepTheCardFace()
     {
         var directory = Path.Combine(Path.GetTempPath(), "xtrapos-passkeys-" + Guid.NewGuid().ToString("N"));
