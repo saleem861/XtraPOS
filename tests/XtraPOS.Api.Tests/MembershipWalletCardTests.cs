@@ -74,6 +74,15 @@ public class MembershipWalletCardTests
     }
 
     [Fact]
+    public void ACardWithNoNameIsNotShownToTheCashierAsACustomerName()
+    {
+        Assert.Null(MembershipWalletCard.KnownName(MembershipWalletCard.GuestName));
+        Assert.Null(MembershipWalletCard.KnownName(null));
+        Assert.Equal("أحمد خليل", MembershipWalletCard.KnownName(" أحمد خليل "));
+        Assert.Equal("بطاقة عضوية · …0000", MembershipWalletCard.Display("9944000000000000", MembershipWalletCard.GuestName, null));
+    }
+
+    [Fact]
     public void NameAndPhoneAreCleaned()
     {
         Assert.Equal("أحمد خليل", MembershipWalletCard.CleanName("  أحمد \n  خليل "));

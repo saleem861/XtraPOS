@@ -310,7 +310,7 @@ public sealed class MembershipPasskeyStore
         lock (_gate)
         {
             var entry = _entries.FirstOrDefault(item => item.Face?.Number == number);
-            return entry?.Face is null ? null : new MembershipWalletCardInfo(entry.Face.Number, entry.Face.Name, entry.Face.Phone) { ViaProvider = entry.ViaProvider, ViaSubject = entry.ViaSubject };
+            return entry?.Face is null ? null : new MembershipWalletCardInfo(entry.Face.Number, MembershipWalletCard.KnownName(entry.Face.Name), entry.Face.Phone) { ViaProvider = entry.ViaProvider, ViaSubject = entry.ViaSubject };
         }
     }
 

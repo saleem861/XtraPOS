@@ -14,6 +14,9 @@ export interface WalletCardFace {
   tier?: string | null;
 }
 
+/** بطاقة دخلها زبون بلا اسم (MembershipWalletCard.GuestName): لا يظهر سطر الاسم. */
+const guestName = "عضو";
+
 /** باركود Code 128 (ليس QR) يقرؤه قارئ الباركود عند البائع من شاشة الهاتف. */
 export function CardBarcode({ number }: { number: string }) {
   const { bars, width } = code128Bars(number);
@@ -41,10 +44,12 @@ export function MembershipCardFace({ card, sampleBarcode = false, live }: { card
         </span>
         {card.tier ? <span className="mc-tier" style={{ borderColor: text }}>{card.tier}</span> : null}
       </div>
-      <div className="mc-member">
-        <span className="mc-label">العضو</span>
-        <strong className="mc-name">{card.name || "اسم الزبون"}</strong>
-      </div>
+      {card.name === guestName ? null : (
+        <div className="mc-member">
+          <span className="mc-label">العضو</span>
+          <strong className="mc-name">{card.name || "اسم الزبون"}</strong>
+        </div>
+      )}
       {live ? <div className="mc-code">{live}</div> : number ? (
         <div className="mc-code">
           <CardBarcode number={number} />

@@ -533,7 +533,6 @@ public static class MembershipWalletEndpoints
     {
         "MEMBERSHIP_REQUEST_NOT_FOUND" => "الرمز غير معروف. امسح الرمز الظاهر على شاشة المحل مرة أخرى.",
         "MEMBERSHIP_QR_EXPIRED" => "انتهت صلاحية الرمز. اطلب من البائع رمزاً جديداً.",
-        "MEMBERSHIP_CARD_NAME" => "اكتب اسمك (حرفان على الأقل).",
         "MEMBERSHIP_CARD_PHONE" => "رقم الجوال غير صحيح.",
         "MEMBERSHIP_CARD_BUSY" => "محاولات كثيرة. حاول بعد قليل.",
         "MEMBERSHIP_CARD_USED" => "أُنشئت بطاقة هذا الزبون من هذا الرمز. لبطاقة أخرى اطلب من البائع إدخال رقمك من جديد.",

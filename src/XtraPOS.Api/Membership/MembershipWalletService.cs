@@ -490,14 +490,13 @@ public sealed class MembershipWalletService(
         if (context.Kind == "Expired" || (!stampChecked && !StampOk(context, token, stamp))) throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
         if (context.Kind == "Used") throw new MembershipException("MEMBERSHIP_CARD_USED");
         var saved = MembershipWalletTicket.Unprotect(protection, ticket);
-        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name
-            ?? throw new MembershipException("MEMBERSHIP_CARD_NAME");
+        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name ?? MembershipWalletCard.GuestName;
         var cardPhone = MembershipWalletCard.CleanPhone(context.CustomerPhone) ?? MembershipWalletCard.CleanPhone(phone) ?? saved?.Phone;
         if (!string.IsNullOrWhiteSpace(phone) && MembershipWalletCard.CleanPhone(phone) is null) throw new MembershipException("MEMBERSHIP_CARD_PHONE");
         var number = fixedNumber ?? saved?.Number ?? MembershipWalletCard.NewNumber();
         var face = MembershipWalletCardFace.From(number, cardName, cardPhone, context.ShopName, context.Card, context.Tier ?? saved?.Tier);
         var display = MembershipWalletCard.Display(number, cardName, cardPhone);
-        relay.SaveCard(new MembershipWalletCardInfo(number, cardName, cardPhone), DateTime.UtcNow);
+        relay.SaveCard(new MembershipWalletCardInfo(number, MembershipWalletCard.KnownName(cardName), cardPhone), DateTime.UtcNow);
 
         var delivered = false;
         if (context.Kind == "Counter")
@@ -585,15 +584,14 @@ public sealed class MembershipWalletService(
     private static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(15);
 
-    /// <summary>تحدي تسجيل البصمة لبطاقة تُنشأ من هذا الرمز. يرمي الأخطاء نفسها التي يرميها الإنشاء (رمز منتهٍ، اسم ناقص).</summary>
+    /// <summary>تحدي تسجيل البصمة لبطاقة تُنشأ من هذا الرمز. يرمي الأخطاء نفسها التي يرميها الإنشاء (رمز منتهٍ أو مستعمل).</summary>
     public async Task<MembershipPasskeyChallenge> PasskeyCreateOptionsAsync(string token, string? name, string? ticket, string origin, CancellationToken cancellationToken, string? stamp = null)
     {
         var context = await ContextAsync(token, cancellationToken) ?? throw new MembershipException("MEMBERSHIP_REQUEST_NOT_FOUND");
         if (context.Kind == "Expired" || !StampOk(context, token, stamp)) throw new MembershipException("MEMBERSHIP_QR_EXPIRED");
         if (context.Kind == "Used") throw new MembershipException("MEMBERSHIP_CARD_USED");
         var saved = MembershipWalletTicket.Unprotect(protection, ticket);
-        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name
-            ?? throw new MembershipException("MEMBERSHIP_CARD_NAME");
+        var cardName = MembershipWalletCard.CleanName(context.CustomerName) ?? MembershipWalletCard.CleanName(name) ?? saved?.Name ?? MembershipWalletCard.GuestName;
         // بطاقة هذا الهاتف المحفوظة تبقى برقمها ما لم يكن لها مفتاح بصمة سابق (فلا يتبدل صاحبها بمسح جديد).
         var number = saved is not null && !passkeys.HasPasskey(saved.Number) ? saved.Number : MembershipWalletCard.NewNumber();
         var challenge = RandomNumberGenerator.GetBytes(32);
@@ -605,7 +603,8 @@ public sealed class MembershipWalletService(
             MembershipPasskey.RpId(origin),
             state,
             Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(System.Text.Encoding.ASCII.GetBytes(number)),
-            cardName,
+            // اسم المفتاح في قائمة مفاتيح الهاتف: بلا اسم للزبون يُكتب اسم المحل.
+            MembershipWalletCard.KnownName(cardName) ?? face.Title,
             face.Title);
     }
 
@@ -624,7 +623,7 @@ public sealed class MembershipWalletService(
         // البائع رقمه: بطاقته الجديدة تُربط بزبون حسابه القديم نفسه (الآن إن كانت القاعدة عند الموقع، وإلا عند جهاز الفرع
         // أو عند أول مسح للبطاقة). إن أدخل البائع رقم زبون فالربط به من شاشة البيع كأي بطاقة جديدة.
         var convert = await ConvertOldAccountAsync(context, known.Number, name, phone, oldAccount, cancellationToken);
-        // الختم فُحص عند طلب التحدي قبل دقائق (الحالة الموقّعة تثبت ذلك)، والزبون كان يكتب اسمه ويلمس البصمة.
+        // الختم فُحص عند طلب التحدي قبل دقائق (الحالة الموقّعة تثبت ذلك)، والزبون كان يلمس البصمة.
         var issued = await IssueAsync(token, name, phone, null, origin, cancellationToken, known.Number, stampChecked: true);
         var now = DateTime.UtcNow;
         passkeys.Save(registered, issued.Face, now, context?.BusinessId, context?.Tier, convert ? oldAccount!.Provider : null, convert ? oldAccount!.Subject : null);
@@ -656,7 +655,7 @@ public sealed class MembershipWalletService(
         // كما في البصمة: بطاقة الهاتف المحفوظة تبقى برقمها ما لم تكن مفعّلة من قبل.
         var number = saved is not null && !passkeys.HasPasskey(saved.Number) ? saved.Number : MembershipWalletCard.NewNumber();
         // الإصدار يفحص الرمز وختمه والاسم قبل أي حفظ أو ربط.
-        var issued = await IssueAsync(token, name ?? saved?.Name, phone, null, origin, cancellationToken, number, stamp);
+        var issued = await IssueAsync(token, MembershipWalletCard.CleanName(name) ?? saved?.Name, phone, null, origin, cancellationToken, number, stamp);
         var convert = await ConvertOldAccountAsync(context, number, name, phone, oldAccount, cancellationToken);
         var now = DateTime.UtcNow;
         var id = passkeys.SavePassword(password!, issued.Face, now, context.BusinessId, context.Tier, convert ? oldAccount!.Provider : null, convert ? oldAccount!.Subject : null);
@@ -706,7 +705,7 @@ public sealed class MembershipWalletService(
             // بطاقة شركة أخرى لا تُسلَّم لهذه النقطة.
             var own = passkey.BusinessId is null || context.BusinessId is null || passkey.BusinessId == context.BusinessId;
             var display = MembershipWalletCard.Display(face.Number, face.Name, face.Phone);
-            relay.SaveCard(new MembershipWalletCardInfo(face.Number, face.Name, face.Phone), now);
+            relay.SaveCard(new MembershipWalletCardInfo(face.Number, MembershipWalletCard.KnownName(face.Name), face.Phone), now);
             var delivered = own && StampOk(context, counterToken, stamp) && await DeliverToCounterAsync(counterToken, context, face.Number, display, cancellationToken, newCard: false);
             issued = new MembershipWalletIssued(face, MembershipWalletTicket.Protect(protection, face), null, false, delivered, context.Kind);
         }
@@ -1112,7 +1111,7 @@ public sealed class MembershipWalletService(
         var (shop, design) = await BusinessDesignAsync(member.BusinessId, cancellationToken);
         var face = MembershipWalletCardFace.From(known.Number, offer.Preview.Name, MembershipWalletCard.CleanPhone(member.Phone), shop, design, member.Tier);
         var now = DateTime.UtcNow;
-        relay.SaveCard(new MembershipWalletCardInfo(face.Number, face.Name, face.Phone), now);
+        relay.SaveCard(new MembershipWalletCardInfo(face.Number, MembershipWalletCard.KnownName(face.Name), face.Phone), now);
         passkeys.Save(registered, face, now, member.BusinessId, member.Tier, identity.Provider, identity.Subject);
         upgrades.MarkCard(identity.Provider, identity.Subject);
         var upgrade = new MembershipCardUpgrade(face.Number, face.Name, face.Phone, identity.Provider, identity.Subject);
