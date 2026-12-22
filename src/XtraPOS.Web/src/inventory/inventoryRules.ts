@@ -85,6 +85,16 @@ export function filterItems(items: readonly InventoryItem[], tab: CountTab, quer
   });
 }
 
+/**
+ * الصنف الذي يُعرض بعد حفظ صنف: الذي يليه مباشرة في القائمة، لا أول صنف غير مجرود فيها.
+ * بعد آخر صنف في القائمة: الذي قبله، فلا يقفز المستخدم إلى أول القائمة.
+ */
+export function itemAfterSave(list: readonly InventoryItem[], savedId: string): InventoryItem | null {
+  const index = list.findIndex((item) => item.itemId === savedId);
+  if (index < 0) return null;
+  return list[index + 1] ?? list[index - 1] ?? null;
+}
+
 export function formatQuantity(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
   return Number.isInteger(value) ? String(value) : value.toFixed(3).replace(/\.?0+$/, "");

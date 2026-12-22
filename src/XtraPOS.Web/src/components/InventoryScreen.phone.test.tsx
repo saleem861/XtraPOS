@@ -116,6 +116,27 @@ describe("InventoryScreen on the phone (legacy look)", () => {
     expect(within(counted).getByRole("button", { name: "تعديل" })).toBeTruthy();
   });
 
+  it("moves to the item right after the saved one and keeps it at the same place on the screen", async () => {
+    stubApi(["i1", "i2", "i3", "i4"].map((id, index) => item({ itemId: id, sessionItemId: id, itemNumber: `10${index + 1}`, itemName: `صنف ${index + 1}` })));
+    const { container } = render(<InventoryScreen session={session} permissions={["Inventory.Count"]} onBack={() => undefined} userName="سليم" phone />);
+    await openImportantCount();
+    const saved = (await screen.findByText("103")).closest("article") as HTMLElement;
+    const list = container.querySelector(".inv-phone-list") as HTMLElement;
+    list.scrollTop = 500;
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { top: this.dataset.countCard === "i3" ? 300 : 340 } as DOMRect;
+    });
+    await userEvent.click(within(saved).getByRole("button", { name: "حفظ" }));
+    rect.mockRestore();
+    expect((screen.getByText("104").closest("article") as HTMLElement).className).toContain("is-next");
+    expect((screen.getByText("101").closest("article") as HTMLElement).className).not.toContain("is-next");
+    expect(list.scrollTop).toBe(540);
+
+    // آخر صنف في القائمة: الذي قبله مباشرة، لا أول القائمة.
+    await userEvent.click(within(screen.getByText("104").closest("article") as HTMLElement).getByRole("button", { name: "حفظ" }));
+    expect((screen.getByText("102").closest("article") as HTMLElement).className).toContain("is-next");
+  });
+
   it("asks save / discard / cancel before leaving with a typed quantity", async () => {
     stubApi([item({ itemId: "i1", itemNumber: "650" }), item({ itemId: "i2", itemNumber: "224", itemName: "رأس أرجيلة", sessionItemId: "l2" })]);
     render(<InventoryScreen session={session} permissions={["Inventory.Count"]} onBack={() => undefined} userName="سليم" phone />);
