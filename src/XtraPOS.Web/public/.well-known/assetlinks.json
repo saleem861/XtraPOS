@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.vellpos.app",
+      "sha256_cert_fingerprints": [
+        "44:6E:19:A9:37:17:B0:30:F8:9E:95:C7:BE:6F:0A:8B:77:22:44:22:93:B0:F1:0E:0F:F0:21:73:2B:C9:EE:C5"
+      ]
+    }
+  }
+]

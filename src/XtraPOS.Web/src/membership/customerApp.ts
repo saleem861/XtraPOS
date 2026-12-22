@@ -32,6 +32,9 @@ function installed() {
 
 /** «/» على أيقونة مثبتة في هاتف زبون: تفتح بطاقة العضوية. ‎/?setup=1 يُظهر الإعداد رغم ذلك. */
 export function opensCustomerCard(pathname: string, search: string) {
-  if (pathname !== "/" || new URLSearchParams(search).get("setup") === "1") return false;
+  const query = new URLSearchParams(search);
+  if (pathname !== "/" || query.get("setup") === "1") return false;
+  // رابط ربط جهاز موظف: يُكمل الربط ولو كانت في الهاتف بطاقة عضوية.
+  if (query.has("link") || query.has("join") || query.has("app-install")) return false;
   return installed() && read(customerAppKey) === "1" && !phoneIsSaleDevice();
 }
