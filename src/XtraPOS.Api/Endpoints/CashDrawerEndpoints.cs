@@ -172,8 +172,7 @@ public static class CashDrawerEndpoints
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
         if (actor.Result is not null) return actor.Result;
         // «سلفة على الراتب الشهري» للمدير والمشرف فقط (طلب المالك 23 ديسمبر 2026).
-        var user = await auth.GetCurrentAsync(http, cancellationToken);
-        var seesSalaryAdvance = user is not null && AuditReviewAccess.IsFullReviewer(user, []);
+        var seesSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
         return await ExpenseResultAsync(() => expenses.TransferReasonsAsync(seesSalaryAdvance, cancellationToken));
     }
 
