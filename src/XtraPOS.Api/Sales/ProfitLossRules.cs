@@ -8,7 +8,7 @@ public sealed record BranchSales(Guid BranchId, string BranchName, int SaleCount
 /// <summary>بند تكلفة ثابتة دورية. BranchId null = على الشركة كلها (يُوزّع على الفروع بنسبة مبيعاتها).</summary>
 public sealed record FixedCostItem(string Name, decimal Amount, string PeriodType, Guid? BranchId);
 
-/// <summary>مجموع تكلفة متغيرة فعلية لفئة في فترة الدراسة (أجور، رواتب، كهرباء...). BranchId null = على الشركة.</summary>
+/// <summary>مجموع تكلفة متغيرة فعلية لفئة في أسبوع الحساب (أجور، رواتب، كهرباء...). BranchId null = على الشركة.</summary>
 public sealed record VariableCostTotal(string Category, decimal Total, Guid? BranchId);
 
 public sealed record ProfitLossInput(
@@ -56,11 +56,10 @@ public sealed record ProfitLossReport(
 
 /// <summary>
 /// «تقرير الربح والخسارة» (المالك 13 ديسمبر 2026): المبيعات والربح من المركز، والتكاليف الثابتة من «التكاليف الثابتة»،
-/// والمتغيرة (يوميات، رواتب، كهرباء...) تُقدَّر من متوسطها اليومي في الفترة القريبة الماضية. قواعد بحتة قابلة للاختبار.
+/// والمتغيرة (يوميات، رواتب، كهرباء...) من متوسطها اليومي في آخر أسبوع (<see cref="VariableCostRules"/>). قواعد بحتة قابلة للاختبار.
 /// </summary>
 public static class ProfitLossRules
 {
-    public const int BasisDays = 60;
     public static readonly string[] Periods = ["Daily", "Weekly", "Monthly", "Yearly"];
 
     public static string PeriodLabel(string period) => period switch
@@ -81,17 +80,6 @@ public static class ProfitLossRules
         "Yearly" => amount / 365m,
         _ => throw new ArgumentOutOfRangeException(nameof(period), period, "Unknown period"),
     };
-
-    /// <summary>
-    /// فترة دراسة التكاليف المتغيرة: آخر 60 يوماً قبل بداية التقرير التي فيها بيانات. lastBefore = آخر يوم فيه تكلفة
-    /// قبل بداية التقرير، lastAny = آخر يوم فيه تكلفة أصلاً (احتياط إذا لم يوجد قبلها شيء).
-    /// </summary>
-    public static (DateOnly From, DateOnly To)? BasisWindow(DateOnly? lastBefore, DateOnly? lastAny)
-    {
-        var end = lastBefore ?? lastAny;
-        if (end is null) return null;
-        return (end.Value.AddDays(-(BasisDays - 1)), end.Value);
-    }
 
     /// <summary>نهاية التقرير لا تتجاوز اليوم (لا مبيعات ولا مصاريف في المستقبل).</summary>
     public static DateOnly ClampTo(DateOnly to, DateOnly today) => to > today ? today : to;
@@ -122,13 +110,14 @@ public static class ProfitLossRules
 
         var basisDays = input.BasisFrom is DateOnly bf && input.BasisTo is DateOnly bt ? Math.Max(1, bt.DayNumber - bf.DayNumber + 1) : 0;
         var expenses = new List<ProfitLossExpense>();
-        var basisText = basisDays > 0 ? $"متوسط {Iso(input.BasisFrom!.Value)} إلى {Iso(input.BasisTo!.Value)}" : "";
+        var basisText = basisDays > 0 ? $"من {Iso(input.BasisFrom!.Value)} إلى {Iso(input.BasisTo!.Value)}" : "";
         foreach (var group in input.VariableCosts.GroupBy(cost => cost.Category).OrderByDescending(g => g.Sum(c => c.Total)))
         {
             if (basisDays == 0) break;
-            var perDay = group.Sum(cost => cost.Total * ScopeShare(cost.BranchId)) / basisDays;
+            var total = group.Sum(cost => cost.Total * ScopeShare(cost.BranchId));
+            var perDay = total / basisDays;
             if (perDay == 0) continue;
-            expenses.Add(new ProfitLossExpense(group.Key, "متغيرة (تقدير)", Round(perDay * days), Round(perDay), basisText));
+            expenses.Add(new ProfitLossExpense(group.Key, "متغيرة", Round(perDay * days), Round(perDay), $"{Money(total)} ÷ {basisDays} أيام ({basisText})"));
         }
 
         foreach (var cost in input.FixedCosts)
@@ -287,7 +276,7 @@ public static class ProfitLossRules
             reasons,
             recommendation,
             actions,
-            basisDays > 0 ? $"المصاريف المتغيرة مقدّرة من {input.VariableSource}: {basisText} ({basisDays} يوماً)." : null,
+            basisDays > 0 ? $"المصاريف المتغيرة = المدفوع فعلياً {basisText} ÷ {basisDays} أيام ({input.VariableSource})." : null,
             notes);
     }
 

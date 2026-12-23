@@ -18,7 +18,7 @@ public static class ProfitLossEndpoints
     public const string CentralMissing = "تقرير الربح والخسارة يحتاج الاتصال بالمركز. تحقق من الإنترنت وحاول مرة أخرى.";
     public const string TablesMissing = "جداول التكاليف غير جاهزة في المركز بعد. حدّث التطبيق ثم حاول مرة أخرى.";
     public const int MaxNameLength = 150;
-    private const string LegacySource = "النظام القديم (دفتر صندوق المخزن)";
+    private const string VariableSource = "النفقات ودفعات الرواتب والمواصلات";
 
     public static void MapProfitLossEndpoints(this WebApplication app)
     {
@@ -85,9 +85,9 @@ public static class ProfitLossEndpoints
                 .Where(row => row.IsActive)
                 .Select(row => new FixedCostItem(row.Name, row.Amount, row.PeriodType, row.BranchId))
                 .ToList();
-            var (basis, variable) = await ReadVariableAsync(central, business, from, cancellationToken);
+            var (basis, variable) = await ReadVariableAsync(central, business, VariableCostRules.BasisEnd(to, today), cancellationToken);
             var report = ProfitLossRules.Build(new ProfitLossInput(
-                from, to, branchId, branches, fixedCosts, variable, basis?.From, basis?.To, LegacySource));
+                from, to, branchId, branches, fixedCosts, variable, basis?.From, basis?.To, VariableSource));
             return Results.Ok(new
             {
                 report,
@@ -220,49 +220,59 @@ public static class ProfitLossEndpoints
         return rows;
     }
 
-    /// <summary>التكاليف المتغيرة الفعلية في آخر 60 يوماً فيها بيانات قبل بداية التقرير.</summary>
+    /// <summary>
+    /// المصاريف المتغيرة المدفوعة في آخر أسبوع حتى end: نفقات الجرار ودفعات حسابات «رواتب» و«مواصلات» من VellPOS،
+    /// وقبلها (حتى 12 ديسمبر 2026) المستورد من النظام القديم. النفقة المعكوسة وعكسها لا يُحسبان.
+    /// المدفوع من المخزن على الشركة كلها (يُوزّع بنسبة المبيعات)، والمدفوع من فرع بيع عليه وحده.
+    /// </summary>
     private static async Task<((DateOnly From, DateOnly To)? Basis, List<VariableCostTotal> Totals)> ReadVariableAsync(
-        SqlConnection central, Guid business, DateOnly reportFrom, CancellationToken cancellationToken)
+        SqlConnection central, Guid business, DateOnly end, CancellationToken cancellationToken)
     {
-        DateOnly? lastBefore = null, lastAny = null;
-        await using (var command = new SqlCommand(
+        var zone = SalesInquiryEndpoints.BusinessZone();
+        var entries = new List<VariableCostEntry>();
+        await using var command = new SqlCommand(
             """
-            SELECT MAX(CASE WHEN CostDate < @from THEN CostDate END), MAX(CostDate)
-            FROM dbo.FinanceCostHistory WHERE BusinessID = @business OR BusinessID IS NULL;
-            """, central))
+            SELECT h.CostDate, h.Category, h.Amount, h.BranchID
+            FROM dbo.FinanceCostHistory AS h
+            WHERE (h.BusinessID = @business OR h.BusinessID IS NULL)
+              -- «متفرقات» في دفتر الميزانيات القديم ثمن بضاعة (لها فواتير شراء)، فهي في تكلفة البضاعة.
+              AND NOT (h.Source = N'legacy:swstore.Budgets' AND h.Description LIKE N'متفرقات%');
+
+            SELECT e.SpentAt, e.DestinationName, e.Amount, CASE WHEN branch.BranchType = N'Retail' THEN e.BranchID END
+            FROM dbo.CashExpenses AS e
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = e.BranchID
+            WHERE e.BusinessID = @business AND e.DestinationID <> @supplierPayment AND e.ReversalOfExpenseID IS NULL
+              AND NOT EXISTS (SELECT 1 FROM dbo.CashExpenses AS r WHERE r.ReversalOfExpenseID = e.ExpenseID);
+
+            SELECT p.PaymentDate, p.SupplierName, p.Amount, CASE WHEN branch.BranchType = N'Retail' THEN p.BranchID END
+            FROM dbo.SupplierPayments AS p
+            LEFT JOIN dbo.Branches AS branch ON branch.BranchID = p.BranchID
+            WHERE p.BusinessID = @business AND p.Status = N'Active' AND p.LegacySource IS NULL
+              AND (p.SupplierName LIKE N'%رواتب%' OR p.SupplierName LIKE N'%راتب%' OR p.SupplierName LIKE N'%سلف%'
+                OR p.SupplierName LIKE N'%يومي%' OR p.SupplierName LIKE N'%عمل%' OR p.SupplierName LIKE N'%مكاف%'
+                OR p.SupplierName LIKE N'%مواصلات%' OR p.SupplierName LIKE N'%نقليات%' OR p.SupplierName LIKE N'%كهرباء%');
+            """, central);
+        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = business;
+        command.Parameters.Add("@supplierPayment", SqlDbType.UniqueIdentifier).Value = CashExpenseService.SupplierPaymentDestinationId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        void Add(DateOnly date, string? category)
         {
-            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = business;
-            command.Parameters.Add("@from", SqlDbType.Date).Value = reportFrom.ToDateTime(TimeOnly.MinValue);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            if (await reader.ReadAsync(cancellationToken))
-            {
-                if (!reader.IsDBNull(0)) lastBefore = DateOnly.FromDateTime(reader.GetDateTime(0));
-                if (!reader.IsDBNull(1)) lastAny = DateOnly.FromDateTime(reader.GetDateTime(1));
-            }
+            if (category is null) return;
+            entries.Add(new VariableCostEntry(date, category, reader.GetDecimal(2), reader.IsDBNull(3) ? null : reader.GetGuid(3)));
         }
 
-        var basis = ProfitLossRules.BasisWindow(lastBefore, lastAny);
-        var totals = new List<VariableCostTotal>();
-        if (basis is null) return (null, totals);
-        await using (var command = new SqlCommand(
-            """
-            SELECT Category, BranchID, SUM(Amount)
-            FROM dbo.FinanceCostHistory
-            WHERE (BusinessID = @business OR BusinessID IS NULL) AND CostDate >= @start AND CostDate <= @end
-            GROUP BY Category, BranchID;
-            """, central))
+        while (await reader.ReadAsync(cancellationToken)) Add(DateOnly.FromDateTime(reader.GetDateTime(0)), reader.GetString(1));
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
         {
-            command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = business;
-            command.Parameters.Add("@start", SqlDbType.Date).Value = basis.Value.From.ToDateTime(TimeOnly.MinValue);
-            command.Parameters.Add("@end", SqlDbType.Date).Value = basis.Value.To.ToDateTime(TimeOnly.MinValue);
-            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                totals.Add(new VariableCostTotal(reader.GetString(0), reader.GetDecimal(2), reader.IsDBNull(1) ? null : reader.GetGuid(1)));
-            }
+            var spentAt = DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc);
+            Add(DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(spentAt, zone)), VariableCostRules.CategoryOfExpense(reader.GetString(1)));
         }
 
-        return (basis, totals);
+        await reader.NextResultAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) Add(DateOnly.FromDateTime(reader.GetDateTime(0)), VariableCostRules.CategoryOfSupplier(reader.GetString(1)));
+        return VariableCostRules.Week(entries, end);
     }
 
     private static async Task<List<(Guid Id, string Name)>> BranchesAsync(SqlConnection central, Guid business, CancellationToken cancellationToken)

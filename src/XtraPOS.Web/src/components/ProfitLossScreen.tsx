@@ -76,7 +76,7 @@ export function resultTone(result: string) {
 
 /**
  * «تقرير الربح والخسارة» (التدقيق والمراجعة): فترة وفرع (الافتراضي «الكل»)، ثم النتيجة وسببها وتوصية واضحة.
- * المبيعات والربح من المركز؛ المصاريف الثابتة من «التكاليف الثابتة»، والمتغيرة مقدّرة من الفترة الماضية.
+ * المبيعات والربح من المركز؛ المصاريف الثابتة من «التكاليف الثابتة»، والمتغيرة متوسط المدفوع فعلياً في آخر أسبوع.
  */
 export function ProfitLossScreen({ session, onBack, onFixedCosts }: { session: DeviceSession; onBack: () => void; onFixedCosts?: () => void }) {
   // الافتراضي: من اليوم إلى اليوم (التوقيت المحلي).
@@ -202,7 +202,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
               <tbody>
                 {report.expenses.map((expense) => (
                   <tr key={`${expense.kind}-${expense.name}`} title={expense.basis}>
-                    <td>{expense.name}</td>
+                    <td>{expense.name}{expense.kind !== "ثابتة" && expense.basis ? <small>{expense.basis.split(" (")[0]}</small> : null}</td>
                     <td>{expense.kind}</td>
                     <td>₪ {money(expense.perDay)}</td>
                     <td>₪ {money(expense.amount)}</td>
@@ -212,6 +212,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
               <tfoot><tr><td colSpan={2}>المجموع</td><td>₪ {money(report.expensesPerDay)}</td><td>₪ {money(report.totalExpenses)}</td></tr></tfoot>
             </table>
           )}
+          {report.variableBasis ? <p className="profit-loss-muted">{report.variableBasis}</p> : null}
         </div>
         {report.branchRows.length > 1 ? (
           <div className="profit-loss-panel">
@@ -235,9 +236,8 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
       </div>
 
 
-      {report.variableBasis || report.notes.length ? (
+      {report.notes.length ? (
         <div className="profit-loss-notes">
-          {report.variableBasis ? <p>{report.variableBasis}</p> : null}
           {report.notes.map((note) => <p key={note}>{note}</p>)}
         </div>
       ) : null}
