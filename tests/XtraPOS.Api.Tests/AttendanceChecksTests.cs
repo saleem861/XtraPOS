@@ -122,16 +122,21 @@ public sealed class AttendanceChecksTests
         await using var _ = desk;
         await desk.SaveAsync(("location", "150"), ("outsideAlert", null));
         // بلا موقع للفرع: لا حكم.
-        await desk.PunchAsync("in", new(null, 31.6m, 35m, 10));
+        Assert.Equal(JsonValueKind.Null, (await desk.PunchAsync("in", new(null, 31.6m, 35m, 10))).GetProperty("outsideMeters").ValueKind);
         Assert.Equal(1, await desk.CountAsync("StaffAttendanceChecks", "OutsideBranch = 0 AND Latitude IS NULL"));
         await desk.RunAsync(target => target.SetLocationAsync(ManagerActor, true, FollowerCentralDatabase.Branch, 31.5m, 35m, CancellationToken.None));
         await desk.SaveAsync(("location", "150"), ("outsideAlert", null), ("multiplePeriods", null), ("blockOutside", null), ("exceptions", null));
+        var place = (await desk.RunAsync(target => target.SettingsAsync(ManagerActor, true, null, null, CancellationToken.None))).GetProperty("branches").EnumerateArray().Single(branch => branch.GetProperty("hasLocation").GetBoolean());
+        Assert.Equal((31.5m, 35m), (place.GetProperty("latitude").GetDecimal(), place.GetProperty("longitude").GetDecimal()));
         var refused = await desk.RefusedAsync("out", new(null, 31.6m, 35m, 10));
         Assert.Equal(403, refused.StatusCode);
         Assert.Contains("\"canAsk\":true", JsonSerializer.Serialize(refused.Details));
         Assert.Equal(403, (await desk.RefusedAsync("out")).StatusCode);
         await desk.SaveAsync(("location", "150"), ("outsideAlert", null), ("multiplePeriods", null));
-        await desk.PunchAsync("out", new(null, 31.6m, 35m, 10));
+        var key = Guid.NewGuid();
+        Assert.True((await desk.PunchAsync("out", new(null, 31.6m, 35m, 10), key: key)).GetProperty("outsideMeters").GetInt32() > 10000);
+        // إعادة الإرسال نفسه بعد انقطاع: التنبيه نفسه بلا حركة جديدة.
+        Assert.True((await desk.PunchAsync("out", key: key)).GetProperty("outsideMeters").GetInt32() > 10000);
         Assert.Equal(1, await desk.CountAsync("StaffAttendanceChecks", "OutsideBranch = 1 AND Side = N'Out' AND DistanceMeters > 10000"));
         Assert.Equal("outsideAlert", Assert.Single((await desk.AlertsAsync()).GetProperty("alerts").EnumerateArray()).GetProperty("key").GetString());
         Assert.Equal(2, (await desk.ManageAsync()).GetProperty("checks").GetArrayLength());

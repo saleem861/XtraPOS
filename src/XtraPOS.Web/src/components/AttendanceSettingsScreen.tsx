@@ -147,7 +147,7 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
                           <input type="checkbox" role="switch" aria-label={item.label} checked={value.on} disabled={!!needs && !value.on} onChange={(event) => change(item, { on: event.target.checked })} />
                         </label>
                         {item.valueKind && value.on ? <AttendanceSettingInput item={item} data={data} client={client} value={value.value ?? ""} onChange={(next) => change(item, { value: next })} /> : null}
-                        {item.key === "location" && value.on ? <BranchPlaces data={data} client={client} onSaved={(id) => setData((current) => current && { ...current, branches: current.branches.map((branch) => (branch.id === id ? { ...branch, hasLocation: true } : branch)) })} /> : null}
+                        {item.key === "location" && value.on ? <BranchPlaces data={data} client={client} range={Number(value.value) || undefined} onSaved={(id, { latitude, longitude }) => setData((current) => current && { ...current, branches: current.branches.map((branch) => (branch.id === id ? { ...branch, hasLocation: true, latitude, longitude } : branch)) })} /> : null}
                         {own(item.key) ? <p className="attendance-own"><span>مخصص هنا</span><button type="button" className="cash-errors-link" onClick={() => inherit(item.key)}>إرجاع إلى الموروث</button></p> : null}
                       </div>
                     );

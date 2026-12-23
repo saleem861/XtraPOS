@@ -1,80 +1,14 @@
 import { Crosshair, MapPin } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createBranchLocationClient, currentPosition, type BranchLocation, type GeoPoint } from "../api/branchLocations";
 import type { DeviceSession } from "../types/setup";
+import { BranchMap } from "./BranchMap";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./branchLocations.css";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message || fallback : fallback;
-}
-
-const TILE = 256;
-
-function worldPixel(point: GeoPoint, zoom: number) {
-  const scale = TILE * 2 ** zoom;
-  const sin = Math.sin((point.latitude * Math.PI) / 180);
-  return {
-    x: ((point.longitude + 180) / 360) * scale,
-    y: (0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * scale,
-  };
-}
-
-function pointAt(x: number, y: number, zoom: number): GeoPoint {
-  const scale = TILE * 2 ** zoom;
-  const n = Math.PI - (2 * Math.PI * y) / scale;
-  return { longitude: (x / scale) * 360 - 180, latitude: (180 / Math.PI) * Math.atan(Math.sinh(n)) };
-}
-
-/** خريطة بسيطة من بلاطات OpenStreetMap: النقر يضع الدبوس في المكان الصحيح إن لم يكن GPS دقيقاً. */
-function TileMap({ point, saved, onPick }: { point: GeoPoint; saved: boolean; onPick: (next: GeoPoint) => void }) {
-  const box = useRef<HTMLDivElement | null>(null);
-  const [zoom, setZoom] = useState(18);
-  const [size, setSize] = useState({ w: 360, h: 300 });
-
-  useEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    const measure = () => setSize({ w: element.clientWidth || 360, h: element.clientHeight || 300 });
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, []);
-
-  const center = worldPixel(point, zoom);
-  const left = center.x - size.w / 2;
-  const top = center.y - size.h / 2;
-  const tiles: { key: string; src: string; x: number; y: number }[] = [];
-  const max = 2 ** zoom;
-  for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + size.w) / TILE); tx += 1) {
-    for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + size.h) / TILE); ty += 1) {
-      if (ty < 0 || ty >= max) continue;
-      const wrapped = ((tx % max) + max) % max;
-      tiles.push({ key: `${zoom}/${tx}/${ty}`, src: `https://tile.openstreetmap.org/${zoom}/${wrapped}/${ty}.png`, x: tx * TILE - left, y: ty * TILE - top });
-    }
-  }
-
-  return (
-    <div
-      ref={box}
-      className="branch-map"
-      role="application"
-      aria-label="الخريطة: انقر لتحريك الدبوس"
-      onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        onPick(pointAt(left + (event.clientX - rect.left), top + (event.clientY - rect.top), zoom));
-      }}
-    >
-      {tiles.map((tile) => <img key={tile.key} src={tile.src} alt="" draggable={false} style={{ left: tile.x, top: tile.y }} />)}
-      <span className={saved ? "branch-map-pin is-saved" : "branch-map-pin"} style={{ left: size.w / 2, top: size.h / 2 }} />
-      <div className="branch-map-zoom" onClick={(event) => event.stopPropagation()}>
-        <button type="button" aria-label="تكبير" onClick={() => setZoom((value) => Math.min(19, value + 1))}>+</button>
-        <button type="button" aria-label="تصغير" onClick={() => setZoom((value) => Math.max(12, value - 1))}>−</button>
-      </div>
-      <span className="branch-map-credit">© OpenStreetMap</span>
-    </div>
-  );
 }
 
 /**
@@ -156,8 +90,8 @@ export function BranchLocationsScreen({ session, context, onBack }: { session: D
     return (
       <section className="card settings-screen branch-locations">
         <ScreenHeader title={`موقع ${chosen.branchName}`} context={context} onBack={() => { setChosen(null); setPoint(null); setMessage(""); setError(""); }} />
-        <p className="inventory-hint">قف داخل المحل واضغط «تحديد الموقع»، ثم «تثبيت الموقع». يمكنك النقر على الخريطة لتصحيح مكان الدبوس.</p>
-        {point ? <TileMap point={point} saved={savedHere} onPick={setPoint} /> : null}
+        <p className="inventory-hint">قف داخل المحل واضغط «تحديد الموقع»، ثم «تثبيت الموقع». اسحب الخريطة أو انقر عليها لتصحيح مكان الدبوس.</p>
+        {point ? <BranchMap point={point} saved={savedHere} onPick={setPoint} /> : null}
         {point ? <p className="branch-location-coords">{point.latitude.toFixed(6)}, {point.longitude.toFixed(6)}</p> : <p className="inventory-hint">لم يُحدَّد موقع لهذا الفرع بعد.</p>}
         {message ? <p className="inventory-hint" role="status">{message}</p> : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}

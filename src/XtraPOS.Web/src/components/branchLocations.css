@@ -13,8 +13,8 @@
   border: 1px solid var(--xp-border, #d5e1ee);
   border-radius: 14px;
   background: #e8eef3;
-  touch-action: manipulation;
-  cursor: crosshair;
+  touch-action: none;
+  cursor: grab;
   direction: ltr;
 }
 .branch-map img { position: absolute; width: 256px; height: 256px; max-width: none; user-select: none; pointer-events: none; }
@@ -30,6 +30,7 @@
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
   pointer-events: none;
 }
+.branch-map-range { position: absolute; transform: translate(-50%, -50%); border: 2px solid #0d63d8; border-radius: 50%; background: rgb(13 99 216 / 14%); pointer-events: none; }
 .branch-map-pin.is-saved { background: #0d63d8; }
 .branch-map-zoom { position: absolute; top: 8px; left: 8px; display: flex; flex-direction: column; gap: 4px; }
 .branch-map-zoom button {
