@@ -29,7 +29,7 @@ public sealed record AttendanceSummary(
     Guid EmployeeId, string EmployeeName, int WorkDays, int CompletedMinutes, int? AverageMinutes, int RunningMinutes, int Incomplete, int Forgotten, int Corrected);
 
 /// <summary>قواعد امتداد الفترة: بعد منتصف الليل، وأقصى مدة مفتوحة بالساعات.</summary>
-public readonly record struct ShiftRules(bool Overnight, int MaxOpenHours = AttendanceRules.DefaultMaxOpenHours)
+public readonly record struct ShiftRules(bool Overnight, int MaxOpenHours = AttendanceRules.DefaultMaxOpenHours, (int Hour, TimeZoneInfo Zone)? NewDay = null)
 {
     public static implicit operator ShiftRules(bool overnight) => new(overnight);
 }
@@ -50,6 +50,7 @@ public static class AttendanceRules
 
     /// <summary>حضور أقدم من هذا بلا انصراف لا يُعد «على رأس العمل» ما لم يؤكد الموظف ذلك. لا يُفترض له وقت انصراف إلا عند تفعيل الإغلاق التلقائي.</summary>
     public const int DefaultMaxOpenHours = 16;
+    private const int NightShiftHours = 12;
 
     public static string StateOf(AttendancePeriod period, DateTime now, DateOnly today, ShiftRules shifts)
     {
@@ -59,9 +60,18 @@ public static class AttendanceRules
         return now < OpenUntil(period, shifts) ? Working : Incomplete;
     }
 
-    /// <summary>آخر وقت تبقى فيه الفترة المفتوحة «على رأس العمل»، من الحضور أو من آخر تأكيد.</summary>
-    public static DateTime OpenUntil(AttendancePeriod period, ShiftRules shifts) =>
-        (period.ConfirmedOpenAt is DateTime confirmed && confirmed > period.InAt ? confirmed : period.InAt).AddHours(shifts.MaxOpenHours);
+    /// <summary>
+    /// آخر وقت تبقى فيه الفترة المفتوحة «على رأس العمل». من بقي حتى الثالثة أو الرابعة فجراً ما زال على رأس العمل حتى «بداية اليوم الجديد»،
+    /// ومن حضر بعدها صباحاً يُسأل عن انصراف أمس. من بدأ ليلاً يبقى مفتوحاً نصف يوم على الأقل، ومن أكد أنه ما زال يعمل يُحسب من تأكيده.
+    /// </summary>
+    public static DateTime OpenUntil(AttendancePeriod period, ShiftRules shifts)
+    {
+        if (period.ConfirmedOpenAt is DateTime confirmed && confirmed > period.InAt) return confirmed.AddHours(shifts.MaxOpenHours);
+        if (shifts.NewDay is not (int hour, TimeZoneInfo zone)) return period.InAt.AddHours(shifts.MaxOpenHours);
+        var morning = ToUtc(period.WorkDate.AddDays(1), $"{hour:00}:00", zone)!.Value;
+        var night = period.InAt.AddHours(NightShiftHours);
+        return morning > night ? morning : night;
+    }
 
     public static AttendancePeriod Evaluate(AttendancePeriod period, DateTime now, DateOnly today, ShiftRules shifts)
     {

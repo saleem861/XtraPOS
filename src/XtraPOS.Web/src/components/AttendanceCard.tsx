@@ -131,12 +131,13 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       pending.current = null;
       setPrevious(null);
       apply(next);
-      const last = next.finished.at(-1);
+      // الانصراف بعد منتصف الليل يُحسب على يوم الحضور، فلا يظهر ضمن دوام اليوم.
+      const last = [...next.periods, ...next.finished].find((period) => period.id === current?.id);
       setNotice({
         kind: "ok",
         text: extra.previous === "stillWorking" ? "أنت على رأس العمل."
           : action === "in" ? `تم تسجيل حضورك ${next.current ? clock12(next.current.inAt, timeZone) : ""}`
-            : `تم تسجيل انصرافك ${last?.outAt ? clock12(last.outAt, timeZone) : ""}`,
+            : `تم تسجيل انصرافك ${clock12(last?.outAt ?? next.now, timeZone)}`,
       });
     } catch (failure) {
       passkey.current = null;
@@ -193,7 +194,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       {canPunch ? (
         <AttendanceSlider
           key={action}
-          direction={action === "in" ? "right" : "left"}
+          direction={action === "in" ? "left" : "right"}
           label={action === "out" ? "اسحب لتسجيل الانصراف" : done ? "اسحب لتسجيل حضور جديد" : "اسحب لتسجيل الحضور"}
           busy={busy}
           busyLabel="جاري التسجيل…"

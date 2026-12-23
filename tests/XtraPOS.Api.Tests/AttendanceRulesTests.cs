@@ -53,6 +53,29 @@ public sealed class AttendanceRulesTests
         Assert.Equal(AttendanceRules.Incomplete, AttendanceRules.StateOf(night with { NeedsReview = true }, Now, Today, true));
     }
 
+    [Fact]
+    public void A_shift_stays_open_past_midnight_until_the_new_day_begins()
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Hebron");
+        var date = new DateOnly(2026, 12, 20);
+        DateTime At(int day, string time) => AttendanceRules.ToUtc(date.AddDays(day), time, zone)!.Value;
+        var shifts = new AttendanceSettings().Shifts;
+        AttendancePeriod From(string time) => new() { WorkDate = date, InAt = At(0, time) };
+        string State(string start, string time, ShiftRules rules) => AttendanceRules.StateOf(From(start), At(1, time), date.AddDays(1), rules);
+        Assert.Equal(AttendanceRules.Working, State("08:00", "04:00", shifts));
+        Assert.Equal(20 * 60, AttendanceRules.Evaluate(From("08:00"), At(1, "04:00"), date.AddDays(1), shifts).Minutes);
+        // نسي الانصراف: يُسأل عند حضوره في صباح اليوم التالي.
+        foreach (var start in new[] { "08:00", "15:00", "18:00" }) Assert.Equal(AttendanceRules.Incomplete, State(start, "09:00", shifts));
+        // مناوبة ليلية.
+        Assert.Equal(AttendanceRules.Working, State("22:00", "07:30", shifts));
+        // الساعة قابلة للتغيير.
+        var five = new AttendanceSettings(new Dictionary<string, AttendanceSettingValue> { ["newDay"] = new(true, "5") }).Shifts;
+        Assert.Equal(AttendanceRules.Working, State("08:00", "05:30", shifts));
+        Assert.Equal(AttendanceRules.Incomplete, State("08:00", "05:30", five));
+        // حد وضعه المدير يُحترم كما هو.
+        Assert.Equal(AttendanceRules.Incomplete, State("08:00", "04:00", new ShiftRules(true, 14)));
+    }
+
     [Theory]
     [InlineData(6, 14, true)]
     [InlineData(4, 7, true)]

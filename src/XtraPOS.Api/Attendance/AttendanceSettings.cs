@@ -38,6 +38,7 @@ public sealed class AttendanceSettings
         new("confirmPunch", GeneralSection, "طلب تأكيد قبل التسجيل", false),
         new("multiplePeriods", GeneralSection, "السماح بأكثر من فترة دوام يومياً", false),
         new("overnight", GeneralSection, "السماح بالدوام بعد منتصف الليل", true, General: true),
+        new("newDay", GeneralSection, "بداية يوم الدوام الجديد: من لم يسجل انصرافه قبلها يُسأل عنه عند حضوره", true, "number", "الساعة صباحاً", "6", Max: 11, General: true, Needs: ["overnight"]),
         new("liveDuration", GeneralSection, "إظهار مدة الدوام المباشرة", true),
         new("supervisorSettings", GeneralSection, "السماح للمشرف بتعديل إعدادات فروعه", false, General: true),
 
@@ -92,7 +93,9 @@ public sealed class AttendanceSettings
     /// <summary>المحفوظ كما هو، بلا الافتراضي.</summary>
     public IReadOnlyDictionary<string, AttendanceSettingValue> Saved => saved;
 
-    public ShiftRules Shifts => new(On("overnight"), Number("maxOpen") ?? AttendanceRules.DefaultMaxOpenHours);
+    public ShiftRules Shifts => Number("maxOpen") is int hours
+        ? new(On("overnight"), hours)
+        : new(On("overnight"), NewDay: On("overnight") && Number("newDay") is int hour ? (hour, AttendanceStore.Zone) : null);
 
     /// <summary>طبقة أخص فوق هذه: ما حُدد فيها يغلب، والباقي موروث. الإعدادات العامة لا تُخصص.</summary>
     public AttendanceSettings With(AttendanceSettings specific)

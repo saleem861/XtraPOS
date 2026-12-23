@@ -73,8 +73,8 @@ describe("«دوامي» card", () => {
     render(<Card />);
     expect(await screen.findByText("لم تسجل حضورك بعد")).toBeTruthy();
     const thumb = await slider("اسحب لتسجيل الحضور");
-    swipe(thumb, 100);
-    swipe(thumb, 100);
+    swipe(thumb, -100);
+    swipe(thumb, -100);
     expect(await screen.findByText("على رأس العمل")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("تم تسجيل حضورك 08:15 صباحاً");
@@ -89,14 +89,14 @@ describe("«دوامي» card", () => {
   it("a tap, a short drag or a drag the wrong way records nothing", async () => {
     const calls = stub((call) => ({ body: call.method === "POST" ? mine({ state: "done", finished: [finished] }) : working }));
     render(<Card />);
-    // الانصراف إلى اليسار.
+    // الانصراف من أقصى اليسار إلى أقصى اليمين.
     const thumb = await slider("اسحب لتسجيل الانصراف");
     fireEvent.click(thumb);
     swipe(thumb, 0);
-    swipe(thumb, -60);
-    swipe(thumb, 100);
+    swipe(thumb, 90);
+    swipe(thumb, -100);
     expect(calls.filter((call) => call.path === "/punch")).toHaveLength(0);
-    swipe(thumb, -95);
+    swipe(thumb, 100);
     expect(await screen.findByText("انتهى دوامك")).toBeTruthy();
     expect(calls.filter((call) => call.path === "/punch")).toHaveLength(1);
   });
@@ -111,10 +111,10 @@ describe("«دوامي» card", () => {
       .mockResolvedValue({ rawId: bytes, response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes } });
     vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { credentials: { get } }));
     render(<Card />);
-    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    swipe(await slider("اسحب لتسجيل الحضور"), -100);
     expect((await screen.findByRole("alert")).textContent).toContain("لم يُسجَّل شيء");
     expect(calls.filter((call) => call.path === "/punch")).toHaveLength(0);
-    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    swipe(await slider("اسحب لتسجيل الحضور"), -100);
     await screen.findByText("على رأس العمل");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(calls.filter((call) => call.path === "/passkey")).toHaveLength(2);
@@ -129,9 +129,9 @@ describe("«دوامي» card", () => {
       return tries === 1 ? new Error("network") : { body: working };
     });
     render(<Card />);
-    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    swipe(await slider("اسحب لتسجيل الحضور"), -100);
     expect((await screen.findByRole("alert")).textContent).toContain("لن تُسجَّل الحركة مرتين");
-    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    swipe(await slider("اسحب لتسجيل الحضور"), -100);
     await screen.findByText("على رأس العمل");
     const keys = calls.filter((call) => call.path === "/punch").map((call) => call.body?.key);
     expect(keys).toHaveLength(2);
@@ -141,7 +141,7 @@ describe("«دوامي» card", () => {
   it("asks about an open earlier shift and offers the three choices", async () => {
     const calls = stub((call) => ({ body: call.method === "POST" ? working : mine({ previous: period({ workDate: "2026-12-22", inAt: "2026-12-22T06:00:00Z", state: "Incomplete", minutes: null }) }) }));
     render(<Card />);
-    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    swipe(await slider("اسحب لتسجيل الحضور"), -100);
     const dialog = screen.getByRole("dialog");
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
     expect(within(dialog).getByText("ما زلت على رأس العمل")).toBeTruthy();

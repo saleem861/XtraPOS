@@ -56,6 +56,29 @@ public sealed class AttendanceFlowTests
     private static DateOnly LocalToday => AttendanceRules.LocalDay(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Hebron"));
 
     [Fact]
+    public async Task Leaving_after_midnight_closes_the_same_shift_on_the_day_it_began()
+    {
+        if (await OpenAsync("AttendanceNight") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.PunchAsync("in");
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(HOUR, -11, InAt), OriginalIn = DATEADD(HOUR, -11, InAt), WorkDate = DATEADD(DAY, -1, WorkDate);");
+        var night = await desk.MineAsync();
+        Assert.Equal("working", night.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, night.GetProperty("previous").ValueKind);
+
+        var today = await desk.RunAsync(service => service.ManageAsync(ManagerActor, true, null, null, CancellationToken.None));
+        Assert.Equal(1, today.GetProperty("working").GetArrayLength());
+
+        await desk.PunchAsync("out");
+        var began = LocalToday.AddDays(-1);
+        var day = await desk.RunAsync(service => service.ManageAsync(ManagerActor, true, began, began, CancellationToken.None));
+        var period = Assert.Single(day.GetProperty("periods").EnumerateArray());
+        Assert.Equal("Completed", period.GetProperty("state").GetString());
+        Assert.InRange(period.GetProperty("minutes").GetInt32(), 660, 661);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+    }
+
+    [Fact]
     public async Task A_punch_without_the_required_fingerprint_records_nothing()
     {
         if (await OpenAsync("AttendanceFingerprint") is not var (central, desk)) return;

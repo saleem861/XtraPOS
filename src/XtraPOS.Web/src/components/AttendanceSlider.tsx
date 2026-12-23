@@ -1,13 +1,13 @@
 import { ChevronsLeft, ChevronsRight, LoaderCircle } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
-/** يكتمل السحب عند هذا الجزء من المسار؛ أقل منه يعود المقبض مكانه ولا يُسجَّل شيء. */
-const COMPLETE = 0.85;
+/** يُسحب من أقصى الطرف إلى أقصى الطرف الآخر؛ أقل من ذلك يعود المقبض مكانه ولا يُسجَّل شيء. */
+const COMPLETE = 0.95;
 const KEY_STEP = 0.25;
 
 /**
  * سحب بدل الضغط (المالك 23 ديسمبر 2026): لمسة سريعة بالخطأ لا تسجل حضوراً ولا انصرافاً.
- * الحضور يُسحب إلى اليمين والانصراف إلى اليسار، والأسهم تدل على الاتجاه.
+ * الدائرة عند الطرف الأيمن للحضور وتُسحب إلى اليسار، وعند الأيسر للانصراف وتُسحب إلى اليمين.
  */
 export function AttendanceSlider({ label, direction, busy, busyLabel, onStart, onComplete }: {
   label: string;
