@@ -49,39 +49,54 @@ public sealed class VariableCostRulesTests
     }
 
     [Fact]
-    public void BasisWindow_IsTheLastSevenDays()
+    public void BasisWindow_IsTheLastThirtyFiveDays()
     {
-        Assert.Equal((Dec(16), Dec(22)), VariableCostRules.BasisWindow([Dec(1), Dec(16), Dec(23)], Dec(22)));
-        // لا شيء في الأسبوع: آخر أسبوع قبله فيه مصاريف، وإلا أول أسبوع بعده.
-        Assert.Equal((Dec(9), Dec(15)), VariableCostRules.BasisWindow([Dec(1), Dec(15)], Dec(22)));
-        Assert.Equal((Dec(23), Dec(29)), VariableCostRules.BasisWindow([Dec(23), Dec(25)], Dec(22)));
+        Assert.Equal((new DateOnly(2026, 11, 18), Dec(22)), VariableCostRules.BasisWindow([new DateOnly(2026, 11, 18), Dec(23)], Dec(22)));
+        // لا شيء في الفترة: آخر فترة قبلها فيها مصاريف، وإلا أول فترة بعدها.
+        Assert.Equal((new DateOnly(2026, 10, 14), new DateOnly(2026, 11, 17)), VariableCostRules.BasisWindow([new DateOnly(2026, 11, 17)], Dec(22)));
+        Assert.Equal((Dec(23), new DateOnly(2027, 1, 26)), VariableCostRules.BasisWindow([Dec(23), Dec(25)], Dec(22)));
         Assert.Null(VariableCostRules.BasisWindow([], Dec(22)));
     }
 
     [Fact]
-    public void Week_SumsEachCategoryAndMovesForwardEveryDay()
+    public void MonthlyWages_AreAlwaysInsideTheWindowEvenWhenThePayDayMoves()
+    {
+        // دُفع يوم 29 نوفمبر ثم 31 ديسمبر: لا يوم بينهما بلا رواتب.
+        List<VariableCostEntry> entries =
+        [
+            new(new DateOnly(2026, 11, 29), VariableCostRules.Wages, 6_000m, null),
+            new(Dec(31), VariableCostRules.Wages, 6_000m, null),
+        ];
+        for (var end = new DateOnly(2026, 11, 29); end <= new DateOnly(2027, 1, 31); end = end.AddDays(1))
+        {
+            Assert.Equal(end, VariableCostRules.Recent(entries, end).Basis!.Value.To);
+        }
+    }
+
+    [Fact]
+    public void Recent_SumsEachCategoryAndMovesForwardEveryDay()
     {
         List<VariableCostEntry> entries =
         [
-            new(Dec(15), VariableCostRules.Wages, 5_000m, null),
-            new(Dec(16), VariableCostRules.Wages, 700m, null),
+            new(new DateOnly(2026, 11, 17), VariableCostRules.Wages, 5_000m, null),
+            new(new DateOnly(2026, 11, 18), VariableCostRules.Wages, 700m, null),
             new(Dec(19), VariableCostRules.Wages, 2_800m, null),
             new(Dec(19), VariableCostRules.Electricity, 200m, Shop1),
             new(Dec(23), VariableCostRules.Wages, 9_000m, null),
         ];
-        var (basis, totals) = VariableCostRules.Week(entries, Dec(22));
-        Assert.Equal((Dec(16), Dec(22)), basis);
+        var (basis, totals) = VariableCostRules.Recent(entries, Dec(22));
+        Assert.Equal((new DateOnly(2026, 11, 18), Dec(22)), basis);
         Assert.Equal(3_500m, totals.Single(total => total.Category == VariableCostRules.Wages).Total);
         Assert.Equal(Shop1, totals.Single(total => total.Category == VariableCostRules.Electricity).BranchId);
 
         var report = ProfitLossRules.Build(new ProfitLossInput(
             Dec(22), Dec(22), null, [new BranchSales(Shop1, "Shop1", 10, 5_000m, 5_000m, 1_500m)], [], totals, basis!.Value.From, basis.Value.To, "النفقات"));
         var wages = report.Expenses.Single(expense => expense.Name == VariableCostRules.Wages);
-        Assert.Equal(500m, wages.PerDay);
-        Assert.Equal("3,500 ÷ 7 أيام (من 2026-12-16 إلى 2026-12-22)", wages.Basis);
-        Assert.Contains("2026-12-16", report.VariableBasis);
+        Assert.Equal(100m, wages.PerDay);
+        Assert.Equal("3,500 ÷ 35 يوماً (من 2026-11-18 إلى 2026-12-22)", wages.Basis);
+        Assert.Contains("2026-11-18", report.VariableBasis);
 
-        // في اليوم التالي يتقدّم الأسبوع يوماً.
-        Assert.Equal(11_800m, VariableCostRules.Week(entries, Dec(23)).Totals.Single(total => total.Category == VariableCostRules.Wages).Total);
+        // في اليوم التالي تتقدّم الفترة يوماً: يخرج 18 نوفمبر ويدخل 23 ديسمبر.
+        Assert.Equal(11_800m, VariableCostRules.Recent(entries, Dec(23)).Totals.Single(total => total.Category == VariableCostRules.Wages).Total);
     }
 }

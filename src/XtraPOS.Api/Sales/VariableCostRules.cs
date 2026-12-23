@@ -4,12 +4,12 @@ namespace XtraPOS.Api.Sales;
 public sealed record VariableCostEntry(DateOnly Date, string Category, decimal Amount, Guid? BranchId);
 
 /// <summary>
-/// المصاريف المتغيرة في «تقرير الربح والخسارة» (المالك 23 ديسمبر 2026: «لازم ينحسبو باستمرار من آخر أسبوع»):
-/// المدفوع فعلياً في آخر 7 أيام ÷ 7. قواعد بحتة قابلة للاختبار.
+/// المصاريف المتغيرة في «تقرير الربح والخسارة» (المالك 23 ديسمبر 2026): المدفوع فعلياً في آخر 35 يوماً ÷ 35،
+/// وتتقدم الفترة يومياً. 35 يوماً (5 أسابيع كاملة) حتى تدخل فيها دائماً دفعة رواتب أول الشهر ولو تأخر موعدها يوماً أو يومين. قواعد بحتة قابلة للاختبار.
 /// </summary>
 public static class VariableCostRules
 {
-    public const int BasisDays = 7;
+    public const int BasisDays = 35;
     public const string Wages = "رواتب ويوميات";
     public const string Electricity = "كهرباء";
     public const string Transport = "مواصلات ونقل";
@@ -50,11 +50,11 @@ public static class VariableCostRules
         return HasAny(words, TransportWords) ? Transport : null;
     }
 
-    /// <summary>آخر يوم في أسبوع الحساب: نهاية التقرير، لكن اليوم الجاري لا يدخل لأنه لم يكتمل.</summary>
+    /// <summary>آخر يوم في فترة الحساب: نهاية التقرير، لكن اليوم الجاري لا يدخل لأنه لم يكتمل.</summary>
     public static DateOnly BasisEnd(DateOnly reportTo, DateOnly today) => reportTo < today ? reportTo : today.AddDays(-1);
 
     /// <summary>
-    /// أسبوع الحساب: 7 أيام تنتهي في end. إذا لم يُسجّل فيها شيء: آخر أسبوع قبلها فيه مصاريف، وإلا أول أسبوع بعدها.
+    /// فترة الحساب: 35 يوماً تنتهي في end. إذا لم يُسجّل فيها شيء: آخر فترة قبلها فيها مصاريف، وإلا أول فترة بعدها.
     /// </summary>
     public static (DateOnly From, DateOnly To)? BasisWindow(IEnumerable<DateOnly> dates, DateOnly end)
     {
@@ -69,8 +69,8 @@ public static class VariableCostRules
         return next is DateOnly after ? (after, after.AddDays(BasisDays - 1)) : null;
     }
 
-    /// <summary>أسبوع الحساب ومجموع كل فئة فيه.</summary>
-    public static ((DateOnly From, DateOnly To)? Basis, List<VariableCostTotal> Totals) Week(IReadOnlyCollection<VariableCostEntry> entries, DateOnly end)
+    /// <summary>فترة الحساب ومجموع كل فئة فيه.</summary>
+    public static ((DateOnly From, DateOnly To)? Basis, List<VariableCostTotal> Totals) Recent(IReadOnlyCollection<VariableCostEntry> entries, DateOnly end)
     {
         var basis = BasisWindow(entries.Select(entry => entry.Date), end);
         if (basis is not (DateOnly from, DateOnly to)) return (null, []);

@@ -221,7 +221,7 @@ public static class ProfitLossEndpoints
     }
 
     /// <summary>
-    /// المصاريف المتغيرة المدفوعة في آخر أسبوع حتى end: نفقات الجرار ودفعات حسابات «رواتب» و«مواصلات» من VellPOS،
+    /// المصاريف المتغيرة المدفوعة في آخر 35 يوماً حتى end: نفقات الجرار ودفعات حسابات «رواتب» و«مواصلات» من VellPOS،
     /// وقبلها (حتى 12 ديسمبر 2026) المستورد من النظام القديم. النفقة المعكوسة وعكسها لا يُحسبان.
     /// المدفوع من المخزن على الشركة كلها (يُوزّع بنسبة المبيعات)، والمدفوع من فرع بيع عليه وحده.
     /// </summary>
@@ -272,7 +272,7 @@ public static class ProfitLossEndpoints
 
         await reader.NextResultAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) Add(DateOnly.FromDateTime(reader.GetDateTime(0)), VariableCostRules.CategoryOfSupplier(reader.GetString(1)));
-        return VariableCostRules.Week(entries, end);
+        return VariableCostRules.Recent(entries, end);
     }
 
     private static async Task<List<(Guid Id, string Name)>> BranchesAsync(SqlConnection central, Guid business, CancellationToken cancellationToken)
