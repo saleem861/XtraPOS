@@ -21,7 +21,9 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
 
     /// <param name="Key">معرّف الضغطة: إعادة الإرسال بعد انقطاع لا تُسجَّل مرتين.</param>
     /// <param name="Previous">قرار الدوام السابق المفتوح: setOut أو stillWorking أو review.</param>
-    public sealed record PunchRequest(string? Action, Guid Key, string? Previous, DateOnly? PreviousOutDate, string? PreviousOutTime);
+    public sealed record PunchRequest(string? Action, Guid Key, string? Previous, DateOnly? PreviousOutDate, string? PreviousOutTime, PunchPasskey? Passkey = null);
+
+    public sealed record PunchPasskey(string? Challenge, string? CredentialId, string? ClientDataJSON, string? AuthenticatorData, string? Signature);
 
     public sealed record CorrectionRequest(string? Kind, Guid? AttendanceId, DateOnly? Date, string? InTime, string? OutTime, string? Reason);
 
@@ -32,7 +34,8 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
         return await ReadMineAsync(central, actor, from, to, cancellationToken);
     }
 
-    public async Task<object> PunchAsync(PosDeviceContext actor, PunchRequest request, CancellationToken cancellationToken)
+    /// <param name="confirm">التأكيد ببصمة الهاتف: يرمي إن كانت مطلوبة ولم تصح.</param>
+    public async Task<object> PunchAsync(PosDeviceContext actor, PunchRequest request, CancellationToken cancellationToken, Func<Task>? confirm = null)
     {
         if (request.Action is not ("in" or "out") || request.Key == Guid.Empty) throw new AttendanceException("طلب التسجيل غير مكتمل.");
         await using var central = await OpenDatabaseAsync(cancellationToken);
@@ -44,6 +47,7 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
             if (!settings.On("enabled")) throw new AttendanceException("نظام الدوام غير مفعّل.", StatusCodes.Status409Conflict);
             if (!await KeyUsedAsync(central, transaction, actor, request.Key, cancellationToken))
             {
+                if (confirm is not null && settings.On("fingerprint")) await confirm();
                 var now = await NowAsync(central, transaction, cancellationToken);
                 var open = await PeriodsAsync(central, transaction, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.OutAt IS NULL AND period.NeedsReview = 0",
                     now, settings.Shifts, cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId));

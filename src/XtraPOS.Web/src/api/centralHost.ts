@@ -304,14 +304,14 @@ export function clearFollowerDevice(): void {
 const PASSKEY_KEY = (deviceId: string) => `xtrapos.centralHost.passkey.${deviceId}`;
 const PASSKEY_DISMISSED_KEY = (deviceId: string) => `xtrapos.centralHost.passkeyDismissed.${deviceId}`;
 
-function toBase64Url(buffer: ArrayBuffer): string {
+export function toBase64Url(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
   return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function fromBase64Url(value: string): ArrayBuffer {
+export function fromBase64Url(value: string): ArrayBuffer {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
   const text = atob(padded);
   const bytes = new Uint8Array(text.length);

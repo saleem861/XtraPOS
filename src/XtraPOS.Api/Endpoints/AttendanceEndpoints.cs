@@ -1,4 +1,6 @@
 using XtraPOS.Api.Attendance;
+using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Customers;
 using XtraPOS.Api.Security;
 
 namespace XtraPOS.Api.Endpoints;
@@ -16,7 +18,9 @@ public static class AttendanceEndpoints
         mine.MapGet("/mine", (DateOnly? from, DateOnly? to, HttpContext http, AuthService auth, AttendanceService service, CancellationToken token) =>
             SelfAsync(http, auth, actor => service.MineAsync(actor, from, to, token), token));
         mine.MapPost("/punch", (AttendanceService.PunchRequest body, HttpContext http, AuthService auth, AttendanceService service, CancellationToken token) =>
-            SelfAsync(http, auth, actor => service.PunchAsync(actor, body, token), token));
+            SelfAsync(http, auth, actor => service.PunchAsync(actor, body, token, () => ConfirmAsync(http, actor, body.Passkey, token)), token));
+        mine.MapPost("/passkey", (HttpContext http, AuthService auth, CancellationToken token) =>
+            SelfAsync(http, auth, actor => PasskeyAsync(http, actor, token), token));
         mine.MapPost("/requests", (AttendanceService.CorrectionRequest body, HttpContext http, AuthService auth, AttendanceService service, CancellationToken token) =>
             SelfAsync(http, auth, actor => service.RequestAsync(actor, body, token), token));
         mine.MapPost("/requests/{id:guid}/cancel", (Guid id, HttpContext http, AuthService auth, AttendanceService service, CancellationToken token) =>
@@ -44,6 +48,41 @@ public static class AttendanceEndpoints
             LeadAsync(http, auth, permissions, (actor, all) => service.SaveGroupAsync(actor, all, body, token), token));
         manage.MapPost("/groups/{id:guid}/remove", (Guid id, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.RemoveGroupAsync(actor, all, id, token), token));
+    }
+
+    /// <summary>
+    /// تأكيد الحركة ببصمة الهاتف: available على الهواتف المربوطة فقط، وenabled إن كان للموظف بصمة على هذا الهاتف.
+    /// </summary>
+    private static async Task<object> PasskeyAsync(HttpContext http, PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        if (CentralHostEndpoints.Passkeys(http) is not { } passkeys) return new { available = false, enabled = false };
+        var options = await passkeys.PunchOptionsAsync(actor.DeviceId, actor.UserId, cancellationToken);
+        return options is null
+            ? new { available = true, enabled = false }
+            : new { available = true, enabled = true, challenge = options.Value.Challenge, rpId = CentralHostEndpoints.RelyingParty(http), credentials = options.Value.Credentials };
+    }
+
+    /// <summary>من له بصمة على هذا الهاتف لا تُسجَّل حركته إلا بها. جهاز بلا بصمة: السحب وحده يكفي.</summary>
+    private static async Task ConfirmAsync(HttpContext http, PosDeviceContext actor, AttendanceService.PunchPasskey? proof, CancellationToken cancellationToken)
+    {
+        if (CentralHostEndpoints.Passkeys(http) is not { } passkeys) return;
+        if (proof is null)
+        {
+            var (exists, fresh) = await passkeys.FindAsync(actor.DeviceId, actor.UserId, cancellationToken);
+            if (!exists || fresh) return;
+            throw new AttendanceException("أكّد ببصمتك لتسجيل الدوام.", StatusCodes.Status403Forbidden, new { fingerprint = true });
+        }
+
+        try
+        {
+            await passkeys.VerifyAsync(
+                "attendance", actor.UserId, actor.DeviceId, proof.Challenge ?? "", proof.CredentialId ?? "", CentralHostEndpoints.ClientText(proof.ClientDataJSON),
+                proof.AuthenticatorData ?? "", proof.Signature ?? "", CentralHostEndpoints.RelyingParty(http), CentralHostEndpoints.PasskeyOrigins(http), cancellationToken);
+        }
+        catch (Exception exception) when (exception is PasskeyRejectedException or CentralHostException)
+        {
+            throw new AttendanceException(exception.Message, StatusCodes.Status403Forbidden, new { fingerprint = true });
+        }
     }
 
     /// <summary>ملف Excel لما هو معروض في الشاشة نفسها (كتقارير المبيعات).</summary>

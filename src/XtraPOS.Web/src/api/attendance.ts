@@ -177,12 +177,25 @@ export interface AttendanceLogEntry {
   createdAt: string;
 }
 
+/** توقيع بصمة الهاتف (WebAuthn) لتأكيد الحركة. */
+export interface PunchPasskey { challenge: string; credentialId: string; clientDataJSON: string; authenticatorData: string; signature: string }
+export interface PasskeyOptions {
+  /** هاتف مربوط يمكن تأكيد حركاته بالبصمة. */
+  available: boolean;
+  /** للموظف بصمة مفعّلة على هذا الهاتف. */
+  enabled: boolean;
+  challenge?: string;
+  rpId?: string;
+  credentials?: string[];
+}
+
 export interface PunchInput {
   action: "in" | "out";
   key: string;
   previous?: "setOut" | "stillWorking" | "review";
   previousOutDate?: string;
   previousOutTime?: string;
+  passkey?: PunchPasskey;
 }
 
 export interface CorrectionInput {
@@ -209,7 +222,7 @@ export interface DecisionInput { action: "approve" | "reject"; date?: string; in
 /** status = 0: لم يصل رد من الخادم، فقد تكون العملية وصلت أو لم تصل. */
 export class AttendanceError extends SetupClientError {
   readonly status: number;
-  readonly details: { id?: string; inAt?: string; workDate?: string } | null;
+  readonly details: { id?: string; inAt?: string; workDate?: string; fingerprint?: boolean } | null;
 
   constructor(message: string, status: number, details: AttendanceError["details"] = null) {
     super(message);
@@ -250,6 +263,7 @@ export function createAttendanceClient(session: DeviceSession) {
   return {
     mine: (from?: string, to?: string) => json<MyAttendance>(`/mine${range(from, to)}`),
     punch: (input: PunchInput) => json<MyAttendance>("/punch", "POST", input),
+    passkey: () => json<PasskeyOptions>("/passkey", "POST"),
     request: (input: CorrectionInput) => json<MyAttendance>("/requests", "POST", input),
     cancelRequest: (id: string) => json<MyAttendance>(`/requests/${id}/cancel`, "POST"),
     seen: () => json<unknown>("/requests/seen", "POST"),
