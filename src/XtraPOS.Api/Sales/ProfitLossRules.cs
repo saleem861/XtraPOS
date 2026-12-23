@@ -8,7 +8,7 @@ public sealed record BranchSales(Guid BranchId, string BranchName, int SaleCount
 /// <summary>بند تكلفة ثابتة دورية. BranchId null = على الشركة كلها (يُوزّع على الفروع بنسبة مبيعاتها).</summary>
 public sealed record FixedCostItem(string Name, decimal Amount, string PeriodType, Guid? BranchId);
 
-/// <summary>مجموع تكلفة متغيرة فعلية لفئة في أسبوع الحساب (أجور، رواتب، كهرباء...). BranchId null = على الشركة.</summary>
+/// <summary>مجموع تكلفة متغيرة فعلية لفئة في فترة الحساب (أجور، رواتب، كهرباء...). BranchId null = على الشركة.</summary>
 public sealed record VariableCostTotal(string Category, decimal Total, Guid? BranchId);
 
 public sealed record ProfitLossInput(
@@ -56,7 +56,7 @@ public sealed record ProfitLossReport(
 
 /// <summary>
 /// «تقرير الربح والخسارة» (المالك 13 ديسمبر 2026): المبيعات والربح من المركز، والتكاليف الثابتة من «التكاليف الثابتة»،
-/// والمتغيرة (يوميات، رواتب، كهرباء...) من متوسطها اليومي في آخر أسبوع (<see cref="VariableCostRules"/>). قواعد بحتة قابلة للاختبار.
+/// والمتغيرة (يوميات، رواتب، كهرباء...) من متوسطها اليومي في آخر 35 يوماً (<see cref="VariableCostRules"/>). قواعد بحتة قابلة للاختبار.
 /// </summary>
 public static class ProfitLossRules
 {
@@ -117,7 +117,7 @@ public static class ProfitLossRules
             var total = group.Sum(cost => cost.Total * ScopeShare(cost.BranchId));
             var perDay = total / basisDays;
             if (perDay == 0) continue;
-            expenses.Add(new ProfitLossExpense(group.Key, "متغيرة", Round(perDay * days), Round(perDay), $"{Money(total)} ÷ {basisDays} أيام ({basisText})"));
+            expenses.Add(new ProfitLossExpense(group.Key, "متغيرة", Round(perDay * days), Round(perDay), $"{Money(total)} ÷ {basisDays} يوماً ({basisText})"));
         }
 
         foreach (var cost in input.FixedCosts)
@@ -276,7 +276,7 @@ public static class ProfitLossRules
             reasons,
             recommendation,
             actions,
-            basisDays > 0 ? $"المصاريف المتغيرة = المدفوع فعلياً {basisText} ÷ {basisDays} أيام ({input.VariableSource})." : null,
+            basisDays > 0 ? $"المصاريف المتغيرة = المدفوع فعلياً {basisText} ÷ {basisDays} يوماً ({input.VariableSource})." : null,
             notes);
     }
 
