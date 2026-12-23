@@ -29,19 +29,31 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     /// <summary>وجهة ثابتة «سلفة على الراتب الشهري» على كل القواعد، وتُحسب مع الرواتب. انظر SalaryAdvanceDestination.sql.</summary>
     public static readonly Guid SalaryAdvanceDestinationId = new("3DB40A23-2C19-488E-9792-1C7F04B4BC65");
     public const string SalaryAdvanceDestinationName = "سلفة على الراتب الشهري";
+    public const string SalaryAdvanceForbidden = "«سلفة على الراتب الشهري» للمدير والمشرف فقط.";
+
+    /// <summary>السلفة تظهر للمدير والمشرف فقط (المالك 23 ديسمبر 2026)، حتى لو مُنح موظف آخر صلاحية النفقات.</summary>
+    public static bool MaySeeSalaryAdvance(CurrentUserResponse? user) =>
+        user is not null && user.Roles.Any(role => role.RoleCode is RoleCodes.Admin or RoleCodes.Supervisor);
+
+    public const string AddDestinationForbidden = "إضافة وجهة جديدة للمدير والمشرف فقط.";
+
+    /// <summary>إضافة وجهة (نفقات أو ميزانية) للمدير والمشرف فقط (المالك 23 ديسمبر 2026).</summary>
+    public static bool MayAddDestination(CurrentUserResponse? user) => MaySeeSalaryAdvance(user);
+
     private static readonly string[] SalaryAdvanceWords = ["سلفه", "سلف", "علي", "من", "راتب", "الراتب", "شهري", "الشهري", "شهريه", "الشهريه"];
 
-    public async Task<object> ScreenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    public async Task<object> ScreenAsync(PosDeviceContext actor, bool seeSalaryAdvance, bool canAddDestination, CancellationToken cancellationToken)
     {
         await using var local = await OpenLocalAsync(cancellationToken);
         await RequireReadyAsync(local, cancellationToken);
         var destinations = await ReadDestinationsAsync(local, cancellationToken);
         var session = await sessions.GetCurrentAsync(actor, cancellationToken);
-        IReadOnlyList<object> recent = session is null ? Array.Empty<object>() : await ReadSessionExpensesAsync(local, session.CashSessionId, cancellationToken);
+        IReadOnlyList<object> recent = session is null ? Array.Empty<object>() : await ReadSessionExpensesAsync(local, session.CashSessionId, seeSalaryAdvance, cancellationToken);
         return new
         {
-            destinations = destinations.Where(row => row.IsActive).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
+            destinations = destinations.Where(row => row.IsActive && (seeSalaryAdvance || row.DestinationId != SalaryAdvanceDestinationId)).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
             expenses = recent,
+            canAddDestination,
         };
     }
 
@@ -103,8 +115,14 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         Guid destinationId,
         decimal? amount,
         string? note,
+        bool seeSalaryAdvance,
         CancellationToken cancellationToken)
     {
+        if (!seeSalaryAdvance && destinationId == SalaryAdvanceDestinationId)
+        {
+            throw new CashExpenseException(SalaryAdvanceForbidden, StatusCodes.Status403Forbidden);
+        }
+
         if (requestId == Guid.Empty)
         {
             throw new CashExpenseException("أعد فتح شاشة النفقات وحاول مرة أخرى.", StatusCodes.Status400BadRequest);
@@ -586,7 +604,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         return rows;
     }
 
-    private static async Task<IReadOnlyList<object>> ReadSessionExpensesAsync(SqlConnection connection, Guid sessionId, CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<object>> ReadSessionExpensesAsync(SqlConnection connection, Guid sessionId, bool seeSalaryAdvance, CancellationToken cancellationToken)
     {
         var rows = new List<object>();
         await using var command = new SqlCommand(
@@ -594,12 +612,15 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             SELECT TOP (50) ExpenseID, DestinationName, Amount, Note, UserName, SpentAt
             FROM dbo.CashExpenses
             WHERE CashSessionID = @session AND DestinationID <> @supplierPayment
+              AND (@seeSalaryAdvance = 1 OR DestinationID <> @salaryAdvance)
             ORDER BY SpentAt DESC;
             """,
             connection);
         command.Parameters.AddWithValue("@session", sessionId);
         // دفعات التجار النقدية تخرج من الجرار لكنها ليست نفقات، فلا تظهر في قائمة نفقات الجرار.
         command.Parameters.AddWithValue("@supplierPayment", SupplierPaymentDestinationId);
+        command.Parameters.AddWithValue("@seeSalaryAdvance", seeSalaryAdvance);
+        command.Parameters.AddWithValue("@salaryAdvance", SalaryAdvanceDestinationId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
