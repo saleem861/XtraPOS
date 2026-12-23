@@ -116,6 +116,8 @@
 .attendance-fields > .is-wide, .attendance-fields > .attendance-hint { grid-column: 1 / -1; }
 .attendance-fields :is(input, select, .date-input) { box-sizing: border-box; width: 100%; min-width: 0; height: 48px; font: inherit; font-size: 16px; }
 .attendance-fields :is(input:not([type="date"]), select) { padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 10px; background: #f8fbff; color: inherit; }
+/* خانة وقت وحيدة تأخذ السطر كله. */
+.attendance-fields > label:has(> input[type="time"]):not(:has(+ label > input[type="time"])):not(label:has(> input[type="time"]) + label) { grid-column: 1 / -1; }
 .attendance-dialog .form-error { margin: 0; }
 .attendance-dialog-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .attendance-dialog-actions button { flex: 1 1 auto; min-height: 50px; padding: 8px 16px; font: inherit; font-weight: 700; }
