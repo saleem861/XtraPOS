@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { DrawerActionsMenu } from "./DrawerActionsMenu";
-import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cashOf, cleanAmount, drawerSign, newRequestId, receiptsOf, resendNote, splitProblem } from "./CashTransferDialogs";
+import { CashTransferReceiveDialog, CashTransferSendDialog, amountProblem, cashOf, cleanAmount, drawerSign, newRequestId, noteWithReason, receiptsOf, resendNote, splitProblem, transferReasons } from "./CashTransferDialogs";
 import { CashDrawerScreen } from "./CashDrawerScreen";
 
 const session = {
@@ -100,6 +100,7 @@ describe("send dialog", () => {
           { stationId: "s2", stationNumber: 2, stationName: "صندوق ب", branchId: "b2", branchName: "الفرع ب", sameBranch: false },
         ]) });
       }
+      if (String(url).endsWith("/reasons")) return Promise.resolve({ ok: true, json: async () => ({ reasons: [] }) });
       bodies.push(JSON.parse(String(init?.body)));
       return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, direction: "out", toBranch: "الفرع ب", toStation: 2 } }) });
     }));
@@ -120,6 +121,65 @@ describe("send dialog", () => {
   });
 });
 
+describe("transfer reason", () => {
+  function stub(bodies: Record<string, unknown>[]) {
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/destinations")) {
+        return Promise.resolve({ ok: true, json: async () => ([
+          { stationId: "s2", stationNumber: 1, stationName: "جرار المخزن", branchId: "b2", branchName: "المخزن", sameBranch: false },
+        ]) });
+      }
+      if (String(url).endsWith("/reasons")) return Promise.resolve({ ok: true, json: async () => ({ reasons: ["ضيافة", "منظفات"] }) });
+      bodies.push({ url, ...JSON.parse(String(init?.body)) });
+      return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, direction: "out" } }) });
+    }));
+  }
+
+  async function fill() {
+    fireEvent.click(await screen.findByRole("radio", { name: /نقطة 1/ }));
+    fireEvent.change(screen.getByLabelText("النقد"), { target: { value: "50" } });
+    fireEvent.change(screen.getByLabelText("كرر النقد"), { target: { value: "50" } });
+  }
+
+  it("lists the budget reason first, then the expense destinations, then other", () => {
+    expect(transferReasons(["ضيافة", "ميزانية", "ضيافة", " "])).toEqual(["ميزانية", "ضيافة", "أخرى"]);
+    expect(transferReasons([])).toEqual(["ميزانية", "أخرى"]);
+    expect(noteWithReason("ضيافة", " قهوة ")).toBe("ضيافة — قهوة");
+    expect(noteWithReason("", "")).toBe("");
+  });
+
+  it("sends the chosen reason with the note as an ordinary transfer", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    stub(bodies);
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={() => undefined} />);
+    await fill();
+    fireEvent.click(screen.getByRole("button", { name: /سبب التحويل/ }));
+    fireEvent.change(screen.getByLabelText("بحث في أسباب التحويل"), { target: { value: "ضياف" } });
+    expect(screen.queryByRole("radio", { name: "منظفات" })).toBeNull();
+    fireEvent.click(await screen.findByRole("radio", { name: "ضيافة" }));
+    fireEvent.change(screen.getByLabelText("توضيح"), { target: { value: "قهوة" } });
+    fireEvent.click(screen.getByRole("button", { name: "تحويل" }));
+    expect(await screen.findByText("تم التحويل")).toBeTruthy();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ url: "/api/cash-transfers", amount: 50, note: "ضيافة — قهوة" });
+  });
+
+  it("asks for the text when other is chosen", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    stub(bodies);
+    render(<CashTransferSendDialog session={session} onClose={() => undefined} onSent={() => undefined} />);
+    await fill();
+    fireEvent.click(screen.getByRole("button", { name: /سبب التحويل/ }));
+    fireEvent.click(screen.getByRole("radio", { name: "أخرى" }));
+    const send = screen.getByRole("button", { name: "تحويل" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("اكتب السبب"), { target: { value: "تصليح الباب" } });
+    fireEvent.click(send);
+    expect(await screen.findByText("تم التحويل")).toBeTruthy();
+    expect(bodies[0]).toMatchObject({ note: "تصليح الباب" });
+  });
+});
+
 describe("enter key in the send dialog", () => {
   it("moves through the boxes in order, then to the send button, and sends only from the button", async () => {
     const bodies: Record<string, unknown>[] = [];
@@ -129,6 +189,7 @@ describe("enter key in the send dialog", () => {
           { stationId: "s2", stationNumber: 2, stationName: "صندوق ب", branchId: "b2", branchName: "الفرع ب", sameBranch: false },
         ]) });
       }
+      if (String(url).endsWith("/reasons")) return Promise.resolve({ ok: true, json: async () => ({ reasons: [] }) });
       bodies.push(JSON.parse(String(init?.body)));
       return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, direction: "out" } }) });
     }));
@@ -178,6 +239,7 @@ describe("cash and receipts", () => {
           { stationId: "s2", stationNumber: 1, stationName: "جرار المخزن", branchId: "b2", branchName: "المخزن", sameBranch: false },
         ]) });
       }
+      if (String(url).endsWith("/reasons")) return Promise.resolve({ ok: true, json: async () => ({ reasons: [] }) });
       bodies.push(JSON.parse(String(init?.body)));
       return Promise.resolve({ ok: true, json: async () => ({ transfer: { ...incoming, amount: 2000, cashAmount: 1400, receiptsAmount: 600, direction: "out" } }) });
     }));

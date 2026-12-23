@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { deviceHeaders } from "../api/client";
 import { formatDateTime } from "../dateFormat";
+import { normalizeLoose } from "../offline/arabicSearch";
 import type { DeviceSession } from "../types/setup";
 
 /**
@@ -105,6 +106,73 @@ export function drawerSign(item: Pick<CashTransferView, "direction" | "kind" | "
 /** الملاحظة التي تنتقل مع «إعادة إرسال»: ملاحظة التحويل الأصلي كما هي، وإلا ملاحظة المرتجع. */
 export function resendNote(item: Pick<CashTransferView, "note" | "originalNote">): string {
   return (item.originalNote ?? "").trim() || (item.note ?? "").trim();
+}
+
+/** سبب ثابت دائم (طلب المالك 23 ديسمبر 2026): سبب تحويل فقط، لا يسجّل ميزانية ولا نفقة. */
+export const BUDGET_REASON = "ميزانية";
+/** خانة حرة: يكتب المرسل السبب بنفسه. */
+export const OTHER_REASON = "أخرى";
+
+/** «ميزانية» أولاً، ثم وجهات الإنفاق كما هي، ثم «أخرى». بلا تكرار. */
+export function transferReasons(names: string[]): string[] {
+  const middle = names.map((name) => name.trim()).filter((name) => name && name !== BUDGET_REASON && name !== OTHER_REASON);
+  return [BUDGET_REASON, ...new Set(middle), OTHER_REASON];
+}
+
+/** نص الملاحظة المحفوظ مع التحويل: السبب ثم التوضيح، فيظهر عند المستلم وفي حركات الجرار. */
+export function noteWithReason(reason: string, note: string): string {
+  return [reason.trim(), note.trim()].filter(Boolean).join(" — ");
+}
+
+/**
+ * سبب التحويل (اختياري): نفس قائمة وجهات الإنفاق مطوية تحت زر واحد. السبب وصف فقط؛ التحويل لا يُسجَّل نفقة.
+ */
+function ReasonPicker({ reasons, value, onChange }: { reasons: string[]; value: string; onChange: (reason: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const words = normalizeLoose(search).split(" ").filter(Boolean);
+  // «أخرى» تبقى ظاهرة دائماً: من لم يجد سببه يكتبه.
+  const shown = reasons.filter((name) => name === OTHER_REASON || words.every((word) => normalizeLoose(name).includes(word)));
+
+  function pick(name: string) {
+    onChange(name === value ? "" : name);
+    setOpen(false);
+    setSearch("");
+  }
+
+  return (
+    <div className="cash-transfer-field">
+      <span className="cash-transfer-label">سبب التحويل</span>
+      <button type="button" className={`cash-transfer-reason-toggle${value ? " is-selected" : ""}`} aria-expanded={open} aria-label={`سبب التحويل: ${value || "بدون سبب"}`} onClick={() => setOpen((current) => !current)}>
+        <span>{value || "اختر السبب (اختياري)"}</span>
+        <span aria-hidden="true">{open ? "▲" : "▼"}</span>
+      </button>
+      {open ? (
+        <div className="cash-transfer-reasons">
+          <input
+            type="search"
+            autoComplete="off"
+            aria-label="بحث في أسباب التحويل"
+            placeholder="ابحث عن سبب"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+              // Enter يختار أول نتيجة بحث ولا ينتقل لمربع آخر.
+              event.preventDefault();
+              event.stopPropagation();
+              if (words.length > 0 && shown[0] !== value) pick(shown[0]);
+            }}
+          />
+          <div className="cash-transfer-reason-grid" role="radiogroup" aria-label="سبب التحويل">
+            {shown.map((name) => (
+              <button key={name} type="button" role="radio" aria-checked={name === value} className={`cash-transfer-reason${name === value ? " is-selected" : ""}`} onClick={() => pick(name)}>{name}</button>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /**
@@ -227,6 +295,9 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
   const [receipts, setReceipts] = useState(() => (resend && receiptsOf(resend) > 0 ? String(receiptsOf(resend)) : ""));
   const [confirmReceipts, setConfirmReceipts] = useState(() => (resend && receiptsOf(resend) > 0 ? String(receiptsOf(resend)) : ""));
   const [note, setNote] = useState(() => (resend ? resendNote(resend) : ""));
+  const [reasonNames, setReasonNames] = useState<string[]>([]);
+  const [reason, setReason] = useState("");
+  const [otherReason, setOtherReason] = useState("");
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const [requestId, setRequestId] = useState(newRequestId);
@@ -249,8 +320,25 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
     return () => { alive = false; };
   }, [session]);
 
+  useEffect(() => {
+    // إعادة الإرسال تنقل ملاحظة التحويل الأصلي وفيها سببه.
+    if (resend) return undefined;
+    let alive = true;
+    void fetch("/api/cash-transfers/reasons", { headers: deviceHeaders(session) })
+      .then(async (response) => {
+        const payload = await readJson<{ reasons?: string[] }>(response);
+        if (alive && response.ok && Array.isArray(payload.reasons)) setReasonNames(payload.reasons);
+      })
+      // بلا قائمة يبقى «ميزانية» و«أخرى»؛ السبب لا يوقف التحويل.
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, [session, resend]);
+
+  const reasons = useMemo(() => transferReasons(reasonNames), [reasonNames]);
+  const reasonText = reason === OTHER_REASON ? otherReason.trim() : reason;
   const target = destinations?.find((item) => item.stationId === stationId) ?? null;
-  const problem = splitProblem(amount, confirm, receipts, confirmReceipts);
+  const problem = splitProblem(amount, confirm, receipts, confirmReceipts)
+    ?? (reason === OTHER_REASON && !reasonText ? "اكتب سبب التحويل." : null);
   const mismatch = amount !== "" && confirm !== "" && Number(amount) !== Number(confirm);
   const receiptsMismatch = receipts !== "" && confirmReceipts !== "" && Number(receipts) !== Number(confirmReceipts);
   const cashValue = Number(amount || 0);
@@ -279,7 +367,7 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
           confirmAmount: Number(confirm || 0),
           receiptsAmount: receiptsValue,
           confirmReceiptsAmount: Number(confirmReceipts || 0),
-          note: note.trim() || null,
+          note: noteWithReason(reasonText, note) || null,
         }),
       });
       const payload = await readJson<{ transfer: CashTransferView }>(response);
@@ -331,10 +419,11 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
             {receiptsOf(done) > 0 ? <span className="cash-transfer-split">نقد ₪ {money(cashOf(done))} · وصولات ₪ {money(receiptsOf(done))}</span> : null}
             {resend ? <span>أُغلق المبلغ المُرجَع وأُرسل من جديد.</span> : null}
             <span>إلى {place(done.toBranch, done.toStation, done.toStationName)}</span>
+            {done.note ? <span className="cash-transfer-note">{done.note}</span> : null}
             <span className="cash-transfer-muted">رقم التحويل {done.reference}</span>
             <span className="cash-transfer-muted">{done.relayed ? "وصل إلى المركز." : "سيُرحَّل إلى المركز عند توفر الاتصال."}</span>
             <div className="cash-transfer-actions">
-              {resend ? null : <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setReceipts(""); setConfirmReceipts(""); setNote(""); }}>تحويل آخر</button>}
+              {resend ? null : <button className="ghost-button" type="button" onClick={() => { setDone(null); setAmount(""); setConfirm(""); setReceipts(""); setConfirmReceipts(""); setNote(""); setReason(""); setOtherReason(""); }}>تحويل آخر</button>}
               <button className="primary-button" type="button" onClick={onClose}>إغلاق</button>
             </div>
           </div>
@@ -381,8 +470,14 @@ export function CashTransferSendDialog({ session, onClose, onSent, resend }: {
               {receiptsMismatch ? <p className="form-error">مبلغا الوصولات غير متطابقين.</p> : null}
             </>
             )}
+            {resend ? null : <ReasonPicker reasons={reasons} value={reason} onChange={setReason} />}
+            {reason === OTHER_REASON ? (
+              <label>اكتب السبب
+                <input autoFocus maxLength={100} aria-label="اكتب السبب" value={otherReason} onChange={(event) => setOtherReason(event.target.value)} />
+              </label>
+            ) : null}
             <label>{resend ? "الملاحظات" : "توضيح"}
-              <input maxLength={300} aria-label="توضيح" value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
+              <input maxLength={reasonText ? 297 - reasonText.length : 300} aria-label="توضيح" value={note} onChange={(event) => setNote(event.target.value)} placeholder="اختياري" />
             </label>
             {target && !problem && resend ? (
               <p className="cash-transfer-summary">سيُغلق المبلغ المُرجَع ويُرسل <strong>₪ {money(total)}</strong> إلى {place(target.branchName, target.stationNumber, target.stationName)}. لا يتغير رصيد الجرار.</p>
@@ -555,7 +650,10 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
                   <tr key={item.transferId}>
                     <td>{formatDateTime(item.sentAt)}</td>
                     <td>{item.direction === "out" ? (item.kind === "Return" ? "إرجاع صادر" : "صادر") : item.kind === "Return" ? "إرجاع وارد" : "وارد"}</td>
-                    <td>{item.direction === "out" ? place(item.toBranch, item.toStation, item.toStationName) : place(item.fromBranch, item.fromStation, item.fromStationName)}</td>
+                    <td>
+                      {item.direction === "out" ? place(item.toBranch, item.toStation, item.toStationName) : place(item.fromBranch, item.fromStation, item.fromStationName)}
+                      {item.note ? <small className="cash-transfer-history-note">{item.note}</small> : null}
+                    </td>
                     <td className={drawerSign(item) === "−" ? "is-short" : drawerSign(item) === "+" ? "is-over" : undefined}>
                       {drawerSign(item)} ₪ {money(item.amount)}
                       {receiptsOf(item) > 0 ? <small className="cash-transfer-split">منها وصولات ₪ {money(receiptsOf(item))}</small> : null}

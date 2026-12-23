@@ -35,6 +35,14 @@ public sealed class CashExpenseRulesTests
     }
 
     [Fact]
+    public void TransferReasons_HideSalaryAdvanceFromCashier()
+    {
+        var rows = new[] { (Guid.NewGuid(), "ضيافة"), (CashExpenseService.SalaryAdvanceDestinationId, CashExpenseService.SalaryAdvanceDestinationName) };
+        Assert.Equal(["ضيافة"], CashExpenseService.ReasonNames(rows, seesSalaryAdvance: false));
+        Assert.Equal(["ضيافة", "سلفة على الراتب الشهري"], CashExpenseService.ReasonNames(rows, seesSalaryAdvance: true));
+    }
+
+    [Fact]
     public void Migration_SeedsLegacyDestinations_AndBothRunnersUseIt()
     {
         var assembly = typeof(CashExpenseService).Assembly;

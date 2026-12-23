@@ -20,6 +20,7 @@ public static class CashDrawerEndpoints
         app.MapPost("/api/cash-drawer/reviews/{countId:guid}/decision", DecideAsync);
         app.MapGet("/api/cash-transfers", TransfersAsync);
         app.MapGet("/api/cash-transfers/destinations", DestinationsAsync);
+        app.MapGet("/api/cash-transfers/reasons", TransferReasonsAsync);
         app.MapGet("/api/cash-transfers/incoming-count", IncomingCountAsync);
         app.MapGet("/api/cash-transfers/points", PointSwitchesAsync);
         app.MapPut("/api/cash-transfers/points", SavePointSwitchAsync);
@@ -163,6 +164,16 @@ public static class CashDrawerEndpoints
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
         if (actor.Result is not null) return actor.Result;
         return Results.Ok(await transfers.DestinationsAsync(actor.Context!, cancellationToken));
+    }
+
+    /// <summary>«سبب التحويل»: أسماء وجهات الإنفاق لمن يحوّل المال (الكاشير لا يملك صلاحية النفقات).</summary>
+    private static async Task<IResult> TransferReasonsAsync(HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
+    {
+        var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerTransfer, cancellationToken);
+        if (actor.Result is not null) return actor.Result;
+        // «سلفة على الراتب الشهري» للمدير والمشرف فقط (طلب المالك 23 ديسمبر 2026).
+        var seesSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
+        return await ExpenseResultAsync(() => expenses.TransferReasonsAsync(seesSalaryAdvance, cancellationToken));
     }
 
     /// <summary>«نقاط إرسال واستقبال المال» في الإعدادات: لمن يضبط الجرار (المدير والمشرف).</summary>
