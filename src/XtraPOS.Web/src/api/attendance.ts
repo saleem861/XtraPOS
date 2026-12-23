@@ -1,0 +1,220 @@
+import type { DeviceSession } from "../types/setup";
+import { deviceHeaders, SetupClientError } from "./client";
+
+export type PeriodState = "Completed" | "Working" | "Incomplete";
+export type RequestKind = "In" | "Out" | "Both" | "Fix";
+export type RequestStatus = "Pending" | "Approved" | "Rejected" | "Cancelled";
+
+/** فترة دوام. الأوقات UTC من الخادم، وworkDate يوم الحضور بتوقيت المحل (yyyy-mm-dd). */
+export interface AttendancePeriod {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  branchId: string;
+  branchName: string;
+  workDate: string;
+  inAt: string;
+  outAt: string | null;
+  inSource: string;
+  outSource: string | null;
+  originalIn: string | null;
+  originalOut: string | null;
+  needsReview: boolean;
+  state: PeriodState;
+  /** null للناقصة: لا تُعرض صفراً. */
+  minutes: number | null;
+}
+
+export interface AttendanceRequest {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  branchId: string;
+  branchName: string;
+  attendanceId: string | null;
+  kind: RequestKind;
+  workDate: string;
+  oldIn: string | null;
+  oldOut: string | null;
+  newIn: string | null;
+  newOut: string | null;
+  reason: string | null;
+  status: RequestStatus;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  decisionNote: string | null;
+  seenAt: string | null;
+}
+
+export interface AttendanceSummary {
+  workDays: number;
+  completedMinutes: number;
+  averageMinutes: number | null;
+  runningMinutes: number;
+  incomplete: number;
+  forgotten: number;
+  corrected: number;
+}
+
+export interface SettingValue { on: boolean; value: string | null }
+export type SettingValues = Record<string, SettingValue>;
+export interface SettingDefinition {
+  key: string;
+  section: string;
+  label: string;
+  default: boolean;
+  valueKind: "number" | "date" | null;
+  valueLabel: string | null;
+  defaultValue: string | null;
+}
+export interface AttendanceSettings { canEdit: boolean; definitions: SettingDefinition[]; values: SettingValues }
+
+export interface MyAttendance {
+  enabled: boolean;
+  settings: SettingValues;
+  timeZone: string;
+  now: string;
+  today: string;
+  from: string;
+  to: string;
+  state: "none" | "working" | "done";
+  current: AttendancePeriod | null;
+  finished: AttendancePeriod[];
+  /** دوام سابق بلا انصراف لم يُبتّ فيه. */
+  previous: AttendancePeriod | null;
+  periods: AttendancePeriod[];
+  requests: AttendanceRequest[];
+  unseen: number;
+  summary: AttendanceSummary;
+}
+
+export interface AttendanceEmployee { id: string; name: string; number: string | null; branchId: string | null }
+
+export interface ManagedAttendance {
+  now: string;
+  today: string;
+  from: string;
+  to: string;
+  timeZone: string;
+  /** المدير: كل الفروع. */
+  all: boolean;
+  selfId: string;
+  canManual: boolean;
+  settings: SettingValues;
+  branches: { id: string; name: string }[];
+  employees: AttendanceEmployee[];
+  periods: AttendancePeriod[];
+  /** الجارية الآن والناقصة، مهما كانت الفترة المعروضة. */
+  working: AttendancePeriod[];
+  incomplete: AttendancePeriod[];
+  requests: AttendanceRequest[];
+  forgotThisMonth: { employeeId: string; count: number }[];
+  /** سجّلوا خلال الفترة في فرع خارج نطاق المشرف. */
+  elsewhere: string[];
+}
+
+export interface AttendanceLogEntry {
+  id: number;
+  employeeId: string;
+  employeeName: string;
+  branchId: string;
+  workDate: string;
+  action: "Create" | "Update" | "Void";
+  source: string;
+  oldIn: string | null;
+  oldOut: string | null;
+  newIn: string | null;
+  newOut: string | null;
+  reason: string | null;
+  actorName: string;
+  createdAt: string;
+}
+
+export interface PunchInput {
+  action: "in" | "out";
+  key: string;
+  previous?: "setOut" | "stillWorking" | "review";
+  previousOutDate?: string;
+  previousOutTime?: string;
+}
+
+export interface CorrectionInput {
+  kind: RequestKind;
+  attendanceId?: string;
+  date?: string;
+  inTime?: string;
+  outTime?: string;
+  reason?: string;
+}
+
+export interface ManualInput {
+  attendanceId?: string;
+  employeeId?: string;
+  branchId?: string;
+  date?: string;
+  inTime?: string;
+  outTime?: string;
+  reason: string;
+}
+
+export interface DecisionInput { action: "approve" | "reject"; date?: string; inTime?: string; outTime?: string; note?: string }
+
+/** status = 0: لم يصل رد من الخادم، فقد تكون العملية وصلت أو لم تصل. */
+export class AttendanceError extends SetupClientError {
+  readonly status: number;
+  readonly details: { id?: string; inAt?: string; workDate?: string } | null;
+
+  constructor(message: string, status: number, details: AttendanceError["details"] = null) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export const OFFLINE_TEXT = "الدوام يحتاج الاتصال، ولم يصل رد من الخادم.";
+
+export function createAttendanceClient(session: DeviceSession) {
+  const headers = deviceHeaders(session);
+
+  async function send(path: string, method = "GET", body?: unknown): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(`/api/attendance${path}`, {
+        method,
+        headers: body === undefined ? headers : { ...headers, "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    } catch {
+      throw new AttendanceError(OFFLINE_TEXT, 0);
+    }
+    if (response.ok) return response;
+    if (response.status === 401) throw new AttendanceError("انتهت الجلسة. سجّل الدخول مرة أخرى.", 401);
+    const failure = (await response.json().catch(() => null)) as { message?: string; details?: AttendanceError["details"] } | null;
+    const unanswered = !failure?.message && response.status >= 502;
+    throw new AttendanceError(failure?.message?.trim() || (unanswered ? OFFLINE_TEXT : "تعذر تنفيذ طلب الدوام."), unanswered ? 0 : response.status, failure?.details ?? null);
+  }
+
+  async function json<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+    return (await send(path, method, body)).json() as Promise<T>;
+  }
+
+  const range = (from?: string, to?: string) => (from && to ? `?from=${from}&to=${to}` : "");
+  return {
+    mine: (from?: string, to?: string) => json<MyAttendance>(`/mine${range(from, to)}`),
+    punch: (input: PunchInput) => json<MyAttendance>("/punch", "POST", input),
+    request: (input: CorrectionInput) => json<MyAttendance>("/requests", "POST", input),
+    cancelRequest: (id: string) => json<MyAttendance>(`/requests/${id}/cancel`, "POST"),
+    seen: () => json<unknown>("/requests/seen", "POST"),
+    manage: (from: string, to: string) => json<ManagedAttendance>(`/manage${range(from, to)}`),
+    log: (from: string, to: string) => json<{ rows: AttendanceLogEntry[] }>(`/manage/log${range(from, to)}`),
+    decide: (id: string, input: DecisionInput) => json<{ message: string }>(`/manage/requests/${id}/decide`, "POST", input),
+    savePeriod: (input: ManualInput) => json<{ message: string }>("/manage/periods", "POST", input),
+    voidPeriod: (id: string, reason: string) => json<{ message: string }>(`/manage/periods/${id}/void`, "POST", { reason }),
+    settings: () => json<AttendanceSettings>("/manage/settings"),
+    saveSettings: (values: SettingValues) => json<AttendanceSettings>("/manage/settings", "PUT", values),
+    exportExcel: async (report: { title: string; meta: string[]; headers: string[]; rows: string[][] }) => (await send("/export", "POST", report)).blob(),
+  };
+}
+
+export type AttendanceClient = ReturnType<typeof createAttendanceClient>;

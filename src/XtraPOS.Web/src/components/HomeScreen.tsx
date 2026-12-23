@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Trophy, MessageSquareWarning } from "lucide-react";
+import { CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -9,6 +9,10 @@ import { clearFollowerDevice, releaseFollowerDevice } from "../api/centralHost";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
+import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
+import { AttendanceLogScreen } from "./AttendanceLogScreen";
+import { AttendanceManageScreen } from "./AttendanceManageScreen";
+import { AttendanceSettingsScreen } from "./AttendanceSettingsScreen";
 import { CustomersMenuScreen, type CustomersMenuView } from "./CustomersMenuScreen";
 import { HOME_GROUP, HomeShortcutsDock, HomeShortcutsSettingsScreen, useHomeShortcutIds, type HomeShortcut } from "./HomeShortcuts";
 import { ScreenHeader } from "./ScreenHeader";
@@ -106,6 +110,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
+  const attendance = useMyAttendance(session);
   const [showTargets, setShowTargets] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
   const [showComplaints, setShowComplaints] = useState(false);
@@ -146,6 +152,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const canManageCustomers = isAdmin || user.permissions.includes("Customers.Manage");
   const canCreateCustomers = canManageCustomers || user.permissions.includes("Customers.Create");
   const canViewCustomers = canCreateCustomers || user.permissions.includes("Customers.View");
+  // بطاقة «الزبائن» لمن تعمل له بطاقة واحدة داخلها على الأقل («مشتريات الزبون» لمن يبيع).
+  const canOpenCustomers = canViewCustomers || user.permissions.includes("POS.Sell");
 
   function openPos(action?: PosShortcutAction) {
     setPosAction(action);
@@ -182,6 +190,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const SETTINGS = "الإعدادات";
   const allShortcuts: HomeShortcut[] = [
     ...(onInventory ? [{ id: "home.inventory", group: HOME_GROUP, title: "الجرد", description: "جرد الأصناف والنواقص", icon: ClipboardCheck, open: onInventory }] : []),
+    ...(attendance.mine?.enabled ? [{ id: "home.attendanceLog", group: HOME_GROUP, title: "سجل دوامي", description: "حضوري وانصرافي وطلباتي", icon: CalendarClock, open: () => setAttendanceView("log") }] : []),
     ...(canViewItems ? [
       { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => openPos() },
       { id: "home.items", group: HOME_GROUP, title: "الأصناف", icon: Package, open: () => setShowItems(true) },
@@ -189,7 +198,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canReviewDrawer ? [{ id: "home.audit", group: HOME_GROUP, title: "التدقيق والمراجعة", icon: ShieldCheck, open: () => setShowAudit(true) }] : []),
     ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => openPurchases("menu") }] : []),
     ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => openTransfers("menu") }] : []),
-    { id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") },
+    ...(canOpenCustomers ? [{ id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") }] : []),
     ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: "الذكاء الاصطناعي", description: "اسأل عن بياناتك أو اطلب تعديلاً", icon: Sparkles, open: () => setShowAi(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
@@ -235,6 +244,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(isLead ? [
       { id: "audit.targets", group: AUDIT, title: "أهداف الموظفين", description: "نتائج الأهداف لكل شيفت وموظف", icon: Trophy, open: () => setShowTargetsReport(true) },
       { id: "home.complaints", group: HOME_GROUP, title: "شكاوى الزبائن", description: "ملاحظات الجودة والسعر والإجراء", icon: MessageSquareWarning, open: () => setShowComplaints(true) },
+      ...(attendance.mine?.enabled ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
+      ...(attendance.mine ? [{ id: "settings.attendance", group: SETTINGS, title: "إعدادات الدوام", icon: CalendarCog, open: () => setAttendanceView("settings") }] : []),
       { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
     ] : []),
     ...(canReviewDrawer && canSeeProfit ? [
@@ -308,6 +319,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowPurchases(false);
       setShowTransfers(false);
       setShowAi(false);
+      setAttendanceView(null);
       setShowTargets(false);
       setShowTargetsReport(false);
       setShowComplaints(false);
@@ -407,6 +419,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
 
   if (showPos && canViewItems) {
     return <PosScreen key={`${posAction ?? "pos"}-${openStamp}`} session={session} user={user} initialAction={posAction} onBack={() => setShowPos(false)} onLogout={onLogout} />;
+  }
+
+  if (attendanceView) {
+    const back = () => {
+      setAttendanceView(null);
+      void attendance.load();
+    };
+    if (attendanceView === "manage" && isLead) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
+    if (attendanceView === "settings" && isLead) return <AttendanceSettingsScreen session={session} onBack={back} />;
+    return <AttendanceLogScreen session={session} user={user} onBack={back} />;
   }
 
   if (showAi && isManager) {
@@ -758,6 +780,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 </span>
               </button>
             ) : null}
+            {isLead && attendance.mine ? (
+              <button className="home-nav-card" type="button" data-screen="settings.attendance" disabled={pending} onClick={() => setAttendanceView("settings")}>
+                <span className="home-nav-icon" aria-hidden="true"><CalendarCog /></span>
+                <span>
+                  <strong>إعدادات الدوام</strong>
+                  <small>التسجيل والتصحيح والموافقات</small>
+                </span>
+              </button>
+            ) : null}
             {isLead ? (
               <button className="home-nav-card" type="button" data-screen="settings.targets" disabled={pending} onClick={() => setShowTargets(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Target /></span>
@@ -878,6 +909,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
+        {/* «دوامي» لكل المستخدمين، بعد «الجرد» مباشرة على الموبايل. */}
+        <AttendanceCard attendance={attendance} onLog={() => setAttendanceView("log")} />
         {canViewItems ? (
           <button className="home-nav-card" type="button" data-screen="home.pos" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
@@ -927,13 +960,24 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        <button className="home-nav-card" type="button" data-screen="home.customers" onClick={() => openCustomers("menu")}>
-          <span className="home-nav-icon" aria-hidden="true"><UsersRound /></span>
-          <span>
-            <strong>الزبائن</strong>
-            <small>إدارة الزبائن والحسابات</small>
-          </span>
-        </button>
+        {canOpenCustomers ? (
+          <button className="home-nav-card" type="button" data-screen="home.customers" onClick={() => openCustomers("menu")}>
+            <span className="home-nav-icon" aria-hidden="true"><UsersRound /></span>
+            <span>
+              <strong>الزبائن</strong>
+              <small>إدارة الزبائن والحسابات</small>
+            </span>
+          </button>
+        ) : null}
+        {isLead && attendance.mine?.enabled ? (
+          <button className="home-nav-card" type="button" data-screen="home.attendanceManage" onClick={() => setAttendanceView("manage")}>
+            <span className="home-nav-icon" aria-hidden="true"><CalendarCog /></span>
+            <span>
+              <strong>إدارة الدوام</strong>
+              <small>الحضور والطلبات والتقارير</small>
+            </span>
+          </button>
+        ) : null}
         {isLead ? (
           <button className="home-nav-card" type="button" data-screen="home.complaints" onClick={() => setShowComplaints(true)}>
             <span className="home-nav-icon" aria-hidden="true"><MessageSquareWarning /></span>

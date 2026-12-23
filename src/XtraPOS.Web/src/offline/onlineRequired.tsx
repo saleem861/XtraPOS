@@ -31,6 +31,7 @@ const HANDLED_OFFLINE = [
  * والدخول والخروج (دخول دون اتصال)، وإشعارات تُرسل بلا انتظار. الطريقة جزء من القاعدة: حفظ الإعدادات نفسها يُظهر النافذة.
  */
 const QUIET_OFFLINE = new Set([
+  "GET /api/attendance/mine",
   "GET /api/auth/login-employees",
   "GET /api/central-host/auth/me",
   "GET /api/central-host/devices/current",

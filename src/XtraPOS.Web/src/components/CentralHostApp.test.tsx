@@ -156,7 +156,7 @@ describe("central host (note 21)", () => {
   it("a small phone opens the branch home screen with «الجرد» first, and «الجرد» opens the mobile inventory app", async () => {
     localStorage.setItem("xtrapos.centralHost.device", JSON.stringify(device));
     const user = {
-      userId: "u1", username: "cashier", displayName: "كاشير", roles: [], permissions: ["Items.View", "Inventory.Count"],
+      userId: "u1", username: "cashier", displayName: "كاشير", roles: [], permissions: ["Items.View", "Inventory.Count", "Customers.View"],
       businessName: "شربل", branchName: "Labtop", stationName: "موبايل 9", deviceName: "موبايل 9",
     };
     const calls = stub((call) => {
