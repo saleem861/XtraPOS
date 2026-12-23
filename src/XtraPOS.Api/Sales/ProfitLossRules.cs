@@ -283,7 +283,7 @@ public static class ProfitLossRules
             notes.Add((wageDays == days ? "الرواتب واليوميات محسوبة من الدوام" : $"الرواتب واليوميات محسوبة من الدوام عن {wageDays} من {days} أيام، والباقي من المدفوع")
                 + $" ({Money(wageTotal / wageDays)} ₪ في اليوم)."
                 + (basisDays > 0 ? $" للمقارنة، المدفوع فعلياً {Money(input.VariableCosts.Where(c => c.Category == VariableCostRules.Wages).Sum(c => c.Total * ScopeShare(c.BranchId)) / basisDays)} ₪ في اليوم." : ""));
-            if (wages.Incomplete > 0) notes.Add($"{wages.Incomplete} يوم عمل بالساعة فيه دوام بلا انصراف معتمد، فساعاته غير محسوبة. أكمله من «إدارة الدوام».");
+            if (wages.Incomplete > 0) notes.Add($"{wages.Incomplete} يوم عمل بالساعة فيه دوام بلا انصراف أو ينتظر الموافقة، فساعاته غير محسوبة. أكمله أو وافق عليه من «إدارة الدوام».");
         }
 
         if (input.Wages is { Missing.Count: > 0 } lacking)

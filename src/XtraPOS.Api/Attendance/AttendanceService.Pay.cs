@@ -150,6 +150,14 @@ public sealed partial class AttendanceService
             known.Where(person => !person.Active).ToDictionary(person => person.Id, person => person.Last));
     }
 
+    /// <summary>InSource لحضور بدأ بطلب «نسيت الحضور» ولم يقرر المسؤول فيه بعد.</summary>
+    private const string AwaitingApproval = "Requested";
+
+    private static bool PaidNow(AttendancePeriod period) => period.State == AttendanceRules.Working && period.InSource != AwaitingApproval;
+
+    /// <summary>وقت يُدفع عنه: مكتمل أو جارٍ. الناقص والتقديري وما ينتظر الموافقة يُذكر في التقرير ولا يُحسب.</summary>
+    private static bool PaidTime(AttendancePeriod period) => period.State == AttendanceRules.Completed || PaidNow(period);
+
     /// <summary>بيع بعد منتصف الليل وقبل السادسة صباحاً من دوام اليوم السابق.</summary>
     private static DateOnly SaleDay(DateTime soldAt) => AttendanceRules.LocalDay(soldAt.AddHours(-NightHours), Zone);
 
@@ -157,18 +165,18 @@ public sealed partial class AttendanceService
     public static IEnumerable<WorkedDay> WorkedDays(AttendancePolicy policy, IReadOnlyCollection<AttendancePeriod> day, IReadOnlySet<Guid> retail, DateTime now)
     {
         // دوامان جاريان معاً (تصحيح أُضيف فوق تسجيل): الوقت نفسه لا يُحسب مرتين.
-        var running = day.Where(period => period.State == AttendanceRules.Working).MinBy(period => period.InAt);
-        day = day.Where(period => period.State != AttendanceRules.Working || period == running).ToList();
+        var running = day.Where(PaidNow).MinBy(period => period.InAt);
+        day = day.Where(period => !PaidNow(period) || period == running).ToList();
         var first = day.MinBy(period => period.InAt)!;
         var settings = policy.On(first.WorkDate, first.EmployeeId, first.BranchId);
         var completed = AttendanceDiscipline.Evaluate(first.EmployeeId, first.EmployeeName, first.BranchId, first.WorkDate, settings, day, false, now, Zone).Actual ?? 0;
-        var paid = completed + day.Where(period => period.State == AttendanceRules.Working).Sum(period => period.Minutes ?? 0);
-        var raw = day.Where(period => period.State is AttendanceRules.Completed or AttendanceRules.Working).Sum(period => period.Minutes ?? 0);
+        var paid = completed + day.Where(PaidNow).Sum(period => period.Minutes ?? 0);
+        var raw = day.Where(PaidTime).Sum(period => period.Minutes ?? 0);
         return day
             .GroupBy(period => retail.Contains(period.BranchId) ? period.BranchId : (Guid?)null)
             .Select(place => new WorkedDay(
                 first.EmployeeId, first.EmployeeName, place.Key, first.WorkDate,
-                raw == 0 ? 0m : (decimal)paid * place.Where(period => period.State is AttendanceRules.Completed or AttendanceRules.Working).Sum(period => period.Minutes ?? 0) / raw,
-                place.Any(period => period.State is AttendanceRules.Incomplete or AttendanceRules.Estimated)));
+                raw == 0 ? 0m : (decimal)paid * place.Where(PaidTime).Sum(period => period.Minutes ?? 0) / raw,
+                place.Any(period => !PaidTime(period))));
     }
 }
