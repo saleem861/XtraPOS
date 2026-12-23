@@ -57,6 +57,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [search, setSearch] = useState("");
+  const [canAdd, setCanAdd] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [message, setMessage] = useState("");
@@ -68,10 +69,11 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
   async function load(selectDefault: boolean) {
     try {
       const response = await fetch("/api/cash-expenses", { headers: deviceHeaders(session) });
-      const payload = await readJson<{ destinations?: ExpenseDestination[]; expenses?: ExpenseRow[] }>(response);
+      const payload = await readJson<{ destinations?: ExpenseDestination[]; expenses?: ExpenseRow[]; canAddDestination?: boolean }>(response);
       if (!response.ok) throw new Error(payload.message || "تعذر تحميل النفقات.");
       const list = Array.isArray(payload.destinations) ? payload.destinations : [];
       setDestinations(list);
+      setCanAdd(payload.canAddDestination === true);
       setExpenses(Array.isArray(payload.expenses) ? payload.expenses : []);
       if (selectDefault) setDestinationId((current) => current || list.find((item) => item.isDefault)?.destinationId || "");
     } catch (error) {
@@ -163,29 +165,30 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       <ScreenHeader title="النفقات" onBack={onBack} />
       <div className="cash-expenses-body">
         <div className="cash-expenses-destinations">
-          <input
-            className="cash-expenses-search"
-            type="search"
-            autoComplete="off"
-            aria-label="بحث في وجهات الإنفاق"
-            placeholder="ابحث عن وجهة"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
           <div className="cash-expenses-title">
-            <strong>وجهة الإنفاق</strong>
-            <button className="ghost-button cash-expenses-add" type="button" onClick={() => { setAdding((value) => !value); setMessage(""); }}>
-              {adding ? "إلغاء" : "+ وجهة جديدة"}
-            </button>
+            <input
+              className="cash-expenses-search"
+              type="search"
+              autoComplete="off"
+              aria-label="بحث في وجهات الإنفاق"
+              placeholder="ابحث عن وجهة"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+            {canAdd ? (
+              <button className="ghost-button cash-expenses-add" type="button" onClick={() => { setAdding((value) => !value); setMessage(""); }}>
+                {adding ? "إلغاء" : "+ وجهة جديدة"}
+              </button>
+            ) : null}
           </div>
-          {adding ? (
+          {canAdd && adding ? (
             <form className="cash-expenses-new" onSubmit={(event) => { event.preventDefault(); void addDestination(); }}>
               <input autoFocus maxLength={100} aria-label="اسم الوجهة الجديدة" placeholder="اسم الوجهة الجديدة" value={newName} onChange={(event) => setNewName(event.target.value)} />
               <button className="primary-button" type="submit" disabled={pending || newName.trim() === ""}>إضافة</button>
             </form>
           ) : null}
           {destinations === null ? <p className="cash-expenses-muted">جاري التحميل…</p> : null}
-          {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهات. أضف وجهة جديدة.</p> : null}
+          {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">{canAdd ? "لا توجد وجهات. أضف وجهة جديدة." : "لا توجد وجهات."}</p> : null}
           {destinations !== null && destinations.length > 0 && shown.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهة بهذا الاسم.</p> : null}
           <div className="cash-expenses-grid" role="radiogroup" aria-label="وجهة الإنفاق">
             {shown.map((item) => (
