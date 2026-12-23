@@ -23,7 +23,7 @@ public sealed record AttendancePeriod
     public int BreakMinutes { get; init; }
     /// <summary>بداية استراحة جارية.</summary>
     public DateTime? BreakSince { get; init; }
-    /// <summary>Completed أو Working أو Incomplete أو Estimated.</summary>
+    /// <summary>Completed أو Working أو Incomplete أو Estimated أو Unapproved.</summary>
     public string State { get; init; } = "";
     /// <summary>دقائق الفترة المكتملة، أو الجارية حتى الآن. الناقصة بلا مدة (لا تُعد صفراً).</summary>
     public int? Minutes { get; init; }
@@ -46,11 +46,15 @@ public static class AttendanceRules
     public const string Manual = "Manual";
     /// <summary>إغلاق تلقائي: وقته تقديري حتى يراجعه المسؤول.</summary>
     public const string Auto = "Auto";
+    /// <summary>حضور فُتح بطلب «نسيت الحضور» ولم يُعتمد وقته بعد (InSource فقط).</summary>
+    public const string Requested = "Requested";
 
     public const string Completed = "Completed";
     public const string Working = "Working";
     public const string Incomplete = "Incomplete";
     public const string Estimated = "Estimated";
+    /// <summary>انتهى الدوام ووقت حضوره ينتظر الموافقة: لا يدخل في الساعات المكتملة قبلها.</summary>
+    public const string Unapproved = "Unapproved";
 
     /// <summary>حضور أقدم من هذا بلا انصراف لا يُعد «على رأس العمل» ما لم يؤكد الموظف ذلك. لا يُفترض له وقت انصراف إلا عند تفعيل الإغلاق التلقائي.</summary>
     public const int DefaultMaxOpenHours = 16;
@@ -58,7 +62,7 @@ public static class AttendanceRules
 
     public static string StateOf(AttendancePeriod period, DateTime now, DateOnly today, ShiftRules shifts)
     {
-        if (period.OutAt is not null) return period.NeedsReview ? Estimated : Completed;
+        if (period.OutAt is not null) return period.NeedsReview ? Estimated : period.InSource == Requested ? Unapproved : Completed;
         if (period.NeedsReview) return Incomplete;
         if (!shifts.Overnight && period.WorkDate < today) return Incomplete;
         return now < OpenUntil(period, shifts) ? Working : Incomplete;
@@ -114,7 +118,7 @@ public static class AttendanceRules
             periods.Where(period => period.State == Working).Sum(period => period.Minutes ?? 0),
             periods.Count(period => period.State is Incomplete or Estimated),
             forgotten,
-            periods.Count(period => period.InSource != Punch || period.OutSource is not null and not Punch));
+            periods.Count(period => period.InSource is not Punch and not Requested || period.OutSource is not null and not Punch));
     }
 
     /// <summary>«08:15» في يوم المحل ← UTC. null إن كان الوقت غير صالح.</summary>

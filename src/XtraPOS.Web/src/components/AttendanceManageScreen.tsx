@@ -4,7 +4,7 @@ import {
   createAttendanceClient, type AttendanceCheck, type AttendanceComparison, type AttendanceDay, type AttendanceLogEntry, type AttendancePeriod, type AttendanceRequest, type DecisionInput, type ManagedAttendance, type ManualInput, type PeriodState,
 } from "../api/attendance";
 import {
-  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, disciplineLines, duration, gapText, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, signed, SOURCE_TEXT, sourceText, spanText, stampIn, summarize,
+  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, disciplineLines, duration, gapText, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, signed, SOURCE_TEXT, sourceText, spanText, stampIn, startPending, summarize,
   weekday, type AttendanceIssue, type DailyRow, type DailyState, type DayRange, type DisciplineLine,
 } from "../attendance/attendanceRules";
 import type { PrintReport } from "../attendance/attendancePrint";
@@ -353,7 +353,7 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, ch
     { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes },
     ...(uses.includes("late") ? [{ title: "التأخير", text: (row: DailyRow) => (row.late ? duration(row.late) : "—"), sort: (row: DailyRow) => row.late }] : []),
     ...(checks.length ? [checkColumn((row: DailyRow) => checks.filter((check) => row.periods.some((period) => period.id === check.attendanceId)), onChecks)] : []),
-    { title: "الحالة", text: (row) => DAILY_TEXT[row.state], render: (row) => <span className="attendance-badge" data-state={row.state}>{DAILY_TEXT[row.state]}</span> },
+    { title: "الحالة", text: (row) => DAILY_TEXT[row.state], render: (row) => <><span className="attendance-badge" data-state={row.state}>{DAILY_TEXT[row.state]}</span>{row.periods.some(startPending) ? <small className="cash-errors-sub">الحضور بانتظار الموافقة</small> : null}</> },
   ];
   const indicator = (value: DailyState | "", label: string, amount: number) => (
     <button type="button" data-state={value || "all"} aria-pressed={state === value} onClick={() => onState(value)}><span>{label}</span><strong>{amount}</strong></button>

@@ -107,7 +107,10 @@ export const isOn = (settings: SettingValues, key: string) => settings[key]?.on 
 
 export const KIND_TEXT: Record<RequestKind, string> = { In: "نسيان الحضور", Out: "نسيان الانصراف", Both: "نسيان الحضور والانصراف", Fix: "تصحيح وقت" };
 export const STATUS_TEXT: Record<RequestStatus, string> = { Pending: "بانتظار الموافقة", Approved: "تمت الموافقة", Rejected: "مرفوض", Cancelled: "تم الإلغاء" };
-export const SOURCE_TEXT: Record<string, string> = { Punch: "تسجيل مباشر", Correction: "طلب تصحيح", Manual: "حركة يدوية", Auto: "إغلاق تلقائي" };
+export const SOURCE_TEXT: Record<string, string> = { Punch: "تسجيل مباشر", Correction: "طلب تصحيح", Manual: "حركة يدوية", Auto: "إغلاق تلقائي", Requested: "طلب ينتظر الموافقة" };
+
+/** حضور فُتح بطلب «نسيت الحضور» ولم يُعتمد وقته بعد. */
+export const startPending = (period: AttendancePeriod) => period.inSource === "Requested";
 
 /** «08:00 – 16:00». ما لم يُحدد «—». */
 export function spanText(inAt: string | null, outAt: string | null, timeZone: string): string {
@@ -127,7 +130,7 @@ export function sourceText(period: AttendancePeriod): string {
   return changed.length ? [...new Set(changed)].map((source) => SOURCE_TEXT[source] ?? source).join("، ") : SOURCE_TEXT.Punch;
 }
 
-export const isCorrected = (period: AttendancePeriod) => sourceText(period) !== SOURCE_TEXT.Punch;
+export const isCorrected = (period: AttendancePeriod) => [period.inSource, period.outSource].some((source) => !!source && source !== "Punch" && source !== "Requested");
 
 export const CHECK_TEXT: Record<string, string> = { qr: "رمز الفرع", network: "شبكة الفرع", device: "جهاز معتمد", location: "الموقع", pin: "رمز الدوام", photo: "صورة", fingerprint: "بصمة" };
 
@@ -256,7 +259,7 @@ export function dailyRows(data: ManagedAttendance): DailyRow[] {
           : data.elsewhere.includes(employeeId) ? "elsewhere" : result?.absent ? "absent" : "none";
     const last = own.at(-1);
     const branchId = last?.branchId ?? person.branchId;
-    const known = own.filter((period) => period.minutes !== null && period.state !== "Estimated");
+    const known = own.filter((period) => period.minutes !== null && period.state !== "Estimated" && period.state !== "Unapproved");
     return {
       employeeId,
       name: person.name,

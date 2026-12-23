@@ -2,7 +2,7 @@ import { CalendarClock, CircleCheck, Coffee, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceError, createAttendanceClient, type AttendanceClient, type AttendancePeriod, type MyAttendance, type PasskeyOptions, type PunchInput, type PunchProof, type RequestKind } from "../api/attendance";
 import type { GeoPoint } from "../api/branchLocations";
-import { clock, clock12, dayIn, daysText, duration, hoursText, isOn, monthTitle } from "../attendance/attendanceRules";
+import { clock, clock12, dayIn, daysText, duration, hoursText, isOn, monthTitle, startPending } from "../attendance/attendanceRules";
 import { rememberLeaving, shouldEnter } from "../attendance/autoPunch";
 import { offlinePunches, type OfflinePunches } from "../attendance/offlinePunches";
 import { confirmFingerprint, FingerprintError } from "../attendance/punchFingerprint";
@@ -151,6 +151,12 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
   const canPunch = !done || isOn(settings, "multiplePeriods");
   // خادم أقدم بلا هذا الخيار: الإشعار يعمل كما كان.
   const decided = settings.resultNotice?.on === false ? [] : mine.requests.filter((request) => !request.seenAt && (request.status === "Approved" || request.status === "Rejected"));
+  // الطلب المرفوض كان يفتح الدوام: يُقال للموظف ما الذي بقي منه.
+  const refusedIn = decided.length === 1 && decided[0].status === "Rejected" && (decided[0].kind === "In" || decided[0].kind === "Both") ? decided[0] : null;
+  const kept = refusedIn?.attendanceId ? [...(current ? [current] : []), ...finished].find((period) => period.id === refusedIn.attendanceId) : undefined;
+  const rejection = kept ? `رُفض وقت الحضور الذي طلبته، وحضورك محسوب من ${clock12(kept.inAt, timeZone)}. اضغط لمعرفة السبب`
+    : refusedIn?.workDate === mine.today && mine.state === "none" ? "رُفض طلب حضورك. اسحب لتسجيل حضورك، أو اضغط لمعرفة السبب"
+      : "رُفض طلبك. اضغط لمعرفة السبب";
   const waiting = mine.requests.filter((request) => request.status === "Pending").length;
 
   /** يُطلب التحدي مع بداية السحب حتى تظهر البصمة فور انتهائه. */
@@ -304,7 +310,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       <MonthSummary mine={mine} owner={owner} />
       {decided.length ? (
         <button type="button" className={`attendance-notice is-link ${decided[0].status === "Rejected" ? "is-error" : "is-ok"}`} onClick={onLog}>
-          {decided.length > 1 ? `وصل الرد على ${decided.length} من طلباتك` : decided[0].status === "Approved" ? "تمت الموافقة على طلبك" : "رُفض طلبك. اضغط لمعرفة السبب"}
+          {decided.length > 1 ? `وصل الرد على ${decided.length} من طلباتك` : decided[0].status === "Approved" ? "تمت الموافقة على طلبك" : rejection}
         </button>
       ) : waiting ? <p className="attendance-waiting">{waiting === 1 ? "لديك طلب بانتظار الموافقة" : `لديك ${waiting} طلبات بانتظار الموافقة`}</p> : null}
 
@@ -331,7 +337,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
             const next = await client.request(input);
             apply(next);
             setForgot(null);
-            setNotice({ kind: "ok", text: isOn(settings, "requireApproval") ? "أُرسل طلبك إلى المسؤول." : "حُفظ التصحيح." });
+            setNotice({ kind: "ok", text: next.current && startPending(next.current) ? "أُرسل طلبك، وأنت الآن على رأس العمل." : isOn(settings, "requireApproval") ? "أُرسل طلبك إلى المسؤول." : "حُفظ التصحيح." });
           }}
         />
       ) : null}
@@ -355,9 +361,10 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
           title="طلب تسجيل بموافقة المسؤول"
           onCancel={() => setAsking(false)}
           onSubmit={async (input) => {
-            apply(await client.request(input));
+            const next = await client.request(input);
+            apply(next);
             setAsking(false);
-            setNotice({ kind: "ok", text: "أُرسل طلبك إلى المسؤول." });
+            setNotice({ kind: "ok", text: next.current && startPending(next.current) ? "أُرسل طلبك، وأنت الآن على رأس العمل." : "أُرسل طلبك إلى المسؤول." });
           }}
         />
       ) : null}
@@ -396,7 +403,7 @@ function WorkingFacts({ period, timeZone, now }: { period: AttendancePeriod; tim
   const minutes = now === null ? 0 : Math.max(0, Math.floor((now - Date.parse(period.inAt)) / 60000));
   return (
     <dl className="attendance-facts">
-      <div><dt>وقت الحضور</dt><dd>{clock12(period.inAt, timeZone)}</dd></div>
+      <div><dt>وقت الحضور</dt><dd>{clock12(period.inAt, timeZone)}{startPending(period) ? <small>بانتظار الموافقة</small> : null}</dd></div>
       {period.breakSince ? <div><dt>بداية الاستراحة</dt><dd>{clock12(period.breakSince, timeZone)}</dd></div> : null}
       {now !== null ? <div><dt>مدة الدوام حتى الآن</dt><dd>{duration(minutes)}</dd></div> : null}
     </dl>

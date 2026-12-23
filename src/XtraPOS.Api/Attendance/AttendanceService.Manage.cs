@@ -238,10 +238,14 @@ public sealed partial class AttendanceService
         await LockEmployeeAsync(central, transaction, found.EmployeeId, cancellationToken);
         var request = await FindRequestAsync(central, transaction, actor, all, requestId, cancellationToken);
         if (request.Status != "Pending") throw new AttendanceException("بُتّ في هذا الطلب من قبل.", StatusCodes.Status409Conflict);
+        var outcome = "";
         if (decision.Action == "reject")
         {
             if (string.IsNullOrWhiteSpace(decision.Note)) throw new AttendanceException("اكتب سبب الرفض ليعرفه الموظف.");
             await DecideRowAsync(central, transaction, requestId, "Rejected", actor.UserId, actor.DisplayName, decision.Note, cancellationToken);
+            var own = await LoadSettingsAsync(central, transaction, actor.BusinessId, request.EmployeeId, request.BranchId, cancellationToken);
+            var (changed, start) = await RefuseStartAsync(central, transaction, actor, own, request, true, Clip(decision.Note), await NowAsync(central, transaction, cancellationToken), cancellationToken);
+            if (changed) outcome = start is DateTime kept ? $" حُسب حضوره من وقت إرسال الطلب {TimeZoneInfo.ConvertTimeFromUtc(kept, Zone):HH:mm}." : " أُلغي حضوره غير المؤكد، ويمكنه التسجيل من جديد.";
         }
         else
         {
@@ -271,7 +275,7 @@ public sealed partial class AttendanceService
 
         await transaction.CommitAsync(cancellationToken);
         logger.LogInformation("Attendance request {Request} {Action} by {User}.", requestId, decision.Action, actor.UserId);
-        return new { message = decision.Action == "approve" ? "تمت الموافقة على الطلب." : "رُفض الطلب." };
+        return new { message = decision.Action == "approve" ? "تمت الموافقة على الطلب." : "رُفض الطلب." + outcome };
     }
 
     /// <summary>«اشتراط موافقة المدير بعد المشرف»: موافقة المشرف تُسجَّل ولا تغيّر الدوام.</summary>

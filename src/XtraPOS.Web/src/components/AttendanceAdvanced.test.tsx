@@ -51,6 +51,39 @@ const Card = () => <AttendanceCard attendance={useMyAttendance(session, "u1")} o
 beforeEach(() => { localStorage.clear(); vi.spyOn(Date, "now").mockReturnValue(Date.parse(NOW)); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+const arrival = (value: Partial<AttendanceRequest> = {}): AttendanceRequest => ({
+  id: "r1", employeeId: "e1", employeeName: "أحمد", branchId: "b1", branchName: "الرئيسي", attendanceId: "p1", kind: "In", workDate: "2026-12-23", oldIn: null, oldOut: null,
+  newIn: "2026-12-23T06:15:00Z", newOut: null, reason: null, status: "Pending", createdAt: "2026-12-23T07:30:00Z", decidedAt: null, decidedByName: null, decisionNote: null, seenAt: null, ...value,
+});
+
+describe("a forgotten arrival", () => {
+  it("puts the employee on duty at once, so the next swipe is leaving", async () => {
+    const opened = { ...working({}, { inSource: "Requested" }), requests: [arrival()] };
+    const calls = stub((call) => ({ body: call.path === "/requests" ? opened : mine() }));
+    render(<Card />);
+    fireEvent.click(await screen.findByRole("button", { name: "نسيت التسجيل؟" }));
+    fireEvent.click(screen.getByLabelText("نسيت تسجيل الحضور"));
+    fireEvent.change(screen.getByLabelText("وقت الحضور"), { target: { value: "08:15" } });
+    fireEvent.click(screen.getByRole("button", { name: "إرسال الطلب" }));
+    expect(await screen.findByRole("slider", { name: "اسحب لتسجيل الانصراف" })).toBeTruthy();
+    expect(screen.getByText("أُرسل طلبك، وأنت الآن على رأس العمل.")).toBeTruthy();
+    expect(screen.getByText("بانتظار الموافقة")).toBeTruthy();
+    expect(calls.at(-1)?.body).toMatchObject({ kind: "In", inTime: "08:15" });
+  });
+
+  it("says after a refusal from when the shift counts, or that he must clock in", async () => {
+    const refused = arrival({ status: "Rejected" });
+    stub(() => ({ body: { ...working({}, { inSource: "Correction", inAt: refused.createdAt }), requests: [refused] } }));
+    render(<Card />);
+    expect((await screen.findByText(/رُفض وقت الحضور الذي طلبته/)).textContent).toContain("09:30 صباحاً");
+    expect(screen.getByRole("slider", { name: "اسحب لتسجيل الانصراف" })).toBeTruthy();
+    cleanup();
+    stub(() => ({ body: mine({}, { requests: [refused] }) }));
+    render(<Card />);
+    expect(await screen.findByText(/رُفض طلب حضورك. اسحب لتسجيل حضورك/)).toBeTruthy();
+  });
+});
+
 describe("optional checks", () => {
   it("asks for the branch and code in one window after the swipe, and shows a refusal inside it", async () => {
     let tries = 0;

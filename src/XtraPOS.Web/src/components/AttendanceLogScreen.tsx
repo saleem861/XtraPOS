@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, PencilLine } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createAttendanceClient, type AttendancePeriod, type AttendanceRequest, type CorrectionInput, type MyAttendance } from "../api/attendance";
 import {
-  clock, dayIn, daysText, disciplineLines, duration, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, monthTitle, rangeText, requestedText, stampIn, STATUS_TEXT, weekday, type DayRange,
+  clock, dayIn, daysText, disciplineLines, duration, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, monthTitle, rangeText, requestedText, stampIn, startPending, STATUS_TEXT, weekday, type DayRange,
 } from "../attendance/attendanceRules";
 import { shortDate } from "../dateFormat";
 import type { CurrentUser, DeviceSession } from "../types/setup";
@@ -15,12 +15,13 @@ import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import "./attendance.css";
 
-export const PERIOD_TEXT = { Completed: "مكتمل", Working: "على رأس العمل", Incomplete: "غير مكتمل", Estimated: "تقديري" } as const;
+export const PERIOD_TEXT = { Completed: "مكتمل", Working: "على رأس العمل", Incomplete: "غير مكتمل", Estimated: "تقديري", Unapproved: "بانتظار الموافقة" } as const;
 
 export function PeriodBadge({ period }: { period: AttendancePeriod }) {
   return (
     <>
       <span className="attendance-badge" data-state={period.state}>{PERIOD_TEXT[period.state]}</span>
+      {period.state === "Working" && startPending(period) ? <small className="cash-errors-sub">الحضور بانتظار الموافقة</small> : null}
       {isCorrected(period) ? <small className="cash-errors-sub">مصحّح</small> : null}
     </>
   );
@@ -67,8 +68,9 @@ export function AttendanceLogScreen({ session, user, onBack }: { session: Device
   async function cancel(request: AttendanceRequest) {
     setError("");
     try {
+      const open = mine?.current?.id === request.attendanceId && !!mine?.current && startPending(mine.current);
       await client.cancelRequest(request.id);
-      setInfo("أُلغي الطلب.");
+      setInfo(open ? "أُلغي الطلب وحضوره. سجّل حضورك من جديد." : "أُلغي الطلب.");
       reload();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "تعذر إلغاء الطلب.");

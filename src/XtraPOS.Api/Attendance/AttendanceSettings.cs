@@ -36,6 +36,9 @@ public sealed class AttendanceSettings
     /// <summary>وسائل تمنع التسجيل عند عدم تحققها.</summary>
     private static readonly string[] Blocking = ["blockOutside", "network", "devices", "qr"];
 
+    /// <summary>التسجيل يُمنع بلا تحقق: طلب لم يمر بالتحقق لا يُعد حضوراً مثبتاً وقت إرساله.</summary>
+    public bool RequiresPresence => Blocking.Any(On);
+
     public static readonly IReadOnlyList<AttendanceSettingDefinition> Definitions =
     [
         new("enabled", GeneralSection, "تفعيل نظام الدوام", true, General: true),

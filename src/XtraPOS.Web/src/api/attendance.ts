@@ -1,7 +1,8 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 
-export type PeriodState = "Completed" | "Working" | "Incomplete" | "Estimated";
+/** Unapproved: انتهى الدوام ووقت حضوره (من طلب) ينتظر الموافقة. */
+export type PeriodState = "Completed" | "Working" | "Incomplete" | "Estimated" | "Unapproved";
 export type RequestKind = "In" | "Out" | "Both" | "Fix";
 export type RequestStatus = "Pending" | "Approved" | "Rejected" | "Cancelled";
 
