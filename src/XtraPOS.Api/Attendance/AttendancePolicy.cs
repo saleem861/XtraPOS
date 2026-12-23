@@ -41,6 +41,9 @@ public sealed class AttendancePolicy(IReadOnlyList<AttendancePolicy.Version> ver
         return known[(day, employee, branch)] = settings.With(Layer(Employee, employee, day));
     }
 
+    /// <summary>هل فُعّل في أي نطاق أو تاريخ؟ لتجنب عمل لا يحتاجه أحد.</summary>
+    public bool Uses(string key) => versions.Any(version => version.Settings.On(key));
+
     public AttendanceSettings Layer(string scope, Guid id, DateOnly day) =>
         scopes.TryGetValue((scope, id), out var saved) ? saved.FirstOrDefault(version => version.From <= day)?.Settings ?? new() : new();
 }

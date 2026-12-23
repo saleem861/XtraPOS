@@ -5,7 +5,7 @@ namespace XtraPOS.Api.Attendance;
 
 /// <summary>
 /// إعداد واحد: مفتاح تشغيل، ومعه قيمة تظهر فقط عند تفعيله.
-/// ValueKind: number أو hours أو date أو time (بداية ونهاية) أو week (أوقات كل يوم) أو days (أيام الأسبوع) أو dates.
+/// ValueKind: number أو hours أو date أو time (بداية ونهاية) أو week (أوقات كل يوم) أو days (أيام الأسبوع) أو dates أو branch أو employees أو devices (معرّفات) أو ips.
 /// </summary>
 /// <param name="General">للإعدادات العامة فقط، لا يُخصص لفرع أو مجموعة أو موظف.</param>
 /// <param name="Needs">ما لا يعمل الإعداد بدونه، ويكفي واحد منها.</param>
@@ -27,9 +27,14 @@ public sealed class AttendanceSettings
     private const string GeneralSection = "الإعدادات العامة";
     private const string Hours = "أوقات العمل والانضباط";
     private const string Corrections = "نسيان التسجيل والتصحيح";
+    private const string Checks = "التحقق والرقابة";
+    private const string Notices = "الإشعارات والتنبيهات";
 
     private static readonly string[] Schedule = ["schedule", "weekSchedule"];
     private static readonly string[] Required = ["dailyHours", "weeklyHours", "schedule", "weekSchedule"];
+
+    /// <summary>وسائل تمنع التسجيل عند عدم تحققها.</summary>
+    private static readonly string[] Blocking = ["blockOutside", "network", "devices", "qr"];
 
     public static readonly IReadOnlyList<AttendanceSettingDefinition> Definitions =
     [
@@ -40,7 +45,14 @@ public sealed class AttendanceSettings
         new("overnight", GeneralSection, "السماح بالدوام بعد منتصف الليل", true, General: true),
         new("newDay", GeneralSection, "بداية يوم الدوام الجديد: من لم يسجل انصرافه قبلها يُسأل عنه عند حضوره", true, "number", "الساعة صباحاً", "6", Max: 11, General: true, Needs: ["overnight"]),
         new("liveDuration", GeneralSection, "إظهار مدة الدوام المباشرة", true),
+        new("homeOnly", GeneralSection, "حصر التسجيل في فرع واحد (بدل أي فرع مصرح به)", false, "branch", "الفرع", ""),
+        new("manualBranch", GeneralSection, "اشتراط تحديد الفرع يدوياً", false),
+        new("autoIn", GeneralSection, "تسجيل الحضور تلقائياً عند دخول التطبيق", false),
+        new("autoOut", GeneralSection, "تسجيل الانصراف تلقائياً عند الخروج الصريح من التطبيق", false),
+        new("offline", GeneralSection, "السماح بالتسجيل دون اتصال (يصل كطلب عند عودة الاتصال)", false),
+        new("breaks", GeneralSection, "تسجيل الاستراحات", false),
         new("supervisorSettings", GeneralSection, "السماح للمشرف بتعديل إعدادات فروعه", false, General: true),
+        new("supervisorGeneral", GeneralSection, "السماح للمشرف بتعديل الإعدادات العامة", false, General: true),
 
         new("dailyHours", Hours, "تحديد ساعات العمل اليومية", false, "hours", "ساعات اليوم", "8", Max: 24),
         new("weeklyHours", Hours, "تحديد ساعات العمل الأسبوعية", false, "hours", "ساعات الأسبوع", "48", Max: 168),
@@ -54,7 +66,7 @@ public sealed class AttendanceSettings
         new("overtime", Hours, "احتساب الساعات الإضافية", false, Needs: Required),
         new("shortage", Hours, "احتساب نقص ساعات العمل", false, Needs: Required),
         new("absence", Hours, "احتساب الغياب", false, Needs: Required),
-        new("breakDeduct", Hours, "خصم مدة الاستراحة", false, "number", "دقائق تُخصم من كل يوم عمل", "30", Max: 240),
+        new("breakDeduct", Hours, "خصم مدة الاستراحة", false, "number", "دقائق تُخصم من كل يوم عمل (أو المسجلة فعلاً عند تسجيل الاستراحات)", "30", Max: 240),
         new("rounding", Hours, "تقريب أوقات الدوام في الاحتساب", false, "number", "لأقرب كم دقيقة", "5", Min: 2, Max: 60),
         new("maxOpen", Hours, "تحديد الحد الأقصى لمدة الدوام المفتوح", false, "number", "عدد الساعات", "14", Max: 24, General: true),
         new("autoClose", Hours, "إغلاق الدوام المفتوح تلقائياً (وقت تقديري يحتاج مراجعة)", false, General: true),
@@ -63,11 +75,41 @@ public sealed class AttendanceSettings
         new("fixRequests", Corrections, "السماح بتصحيح وقت مسجل", true),
         new("requireApproval", Corrections, "اشتراط موافقة المسؤول", true),
         new("requireReason", Corrections, "اشتراط كتابة السبب", false),
+        new("requireEvidence", Corrections, "اشتراط إرفاق صورة إثبات", false),
         new("requestDeadline", Corrections, "تحديد مهلة تقديم الطلب", false, "number", "عدد الأيام بعد يوم الدوام", "7"),
         new("monthlyLimit", Corrections, "تحديد عدد الطلبات الشهرية", false, "number", "أقصى عدد للموظف في الشهر", "5"),
+        new("autoApprove", Corrections, "الموافقة التلقائية على تصحيح بسيط", false, "number", "أقصى فرق بالدقائق عن الوقت المسجل", "10", Max: 120, Needs: ["requireApproval"]),
         new("cancelRequests", Corrections, "السماح بإلغاء الطلب المعلق", true),
         new("supervisorManual", Corrections, "السماح للمشرف بإضافة حركة يدوية", false, General: true),
+        new("managerApproval", Corrections, "اشتراط موافقة المدير بعد المشرف", false, General: true, Needs: ["requireApproval"]),
+        new("approvers", Corrections, "تحديد مسؤولين بدلاء للموافقة", false, "employees", "يوافقون على طلبات فروعهم، ولا يعتمد أحد طلبه", "", General: true),
         new("lockPeriods", Corrections, "منع تعديل الفترات المالية المغلقة", true, "date", "الفترات مغلقة حتى تاريخ (اتركه فارغاً إن لم تُغلق فترة)", "", General: true),
+
+        new("location", Checks, "التحقق من الموقع الجغرافي GPS", false, "number", "نطاق الفرع بالمتر", "150", Min: 30, Max: 5000),
+        new("blockOutside", Checks, "منع التسجيل خارج الفرع", false, Needs: ["location"]),
+        new("network", Checks, "التحقق من شبكة الفرع (عنوان IP)", false, "ips", "عناوين الشبكة المسموحة", ""),
+        new("devices", Checks, "تقييد التسجيل بالأجهزة المعتمدة", false, "devices", "الأجهزة المعتمدة", ""),
+        new("qr", Checks, "التسجيل بمسح رمز QR متغير معروض في الفرع", false),
+        new("photo", Checks, "التحقق بصورة شخصية عند التسجيل", false),
+        new("pin", Checks, "طلب رمز شخصي PIN", false),
+        new("deviceInfo", Checks, "تسجيل معلومات الجهاز المستخدم", false),
+        new("exceptions", Checks, "السماح بالاستثناء بموافقة المسؤول", false, Needs: Blocking),
+        new("compareFirst", Checks, "مقارنة وقت الحضور بأول عملية بيع", false, "number", "أكبر فرق عادي بالدقائق", "60", Max: 720),
+        new("compareLast", Checks, "مقارنة وقت الانصراف بآخر عملية بيع", false, "number", "أكبر فرق عادي بالدقائق", "60", Max: 720),
+        new("keepChecks", Checks, "حذف صور التسجيل ومواقعه بعد مدة", true, "number", "عدد الأيام", "90", Max: 1000, General: true),
+
+        new("resultNotice", Notices, "إشعار الموظف بنتيجة طلبه", true),
+        new("remindIn", Notices, "تذكير الموظف بتسجيل الحضور", false, Needs: Schedule),
+        new("remindOut", Notices, "تذكير الموظف بتسجيل الانصراف", false, Needs: Schedule),
+        new("monthlySummary", Notices, "ملخص شهري للموظف", false),
+        new("requestAlert", Notices, "تنبيه المسؤول عند وصول طلب تصحيح", false, General: true),
+        new("outsideAlert", Notices, "تنبيه المسؤول عند التسجيل خارج الفرع", false, General: true, Needs: ["location"]),
+        new("longAlert", Notices, "تنبيه عند بقاء الدوام مفتوحاً مدة طويلة", false, "number", "عدد الساعات", "12", Max: 24, General: true),
+        new("lateAlert", Notices, "تنبيه عند التأخير", false, General: true, Needs: ["late"]),
+        new("earlyAlert", Notices, "تنبيه عند الانصراف المبكر", false, General: true, Needs: ["earlyLeave"]),
+        new("absentAlert", Notices, "تنبيه عند عدم الحضور", false, General: true, Needs: Schedule),
+        new("forgetAlert", Notices, "تنبيه عند تكرار نسيان التسجيل", false, "number", "عدد المرات في الشهر", "3", Max: 60, General: true),
+        new("dailySummary", Notices, "ملخص يومي للإدارة", false, General: true),
     ];
 
     private static AttendanceSettingValue Yes(string? value = null) => new(true, value);
@@ -75,14 +117,16 @@ public sealed class AttendanceSettings
     public static readonly IReadOnlyList<AttendanceLevel> Levels =
     [
         new("simple", "بسيط", "حضور وانصراف بضغطة واحدة، وتصحيح بالموافقة", new Dictionary<string, AttendanceSettingValue>()),
-        new("organized", "منظم", "ساعات عمل محددة واحتساب التأخير", new Dictionary<string, AttendanceSettingValue>
+        new("organized", "منظم", "ساعات عمل محددة وتنبيهات واحتساب التأخير", new Dictionary<string, AttendanceSettingValue>
         {
             ["schedule"] = Yes("08:00-16:00"), ["weekend"] = Yes("5"), ["late"] = Yes(), ["lateGrace"] = Yes("10"), ["earlyLeave"] = Yes(), ["overtime"] = Yes(),
+            ["remindIn"] = Yes(), ["remindOut"] = Yes(), ["lateAlert"] = Yes(), ["requestAlert"] = Yes(),
         }),
-        new("strict", "رقابي", "جداول عمل وغياب ونقص ساعات وضوابط إضافية", new Dictionary<string, AttendanceSettingValue>
+        new("strict", "رقابي", "جداول عمل وغياب وتحقق من الموقع وضوابط إضافية", new Dictionary<string, AttendanceSettingValue>
         {
             ["schedule"] = Yes("08:00-16:00"), ["weekend"] = Yes("5"), ["late"] = Yes(), ["lateGrace"] = Yes("10"), ["earlyLeave"] = Yes(), ["overtime"] = Yes(),
             ["shortage"] = Yes(), ["absence"] = Yes(), ["maxOpen"] = Yes("14"), ["autoClose"] = Yes(), ["requireReason"] = Yes(), ["requestDeadline"] = Yes("7"), ["monthlyLimit"] = Yes("5"),
+            ["remindIn"] = Yes(), ["remindOut"] = Yes(), ["lateAlert"] = Yes(), ["requestAlert"] = Yes(), ["absentAlert"] = Yes(), ["longAlert"] = Yes("12"), ["location"] = Yes("150"), ["outsideAlert"] = Yes(),
         }),
     ];
 
@@ -120,6 +164,9 @@ public sealed class AttendanceSettings
 
     /// <summary>ساعات («7.5») بالدقائق.</summary>
     public int? Minutes(string key) => On(key) && HoursOf(Value(key)) is decimal hours ? (int)Math.Round(hours * 60) : null;
+
+    /// <summary>قائمة (معرّفات أو عناوين) إن كان الإعداد مفعلاً.</summary>
+    public bool Lists(string key, string value) => On(key) && Value(key).Split(',').Contains(value, StringComparer.OrdinalIgnoreCase);
 
     public DateOnly? Date(string key) => On(key) ? DateOf(Value(key)) : null;
 
@@ -187,6 +234,9 @@ public sealed class AttendanceSettings
         "time" => SpanOf(value) is null ? "أدخل وقت البداية والنهاية" : null,
         "week" => value.Split(',') is { Length: 7 } days && days.All(day => day == "off" || SpanOf(day) is not null) ? null : "أكمل أوقات كل يوم أو اجعله عطلة",
         "days" => value.Split(',') is { Length: <= 6 } days && days.All(day => day.Length == 1 && day[0] is >= '0' and <= '6') ? null : "اختر يوماً واحداً على الأقل واترك يوم عمل",
+        "branch" => Guid.TryParse(value, out _) ? null : "اختر الفرع",
+        "employees" or "devices" => value != "" && value.Split(',').All(id => Guid.TryParse(id, out _)) ? null : "اختر واحداً على الأقل",
+        "ips" => value != "" && value.Split(',').All(ip => System.Net.IPAddress.TryParse(ip, out _)) ? null : "أدخل عنوان شبكة صحيحاً",
         "dates" => value == "" || value.Split(',').All(day => DateOf(day) is not null) ? null : "تاريخ غير صالح",
         _ => null,
     };

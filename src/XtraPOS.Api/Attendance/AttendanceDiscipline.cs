@@ -22,7 +22,9 @@ public static class AttendanceDiscipline
         var today = AttendanceRules.LocalDay(now, zone);
         var off = settings.IsDayOff(date);
         var schedule = settings.ScheduleOn(date);
+        // الاستراحة المسجلة فعلاً تُخصم بدل المدة الثابتة. المطلوب يبقى على المدة الثابتة.
         var rest = settings.Number("breakDeduct") ?? 0;
+        var rested = settings.On("breakDeduct") && settings.On("breaks") ? periods.Sum(period => period.BreakMinutes) : rest;
         DateTime? start = null, end = null;
         if (!off && schedule is var (from, to))
         {
@@ -38,7 +40,7 @@ public static class AttendanceDiscipline
         var open = pending || periods.Any(period => period.State != AttendanceRules.Completed);
         var completed = periods.Where(period => period.State == AttendanceRules.Completed).ToList();
         int? actual = completed.Count == 0 ? (int?)null
-            : Math.Max(0, completed.Sum(period => AttendanceRules.MinutesBetween(Rounded(period.InAt, settings), Rounded(period.OutAt!.Value, settings))) - rest);
+            : Math.Max(0, completed.Sum(period => AttendanceRules.MinutesBetween(Rounded(period.InAt, settings), Rounded(period.OutAt!.Value, settings))) - rested);
 
         var late = 0;
         var early = 0;
