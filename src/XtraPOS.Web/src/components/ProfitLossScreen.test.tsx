@@ -123,3 +123,13 @@ describe("fixed costs", () => {
     expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ name: "فاتورة جوال", amount: 224, periodType: "Monthly", branchId: null });
   });
 });
+
+it("lists what each employee costs from attendance", async () => {
+  const wages = [{ employeeName: "علي", type: "Hourly", rate: 15, days: 1, hours: 8, amount: 120 }, { employeeName: "طارق", type: "Monthly", rate: 3650, days: 1, hours: null, amount: 120 }];
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ report: { ...report, wages }, branches: [] }), { status: 200 })));
+  render(<ProfitLossScreen session={session} onBack={() => undefined} />);
+  await waitFor(() => expect(screen.getByText("الرواتب واليوميات حسب الدوام")).toBeTruthy());
+  expect(screen.getByText("15 ₪ للساعة")).toBeTruthy();
+  expect(screen.getByText("8 ساعة")).toBeTruthy();
+  expect(screen.getByText("₪ 240")).toBeTruthy();
+});

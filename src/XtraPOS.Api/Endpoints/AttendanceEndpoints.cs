@@ -53,6 +53,12 @@ public static class AttendanceEndpoints
         manage.MapPost("/groups/{id:guid}/remove", (Guid id, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.RemoveGroupAsync(actor, all, id, token), token));
 
+        // «طبيعة العمل» في «إدارة المستخدمين»
+        manage.MapGet("/pay", (HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.PayAsync(actor, all, token), token));
+        manage.MapPut("/pay/{id:guid}", (Guid id, AttendanceService.PayRequest body, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.SavePayAsync(actor, all, id, body, token), token));
+
         // «التحقق والرقابة»
         manage.MapGet("/qr", (Guid? branch, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.QrAsync(actor, all, branch, token), token));
