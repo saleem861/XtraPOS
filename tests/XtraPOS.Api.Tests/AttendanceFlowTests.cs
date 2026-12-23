@@ -311,6 +311,12 @@ public sealed class AttendanceFlowTests
         await desk.RunAsync(service => service.DecideAsync(ManagerActor, true, request.GetProperty("id").GetGuid(), new("approve", null, null, null, null), CancellationToken.None));
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE InSource = N'Correction' AND OutAt IS NULL AND InAt < OriginalIn;"));
+
+        // حركة يدوية أبكر بلا انصراف وهو على رأس العمل: لا دوام ثانٍ.
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(MINUTE, 5, InAt);");
+        AttendanceService.ManualRequest entry = new(null, FollowerCentralDatabase.User, FollowerCentralDatabase.OtherBranch, LocalToday, LocalNow, null, "نسي");
+        Assert.Contains("دوام جارٍ", (await desk.FailsAsync(service => service.ManualAsync(ManagerActor, true, entry, CancellationToken.None))).Message);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
     }
 
     [Fact]
