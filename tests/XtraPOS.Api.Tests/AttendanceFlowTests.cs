@@ -193,6 +193,95 @@ public sealed class AttendanceFlowTests
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendanceRequests WHERE Status = N'Pending';"));
     }
 
+    private static string LocalNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Hebron")).ToString("HH:mm");
+
+    private static JsonElement PendingOf(JsonElement mine) => mine.GetProperty("requests").EnumerateArray().First(entry => entry.GetProperty("status").GetString() == "Pending");
+
+    [Fact]
+    public async Task A_forgotten_arrival_puts_the_employee_on_duty_until_it_is_decided()
+    {
+        if (await OpenAsync("AttendanceForgotIn") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(("multiplePeriods", true, null));
+        // الوقت المطلوب قبل ثلاث ساعات، والطلب أُرسل قبل ساعتين.
+        async Task<Guid> AskAsync()
+        {
+            var mine = await desk.RunAsync(service => service.RequestAsync(Employee, new("In", null, LocalToday, LocalNow, null, null), CancellationToken.None));
+            Assert.Equal("working", mine.GetProperty("state").GetString());
+            Assert.Equal("Requested", mine.GetProperty("current").GetProperty("inSource").GetString());
+            await central.ExecuteAsync("""
+                UPDATE dbo.StaffAttendance SET InAt = DATEADD(HOUR, -3, InAt) WHERE InSource = N'Requested';
+                UPDATE dbo.StaffAttendanceRequests SET NewIn = DATEADD(HOUR, -3, NewIn), CreatedAt = DATEADD(HOUR, -2, CreatedAt) WHERE Status = N'Pending';
+                """);
+            return PendingOf(mine).GetProperty("id").GetGuid();
+        }
+        Task<JsonElement> Decide(Guid id, string action) => desk.RunAsync(service => service.DecideAsync(ManagerActor, true, id, new(action, null, null, null, "السبب"), CancellationToken.None));
+        Task Clear() => central.ExecuteAsync("UPDATE dbo.StaffAttendance SET Voided = 1; UPDATE dbo.StaffAttendanceRequests SET Status = N'Cancelled' WHERE Status = N'Pending';");
+        const string Live = "SELECT COUNT(*) FROM dbo.StaffAttendance WHERE Voided = 0 AND ";
+
+        // انصرف قبل القرار: لا ساعات مكتملة، ثم الموافقة تعتمدها.
+        var request = await AskAsync();
+        var left = await desk.PunchAsync("out");
+        Assert.Equal("done", left.GetProperty("state").GetString());
+        Assert.Equal("Unapproved", left.GetProperty("finished")[0].GetProperty("state").GetString());
+        Assert.Equal(0, left.GetProperty("summary").GetProperty("completedMinutes").GetInt32());
+        await Decide(request, "approve");
+        var approved = await desk.MineAsync();
+        Assert.Equal("Completed", approved.GetProperty("finished")[0].GetProperty("state").GetString());
+        Assert.InRange(approved.GetProperty("summary").GetProperty("completedMinutes").GetInt32(), 179, 182);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+        await Clear();
+
+        // رُفض وهو على رأس العمل: يبقى مداوماً من وقت إرسال الطلب.
+        await Decide(await AskAsync(), "reject");
+        var refused = await desk.MineAsync();
+        Assert.Equal("working", refused.GetProperty("state").GetString());
+        Assert.InRange(refused.GetProperty("current").GetProperty("minutes").GetInt32(), 119, 121);
+        Assert.Equal("Correction", refused.GetProperty("current").GetProperty("inSource").GetString());
+        await Clear();
+
+        // رُفض بعد انصرافه: يبقى الانصراف والساعات منذ إرسال الطلب.
+        request = await AskAsync();
+        await desk.PunchAsync("out");
+        await Decide(request, "reject");
+        Assert.Equal(1, await central.CountAsync(Live + "OutSource = N'Punch' AND InSource = N'Correction' AND DATEDIFF(MINUTE, InAt, OutAt) BETWEEN 119 AND 121;"));
+        await Clear();
+
+        // ألغى طلبه وهو على رأس العمل: يعود إلى تسجيل الحضور.
+        request = await AskAsync();
+        Assert.Equal("none", (await desk.RunAsync(service => service.CancelRequestAsync(Employee, request, CancellationToken.None))).GetProperty("state").GetString());
+
+        // نسي الانصراف أيضاً: طلب واحد بالوقتين.
+        request = await AskAsync();
+        await desk.RunAsync(service => service.RequestAsync(Employee, new("Out", null, LocalToday, null, LocalNow, null), CancellationToken.None));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendanceRequests WHERE Status = N'Pending' AND Kind = N'Both' AND NewOut IS NOT NULL;"));
+        await Decide(request, "approve");
+        Assert.Equal("done", (await desk.MineAsync()).GetProperty("state").GetString());
+        await Clear();
+
+        // التسجيل يحتاج تحققاً: الطلب المرفوض لا يثبت حضوراً.
+        await desk.SaveAsync(("multiplePeriods", true, null), ("network", true, "10.0.0.1"));
+        await Decide(await AskAsync(), "reject");
+        Assert.Equal("none", (await desk.MineAsync()).GetProperty("state").GetString());
+        Assert.Equal(0, await central.CountAsync(Live + "1 = 1;"));
+    }
+
+    [Fact]
+    public async Task An_earlier_arrival_requested_after_punching_in_corrects_that_shift()
+    {
+        if (await OpenAsync("AttendanceEarlier") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.PunchAsync("in");
+        // طلب قديم غير مرتبط بالدوام (قبل هذا الإصدار)، وطلب جديد: كلاهما يصحح الدوام نفسه.
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(MINUTE, 5, InAt);");
+        var request = PendingOf(await desk.RunAsync(service => service.RequestAsync(Employee, new("In", null, LocalToday, LocalNow, null, null), CancellationToken.None)));
+        Assert.NotEqual(JsonValueKind.Null, request.GetProperty("attendanceId").ValueKind);
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendanceRequests SET AttendanceID = NULL;");
+        await desk.RunAsync(service => service.DecideAsync(ManagerActor, true, request.GetProperty("id").GetGuid(), new("approve", null, null, null, null), CancellationToken.None));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE InSource = N'Correction' AND OutAt IS NULL AND InAt < OriginalIn;"));
+    }
+
     [Fact]
     public async Task Settings_gate_manual_entries_locked_periods_and_automatic_approval()
     {

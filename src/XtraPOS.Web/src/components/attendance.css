@@ -23,9 +23,10 @@
 .attendance-state svg { width: 20px; height: 20px; }
 
 .attendance-facts { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0; }
-.attendance-facts div { display: grid; gap: 2px; }
+.attendance-facts div { display: grid; align-content: start; gap: 2px; }
 .attendance-facts dt { color: var(--muted); font-size: 14px; font-weight: 600; }
 .attendance-facts dd { margin: 0; font-size: 20px; font-weight: 800; }
+.attendance-facts dd small { display: block; color: #93370d; font-size: 13px; font-weight: 700; }
 
 /* المسار ثابت الاتجاه (ltr) حتى يطابق السهم حركة الإصبع. --slide من 0 إلى 1. */
 .attendance-slider {
@@ -184,7 +185,7 @@
 .attendance-badge:is([data-state="Working"], [data-state="working"], [data-state="Approved"]) { background: #dcfae6; color: #067647; }
 .attendance-badge:is([data-state="Completed"], [data-state="done"], [data-state="elsewhere"]) { background: #e0eaff; color: #3538cd; }
 .attendance-badge:is([data-state="Incomplete"], [data-state="incomplete"], [data-state="absent"], [data-state="Rejected"]) { background: #fee4e2; color: #b42318; }
-.attendance-badge:is([data-state="Pending"], [data-state="Estimated"]) { background: #fef0c7; color: #93370d; }
+.attendance-badge:is([data-state="Pending"], [data-state="Estimated"], [data-state="Unapproved"]) { background: #fef0c7; color: #93370d; }
 
 .attendance-results { display: grid; gap: 8px; }
 .attendance-empty { margin: 0; border: 1px solid #d5e1ee; border-radius: 14px; background: #fff; }

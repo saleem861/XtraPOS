@@ -2,7 +2,7 @@ import { Paperclip } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { AttendanceClient, AttendancePeriod, AttendanceRequest, CorrectionInput, DecisionInput, ManagedAttendance, ManualInput, MyAttendance, PunchInput, RequestKind } from "../api/attendance";
-import { clock, clock12, isOn, KIND_TEXT, requestedText, spanText, stampIn, weekday } from "../attendance/attendanceRules";
+import { clock, clock12, isOn, KIND_TEXT, requestedText, spanText, stampIn, startPending, weekday } from "../attendance/attendanceRules";
 import { fileText } from "../attendance/punchProof";
 import { formatDate, shortDate } from "../dateFormat";
 import { DateInput } from "./DateInput";
@@ -274,6 +274,7 @@ export function ReviewDialog({ request, data, initialMode = "view", client, onCa
   const first = !data.all && isOn(data.settings, "managerApproval") && isOn(data.settings, "requireApproval");
   const passed = first && !!request.firstApprovedByName;
   const hasOld = request.oldIn || request.oldOut;
+  const opened = [...data.working, ...data.periods, ...data.incomplete].find((period) => period.id === request.attendanceId && startPending(period));
 
   return (
     <Dialog title={`${KIND_TEXT[request.kind]} – ${request.employeeName}`} onCancel={onCancel}>
@@ -288,6 +289,7 @@ export function ReviewDialog({ request, data, initialMode = "view", client, onCa
       </dl>
       {request.hasEvidence ? <AttendanceImage load={() => client.evidence(request.id)} alt="صورة الإثبات" /> : null}
       {request.firstApprovedByName ? <p className="attendance-hint">وافق {request.firstApprovedByName}، وينتظر الطلب موافقة المدير.</p> : null}
+      {opened ? <p className="attendance-hint">{opened.outAt ? `انصرف ${clock(opened.outAt, zone)}، ولا تُحسب ساعاته قبل الموافقة.` : "على رأس العمل بناءً على هذا الطلب، ولا تُحسب ساعاته قبل الموافقة."}</p> : null}
       {own ? <p className="attendance-hint">هذا طلبك أنت، ويعتمده مسؤول آخر.</p> : null}
       {mode === "edit" ? (
         <div className="attendance-fields">
