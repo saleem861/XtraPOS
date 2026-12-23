@@ -183,6 +183,13 @@ public static class CustomerEndpoints
             return caller.Result;
         }
 
+        if (request is not null && request.WithoutElectronicId)
+        {
+            // الاستثناء لمن يدير الزبائن فقط، كما في /membership/exception.
+            request.WithoutElectronicId = await permissions.HasPermissionAsync(caller.UserId, PermissionCodes.CustomersManage, cancellationToken)
+                || await permissions.HasPermissionAsync(caller.UserId, PermissionCodes.SystemAdminister, cancellationToken);
+        }
+
         try
         {
             return Results.Ok(await customers.CreateAsync(caller.UserId, request, cancellationToken));

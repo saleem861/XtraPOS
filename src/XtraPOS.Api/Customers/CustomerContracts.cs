@@ -88,6 +88,14 @@ public sealed class CustomerWriteRequest
     public Guid? VerificationId { get; set; }
     public Guid? PasskeySessionId { get; set; }
     public Guid? MembershipAttemptId { get; set; }
+
+    /// <summary>
+    /// «تسجيل الزبون بدون تعريف إلكتروني» (استثناء المدير): يُحفظ الزبون الجديد «غير محقق» دون رمز الهاتف.
+    /// تقبله نقطة النهاية فقط ممن يملك Customers.Manage أو System.Administer؛ غير ذلك يُعاد إلى false.
+    /// (رمز الهاتف مخفي منذ 20 ديسمبر 2026، فهذا طريق الحفظ الوحيد دون بطاقة.)
+    /// </summary>
+    public bool WithoutElectronicId { get; set; }
+
     public List<CustomerSpecialPriceDraft>? SpecialPrices { get; set; }
 
     /// <summary>
