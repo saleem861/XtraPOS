@@ -45,6 +45,23 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         };
     }
 
+    /// <summary>
+    /// أسباب تحويل المال = وجهات الإنفاق الفعّالة نفسها (طلب المالك 23 ديسمبر 2026). تُزامَن مع المركز أولاً،
+    /// فالوجهة التي أضافها المدير في أي فرع تظهر فوراً. السبب نص في ملاحظة التحويل ولا يُنشئ نفقة.
+    /// </summary>
+    public async Task<object> TransferReasonsAsync(bool seesSalaryAdvance, CancellationToken cancellationToken)
+    {
+        await using var local = await OpenLocalAsync(cancellationToken);
+        await RequireReadyAsync(local, cancellationToken);
+        await TrySyncDestinationsAsync(local, cancellationToken);
+        var destinations = await ReadDestinationsAsync(local, cancellationToken);
+        return new { reasons = ReasonNames(destinations.Where(row => row.IsActive).Select(row => (row.DestinationId, row.Name)), seesSalaryAdvance) };
+    }
+
+    /// <summary>أسماء الأسباب بترتيب الوجهات؛ «سلفة على الراتب الشهري» تُحجب عن غير المدير والمشرف.</summary>
+    public static string[] ReasonNames(IEnumerable<(Guid Id, string Name)> destinations, bool seesSalaryAdvance) =>
+        destinations.Where(row => seesSalaryAdvance || row.Id != SalaryAdvanceDestinationId).Select(row => row.Name).ToArray();
+
     public async Task<object> AddDestinationAsync(string? name, CancellationToken cancellationToken)
     {
         var clean = CleanName(name);
