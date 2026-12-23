@@ -120,13 +120,14 @@
 .attendance-indicators [data-state="working"] { border-inline-start-color: #12a366; }
 .attendance-indicators [data-state="done"] { border-inline-start-color: #0b6bcb; }
 .attendance-indicators [data-state="Pending"] { border-inline-start-color: #f79009; }
+.attendance-indicators [data-state="absent"] { border-inline-start-color: #b42318; }
 .attendance-indicators [data-state="incomplete"] { border-inline-start-color: #d92d20; }
 
 .attendance-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #f2f4f7; color: #475467; font-size: 13px; font-weight: 800; white-space: nowrap; }
 .attendance-badge:is([data-state="Working"], [data-state="working"], [data-state="Approved"]) { background: #dcfae6; color: #067647; }
 .attendance-badge:is([data-state="Completed"], [data-state="done"], [data-state="elsewhere"]) { background: #e0eaff; color: #3538cd; }
-.attendance-badge:is([data-state="Incomplete"], [data-state="incomplete"], [data-state="Rejected"]) { background: #fee4e2; color: #b42318; }
-.attendance-badge[data-state="Pending"] { background: #fef0c7; color: #93370d; }
+.attendance-badge:is([data-state="Incomplete"], [data-state="incomplete"], [data-state="absent"], [data-state="Rejected"]) { background: #fee4e2; color: #b42318; }
+.attendance-badge:is([data-state="Pending"], [data-state="Estimated"]) { background: #fef0c7; color: #93370d; }
 
 .attendance-results { display: grid; gap: 8px; }
 .attendance-empty { margin: 0; border: 1px solid #d5e1ee; border-radius: 14px; background: #fff; }
@@ -149,9 +150,38 @@
 .attendance-requests li > div { display: grid; flex: 1 1 220px; gap: 2px; min-width: 0; }
 .attendance-requests small { color: #667085; }
 
+.attendance-groups { display: grid; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }
+.attendance-groups li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid #d5e1ee; border-radius: 12px; }
+.attendance-groups li > div { display: grid; flex: 1 1 100%; }
+.attendance-groups small { color: #667085; }
+.attendance-members { max-height: 40vh; overflow-y: auto; }
+
 /* الإعدادات */
-.attendance-settings fieldset { display: grid; gap: 0; margin: 14px 0; padding: 4px 16px; border: 1px solid #d5e1ee; border-radius: 14px; }
-.attendance-settings legend { padding: 0 6px; font-size: 18px; font-weight: 800; color: #14365c; }
+.attendance-settings details { margin: 14px 0; border: 1px solid #d5e1ee; border-radius: 14px; }
+.attendance-settings summary { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; cursor: pointer; }
+.attendance-settings summary::after { color: #475467; font-size: 13px; content: "▼"; }
+.attendance-settings details[open] > summary::after { content: "▲"; }
+.attendance-settings summary h3 { flex: 1; margin: 0; font-size: 18px; color: #14365c; }
+.attendance-settings summary span { color: #475467; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.attendance-settings fieldset { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; margin: 0; padding: 0 16px 6px; border: 0; }
+.attendance-scope { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; }
+.attendance-scope label { display: grid; flex: 1 1 220px; gap: 4px; max-width: 420px; font-weight: 700; color: #14365c; }
+.attendance-scope select { width: 100%; height: 46px; padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 10px; background: #f8fbff; font: inherit; }
+.attendance-scope button { display: inline-flex; align-items: center; gap: 8px; min-height: 46px; padding: 0 16px; }
+.attendance-scope svg { width: 18px; height: 18px; }
+.attendance-levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 12px 0; }
+.attendance-levels > p { grid-column: 1 / -1; }
+.attendance-levels button { display: grid; align-content: start; gap: 2px; padding: 10px 14px; border: 1px solid #c9d7e8; border-radius: 12px; background: #fff; color: #14365c; font: inherit; text-align: start; cursor: pointer; }
+.attendance-levels button[aria-pressed="true"] { border-color: #0b6bcb; background: #e8f1fc; box-shadow: inset 0 0 0 1px #0b6bcb; }
+.attendance-levels strong { font-size: 18px; }
+.attendance-levels span { color: #475467; font-size: 14px; font-weight: 600; }
+.attendance-setting small { display: block; color: #667085; font-size: 13px; font-weight: 600; }
+.attendance-own { display: flex; align-items: center; gap: 12px; margin: 0; padding-bottom: 6px; font-size: 14px; font-weight: 700; }
+.attendance-own span { padding: 1px 10px; border-radius: 999px; background: #e0eaff; color: #3538cd; }
+.attendance-changes { display: grid; gap: 8px; margin-top: 14px; padding: 12px 16px; border: 1px solid #f5c26b; border-radius: 14px; background: #fff8e6; }
+.attendance-changes ul { margin: 0; padding-inline-start: 20px; }
+.attendance-changes label { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 700; }
+.attendance-changes .date-input { width: 170px; height: 44px; }
 .attendance-setting { padding: 6px 0; border-bottom: 1px solid #edf2f7; }
 .attendance-setting:last-child { border-bottom: 0; }
 .attendance-setting > label { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; font-weight: 700; }
@@ -160,6 +190,18 @@
 .attendance-setting input[role="switch"]:checked { background: #0f7a51; }
 .attendance-setting input[role="switch"]:checked::after { inset-inline-start: 25px; }
 .attendance-setting input:disabled { opacity: 0.6; cursor: default; }
+.attendance-setting-value { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px; min-height: 44px; font-weight: 700; }
+.attendance-span { display: flex; align-items: center; gap: 8px; }
+.attendance-span input { box-sizing: border-box; width: 140px; min-width: 0; height: 44px; padding: 0 8px; border: 1px solid #c9d7e8; border-radius: 10px; background: #fff; font: inherit; }
+.attendance-week { display: grid; gap: 6px; padding: 4px 16px 8px; }
+.attendance-week > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 14px; min-height: 44px; }
+.attendance-week label { display: flex; align-items: center; gap: 10px; min-width: 110px; font-weight: 700; }
+.attendance-week input[type="checkbox"] { width: 20px; height: 20px; margin: 0; }
+.attendance-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 16px 10px; }
+.attendance-chips > .attendance-setting-value { flex: 1 1 100%; color: #475467; }
+.attendance-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 1px solid #c9d7e8; border-radius: 999px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer; }
+.attendance-chips button[aria-pressed="true"] { border-color: #0b6bcb; background: #e8f1fc; }
+.attendance-chips svg { width: 16px; height: 16px; }
 .attendance-setting > .attendance-setting-value { padding-inline-start: 16px; color: #475467; }
 .attendance-setting-value > :is(input, .date-input) { flex: none; box-sizing: border-box; width: 170px; height: 44px; }
 .attendance-setting-value > input { padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 10px; font: inherit; }
@@ -202,6 +244,12 @@ html.is-phone .attendance-table.is-cards td:empty { display: none; }
 html.is-phone .attendance-table.is-cards tfoot tr { border-color: #0b3f6b; background: #f4f8fc; }
 html.is-phone .attendance-table.is-cards .attendance-actions { display: flex; flex: 1 1 100%; gap: 8px; }
 html.is-phone .attendance-table.is-cards .attendance-actions .cash-errors-row-action { flex: 1; justify-content: center; min-height: 44px; margin: 0; }
+html.is-phone .attendance-settings fieldset { padding-inline: 12px; }
+html.is-phone .attendance-settings :is(.attendance-week, .attendance-chips) { padding-inline: 0; }
+html.is-phone .attendance-settings .attendance-setting-value { padding-inline-start: 0; }
+html.is-phone .attendance-span { flex: 1 1 100%; }
+html.is-phone .attendance-span input { flex: 1; width: 0; font-size: 16px; text-align: center; }
+html.is-phone .attendance-span input::-webkit-calendar-picker-indicator { display: none; }
 html.is-phone .attendance-settings-actions button { flex: 1 1 100%; }
 @media (max-width: 350px) {
   html.is-phone .attendance-table.is-dense table { font-size: 13px; }

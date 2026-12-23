@@ -213,6 +213,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «دوامي»: للجهاز الواحد بلا مركز. مع المركز تُستعمل جداول المركز وحدها. Same SQL file as central 092. New tables.
     public const string AttendanceMigrationId = "089_StaffAttendance";
     public const string AttendanceMigrationName = "Staff attendance (clock in and out)";
+    // مجموعات الدوام وتاريخ سريان إعداداته. Same SQL file as central 093. Additive.
+    public const string AttendancePoliciesMigrationId = "090_StaffAttendancePolicies";
+    public const string AttendancePoliciesMigrationName = "Attendance groups and effective dates";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -579,6 +582,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             AttendanceMigrationId,
             AttendanceMigrationName,
             "XtraPOS.Api.Data.Shared.StaffAttendance.sql"),
+        new(
+            AttendancePoliciesMigrationId,
+            AttendancePoliciesMigrationName,
+            "XtraPOS.Api.Data.Shared.StaffAttendancePolicies.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

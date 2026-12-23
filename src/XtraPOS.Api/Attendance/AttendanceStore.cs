@@ -71,7 +71,7 @@ internal static class AttendanceStore
     }
 
     public static async Task<List<AttendancePeriod>> PeriodsAsync(
-        SqlConnection central, SqlTransaction? transaction, string where, DateTime now, bool overnight, CancellationToken cancellationToken, params (string Name, object? Value)[] values)
+        SqlConnection central, SqlTransaction? transaction, string where, DateTime now, ShiftRules shifts, CancellationToken cancellationToken, params (string Name, object? Value)[] values)
     {
         var today = AttendanceRules.LocalDay(now, Zone);
         var rows = await ListAsync(
@@ -101,7 +101,7 @@ internal static class AttendanceStore
                 NeedsReview = reader.GetBoolean(13),
             },
             cancellationToken);
-        return rows.Select(period => AttendanceRules.Evaluate(period, now, today, overnight)).ToList();
+        return rows.Select(period => AttendanceRules.Evaluate(period, now, today, shifts)).ToList();
     }
 
     public sealed record Request(
@@ -133,6 +133,37 @@ internal static class AttendanceStore
         await using var command = Command(central, transaction,
             "SELECT Settings FROM dbo.StaffAttendanceSettings WHERE BusinessID = @business AND ScopeType = N'General' AND ScopeID = @business;", ("@business", business));
         return AttendanceSettings.Parse(await command.ExecuteScalarAsync(cancellationToken) as string);
+    }
+
+    /// <summary>إعدادات هذا الموظف في هذا الفرع اليوم: المخصص له ثم مجموعته ثم الفرع ثم العامة.</summary>
+    public static async Task<AttendanceSettings> LoadSettingsAsync(SqlConnection central, SqlTransaction? transaction, Guid business, Guid employee, Guid branch, CancellationToken cancellationToken)
+    {
+        var today = AttendanceRules.LocalDay(await NowAsync(central, transaction, cancellationToken), Zone);
+        return (await LoadPolicyAsync(central, transaction, business, cancellationToken)).On(today, employee, branch);
+    }
+
+    /// <summary>كل ما حُفظ من إعدادات مع تواريخ سريانه. ما حُفظ قبل وجود التاريخ يسري من يوم حفظه.</summary>
+    public static async Task<AttendancePolicy> LoadPolicyAsync(SqlConnection central, SqlTransaction? transaction, Guid business, CancellationToken cancellationToken)
+    {
+        var versions = await ListAsync(
+            Command(central, transaction, "SELECT ScopeType, ScopeID, EffectiveFrom, CreatedAt, LogID, NewSettings FROM dbo.StaffAttendanceSettingsLog WHERE BusinessID = @business;", ("@business", business)),
+            reader => new AttendancePolicy.Version(
+                reader.GetString(0), reader.GetGuid(1),
+                reader.IsDBNull(2) ? AttendanceRules.LocalDay(Utc(reader, 3), Zone) : DateOnly.FromDateTime(reader.GetDateTime(2)),
+                reader.GetInt64(4), AttendanceSettings.Parse(reader.GetString(5))),
+            cancellationToken);
+        var members = await ListAsync(
+            Command(central, transaction,
+                """
+                SELECT member.GroupID, member.EmployeeID, team.Priority, member.FromDate, member.ToDate
+                FROM dbo.StaffAttendanceGroupMembers AS member
+                INNER JOIN dbo.StaffAttendanceGroups AS team ON team.GroupID = member.GroupID
+                WHERE member.BusinessID = @business;
+                """, ("@business", business)),
+            reader => new AttendancePolicy.Member(
+                reader.GetGuid(0), reader.GetGuid(1), reader.GetInt32(2), DateOnly.FromDateTime(reader.GetDateTime(3)), reader.IsDBNull(4) ? null : DateOnly.FromDateTime(reader.GetDateTime(4))),
+            cancellationToken);
+        return new(versions, members);
     }
 
     /// <summary>كل تعديل على دوام موظف يجري واحداً بعد الآخر: ضغطات متكررة، هاتفان، أو موافقتان معاً.</summary>

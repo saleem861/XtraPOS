@@ -34,7 +34,7 @@ public sealed class AttendanceFlowTests
         public Task<JsonElement> MineAsync() => RunAsync(target => target.MineAsync(Employee, null, null, CancellationToken.None));
 
         public Task<JsonElement> SaveAsync(params (string Key, bool On, string? Value)[] values) =>
-            RunAsync(target => target.SaveSettingsAsync(ManagerActor, true, values.ToDictionary(entry => entry.Key, entry => new AttendanceSettingValue(entry.On, entry.Value)), CancellationToken.None));
+            RunAsync(target => target.SaveSettingsAsync(ManagerActor, true, values.ToDictionary(entry => entry.Key, entry => new AttendanceSettingValue(entry.On, entry.Value)), null, null, null, CancellationToken.None));
 
         public async Task<AttendanceException> FailsAsync(Func<AttendanceService, Task<object>> action) => await Assert.ThrowsAsync<AttendanceException>(() => RunAsync(action));
     }
@@ -155,7 +155,7 @@ public sealed class AttendanceFlowTests
         var day = LocalToday.AddDays(-3);
         AttendanceService.ManualRequest Entry(DateOnly date, Guid? id = null) => new(id, FollowerCentralDatabase.User, FollowerCentralDatabase.OtherBranch, date, "08:00", "12:00", "عطل الهاتف");
 
-        Assert.Equal(403, (await desk.FailsAsync(service => service.SaveSettingsAsync(SupervisorActor, false, [], CancellationToken.None))).StatusCode);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.SaveSettingsAsync(SupervisorActor, false, [], null, null, null, CancellationToken.None))).StatusCode);
         Assert.Equal(403, (await desk.FailsAsync(service => service.ManualAsync(SupervisorActor, false, Entry(day), CancellationToken.None))).StatusCode);
         await desk.SaveAsync(("supervisorManual", true, null), ("requireApproval", false, null), ("lockPeriods", true, day.AddDays(-1).ToString("yyyy-MM-dd")));
         await desk.RunAsync(service => service.ManualAsync(SupervisorActor, false, Entry(day), CancellationToken.None));
@@ -178,6 +178,54 @@ public sealed class AttendanceFlowTests
         Assert.False((await desk.MineAsync()).GetProperty("enabled").GetBoolean());
         Assert.Equal(409, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", Guid.NewGuid(), null, null, null), CancellationToken.None))).StatusCode);
         Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendanceSettingsLog;"));
+    }
+
+    [Fact]
+    public async Task Schedules_apply_by_scope_from_their_date_and_a_forgotten_shift_closes_as_an_estimate()
+    {
+        if (await OpenAsync("AttendancePolicies") is not var (central, desk)) return;
+        await using var _ = central;
+        var yesterday = LocalToday.AddDays(-1);
+        await central.ExecuteAsync("UPDATE dbo.Users SET CreatedAt = DATEADD(DAY, -10, CreatedAt);");
+        Task<JsonElement> Save(PosDeviceContext who, bool all, string scope, Guid? id, DateOnly? from, params (string Key, string? Value)[] on) => desk.RunAsync(service =>
+            service.SaveSettingsAsync(who, all, on.ToDictionary(entry => entry.Key, entry => new AttendanceSettingValue(true, entry.Value)), scope, id, from, CancellationToken.None));
+        Task<JsonElement> Manage(DateOnly day) => desk.RunAsync(service => service.ManageAsync(ManagerActor, true, day, day, CancellationToken.None));
+        static JsonElement[] Of(JsonElement view, Guid employee) => view.GetProperty("days").EnumerateArray().Where(day => day.GetProperty("employeeId").GetGuid() == employee).ToArray();
+
+        // اليوم فقط: أمس لا يتغير حتى يُطلب ذلك صراحة.
+        await Save(ManagerActor, true, "General", null, null, ("dailyHours", "8"), ("absence", null));
+        Assert.Empty(Of(await Manage(yesterday), FollowerCentralDatabase.User));
+        await Save(ManagerActor, true, "General", null, yesterday, ("dailyHours", "8"), ("absence", null), ("supervisorSettings", null));
+        var absent = await Manage(yesterday);
+        Assert.True(Of(absent, FollowerCentralDatabase.User).Single().GetProperty("absent").GetBoolean());
+        Assert.Contains("absence", absent.GetProperty("uses").EnumerateArray().Select(item => item.GetString()));
+
+        // المشرف المفوَّض: فروعه وحدها، ومن اليوم فقط.
+        await Save(SupervisorActor, false, "Branch", FollowerCentralDatabase.OtherBranch, null, ("dailyHours", "6"));
+        await Assert.ThrowsAsync<AttendanceException>(() => Save(SupervisorActor, false, "Branch", FollowerCentralDatabase.Branch, null, ("dailyHours", "6")));
+        await Assert.ThrowsAsync<AttendanceException>(() => Save(SupervisorActor, false, "Branch", FollowerCentralDatabase.OtherBranch, yesterday, ("dailyHours", "6")));
+        await Assert.ThrowsAsync<AttendanceException>(() => Save(SupervisorActor, false, "General", null, null, ("dailyHours", "6")));
+
+        // مجموعة: إنشاء ثم إعداداتها ثم إخفاؤها.
+        var made = await desk.RunAsync(service => service.SaveGroupAsync(ManagerActor, true, new(null, "المناوبة المسائية", 1, [FollowerCentralDatabase.User]), CancellationToken.None));
+        var team = made.GetProperty("id").GetGuid();
+        Assert.Equal(1, made.GetProperty("groups")[0].GetProperty("members").GetArrayLength());
+        await Save(ManagerActor, true, "Group", team, null, ("multiplePeriods", null));
+        Assert.True((await desk.MineAsync()).GetProperty("settings").GetProperty("multiplePeriods").GetProperty("on").GetBoolean());
+        await desk.RunAsync(service => service.RemoveGroupAsync(ManagerActor, true, team, CancellationToken.None));
+        Assert.False((await desk.MineAsync()).GetProperty("settings").GetProperty("multiplePeriods").GetProperty("on").GetBoolean());
+
+        // نسيان الانصراف مع «الإغلاق التلقائي»: وقت تقديري لا يدخل في المجموع حتى يعتمده المدير.
+        await Save(ManagerActor, true, "General", null, null, ("autoClose", null), ("maxOpen", "10"));
+        await desk.PunchAsync("in");
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(HOUR, -24, InAt), WorkDate = DATEADD(DAY, -1, WorkDate);");
+        Assert.Equal("none", (await desk.MineAsync()).GetProperty("state").GetString());
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE OutSource = N'Auto' AND NeedsReview = 1 AND DATEDIFF(HOUR, InAt, OutAt) = 10;"));
+        var estimate = (await Manage(LocalToday)).GetProperty("incomplete")[0];
+        Assert.Equal("Estimated", estimate.GetProperty("state").GetString());
+        await desk.RunAsync(service => service.ManualAsync(ManagerActor, true, new(estimate.GetProperty("id").GetGuid(), null, null, yesterday, "00:10", "08:10", "أكده الموظف"), CancellationToken.None));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE NeedsReview = 1;"));
+        Assert.Equal("working", (await desk.PunchAsync("in")).GetProperty("state").GetString());
     }
 
     [Fact]

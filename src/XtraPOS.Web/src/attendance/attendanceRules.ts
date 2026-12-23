@@ -1,4 +1,5 @@
 import type {
+  AttendanceDay,
   AttendanceLogEntry,
   AttendancePeriod,
   AttendanceRequest,
@@ -104,7 +105,7 @@ export const isOn = (settings: SettingValues, key: string) => settings[key]?.on 
 
 export const KIND_TEXT: Record<RequestKind, string> = { In: "نسيان الحضور", Out: "نسيان الانصراف", Both: "نسيان الحضور والانصراف", Fix: "تصحيح وقت" };
 export const STATUS_TEXT: Record<RequestStatus, string> = { Pending: "بانتظار الموافقة", Approved: "تمت الموافقة", Rejected: "مرفوض", Cancelled: "تم الإلغاء" };
-export const SOURCE_TEXT: Record<string, string> = { Punch: "تسجيل مباشر", Correction: "طلب تصحيح", Manual: "حركة يدوية" };
+export const SOURCE_TEXT: Record<string, string> = { Punch: "تسجيل مباشر", Correction: "طلب تصحيح", Manual: "حركة يدوية", Auto: "إغلاق تلقائي" };
 
 /** «08:00 – 16:00». ما لم يُحدد «—». */
 export function spanText(inAt: string | null, outAt: string | null, timeZone: string): string {
@@ -138,19 +139,65 @@ export function summarize(periods: AttendancePeriod[], requests: AttendanceReque
     completedMinutes: minutes,
     averageMinutes: completedDays ? Math.round(minutes / completedDays) : null,
     runningMinutes: periods.filter((period) => period.state === "Working").reduce((total, period) => total + (period.minutes ?? 0), 0),
-    incomplete: periods.filter((period) => period.state === "Incomplete").length,
+    incomplete: periods.filter((period) => period.state === "Incomplete" || period.state === "Estimated").length,
     forgotten: requests.filter(isForgotten).length,
     corrected: periods.filter(isCorrected).length,
   };
 }
 
-export type DailyState = "working" | "done" | "none" | "incomplete" | "elsewhere";
+export interface DisciplineLine {
+  employeeId: string;
+  name: string;
+  days: number;
+  absent: number;
+  lateCount: number;
+  late: number;
+  earlyCount: number;
+  early: number;
+  overtime: number;
+  shortage: number;
+  required: number;
+  actual: number;
+  /** أيام فيها دوام غير مكتمل أو طلب معلق: لا نتيجة نهائية قبل إغلاقها. */
+  open: number;
+}
+
+/** سطر لكل موظف من نتائج أيامه. اليوم الحالي لا يدخل في «المطلوب والفعلي» لأنه لم ينته. */
+export function disciplineLines(days: AttendanceDay[], today: string): DisciplineLine[] {
+  const lines = new Map<string, DisciplineLine>();
+  for (const day of days) {
+    const line = lines.get(day.employeeId) ?? {
+      employeeId: day.employeeId, name: day.employeeName, days: 0, absent: 0, lateCount: 0, late: 0, earlyCount: 0, early: 0, overtime: 0, shortage: 0, required: 0, actual: 0, open: 0,
+    };
+    lines.set(day.employeeId, line);
+    line.days += 1;
+    line.absent += day.absent ? 1 : 0;
+    line.lateCount += day.late ? 1 : 0;
+    line.late += day.late;
+    line.earlyCount += day.early ? 1 : 0;
+    line.early += day.early;
+    line.overtime += day.overtime;
+    line.shortage += day.shortage;
+    if (day.date >= today) continue;
+    line.open += day.open ? 1 : 0;
+    if (day.required === null) continue;
+    line.required += day.required;
+    line.actual += day.actual ?? 0;
+  }
+  return [...lines.values()].sort((a, b) => a.name.localeCompare(b.name, "ar"));
+}
+
+/** «+1:30» أو «-0:45»، والعلامة قبل الرقم في النص العربي. */
+export const signed = (minutes: number) => (minutes === 0 ? "0:00" : `\u200e${minutes > 0 ? "+" : "-"}${duration(Math.abs(minutes))}`);
+
+export type DailyState = "working" | "done" | "none" | "incomplete" | "elsewhere" | "absent";
 export const DAILY_TEXT: Record<DailyState, string> = {
   working: "على رأس العمل",
   done: "أنهى دوامه",
   none: "لم يسجل",
   incomplete: "غير مكتمل",
   elsewhere: "سجّل في فرع آخر",
+  absent: "غائب",
 };
 
 export interface DailyRow {
@@ -162,10 +209,11 @@ export interface DailyRow {
   outAt: string | null;
   minutes: number | null;
   state: DailyState;
+  late: number;
   periods: AttendancePeriod[];
 }
 
-/** صف لكل موظف في يوم واحد. «لم يسجل» لا تعني غائباً. */
+/** صف لكل موظف في يوم واحد. «لم يسجل» لا تعني غائباً: «غائب» تأتي من الخادم عند تفعيل احتساب الغياب. */
 export function dailyRows(data: ManagedAttendance): DailyRow[] {
   const day = data.from;
   // دوام بدأ أمس وما زال جارياً يُعد مع اليوم.
@@ -175,13 +223,14 @@ export function dailyRows(data: ManagedAttendance): DailyRow[] {
   for (const period of periods) if (!people.has(period.employeeId)) people.set(period.employeeId, { name: period.employeeName, branchId: period.branchId });
   return [...people].map(([employeeId, person]) => {
     const own = periods.filter((period) => period.employeeId === employeeId).sort((a, b) => a.inAt.localeCompare(b.inAt));
+    const result = data.days.find((entry) => entry.employeeId === employeeId && entry.date === day);
     const state: DailyState = own.some((period) => period.state === "Working") ? "working"
-      : own.some((period) => period.state === "Incomplete") ? "incomplete"
+      : own.some((period) => period.state === "Incomplete" || period.state === "Estimated") ? "incomplete"
         : own.length ? "done"
-          : data.elsewhere.includes(employeeId) ? "elsewhere" : "none";
+          : data.elsewhere.includes(employeeId) ? "elsewhere" : result?.absent ? "absent" : "none";
     const last = own.at(-1);
     const branchId = last?.branchId ?? person.branchId;
-    const known = own.filter((period) => period.minutes !== null);
+    const known = own.filter((period) => period.minutes !== null && period.state !== "Estimated");
     return {
       employeeId,
       name: person.name,
@@ -191,6 +240,7 @@ export function dailyRows(data: ManagedAttendance): DailyRow[] {
       outAt: state === "done" ? last?.outAt ?? null : null,
       minutes: known.length ? known.reduce((total, period) => total + (period.minutes ?? 0), 0) : null,
       state,
+      late: result?.late ?? 0,
       periods: own,
     };
   });
@@ -226,6 +276,10 @@ export function attendanceIssues(data: ManagedAttendance, log: AttendanceLogEntr
     ...base(request), key: `request-${request.id}`, problem: `${KIND_TEXT[request.kind]} – طلب معلق`, detail: requestedText(request, zone), action: "اقبل الطلب أو ارفضه", request,
   }));
   for (const period of data.incomplete) {
+    if (period.state === "Estimated") {
+      issues.push({ ...base(period), key: `estimated-${period.id}`, problem: "انصراف تقديري (إغلاق تلقائي)", detail: spanText(period.inAt, period.outAt, zone), action: "اعتمد الوقت أو صححه", period });
+      continue;
+    }
     issues.push({ ...base(period), key: `incomplete-${period.id}`, problem: "دوام بلا انصراف", detail: `حضور ${clock(period.inAt, zone)} ولا يوجد انصراف`, action: "أدخل وقت الانصراف بعد التأكد منه", period });
   }
   for (const period of data.working.filter((entry) => (entry.minutes ?? 0) >= LONG_MINUTES)) {

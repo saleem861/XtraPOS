@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, PencilLine } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createAttendanceClient, type AttendancePeriod, type AttendanceRequest, type CorrectionInput, type MyAttendance } from "../api/attendance";
 import {
-  clock, dayIn, daysText, duration, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, monthTitle, rangeText, requestedText, stampIn, STATUS_TEXT, weekday, type DayRange,
+  clock, dayIn, daysText, disciplineLines, duration, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, monthTitle, rangeText, requestedText, stampIn, STATUS_TEXT, weekday, type DayRange,
 } from "../attendance/attendanceRules";
 import { shortDate } from "../dateFormat";
 import type { CurrentUser, DeviceSession } from "../types/setup";
@@ -15,7 +15,7 @@ import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import "./attendance.css";
 
-export const PERIOD_TEXT = { Completed: "مكتمل", Working: "على رأس العمل", Incomplete: "غير مكتمل" } as const;
+export const PERIOD_TEXT = { Completed: "مكتمل", Working: "على رأس العمل", Incomplete: "غير مكتمل", Estimated: "تقديري" } as const;
 
 export function PeriodBadge({ period }: { period: AttendancePeriod }) {
   return (
@@ -82,6 +82,8 @@ export function AttendanceLogScreen({ session, user, onBack }: { session: Device
   const canFix = !!mine && isOn(mine.settings, "fixRequests");
   const pending = mine?.requests.filter((request) => request.status === "Pending").length ?? 0;
   const zone = mine?.timeZone ?? "Asia/Hebron";
+  const result = mine ? disciplineLines(mine.days, today)[0] : undefined;
+  const uses = (key: string) => !!mine && isOn(mine.settings, key);
   const nextDay = (period: AttendancePeriod) => !!period.outAt && dayIn(period.outAt, zone) !== period.workDate;
 
   const columns: AttendanceColumn<AttendancePeriod>[] = [
@@ -129,6 +131,11 @@ export function AttendanceLogScreen({ session, user, onBack }: { session: Device
               <article><span>متوسط ساعات العمل</span><strong>{hoursText(mine.summary.averageMinutes)}</strong></article>
               <article className={mine.summary.incomplete ? "is-warning" : undefined}><span>سجلات غير مكتملة</span><strong>{mine.summary.incomplete}</strong></article>
               <article className={pending ? "is-warning" : undefined}><span>طلبات بانتظار الموافقة</span><strong>{pending}</strong></article>
+              {uses("late") ? <article><span>التأخير</span><strong>{result?.late ? duration(result.late) : "لا يوجد"}</strong>{result?.lateCount ? <small>عدد المرات {result.lateCount}</small> : null}</article> : null}
+              {uses("earlyLeave") ? <article><span>الانصراف المبكر</span><strong>{result?.early ? duration(result.early) : "لا يوجد"}</strong></article> : null}
+              {uses("overtime") ? <article><span>الساعات الإضافية</span><strong>{result?.overtime ? duration(result.overtime) : "لا يوجد"}</strong></article> : null}
+              {uses("shortage") ? <article><span>نقص الساعات</span><strong>{result?.shortage ? duration(result.shortage) : "لا يوجد"}</strong></article> : null}
+              {uses("absence") ? <article><span>أيام الغياب</span><strong>{daysText(result?.absent ?? 0)}</strong></article> : null}
             </div>
             <div className="attendance-results">
               <AttendanceTable

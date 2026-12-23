@@ -1,7 +1,7 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
 
-export type PeriodState = "Completed" | "Working" | "Incomplete";
+export type PeriodState = "Completed" | "Working" | "Incomplete" | "Estimated";
 export type RequestKind = "In" | "Out" | "Both" | "Fix";
 export type RequestStatus = "Pending" | "Approved" | "Rejected" | "Cancelled";
 
@@ -57,6 +57,23 @@ export interface AttendanceSummary {
   corrected: number;
 }
 
+/** نتيجة يوم عمل، بالدقائق. open: في اليوم ما يمنع النتيجة النهائية. */
+export interface AttendanceDay {
+  employeeId: string;
+  employeeName: string;
+  branchId: string | null;
+  date: string;
+  required: number | null;
+  actual: number | null;
+  late: number;
+  early: number;
+  overtime: number;
+  shortage: number;
+  absent: boolean;
+  off: boolean;
+  open: boolean;
+}
+
 export interface SettingValue { on: boolean; value: string | null }
 export type SettingValues = Record<string, SettingValue>;
 export interface SettingDefinition {
@@ -64,11 +81,36 @@ export interface SettingDefinition {
   section: string;
   label: string;
   default: boolean;
-  valueKind: "number" | "date" | null;
+  valueKind: "number" | "hours" | "date" | "time" | "week" | "days" | "dates" | null;
   valueLabel: string | null;
   defaultValue: string | null;
+  min: number;
+  max: number;
+  /** عام فقط، لا يُخصص. */
+  general: boolean;
+  /** لا يعمل إلا مع أحد هذه. */
+  needs: string[] | null;
 }
-export interface AttendanceSettings { canEdit: boolean; definitions: SettingDefinition[]; values: SettingValues }
+
+export type SettingScope = "General" | "Branch" | "Group" | "Employee";
+export interface AttendanceLevel { key: string; title: string; description: string; values: SettingValues }
+export interface AttendanceGroup { id: string; name: string; priority: number; custom: boolean; members: string[] }
+export interface AttendanceSettings {
+  canEdit: boolean;
+  /** المدير: كل النطاقات والمجموعات. */
+  canEditAll: boolean;
+  today: string;
+  scope: SettingScope;
+  id: string | null;
+  definitions: SettingDefinition[];
+  levels: AttendanceLevel[];
+  /** للعامة كل القيم، ولغيرها ما حُدد في هذا النطاق فقط. */
+  values: SettingValues;
+  inherited: SettingValues;
+  branches: { id: string; name: string; custom: boolean }[];
+  groups: AttendanceGroup[];
+  employees: { id: string; name: string; custom: boolean }[];
+}
 
 export interface MyAttendance {
   enabled: boolean;
@@ -85,6 +127,7 @@ export interface MyAttendance {
   previous: AttendancePeriod | null;
   periods: AttendancePeriod[];
   requests: AttendanceRequest[];
+  days: AttendanceDay[];
   unseen: number;
   summary: AttendanceSummary;
 }
@@ -112,6 +155,9 @@ export interface ManagedAttendance {
   forgotThisMonth: { employeeId: string; count: number }[];
   /** سجّلوا خلال الفترة في فرع خارج نطاق المشرف. */
   elsewhere: string[];
+  days: AttendanceDay[];
+  /** ما يُحتسب فعلاً في هذه الفترة: late وearlyLeave وovertime وshortage وabsence. */
+  uses: string[];
 }
 
 export interface AttendanceLogEntry {
@@ -200,6 +246,7 @@ export function createAttendanceClient(session: DeviceSession) {
   }
 
   const range = (from?: string, to?: string) => (from && to ? `?from=${from}&to=${to}` : "");
+  const scoped = (scope: SettingScope, id: string | null) => `?scope=${scope}${id ? `&id=${id}` : ""}`;
   return {
     mine: (from?: string, to?: string) => json<MyAttendance>(`/mine${range(from, to)}`),
     punch: (input: PunchInput) => json<MyAttendance>("/punch", "POST", input),
@@ -211,8 +258,11 @@ export function createAttendanceClient(session: DeviceSession) {
     decide: (id: string, input: DecisionInput) => json<{ message: string }>(`/manage/requests/${id}/decide`, "POST", input),
     savePeriod: (input: ManualInput) => json<{ message: string }>("/manage/periods", "POST", input),
     voidPeriod: (id: string, reason: string) => json<{ message: string }>(`/manage/periods/${id}/void`, "POST", { reason }),
-    settings: () => json<AttendanceSettings>("/manage/settings"),
-    saveSettings: (values: SettingValues) => json<AttendanceSettings>("/manage/settings", "PUT", values),
+    settings: (scope: SettingScope = "General", id: string | null = null) => json<AttendanceSettings>(`/manage/settings${scoped(scope, id)}`),
+    saveSettings: (values: SettingValues, scope: SettingScope = "General", id: string | null = null, from?: string) =>
+      json<AttendanceSettings>(`/manage/settings${scoped(scope, id)}${from ? `&from=${from}` : ""}`, "PUT", values),
+    saveGroup: (group: { id?: string; name: string; priority: number; members: string[] }) => json<AttendanceSettings>("/manage/groups", "PUT", group),
+    removeGroup: (id: string) => json<AttendanceSettings>(`/manage/groups/${id}/remove`, "POST"),
     exportExcel: async (report: { title: string; meta: string[]; headers: string[]; rows: string[][] }) => (await send("/export", "POST", report)).blob(),
   };
 }
