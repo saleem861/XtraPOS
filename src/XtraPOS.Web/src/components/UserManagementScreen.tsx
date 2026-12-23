@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { createUserClient, type ManagedUser, type ManagedUserPermissions, type UserAdminCatalog, type UserDraft, type UserQuery } from "../api/users";
 import { distinctBy } from "../distinct";
+import { AttendanceError, createAttendanceClient, type StaffPay } from "../api/attendance";
 import type { DeviceSession } from "../types/setup";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
+import { StaffPayDialog, payText } from "./StaffPayDialog";
 import { formatDateTime } from "../dateFormat";
 
 interface UserManagementScreenProps {
@@ -98,6 +100,10 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
   const [draft, setDraft] = useState<UserDraft>(emptyDraft(null));
   const [secret, setSecret] = useState<Secret | null>(null);
   const [confirmedReset, setConfirmedReset] = useState(false);
+  const attendance = useMemo(() => createAttendanceClient(session), [session]);
+  // «طبيعة العمل»: للمدير وحده. null = لا يحق له أو لم تصل بعد، فلا تظهر.
+  const [pay, setPay] = useState<StaffPay | null>(null);
+  const [payFor, setPayFor] = useState<{ userId: string; fullName: string } | null>(null);
   const [rights, setRights] = useState<{ user: ManagedUser; data: ManagedUserPermissions | null; error: string; saving: string } | null>(null);
 
   async function load(next = applied) {
@@ -144,6 +150,21 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       window.clearTimeout(handle);
     };
   }, [client]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void attendance.pay().then((loaded) => {
+      if (!cancelled && Array.isArray(loaded.staff)) setPay(loaded);
+    }).catch((error: unknown) => {
+      if (!cancelled && !(error instanceof AttendanceError && error.status === 403)) setMessage("تعذر تحميل طبيعة العمل. أعد فتح الشاشة.");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [attendance]);
+
+  const payOf = (userId: string) => payText(pay?.staff.find((entry) => entry.employeeId === userId)?.current ?? null);
+  const openPay = pay ? (user: ManagedUser) => setPayFor(user) : undefined;
 
   function openCreate() {
     setSelected(null);
@@ -365,6 +386,14 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           <button className="nav-button" type="button" onClick={openCreate}>إضافة مستخدم</button>
         ) : null}
       </div>
+      {pay?.missing.length ? (
+        <div className="staff-pay-missing" role="note">
+          <span>موظفون يعملون بلا «طبيعة عمل». حدّدها لهم لتُحسب رواتبهم من الدوام في تقرير الربح والخسارة:</span>
+          {pay.missing.map((entry) => (
+            <button className="nav-button" type="button" key={entry.employeeId} onClick={() => setPayFor({ userId: entry.employeeId, fullName: entry.employeeName })}>{entry.employeeName}</button>
+          ))}
+        </div>
+      ) : null}
       {message && !panel ? <p className="form-error" role="alert">{message}</p> : null}
       <div className="user-scroll">
         <div className="user-table-wrap">
@@ -375,6 +404,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
                 <th>رقم الموظف</th>
                 <th>اسم المستخدم</th>
                 <th>الدور</th>
+                {pay ? <th>طبيعة العمل</th> : null}
                 <th>الحالة</th>
                 <th>الفروع المسموحة</th>
                 <th>يحتاج تغيير كلمة المرور؟</th>
@@ -389,11 +419,12 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
                   <td>{user.employeeNumber || "—"}</td>
                   <td>{user.username}</td>
                   <td>{user.roleName || "—"}</td>
+                  {pay ? <td className="staff-pay-cell">{payOf(user.userId)}</td> : null}
                   <td>{user.isActive ? "فعال" : "غير فعال"}</td>
                   <td>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</td>
                   <td>{user.mustChangePassword ? "نعم" : "لا"}</td>
                   <td>{formatLogin(user.lastLoginAt)}</td>
-                  <td><UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} /></td>
+                  <td><UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} onPay={openPay} /></td>
                 </tr>
               ))}
             </tbody>
@@ -407,12 +438,13 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
                 <div><dt>رقم الموظف</dt><dd>{user.employeeNumber || "—"}</dd></div>
                 <div><dt>اسم المستخدم</dt><dd>{user.username}</dd></div>
                 <div><dt>الدور</dt><dd>{user.roleName || "—"}</dd></div>
+                {pay ? <div><dt>طبيعة العمل</dt><dd>{payOf(user.userId)}</dd></div> : null}
                 <div><dt>الحالة</dt><dd>{user.isActive ? "فعال" : "غير فعال"}</dd></div>
                 <div><dt>الفروع المسموحة</dt><dd>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</dd></div>
                 <div><dt>يحتاج تغيير كلمة المرور؟</dt><dd>{user.mustChangePassword ? "نعم" : "لا"}</dd></div>
                 <div><dt>آخر دخول</dt><dd>{formatLogin(user.lastLoginAt)}</dd></div>
               </dl>
-              <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} />
+              <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} onPay={openPay} />
             </article>
           ))}
         </div>
@@ -440,6 +472,18 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
           onReset={() => void submitReset()}
         />
       ) : null}
+      {pay && payFor ? (
+        <StaffPayDialog
+          key={payFor.userId}
+          employee={payFor}
+          pay={pay}
+          onSave={async (input) => {
+            setPay(await attendance.savePay(payFor.userId, input));
+            setPayFor(null);
+          }}
+          onClose={() => setPayFor(null)}
+        />
+      ) : null}
       {rights ? (
         <UserPermissionsDialog
           user={rights.user}
@@ -464,6 +508,7 @@ function UserActions({
   onOpen,
   onActive,
   onPermissions,
+  onPay,
 }: {
   user: ManagedUser;
   canManage: boolean;
@@ -472,6 +517,7 @@ function UserActions({
   onOpen: (user: ManagedUser, panel: "view" | "edit" | "role" | "branches" | "reset") => void;
   onActive: (user: ManagedUser) => void;
   onPermissions: (user: ManagedUser) => void;
+  onPay?: (user: ManagedUser) => void;
 }) {
   return (
     <div className="action-row">
@@ -486,6 +532,7 @@ function UserActions({
       {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "branches")}>إدارة الفروع</button> : null}
       {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "role")}>إدارة الدور</button> : null}
       <button className="nav-button" type="button" onClick={() => onPermissions(user)}>صلاحيات</button>
+      {onPay ? <button className="nav-button" type="button" onClick={() => onPay(user)}>طبيعة العمل</button> : null}
     </div>
   );
 }

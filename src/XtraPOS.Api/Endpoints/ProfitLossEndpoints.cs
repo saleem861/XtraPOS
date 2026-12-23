@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Attendance;
 using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Sales;
@@ -87,7 +88,8 @@ public static class ProfitLossEndpoints
                 .ToList();
             var (basis, variable) = await ReadVariableAsync(central, business, VariableCostRules.BasisEnd(to, today), cancellationToken);
             var report = ProfitLossRules.Build(new ProfitLossInput(
-                from, to, branchId, branches, fixedCosts, variable, basis?.From, basis?.To, VariableSource));
+                from, to, branchId, branches, fixedCosts, variable, basis?.From, basis?.To, VariableSource,
+                await AttendanceService.WageCostAsync(central, business, from, to, cancellationToken), await SeesPayAsync(http, auth, cancellationToken)));
             return Results.Ok(new
             {
                 report,
@@ -98,6 +100,14 @@ public static class ProfitLossEndpoints
         {
             return Message(CentralMissing, StatusCodes.Status503ServiceUnavailable);
         }
+    }
+
+    /// <summary>راتب كل موظف للمدير وحده. المشرف يرى مجموع الرواتب فقط.</summary>
+    private static async Task<bool> SeesPayAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        if (await auth.GetCurrentAsync(http, cancellationToken) is not { } current) return false;
+        var codes = await http.RequestServices.GetRequiredService<PermissionService>().GetPermissionCodesAsync(current.UserId, cancellationToken);
+        return SalesTargetEndpoints.LeadKind(codes, current.Roles.Select(role => (role.RoleCode, role.RoleName))) == true;
     }
 
     private static async Task<IResult> ListFixedAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)

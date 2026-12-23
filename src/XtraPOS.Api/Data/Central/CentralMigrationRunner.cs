@@ -270,6 +270,9 @@ public sealed class CentralMigrationRunner
     // مجموعات الدوام وتاريخ سريان إعداداته. Same SQL file as branch 090. Additive.
     public const string AttendancePoliciesMigrationId = "093_CentralAttendancePolicies";
     public const string AttendancePoliciesMigrationName = "Attendance groups and effective dates";
+    // «طبيعة العمل»: راتب شهري أو أجر ساعة لكل موظف. Same SQL file as branch 092. New table.
+    public const string StaffPayMigrationId = "095_CentralStaffPay";
+    public const string StaffPayMigrationName = "Staff pay (monthly salary or hourly rate)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -368,6 +371,7 @@ public sealed class CentralMigrationRunner
         (AttendanceMigrationId, AttendanceMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendance.sql"),
         (AttendancePoliciesMigrationId, AttendancePoliciesMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendancePolicies.sql"),
         (AttendanceChecksMigrationId, AttendanceChecksMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
+        (StaffPayMigrationId, StaffPayMigrationName, "XtraPOS.Api.Data.Shared.StaffPay.sql"),
     ];
 
     private static readonly string ApplicationVersion =
