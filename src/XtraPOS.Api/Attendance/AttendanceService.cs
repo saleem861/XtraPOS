@@ -642,9 +642,16 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
         var day = AttendanceRules.LocalDay(start, Zone);
         var near = await PeriodsAsync(central, transaction, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.WorkDate BETWEEN @from AND @to",
             now, shifts, cancellationToken, ("@business", business), ("@employee", employee), ("@from", day.AddDays(-2)), ("@to", day.AddDays(2)));
+        string Local(DateTime? time) => time is DateTime value ? TimeZoneInfo.ConvertTimeFromUtc(value, Zone).ToString("HH:mm") : "—";
+        // دوام جارٍ واحد للموظف: حضور أبكر بلا انصراف لا يُفتح فوقه، وإلا حُسب الوقت نفسه مرتين.
+        if (outAt is null && near.FirstOrDefault(period => period.Id != self?.Id && period.State == AttendanceRules.Working) is { } running
+            && AttendanceRules.StateOf(new() { InAt = start, WorkDate = day }, now, AttendanceRules.LocalDay(now, Zone), shifts) == AttendanceRules.Working)
+        {
+            throw new AttendanceException($"للموظف دوام جارٍ منذ {Local(running.InAt)}. عدّل وقت حضوره بدل فتح دوام ثانٍ.", StatusCodes.Status409Conflict);
+        }
+
         if (AttendanceRules.Overlap(start, outAt, self?.Id, near, now) is { } other)
         {
-            string Local(DateTime? time) => time is DateTime value ? TimeZoneInfo.ConvertTimeFromUtc(value, Zone).ToString("HH:mm") : "—";
             throw new AttendanceException($"الوقت يتداخل مع دوام مسجّل ({other.WorkDate:yyyy-MM-dd}: {Local(other.InAt)} – {Local(other.OutAt)}).", StatusCodes.Status409Conflict);
         }
     }
