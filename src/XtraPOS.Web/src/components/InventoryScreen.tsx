@@ -84,6 +84,17 @@ export interface CountHandle {
 
 type LeaveIntent = "back" | "home";
 
+/** حالة الجرد المخصص في كل فرع مخصص له: «الفروع: نابلس (مكتمل)، ...». */
+function CustomBranches({ custom }: { custom: NonNullable<InventoryConfiguration["customInventories"]>[number] }) {
+  if (!custom.branches?.length) return null;
+  return (
+    <span className="inventory-custom-branches">
+      الفروع: {distinctBy(custom.branches, (entry) => entry.branchName)
+        .map((entry) => `${entry.branchName} (${entry.completed ? "مكتمل" : "غير مكتمل"})`).join("، ")}
+    </span>
+  );
+}
+
 export function InventoryScreen({ session, permissions, onBack, userName, phone: phoneProp }: {
   session: DeviceSession;
   permissions: readonly string[];
@@ -139,11 +150,10 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   }, [session]);
   const [busy, setBusy] = useState("");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  // «الأصناف السرية» أولاً ومميزة: جرد يومي (المالك 19 ديسمبر 2026).
-  const customInventories = useMemo(
-    () => distinctBy(config?.customInventories, (custom) => custom.name).sort((a, b) => Number(Boolean(b.secret)) - Number(Boolean(a.secret))),
-    [config],
-  );
+  const customInventories = useMemo(() => distinctBy(config?.customInventories, (custom) => custom.name), [config]);
+  // «الأصناف السرية» جرد يومي: بطاقتها في «اختر نوع الجرد» مباشرة، لا داخل الجرد المخصص (المالك 23 ديسمبر 2026).
+  const secretInventory = customInventories.find((custom) => custom.secret);
+  const namedInventories = customInventories.filter((custom) => !custom.secret);
   const canFollowUp = hasPermission(permissions, "Shortages.FollowUp");
   const [openTasks, setOpenTasks] = useState<number | null>(null);
 
@@ -168,7 +178,7 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   // الجرد المخصص يُحفظ على المركز أثناء «تحديد جرد». إعادة القراءة عند فتح اليدوي تُظهره فوراً،
   // بما فيه جرد عُيّن لصف آخر من نفس اسم الفرع (مثل Labtop المكرر).
   useEffect(() => {
-    if (step !== "manual" && step !== "custom") return;
+    if (step !== "type" && step !== "manual" && step !== "custom") return;
     let cancelled = false;
     void client.configuration()
       .then((value) => { if (!cancelled) setConfig(value); })
@@ -230,6 +240,7 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   function afterCountStep(): Step {
     if (type === "Periodic") return "pages";
     if (type === "Important") return "typeCard";
+    if (type === "Custom" && secretInventory?.customInventoryId === customId) return "type";
     return "manual";
   }
 
@@ -504,6 +515,13 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
           <div className="inventory-menu">
             {phone ? null : <p className="inventory-hint">الفرع: {branch?.branchName ?? session.branchName} · اختر نوع الجرد</p>}
             {wrongBranch && branch ? <LocationWarning warning={wrongBranch} branchName={branch.branchName} /> : null}
+            {secretInventory ? (
+              <button type="button" className="inventory-card is-secret" disabled={Boolean(busy)} onClick={() => chooseCustom(secretInventory.customInventoryId)}>
+                <strong>جرد الأصناف السرية</strong>
+                <small>جرد يومي · {secretInventory.items} صنف</small>
+                <CustomBranches custom={secretInventory} />
+              </button>
+            ) : null}
             {INVENTORY_TYPES.map((option) => (
               <button key={option.value} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseType(option.value)}>
                 <strong>{option.label}</strong>
@@ -522,24 +540,19 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
             </button>
             <button type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => { setMessage(""); setStep("custom"); }}>
               <strong>الجرد المخصص</strong>
-              {phone ? null : <small>{customInventories.length} جرد محدد لهذا الفرع</small>}
+              {phone ? null : <small>{namedInventories.length} جرد محدد لهذا الفرع</small>}
             </button>
           </div>
         ) : null}
 
         {step === "custom" ? (
           <div className="inventory-menu">
-            {phone && customInventories.length > 0 ? null : <p className="inventory-hint">{customInventories.length > 0 ? "اختر اسم الجرد" : "لا يوجد جرد مخصص لهذا الفرع. يُحدَّد من «تحديد جرد»."}</p>}
-            {customInventories.map((custom) => (
-              <button key={custom.customInventoryId} type="button" className={custom.secret ? "inventory-card is-secret" : "inventory-card"} disabled={Boolean(busy)} onClick={() => chooseCustom(custom.customInventoryId)}>
+            {phone && namedInventories.length > 0 ? null : <p className="inventory-hint">{namedInventories.length > 0 ? "اختر اسم الجرد" : "لا يوجد جرد مخصص لهذا الفرع. يُحدَّد من «تحديد جرد»."}</p>}
+            {namedInventories.map((custom) => (
+              <button key={custom.customInventoryId} type="button" className="inventory-card" disabled={Boolean(busy)} onClick={() => chooseCustom(custom.customInventoryId)}>
                 <strong>{custom.name}</strong>
-                <small>{custom.secret ? `جرد يومي · ${custom.items} صنف` : `${custom.items} صنف`}</small>
-                {custom.branches?.length ? (
-                  <span className="inventory-custom-branches">
-                    الفروع: {distinctBy(custom.branches, (entry) => entry.branchName)
-                      .map((entry) => `${entry.branchName} (${entry.completed ? "مكتمل" : "غير مكتمل"})`).join("، ")}
-                  </span>
-                ) : null}
+                <small>{custom.items} صنف</small>
+                <CustomBranches custom={custom} />
               </button>
             ))}
           </div>

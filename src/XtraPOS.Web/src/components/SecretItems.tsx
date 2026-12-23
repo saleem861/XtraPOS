@@ -138,7 +138,7 @@ function toDraft(items: SecretItem[]): DraftItem[] {
 
 /**
  * «تحديد جرد الأصناف السرية» (للمدير، صلاحية «تحديد جرد»): بحث صنف ← إضافة ← الكمية القصوى ← حفظ.
- * القائمة تُعيَّن لكل فرع بيع، ويجردها الموظف يومياً من «الجرد ← جرد يدوي ← الجرد المخصص ← الأصناف السرية».
+ * القائمة تُعيَّن لكل فرع بيع، ويجردها الموظف يومياً من «الجرد ← اختر نوع الجرد ← جرد الأصناف السرية».
  */
 export function SecretItemsPanel({ session, shortageClient, onMessage, onBusy }: {
   session: DeviceSession;
@@ -216,7 +216,7 @@ export function SecretItemsPanel({ session, shortageClient, onMessage, onBusy }:
       const value = await client.save(items.map((item) => ({ itemId: item.itemId, maxQuantity: parseCountInput(item.text) ?? 0 })));
       apply(value);
       setNotice(value.items.length > 0
-        ? `تم حفظ ${value.items.length} صنفاً سرياً. يظهر «الأصناف السرية» في «الجرد ← جرد يدوي ← الجرد المخصص» لكل فرع خلال دقيقة.`
+        ? `تم حفظ ${value.items.length} صنفاً سرياً. يظهر «جرد الأصناف السرية» مع أنواع الجرد لكل فرع خلال دقيقة.`
         : "أُفرغت القائمة، فأُوقف جرد الأصناف السرية في الفروع.");
       window.dispatchEvent(new Event(SECRET_ITEMS_CHANGED));
     } catch (error) {
