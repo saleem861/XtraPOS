@@ -40,7 +40,8 @@ const report: ProfitLossReport = {
   expensesPerDay: 297.26,
   netPerDay: -97.26,
   breakEvenSalesPerDay: 1486.3,
-  expenses: [{ name: "إيجار", kind: "ثابتة", amount: 1972.6, perDay: 197.26, basis: "6,000 شهري" }],
+  expenses: [{ name: "إيجار", kind: "ثابتة", amount: 1972.6, perDay: 197.26, basis: "6,000 شهري" },
+    { name: "رواتب ويوميات", kind: "متغيرة", amount: 1000, perDay: 100, basis: "700 ÷ 7 أيام (من 2026-12-04 إلى 2026-12-10)" }],
   branchRows: [
     { branchId: "a", branchName: "Shop1", sales: 7000, grossProfit: 1500, expenses: 2000, net: -500 },
     { branchId: "b", branchName: "Shop2", sales: 3000, grossProfit: 500, expenses: 972.6, net: -472.6 },
@@ -48,7 +49,7 @@ const report: ProfitLossReport = {
   reasons: ["البيع اليومي 1,000 ₪ أقل من نقطة التعادل 1,486 ₪ في اليوم."],
   recommendation: "خسارة 973 ₪. ارفع البيع اليومي إلى 1,486 ₪ على الأقل.",
   actions: ["ابدأ ببند «إيجار» لأنه الأكبر (197 ₪ في اليوم)."],
-  variableBasis: "المصاريف المتغيرة مقدّرة من النظام القديم.",
+  variableBasis: "المصاريف المتغيرة = المدفوع فعلياً من 2026-12-04 إلى 2026-12-10 ÷ 7 أيام.",
   notes: [],
 };
 
@@ -77,6 +78,9 @@ describe("profit and loss report", () => {
     expect((screen.getByLabelText("إلى تاريخ") as HTMLInputElement).value).toBe(day);
     expect(screen.getByText(report.recommendation)).toBeTruthy();
     expect(screen.getByText(report.reasons[0])).toBeTruthy();
+    expect(screen.getByText("700 ÷ 7 أيام")).toBeTruthy();
+    expect(screen.queryByText("6,000 شهري")).toBeNull();
+    expect(screen.getByText(report.variableBasis!)).toBeTruthy();
     expect(screen.getByText("حسب الفرع")).toBeTruthy();
     expect((screen.getByLabelText("الفرع") as HTMLSelectElement).value).toBe("");
 

@@ -23,15 +23,6 @@ public sealed class ProfitLossRulesTests
         Assert.Equal(1000m * 12m / 365m, ProfitLossRules.PerDay(1000m, "Monthly"));
 
     [Fact]
-    public void BasisWindow_IsTheLastSixtyDaysWithDataBeforeTheReport()
-    {
-        var window = ProfitLossRules.BasisWindow(new DateOnly(2026, 11, 30), new DateOnly(2026, 12, 12));
-        Assert.Equal((new DateOnly(2026, 10, 2), new DateOnly(2026, 11, 30)), window);
-        Assert.Equal(new DateOnly(2026, 12, 12), ProfitLossRules.BasisWindow(null, new DateOnly(2026, 12, 12))!.Value.To);
-        Assert.Null(ProfitLossRules.BasisWindow(null, null));
-    }
-
-    [Fact]
     public void ClampTo_NeverPassesToday() =>
         Assert.Equal(new DateOnly(2026, 12, 13), ProfitLossRules.ClampTo(new DateOnly(2026, 12, 31), new DateOnly(2026, 12, 13)));
 

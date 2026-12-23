@@ -8573,6 +8573,8 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 .profit-loss-panel-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .profit-loss-panel table { width: 100%; border-collapse: collapse; }
 .profit-loss-panel th, .profit-loss-panel td { padding: 4px 6px; border-bottom: 1px solid #eef2f7; text-align: start; white-space: nowrap; }
+.profit-loss-panel td small { display: block; color: #5b6b7f; }
+.profit-loss-panel > p { margin: 0; font-size: 15px; }
 .profit-loss-panel tfoot td { font-weight: 800; border-bottom: 0; }
 .profit-loss-panel td.is-loss { color: #b91c1c; font-weight: 800; }
 .profit-loss-panel td.is-profit { color: #047857; font-weight: 800; }
@@ -8591,6 +8593,8 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
   .profit-loss-filters, .profit-loss-columns, .profit-loss-columns.has-branches, .profit-loss-top, .fixed-costs-form { grid-template-columns: minmax(0, 1fr); }
   .profit-loss-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .profit-loss-result strong { font-size: 28px; }
+  .profit-loss-panel th, .profit-loss-panel td { padding: 4px 3px; }
+  .profit-loss-panel td:first-child { white-space: normal; }
 }
 
 /* «الذكاء الاصطناعي» */
