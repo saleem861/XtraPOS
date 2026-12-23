@@ -8,8 +8,8 @@ namespace XtraPOS.Api.Tests;
 
 public class PasskeyCeremonyTests
 {
-    private const string RpId = "test-pos.sharbelfashion.com";
-    private static readonly HashSet<string> Origins = ["https://test-pos.sharbelfashion.com"];
+    internal const string RpId = "test-pos.sharbelfashion.com";
+    internal static readonly HashSet<string> Origins = ["https://test-pos.sharbelfashion.com"];
 
     [Fact]
     public void Registration_and_later_assertion_verify_for_the_same_key()
@@ -43,10 +43,10 @@ public class PasskeyCeremonyTests
         Assert.Equal("NO_USER_VERIFICATION", Assert.Throws<PasskeyRejectedException>(() => PasskeyCeremony.ReadRegistration(Client("webauthn.create", challenge), Attestation(key, RandomNumberGenerator.GetBytes(16), 0x41), PasskeyCeremony.Encode(challenge), RpId, Origins)).Code);
     }
 
-    private static string Client(string type, byte[] challenge) =>
+    internal static string Client(string type, byte[] challenge) =>
         JsonSerializer.Serialize(new { type, challenge = PasskeyCeremony.Encode(challenge), origin = Origins.Single() });
 
-    private static byte[] Authenticator(byte flags)
+    internal static byte[] Authenticator(byte flags)
     {
         var data = new byte[37];
         SHA256.HashData(Encoding.UTF8.GetBytes(RpId)).CopyTo(data, 0);
@@ -83,7 +83,7 @@ public class PasskeyCeremonyTests
         return PasskeyCeremony.Encode(writer.Encode());
     }
 
-    private static byte[] Sign(ECDsa key, byte[] authenticatorData, string clientData)
+    internal static byte[] Sign(ECDsa key, byte[] authenticatorData, string clientData)
     {
         var signed = new byte[authenticatorData.Length + 32];
         authenticatorData.CopyTo(signed, 0);

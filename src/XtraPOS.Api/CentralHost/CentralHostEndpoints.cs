@@ -766,15 +766,15 @@ public static class CentralHostEndpoints
 
     private const string PasskeyUnavailable = "الدخول بالبصمة غير متاح على هذا الموقع.";
 
-    private static XtraPOS.Api.Platform.FollowerPasskeyService? Passkeys(HttpContext http) =>
+    internal static XtraPOS.Api.Platform.FollowerPasskeyService? Passkeys(HttpContext http) =>
         http.RequestServices.GetService<XtraPOS.Api.Platform.FollowerPasskeyService>() is { Enabled: true } service ? service : null;
 
-    private static string RelyingParty(HttpContext http) => http.Request.Host.Host;
+    internal static string RelyingParty(HttpContext http) => http.Request.Host.Host;
 
-    private static IReadOnlySet<string> PasskeyOrigins(HttpContext http) =>
+    internal static IReadOnlySet<string> PasskeyOrigins(HttpContext http) =>
         new HashSet<string>(StringComparer.Ordinal) { $"{http.Request.Scheme}://{http.Request.Host}" };
 
-    private static string ClientText(string? base64Url)
+    internal static string ClientText(string? base64Url)
     {
         try
         {

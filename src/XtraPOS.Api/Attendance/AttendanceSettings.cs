@@ -34,6 +34,7 @@ public sealed class AttendanceSettings
     public static readonly IReadOnlyList<AttendanceSettingDefinition> Definitions =
     [
         new("enabled", GeneralSection, "تفعيل نظام الدوام", true, General: true),
+        new("fingerprint", GeneralSection, "تأكيد التسجيل ببصمة الهاتف (الباسكي) عند توفرها", true),
         new("confirmPunch", GeneralSection, "طلب تأكيد قبل التسجيل", false),
         new("multiplePeriods", GeneralSection, "السماح بأكثر من فترة دوام يومياً", false),
         new("overnight", GeneralSection, "السماح بالدوام بعد منتصف الليل", true, General: true),

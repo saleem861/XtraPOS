@@ -56,6 +56,29 @@ public sealed class AttendanceFlowTests
     private static DateOnly LocalToday => AttendanceRules.LocalDay(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Hebron"));
 
     [Fact]
+    public async Task A_punch_without_the_required_fingerprint_records_nothing()
+    {
+        if (await OpenAsync("AttendanceFingerprint") is not var (central, desk)) return;
+        await using var _ = central;
+        var asked = 0;
+        Func<Task> refuse = () => { asked++; throw new AttendanceException("أكّد ببصمتك لتسجيل الدوام.", 403); };
+        var key = Guid.NewGuid();
+        Assert.Equal(403, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, refuse))).StatusCode);
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, () => Task.CompletedTask));
+        // الحركة نفسها بعد انقطاع: سُجلت ببصمتها، فلا تُطلب ثانية ولا تتكرر.
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, refuse));
+        Assert.Equal(1, asked);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+
+        // أوقفها المدير: السحب وحده.
+        await desk.SaveAsync(("fingerprint", false, null));
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("out", Guid.NewGuid(), null, null, null), CancellationToken.None, refuse));
+        Assert.Equal(1, asked);
+    }
+
+    [Fact]
     public async Task Punching_is_one_press_never_duplicated_and_asks_about_a_forgotten_exit()
     {
         if (await OpenAsync("AttendancePunch") is not var (central, desk)) return;

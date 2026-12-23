@@ -27,29 +27,56 @@
 .attendance-facts dt { color: var(--muted); font-size: 14px; font-weight: 600; }
 .attendance-facts dd { margin: 0; font-size: 20px; font-weight: 800; }
 
-.attendance-punch {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 60px;
-  border: 0;
-  border-radius: 14px;
+/* المسار ثابت الاتجاه (ltr) حتى يطابق السهم حركة الإصبع. --slide من 0 إلى 1. */
+.attendance-slider {
+  --slider-thumb: 76px;
+  position: relative;
+  box-sizing: border-box;
+  height: 64px;
+  border-radius: 999px;
   background: #0f7a51;
   color: #fff;
-  font: inherit;
-  font-size: 20px;
-  font-weight: 800;
-  cursor: pointer;
+  direction: ltr;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.attendance-punch.is-out { background: #c4320a; }
-.attendance-punch:hover:not(:disabled) { filter: brightness(0.94); }
-.attendance-punch:disabled { opacity: 0.65; cursor: progress; }
-.attendance-punch svg { width: 24px; height: 24px; }
+.attendance-slider.is-left { background: #c4320a; }
+.attendance-slider-label { position: absolute; inset: 0; display: grid; padding: 0 16px 0 calc(var(--slider-thumb) + 8px); place-items: center; direction: rtl; font-size: 18px; font-weight: 800; line-height: 1.25; text-align: center; opacity: calc(1 - var(--slide) * 0.8); pointer-events: none; }
+.attendance-slider.is-left .attendance-slider-label { padding: 0 calc(var(--slider-thumb) + 8px) 0 16px; }
+.attendance-slider.is-busy .attendance-slider-label { opacity: 1; }
+.attendance-slider.is-busy.is-right .attendance-slider-label { padding: 0 calc(var(--slider-thumb) + 8px) 0 16px; }
+.attendance-slider.is-busy.is-left .attendance-slider-label { padding: 0 16px 0 calc(var(--slider-thumb) + 8px); }
+.attendance-slider-thumb {
+  position: absolute;
+  inset-block: 5px;
+  left: calc(5px + var(--slide) * (100% - var(--slider-thumb) - 10px));
+  display: grid;
+  width: var(--slider-thumb);
+  place-items: center;
+  border-radius: 999px;
+  background: #fff;
+  color: #0f7a51;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 25%);
+  cursor: grab;
+  touch-action: none;
+  transition: left 200ms ease;
+}
+.attendance-slider.is-left .attendance-slider-thumb { left: calc(100% - var(--slider-thumb) - 5px - var(--slide) * (100% - var(--slider-thumb) - 10px)); color: #c4320a; }
+.attendance-slider.is-dragging .attendance-slider-thumb { cursor: grabbing; transition: none; }
+.attendance-slider-thumb svg { width: 34px; height: 34px; animation: attendance-hint-right 1.4s ease-in-out infinite; }
+.attendance-slider.is-left .attendance-slider-thumb svg { animation-name: attendance-hint-left; }
+.attendance-slider.is-dragging .attendance-slider-thumb svg { animation: none; }
+.attendance-slider.is-busy .attendance-slider-thumb { cursor: progress; }
+.attendance-slider.is-busy .attendance-slider-thumb svg { animation: attendance-spin 900ms linear infinite; }
+@keyframes attendance-hint-right { 0%, 100% { transform: translateX(-4px); } 50% { transform: translateX(6px); } }
+@keyframes attendance-hint-left { 0%, 100% { transform: translateX(4px); } 50% { transform: translateX(-6px); } }
+@keyframes attendance-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .attendance-slider-thumb svg { animation: none; } }
 
 .attendance-notice { padding: 10px 14px; border: 0; border-radius: 10px; font: inherit; font-weight: 700; text-align: start; }
 .attendance-notice.is-ok { background: #dcfae6; color: #067647; }
 .attendance-notice.is-error { background: #fee4e2; color: #b42318; }
+.attendance-notice .cash-errors-link { margin-inline-start: 8px; }
 .attendance-notice.is-link { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .attendance-waiting { color: #93370d; font-weight: 700; }
 .attendance-card footer { display: flex; gap: 10px; }
@@ -60,7 +87,7 @@
   .attendance-card { flex-flow: row wrap; align-items: center; gap: 14px 28px; }
   .attendance-card .attendance-card-head { flex: 1 1 auto; }
   .attendance-state { margin-inline-start: 12px; }
-  .attendance-punch { min-width: 230px; }
+  .attendance-slider { width: 290px; }
   .attendance-card footer button { padding: 0 18px; white-space: nowrap; }
   .attendance-notice, .attendance-waiting { flex: 1 0 100%; order: 1; }
 }

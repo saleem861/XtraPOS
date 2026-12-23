@@ -1,14 +1,17 @@
-import { CalendarClock, CircleCheck, LogIn, LogOut } from "lucide-react";
+import { CalendarClock, CircleCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AttendanceError, createAttendanceClient, type AttendanceClient, type AttendancePeriod, type MyAttendance, type PunchInput, type RequestKind } from "../api/attendance";
+import { AttendanceError, createAttendanceClient, type AttendanceClient, type AttendancePeriod, type MyAttendance, type PasskeyOptions, type PunchInput, type RequestKind } from "../api/attendance";
 import { clock12, dayIn, duration, hoursText, isOn } from "../attendance/attendanceRules";
+import { confirmFingerprint, FingerprintError } from "../attendance/punchFingerprint";
 import type { DeviceSession } from "../types/setup";
 import { AttendanceConfirmDialog, ForgotDialog, PreviousShiftDialog } from "./AttendanceDialogs";
+import { AttendanceSlider } from "./AttendanceSlider";
 import "./attendance.css";
 
 const messageOf = (failure: unknown, fallback: string) => (failure instanceof Error && failure.message ? failure.message : fallback);
 
 export interface MyAttendanceState {
+  session: DeviceSession;
   client: AttendanceClient;
   /** null: لم تُحمَّل بعد أو غير متاحة. */
   mine: MyAttendance | null;
@@ -49,23 +52,24 @@ export function useMyAttendance(session: DeviceSession): MyAttendanceState {
     return () => document.removeEventListener("visibilitychange", back);
   }, [load]);
 
-  return { client, mine, error, serverNow, apply, load };
+  return { session, client, mine, error, serverNow, apply, load };
 }
 
-interface Notice { text: string; kind: "ok" | "error" }
+interface Notice { text: string; kind: "ok" | "error"; renew?: boolean }
 
-/** بطاقة «دوامي» (المالك 23 ديسمبر 2026): الحالة وزر واحد للحضور أو الانصراف، بلا نوافذ ولا أسئلة افتراضياً. */
+/** بطاقة «دوامي» (المالك 23 ديسمبر 2026): الحالة وسحبة واحدة للحضور أو الانصراف، بلا نوافذ ولا أسئلة افتراضياً. */
 export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendanceState; onLog: () => void }) {
-  const { client, mine, error, serverNow, apply, load } = attendance;
+  const { session, client, mine, error, serverNow, apply, load } = attendance;
   const [now, setNow] = useState(serverNow);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [forgot, setForgot] = useState<RequestKind | "" | null>(null);
   const [previous, setPrevious] = useState<{ inAt: string; workDate: string } | null>(null);
   const [confirming, setConfirming] = useState(false);
-  // المعرّف يبقى حتى يصل رد: إعادة الضغط بعد انقطاع لا تُسجَّل حركتين.
+  // المعرّف يبقى حتى يصل رد: إعادة السحب بعد انقطاع لا تُسجَّل حركتين.
   const pending = useRef<{ action: string; key: string } | null>(null);
   const running = useRef(false);
+  const passkey = useRef<Promise<PasskeyOptions> | null>(null);
 
   const day = mine ? dayIn(now, mine.timeZone) : "";
   useEffect(() => {
@@ -102,15 +106,28 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
   const decided = mine.requests.filter((request) => !request.seenAt && (request.status === "Approved" || request.status === "Rejected"));
   const waiting = mine.requests.filter((request) => request.status === "Pending").length;
 
-  async function punch(extra: Partial<PunchInput> = {}) {
-    // ضغطات متتابعة قبل أن يُعطَّل الزر: الأولى فقط.
+  /** يُطلب التحدي مع بداية السحب حتى تظهر البصمة فور انتهائه. */
+  function prepare() {
+    if (!isOn(settings, "fingerprint") || running.current) return;
+    passkey.current = client.passkey();
+    passkey.current.catch(() => undefined);
+  }
+
+  async function punch(extra: Partial<PunchInput> = {}, renew = false) {
+    // سحبات متتابعة قبل أن يصل الرد: الأولى فقط.
     if (running.current) return;
     running.current = true;
     if (pending.current?.action !== action) pending.current = { action, key: crypto.randomUUID() };
     setBusy(true);
     setNotice(null);
     try {
-      const next = await client.punch({ action, key: pending.current.key, ...extra });
+      let proof;
+      if (isOn(settings, "fingerprint")) {
+        const options = await (passkey.current ?? client.passkey());
+        passkey.current = null;
+        proof = await confirmFingerprint(session, options, renew);
+      }
+      const next = await client.punch({ action, key: pending.current.key, ...extra, ...(proof ? { passkey: proof } : {}) });
       pending.current = null;
       setPrevious(null);
       apply(next);
@@ -122,6 +139,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
             : `تم تسجيل انصرافك ${last?.outAt ? clock12(last.outAt, timeZone) : ""}`,
       });
     } catch (failure) {
+      passkey.current = null;
       const known = failure instanceof AttendanceError ? failure : null;
       if (known?.status) pending.current = null;
       if (known?.status === 409 && known.details?.inAt && known.details.workDate) {
@@ -131,7 +149,11 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       } else {
         // قد يكون سجّل من جهاز آخر: تُقرأ الحالة الفعلية ويبقى سبب الرفض ظاهراً.
         if (known?.status === 409) await load();
-        setNotice({ kind: "error", text: known?.status === 0 ? `${known.message} اضغط مرة أخرى، ولن تُسجَّل الحركة مرتين.` : messageOf(failure, "تعذر التسجيل.") });
+        setNotice({
+          kind: "error",
+          text: known?.status === 0 ? `${known.message} اسحب مرة أخرى، ولن تُسجَّل الحركة مرتين.` : messageOf(failure, "تعذر التسجيل."),
+          renew: failure instanceof FingerprintError || known?.details?.fingerprint === true,
+        });
       }
     } finally {
       running.current = false;
@@ -139,9 +161,12 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
     }
   }
 
-  function press() {
+  function swiped() {
+    const asksFirst = (action === "in" && mine!.previous) || isOn(settings, "confirmPunch");
+    // قد يطول التفكير في السؤال فتنتهي مهلة التحدي: يُطلب جديد عند الجواب.
+    if (asksFirst) passkey.current = null;
     if (action === "in" && mine!.previous) setPrevious(mine!.previous);
-    else if (isOn(settings, "confirmPunch")) setConfirming(true);
+    else if (asksFirst) setConfirming(true);
     else void punch();
   }
 
@@ -166,13 +191,20 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       ) : null}
 
       {canPunch ? (
-        <button type="button" className={`attendance-punch is-${action}`} disabled={busy} onClick={press}>
-          {action === "in" ? <LogIn aria-hidden="true" /> : <LogOut aria-hidden="true" />}
-          {busy ? "جاري التسجيل…" : action === "out" ? "تسجيل الانصراف" : done ? "تسجيل حضور جديد" : "تسجيل الحضور"}
-        </button>
+        <AttendanceSlider
+          key={action}
+          direction={action === "in" ? "right" : "left"}
+          label={action === "out" ? "اسحب لتسجيل الانصراف" : done ? "اسحب لتسجيل حضور جديد" : "اسحب لتسجيل الحضور"}
+          busy={busy}
+          busyLabel="جاري التسجيل…"
+          onStart={prepare}
+          onComplete={swiped}
+        />
       ) : null}
 
-      {notice ? <p className={`attendance-notice is-${notice.kind}`} role={notice.kind === "ok" ? "status" : "alert"}>{notice.text}</p> : null}
+      {notice ? <p className={`attendance-notice is-${notice.kind}`} role={notice.kind === "ok" ? "status" : "alert"}>{notice.text}
+        {notice.renew ? <button type="button" className="cash-errors-link" disabled={busy} onClick={() => void punch({}, true)}>تفعيل البصمة من جديد</button> : null}
+      </p> : null}
       {decided.length ? (
         <button type="button" className={`attendance-notice is-link ${decided[0].status === "Rejected" ? "is-error" : "is-ok"}`} onClick={onLog}>
           {decided.length > 1 ? `وصل الرد على ${decided.length} من طلباتك` : decided[0].status === "Approved" ? "تمت الموافقة على طلبك" : "رُفض طلبك. اضغط لمعرفة السبب"}

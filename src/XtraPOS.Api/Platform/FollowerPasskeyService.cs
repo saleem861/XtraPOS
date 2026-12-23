@@ -71,8 +71,49 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
         return (Issue("login", deviceId, null), credentials);
     }
 
+    /// <summary>«دوامي»: تحدٍّ لتأكيد حركة هذا الموظف ببصمته على هذا الجهاز. لا بصمة له عليه ← null.</summary>
+    public async Task<(string Challenge, IReadOnlyList<string> Credentials)?> PunchOptionsAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT CredentialID FROM dbo.DevicePasskeys WHERE DeviceID = @device AND UserID = @user;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        var credentials = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) credentials.Add(PasskeyCeremony.Encode((byte[])reader[0]));
+        return credentials.Count == 0 ? null : (Issue("attendance", deviceId, userId), credentials);
+    }
+
+    /// <summary>هل للموظف بصمة على هذا الجهاز؟ Fresh: فعّلها للتو، وتفعيلها نفسه تأكيد بالبصمة.</summary>
+    public async Task<(bool Exists, bool Fresh)> FindAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            "SELECT COUNT(*), SUM(CASE WHEN CreatedAt > DATEADD(SECOND, -90, SYSUTCDATETIME()) THEN 1 ELSE 0 END) FROM dbo.DevicePasskeys WHERE DeviceID = @device AND UserID = @user;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        await reader.ReadAsync(cancellationToken);
+        return (reader.GetInt32(0) > 0, !reader.IsDBNull(1) && reader.GetInt32(1) > 0);
+    }
+
     /// <summary>يتحقق من التوقيع ويعيد المستخدم صاحب المفتاح على هذا الجهاز.</summary>
-    public async Task<Guid> LoginAsync(
+    public Task<Guid> LoginAsync(
+        Guid deviceId,
+        string challenge,
+        string credentialId,
+        string clientDataJson,
+        string authenticatorData,
+        string signature,
+        string rpId,
+        IReadOnlySet<string> origins,
+        CancellationToken cancellationToken) =>
+        VerifyAsync("login", null, deviceId, challenge, credentialId, clientDataJson, authenticatorData, signature, rpId, origins, cancellationToken);
+
+    /// <param name="expectedUser">«دوامي»: التحدي لهذا الموظف وحده، فلا تنفع بصمة زميل على الجهاز نفسه.</param>
+    public async Task<Guid> VerifyAsync(
+        string purpose,
+        Guid? expectedUser,
         Guid deviceId,
         string challenge,
         string credentialId,
@@ -83,7 +124,7 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
         IReadOnlySet<string> origins,
         CancellationToken cancellationToken)
     {
-        Take(challenge, "login", deviceId, null);
+        Take(challenge, purpose, deviceId, expectedUser);
         byte[] credential, auth, sig;
         try
         {
@@ -112,6 +153,7 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
             }
 
             userId = reader.GetGuid(0);
+            if (expectedUser is { } expected && expected != userId) throw new PasskeyRejectedException("UNKNOWN_KEY", "هذه ليست بصمتك على هذا الهاتف.");
             x = (byte[])reader[1];
             y = (byte[])reader[2];
         }

@@ -49,6 +49,17 @@ function stub(answer: (call: Call) => Reply | undefined) {
   return calls;
 }
 
+const slider = (label: string) => screen.findByRole("slider", { name: label });
+/** سحب المقبض جزءاً من المسار (من 100 بكسل) بالاتجاه المطلوب. */
+function swipe(thumb: HTMLElement, distance: number) {
+  vi.spyOn(thumb.parentElement!, "getBoundingClientRect").mockReturnValue({ width: 176 } as DOMRect);
+  vi.spyOn(thumb, "getBoundingClientRect").mockReturnValue({ width: 76 } as DOMRect);
+  const at = (type: string, clientX: number) => fireEvent(thumb, Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1 }));
+  at("pointerdown", 200);
+  at("pointermove", 200 + distance);
+  at("pointerup", 200 + distance);
+}
+
 function Card({ onLog = () => {} }: { onLog?: () => void }) {
   return <AttendanceCard attendance={useMyAttendance(session)} onLog={onLog} />;
 }
@@ -57,22 +68,57 @@ beforeEach(() => { vi.spyOn(Date, "now").mockReturnValue(NOW + 3 * 3600000); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("«دوامي» card", () => {
-  it("clocks in with one press and shows the live duration by the server's clock, not the phone's", async () => {
+  it("clocks in with one swipe and shows the live duration by the server's clock, not the phone's", async () => {
     const calls = stub((call) => ({ body: call.method === "POST" ? working : mine() }));
     render(<Card />);
     expect(await screen.findByText("لم تسجل حضورك بعد")).toBeTruthy();
-    const button = screen.getByRole("button", { name: "تسجيل الحضور" });
-    fireEvent.click(button);
-    fireEvent.click(button);
+    const thumb = await slider("اسحب لتسجيل الحضور");
+    swipe(thumb, 100);
+    swipe(thumb, 100);
     expect(await screen.findByText("على رأس العمل")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("تم تسجيل حضورك 08:15 صباحاً");
     // ساعة الهاتف متقدمة ثلاث ساعات، والمدة تبقى صحيحة.
     expect(screen.getByText("4:25")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "تسجيل الانصراف" })).toBeTruthy();
+    expect(await slider("اسحب لتسجيل الانصراف")).toBeTruthy();
     const punches = calls.filter((call) => call.path === "/punch");
     expect(punches).toHaveLength(1);
     expect(punches[0].body).toMatchObject({ action: "in" });
+  });
+
+  it("a tap, a short drag or a drag the wrong way records nothing", async () => {
+    const calls = stub((call) => ({ body: call.method === "POST" ? mine({ state: "done", finished: [finished] }) : working }));
+    render(<Card />);
+    // الانصراف إلى اليسار.
+    const thumb = await slider("اسحب لتسجيل الانصراف");
+    fireEvent.click(thumb);
+    swipe(thumb, 0);
+    swipe(thumb, -60);
+    swipe(thumb, 100);
+    expect(calls.filter((call) => call.path === "/punch")).toHaveLength(0);
+    swipe(thumb, -95);
+    expect(await screen.findByText("انتهى دوامك")).toBeTruthy();
+    expect(calls.filter((call) => call.path === "/punch")).toHaveLength(1);
+  });
+
+  it("confirms with the employee's fingerprint right after the swipe, and records nothing without it", async () => {
+    const calls = stub((call) => {
+      if (call.path === "/passkey") return { body: { available: true, enabled: true, challenge: "AQID", rpId: "localhost", credentials: ["BAUG"] } };
+      return { body: call.method === "POST" ? working : mine({ settings: { ...settings, fingerprint: on } }) };
+    });
+    const bytes = new Uint8Array([1, 2, 3]).buffer;
+    const get = vi.fn().mockRejectedValueOnce(new Error("cancelled"))
+      .mockResolvedValue({ rawId: bytes, response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes } });
+    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { credentials: { get } }));
+    render(<Card />);
+    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    expect((await screen.findByRole("alert")).textContent).toContain("لم يُسجَّل شيء");
+    expect(calls.filter((call) => call.path === "/punch")).toHaveLength(0);
+    swipe(await slider("اسحب لتسجيل الحضور"), 100);
+    await screen.findByText("على رأس العمل");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(calls.filter((call) => call.path === "/passkey")).toHaveLength(2);
+    expect(calls.find((call) => call.path === "/punch")?.body?.passkey).toEqual({ challenge: "AQID", credentialId: "AQID", clientDataJSON: "AQID", authenticatorData: "AQID", signature: "AQID" });
   });
 
   it("reuses the same key after a lost connection, so the punch is never recorded twice", async () => {
@@ -83,9 +129,9 @@ describe("«دوامي» card", () => {
       return tries === 1 ? new Error("network") : { body: working };
     });
     render(<Card />);
-    fireEvent.click(await screen.findByRole("button", { name: "تسجيل الحضور" }));
+    swipe(await slider("اسحب لتسجيل الحضور"), 100);
     expect((await screen.findByRole("alert")).textContent).toContain("لن تُسجَّل الحركة مرتين");
-    fireEvent.click(screen.getByRole("button", { name: "تسجيل الحضور" }));
+    swipe(await slider("اسحب لتسجيل الحضور"), 100);
     await screen.findByText("على رأس العمل");
     const keys = calls.filter((call) => call.path === "/punch").map((call) => call.body?.key);
     expect(keys).toHaveLength(2);
@@ -95,7 +141,7 @@ describe("«دوامي» card", () => {
   it("asks about an open earlier shift and offers the three choices", async () => {
     const calls = stub((call) => ({ body: call.method === "POST" ? working : mine({ previous: period({ workDate: "2026-12-22", inAt: "2026-12-22T06:00:00Z", state: "Incomplete", minutes: null }) }) }));
     render(<Card />);
-    fireEvent.click(await screen.findByRole("button", { name: "تسجيل الحضور" }));
+    swipe(await slider("اسحب لتسجيل الحضور"), 100);
     const dialog = screen.getByRole("dialog");
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
     expect(within(dialog).getByText("ما زلت على رأس العمل")).toBeTruthy();
@@ -114,12 +160,12 @@ describe("«دوامي» card", () => {
     expect(await screen.findByText("انتهى دوامك")).toBeTruthy();
     expect(screen.getByText("04:15 مساءً")).toBeTruthy();
     expect(screen.getByText("8 ساعات")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /حضور/ })).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
     expect(screen.getByRole("button", { name: "طلب تصحيح" })).toBeTruthy();
     view.unmount();
     stub(() => ({ body: { ...done, settings: { ...settings, multiplePeriods: on, forgotRequests: off, fixRequests: off } } }));
     render(<Card />);
-    expect(await screen.findByRole("button", { name: "تسجيل حضور جديد" })).toBeTruthy();
+    expect(await slider("اسحب لتسجيل حضور جديد")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "طلب تصحيح" })).toBeNull();
   });
 
