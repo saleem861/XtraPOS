@@ -54,6 +54,21 @@ html.is-phone .topbar-title {
   text-align: start;
 }
 
+/* رمز «تحديث» يأخذ من عرض العنوان: العنوان الطويل ينزل إلى سطرين بدل أن يُقطع. */
+html.is-phone .topbar-title #app-title-slot > span:first-child,
+html.is-phone .topbar-title .topbar-title-fallback {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  line-height: 1.25;
+}
+html.is-phone .topbar-title { min-width: 0; white-space: normal; }
+@media (max-width: 400px) {
+  html.is-phone .topbar-title { font-size: 16px; }
+}
+
 /* شارة النقطة في الهيدر: مكانها ضيق على الهاتف، والنقطة لم تكن تظهر على شاشة البيع في الهاتف أصلًا. */
 html.is-phone .topbar-station { display: none; }
 
@@ -70,11 +85,16 @@ html.is-phone .topbar .xp-screen-back {
   font-size: 15px;
 }
 
+html.is-phone .topbar .topbar-refresh,
 html.is-phone .topbar .topbar-home,
 html.is-phone .topbar .topbar-logout {
   width: 40px;
   padding: 0;
 }
+
+.topbar .topbar-refresh.is-busy svg { animation: topbar-refresh-spin 0.8s linear infinite; }
+@keyframes topbar-refresh-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .topbar .topbar-refresh.is-busy svg { animation: none; } }
 
 html.is-phone .topbar .topbar-home span,
 html.is-phone .topbar .topbar-logout span { display: none; }
