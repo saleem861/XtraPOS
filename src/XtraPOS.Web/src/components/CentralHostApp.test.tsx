@@ -182,6 +182,9 @@ describe("central host (note 21)", () => {
     await waitFor(() => expect(calls.some((call) => call.url.startsWith("/api/inventory/configuration"))).toBe(true));
     expect(screen.queryByText("مرحباً كاشير")).toBeNull();
 
+    // «تحديث» على يمين «الرئيسية» (قبلها في الترتيب العربي)، وتسجيل الخروج آخر الهيدر.
+    const headerButtons = [...document.querySelectorAll(".topbar-actions button")].map((button) => button.getAttribute("aria-label"));
+    expect(headerButtons.indexOf("الرئيسية") - headerButtons.indexOf("تحديث")).toBe(1);
     await userEvent.click(screen.getByRole("button", { name: "الرئيسية" }));
     expect(await screen.findByText("مرحباً كاشير")).toBeTruthy();
   });

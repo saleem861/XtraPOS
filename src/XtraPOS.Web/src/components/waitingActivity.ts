@@ -6,6 +6,7 @@ const INTERACTION_WINDOW_MS = 1500;
 let lastInteraction = 0;
 let userRequests = 0;
 let localWaits = 0;
+let writes = 0;
 const listeners = new Set<Listener>();
 
 function emit() {
@@ -19,6 +20,11 @@ export function subscribeWaiting(listener: Listener) {
 
 export function waitingSnapshot() {
   return { userRequests, localWaits };
+}
+
+/** طلبات الحفظ الجارية (كل ما ليس قراءة)، عدا الدورية في الخلفية. */
+export function pendingWrites() {
+  return writes;
 }
 
 /** طلب بدأ بعد ضغطة أو كتابة من المستخدم بقليل (لا طلب تحميل أو استطلاع في الخلفية). */
@@ -70,12 +76,17 @@ export function installWaitingActivity() {
   window.addEventListener("keydown", markInteraction, true);
   const original = window.fetch;
   const wrapped: typeof window.fetch = (input, init) => {
-    const counted = Date.now() - lastInteraction <= INTERACTION_WINDOW_MS && isApiRequest(input) && !isBackgroundRequest(input, init);
-    if (!counted) return original(input, init);
-    userRequests += 1;
+    const tracked = isApiRequest(input) && !isBackgroundRequest(input, init);
+    const counted = tracked && Date.now() - lastInteraction <= INTERACTION_WINDOW_MS;
+    const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    const write = tracked && !["GET", "HEAD"].includes(method.toUpperCase());
+    if (!counted && !write) return original(input, init);
+    if (counted) userRequests += 1;
+    if (write) writes += 1;
     emit();
     const done = () => {
-      userRequests = Math.max(0, userRequests - 1);
+      if (counted) userRequests = Math.max(0, userRequests - 1);
+      if (write) writes = Math.max(0, writes - 1);
       emit();
     };
     return original(input, init).then(

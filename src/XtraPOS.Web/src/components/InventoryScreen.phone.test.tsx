@@ -1,8 +1,10 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InventoryItem, InventorySession } from "../api/inventory";
 import type { DeviceSession } from "../types/setup";
+import { refreshNavigation } from "../pwa/refreshPage";
+import { RefreshButton } from "./RefreshButton";
 import { InventoryScreen } from "./InventoryScreen";
 
 /** الموبايل: شكل وسلوك تطبيق الجرد القديم (XtraPOS-Inventory-Web) مع قواعد المالك. */
@@ -175,6 +177,20 @@ describe("InventoryScreen on the phone (legacy look)", () => {
     // آخر صنف في القائمة: الذي قبله مباشرة، لا أول القائمة.
     await userEvent.click(within(screen.getByText("104").closest("article") as HTMLElement).getByRole("button", { name: "حفظ" }));
     expect((screen.getByText("102").closest("article") as HTMLElement).className).toContain("is-next");
+  });
+
+  it("«تحديث» in the header asks about a typed quantity, saves it, then reloads", async () => {
+    const reload = vi.spyOn(refreshNavigation, "reload").mockImplementation(() => undefined);
+    stubApi([item({ itemId: "i1", itemNumber: "650" }), item({ itemId: "i2", itemNumber: "224", itemName: "رأس أرجيلة", sessionItemId: "l2" })]);
+    render(<><RefreshButton /><InventoryScreen session={session} permissions={["Inventory.Count"]} onBack={() => undefined} userName="سليم" phone /></>);
+    await openImportantCount();
+    await userEvent.type(await screen.findByRole("textbox", { name: "الكمية الفعلية رأس أرجيلة" }), "3");
+    await userEvent.click(screen.getByRole("button", { name: "تحديث" }));
+    const dialog = await screen.findByRole("dialog", { name: "العمل غير محفوظ" });
+    expect(reload).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    reload.mockRestore();
   });
 
   it("asks save / discard / cancel before leaving with a typed quantity", async () => {

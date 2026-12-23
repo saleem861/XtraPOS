@@ -41,6 +41,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { isMobileDevice } from "../centralHost/mobile";
 import { FINALIZE_FAILED_EVENT, runFinalizeJob, saveFinalizeJob, storedFinalizeJobs, takeFinalizeFailures, type FinalizeFailure, type FinalizeJob } from "../inventory/finalizeQueue";
+import { BEFORE_REFRESH, reloadPage, type BeforeRefreshDetail } from "../pwa/refreshPage";
 import "./inventory.css";
 
 /**
@@ -82,7 +83,7 @@ export interface CountHandle {
   flush: () => Promise<void>;
 }
 
-type LeaveIntent = "back" | "home";
+type LeaveIntent = "back" | "home" | "refresh";
 
 /** حالة الجرد المخصص في كل فرع مخصص له: «الفروع: نابلس (مكتمل)، ...». */
 function CustomBranches({ custom }: { custom: NonNullable<InventoryConfiguration["customInventories"]>[number] }) {
@@ -245,6 +246,7 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   }
 
   function finishLeave(intent: LeaveIntent) {
+    if (intent === "refresh") { reloadPage(); return; }
     setActive(null);
     setMessage("");
     if (intent === "home") { setStep("menu"); setType(null); setOpenSession(null); return; }
@@ -271,6 +273,14 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
     const handle = countHandle.current;
     if (choice === "discard") { handle?.discard(); finishLeave(intent); return; }
     handle?.saveAll();
+    // التحديث لا ينتظر المركز طويلاً: ما لم يصله محفوظ على الجهاز ويُرسل عند العودة للجرد.
+    if (intent === "refresh") {
+      setBusy("جاري حفظ العدّ...");
+      await Promise.race([handle?.flush().catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, 5000))]);
+      setBusy("");
+      finishLeave(intent);
+      return;
+    }
     setBusy("جاري حفظ العدّ...");
     try {
       await handle?.flush();
@@ -279,6 +289,19 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
     }
     finishLeave(intent);
   }
+
+  // «تحديث» في الهيدر: الكميات المكتوبة ولم تُحفظ يُسأل عنها كالخروج، والمحفوظة لا تضيع.
+  useEffect(() => {
+    if (step !== "count") return undefined;
+    const beforeRefresh = (event: Event) => {
+      (event as CustomEvent<BeforeRefreshDetail>).detail.checked = true;
+      if (!countHandle.current?.hasUnsaved()) return;
+      event.preventDefault();
+      setExitPrompt("refresh");
+    };
+    window.addEventListener(BEFORE_REFRESH, beforeRefresh);
+    return () => window.removeEventListener(BEFORE_REFRESH, beforeRefresh);
+  }, [step]);
 
   /**
    * الموبايل: «الرئيسية» تعود دائماً إلى القائمة الرئيسية الأولى من أي شاشة (المالك 4 ديسمبر)،

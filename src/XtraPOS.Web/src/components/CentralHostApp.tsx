@@ -57,6 +57,7 @@ import { ComplaintsBadge } from "./CustomerFeedback";
 import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
+import { RefreshButton } from "./RefreshButton";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { prepareAppleInstall, takeInstalledLink } from "../pwa/iosInstall";
@@ -225,6 +226,7 @@ export function CentralHostApp({
           {view.kind === "home" && !mobile ? <SecretItemsAlarm session={view.session} /> : null}
           {view.kind === "home" && !mobile ? <ComplaintsBadge session={view.session} /> : null}
           {view.kind === "home" ? <IncomingCashBadge session={view.session} /> : null}
+          {view.kind === "home" && phoneHome ? <RefreshButton /> : null}
           {view.kind === "home" && phoneHome ? (
             <button
               className="topbar-pill topbar-home"
