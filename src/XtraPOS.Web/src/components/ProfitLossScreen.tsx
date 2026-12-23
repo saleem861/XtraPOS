@@ -6,6 +6,7 @@ import { periodText } from "../dateFormat";
 import { isPhoneUi } from "../centralHost/mobile";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
+import { payText } from "./StaffPayDialog";
 
 export interface ProfitLossExpense {
   name: string;
@@ -22,6 +23,15 @@ export interface ProfitLossBranchRow {
   grossProfit: number;
   expenses: number;
   net: number;
+}
+
+export interface ProfitLossWage {
+  employeeName: string;
+  type: string;
+  rate: number;
+  days: number;
+  hours: number | null;
+  amount: number;
 }
 
 export interface ProfitLossReport {
@@ -51,6 +61,8 @@ export interface ProfitLossReport {
   actions: string[];
   variableBasis: string | null;
   notes: string[];
+  /** تكلفة كل موظف من الدوام. للمدير وحده. */
+  wages?: ProfitLossWage[] | null;
 }
 
 interface BranchOption {
@@ -76,7 +88,8 @@ export function resultTone(result: string) {
 
 /**
  * «تقرير الربح والخسارة» (التدقيق والمراجعة): فترة وفرع (الافتراضي «الكل»)، ثم النتيجة وسببها وتوصية واضحة.
- * المبيعات والربح من المركز؛ المصاريف الثابتة من «التكاليف الثابتة»، والمتغيرة متوسط المدفوع فعلياً في آخر أسبوع.
+ * المبيعات والربح من المركز؛ المصاريف الثابتة من «التكاليف الثابتة»، والمتغيرة متوسط المدفوع فعلياً في آخر أسبوع،
+ * والرواتب من الدوام و«طبيعة العمل» لكل موظف.
  */
 export function ProfitLossScreen({ session, onBack, onFixedCosts }: { session: DeviceSession; onBack: () => void; onFixedCosts?: () => void }) {
   // الافتراضي: من اليوم إلى اليوم (التوقيت المحلي).
@@ -186,7 +199,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
         <Figure label="نقطة التعادل اليومية" value={report.breakEvenSalesPerDay} hint="مبيعات يومية تغطي المصاريف" />
       </div>
 
-      <div className={report.branchRows.length > 1 ? "profit-loss-columns has-branches" : "profit-loss-columns"}>
+      <div className={report.branchRows.length > 1 && !report.wages?.length ? "profit-loss-columns has-branches" : "profit-loss-columns"}>
         <div className="profit-loss-panel">
           <strong>سبب النتيجة</strong>
           <ul>{report.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
@@ -214,6 +227,25 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
           )}
           {report.variableBasis ? <p className="profit-loss-muted">{report.variableBasis}</p> : null}
         </div>
+        {report.wages?.length ? (
+          <div className="profit-loss-panel">
+            <strong>الرواتب واليوميات حسب الدوام</strong>
+            <table>
+              <thead><tr><th>الموظف</th><th>طبيعة العمل</th><th>العمل</th><th>التكلفة</th></tr></thead>
+              <tbody>
+                {report.wages.map((wage) => (
+                  <tr key={`${wage.employeeName}-${wage.type}-${wage.rate}`}>
+                    <td>{wage.employeeName}</td>
+                    <td>{payText({ payType: wage.type === "Hourly" ? "Hourly" : "Monthly", amount: wage.rate })}</td>
+                    <td>{wage.hours == null ? `${wage.days} يوم` : `${wage.hours} ساعة`}</td>
+                    <td>₪ {money(wage.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr><td colSpan={3}>المجموع</td><td>₪ {money(report.wages.reduce((sum, wage) => sum + wage.amount, 0))}</td></tr></tfoot>
+            </table>
+          </div>
+        ) : null}
         {report.branchRows.length > 1 ? (
           <div className="profit-loss-panel">
             <strong>حسب الفرع</strong>

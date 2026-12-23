@@ -219,6 +219,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // مجموعات الدوام وتاريخ سريان إعداداته. Same SQL file as central 093. Additive.
     public const string AttendancePoliciesMigrationId = "090_StaffAttendancePolicies";
     public const string AttendancePoliciesMigrationName = "Attendance groups and effective dates";
+    // «طبيعة العمل»: راتب شهري أو أجر ساعة لكل موظف. Same SQL file as central 095. New table.
+    public const string StaffPayMigrationId = "092_StaffPay";
+    public const string StaffPayMigrationName = "Staff pay (monthly salary or hourly rate)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -593,6 +596,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             AttendanceChecksMigrationId,
             AttendanceChecksMigrationName,
             "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
+        new(
+            StaffPayMigrationId,
+            StaffPayMigrationName,
+            "XtraPOS.Api.Data.Shared.StaffPay.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

@@ -8576,6 +8576,15 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 .profit-loss-figure span { color: #5b6b7f; font-weight: 700; }
 .profit-loss-figure strong { font-size: 24px; color: #14365c; }
 .profit-loss-figure small, .profit-loss-muted, .profit-loss-notes { color: #5b6b7f; }
+.staff-pay-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; background: #fff7e6; border: 1px solid #f0c36d; border-radius: 12px; }
+.staff-pay-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.staff-pay-types legend { margin-bottom: 6px; font-weight: 700; }
+.staff-pay-types button { min-height: 48px; padding: 6px; background: #fff; border: 2px solid var(--line); border-radius: 12px; font: inherit; font-weight: 700; color: inherit; }
+.staff-pay-types button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.staff-pay-cell { white-space: nowrap; }
+.staff-pay-history { margin: 12px 0 0; padding: 0; list-style: none; color: #5b6b7f; }
+.staff-pay-history li { padding: 4px 0; border-top: 1px solid var(--line); }
+
 .profit-loss-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .profit-loss-panel { display: grid; gap: 6px; align-content: start; padding: 10px 12px; background: #fff; border: 1px solid #d5e1ee; border-radius: 14px; overflow-x: auto; }
 .profit-loss-panel-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

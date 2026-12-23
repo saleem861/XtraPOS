@@ -20,7 +20,12 @@ public sealed record ProfitLossInput(
     IReadOnlyList<VariableCostTotal> VariableCosts,
     DateOnly? BasisFrom,
     DateOnly? BasisTo,
-    string VariableSource);
+    string VariableSource,
+    WageCost? Wages = null,
+    bool WageDetails = false);
+
+/// <summary>تكلفة موظف في الفترة، للمدير وحده. Hours لأجر الساعة فقط.</summary>
+public sealed record ProfitLossWage(string EmployeeName, string Type, decimal Rate, int Days, decimal? Hours, decimal Amount);
 
 public sealed record ProfitLossExpense(string Name, string Kind, decimal Amount, decimal PerDay, string Basis);
 
@@ -52,7 +57,8 @@ public sealed record ProfitLossReport(
     string Recommendation,
     IReadOnlyList<string> Actions,
     string? VariableBasis,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes,
+    IReadOnlyList<ProfitLossWage>? Wages = null);
 
 /// <summary>
 /// «تقرير الربح والخسارة» (المالك 13 ديسمبر 2026): المبيعات والربح من المركز، والتكاليف الثابتة من «التكاليف الثابتة»،
@@ -109,6 +115,10 @@ public static class ProfitLossRules
         decimal BranchShare(Guid branchId, Guid? costBranch) => costBranch is null ? ShareOf(branchId) : costBranch == branchId ? 1m : 0m;
 
         var basisDays = input.BasisFrom is DateOnly bf && input.BasisTo is DateOnly bt ? Math.Max(1, bt.DayNumber - bf.DayNumber + 1) : 0;
+        // أيام رواتبها محسوبة من الدوام: «رواتب ويوميات» المدفوعة لا تُحسب عليها ثانية.
+        var wages = input.Wages is { CoveredDays: > 0 } known ? known : null;
+        var wageDays = wages?.CoveredDays ?? 0;
+        int PaidDays(string category) => category == VariableCostRules.Wages ? days - wageDays : days;
         var expenses = new List<ProfitLossExpense>();
         var basisText = basisDays > 0 ? $"من {Iso(input.BasisFrom!.Value)} إلى {Iso(input.BasisTo!.Value)}" : "";
         foreach (var group in input.VariableCosts.GroupBy(cost => cost.Category).OrderByDescending(g => g.Sum(c => c.Total)))
@@ -116,8 +126,29 @@ public static class ProfitLossRules
             if (basisDays == 0) break;
             var total = group.Sum(cost => cost.Total * ScopeShare(cost.BranchId));
             var perDay = total / basisDays;
-            if (perDay == 0) continue;
-            expenses.Add(new ProfitLossExpense(group.Key, "متغيرة", Round(perDay * days), Round(perDay), $"{Money(total)} ÷ {basisDays} أيام ({basisText})"));
+            var paidDays = PaidDays(group.Key);
+            if (perDay == 0 || paidDays == 0) continue;
+            var paidOnly = paidDays < days;
+            expenses.Add(new ProfitLossExpense(paidOnly ? $"{group.Key} (من المدفوع)" : group.Key, "متغيرة", Round(perDay * paidDays), Round(perDay * paidDays / days),
+                (paidOnly ? $"{paidDays} من {days} أيام: " : "") + $"{Money(total)} ÷ {basisDays} أيام ({basisText})"));
+        }
+
+        var wageRows = (wages?.Rows ?? []).Select(row => (Row: row, Cost: row.Shares.Sum(share => share.Cost * ScopeShare(share.BranchId)))).Where(row => row.Cost > 0).ToList();
+        var wageTotal = wageRows.Sum(row => row.Cost);
+        if (input.WageDetails)
+        {
+            foreach (var type in wageRows.GroupBy(row => row.Row.Type).OrderByDescending(group => group.Key == WageCostRules.Monthly))
+            {
+                var people = type.Select(row => row.Row.EmployeeId).Distinct().Count();
+                var cost = type.Sum(row => row.Cost);
+                expenses.Add(type.Key == WageCostRules.Monthly
+                    ? new ProfitLossExpense("رواتب شهرية", "رواتب", Round(cost), Round(cost / days), $"{people} موظف")
+                    : new ProfitLossExpense("أجور بالساعة", "رواتب", Round(cost), Round(cost / days), $"{people} موظف، {Hours(type.Sum(row => row.Row.Minutes)):0.#} ساعة"));
+            }
+        }
+        else if (wageTotal > 0)
+        {
+            expenses.Add(new ProfitLossExpense(VariableCostRules.Wages, "رواتب", Round(wageTotal), Round(wageTotal / days), "حسب الدوام"));
         }
 
         foreach (var cost in input.FixedCosts)
@@ -155,7 +186,8 @@ public static class ProfitLossRules
                 var bGross = branch.Earn + (branch.Sales - branch.CostedSales) * bMargin;
                 var bExpenses = days * (
                     input.FixedCosts.Sum(c => PerDay(c.Amount, c.PeriodType) * BranchShare(branch.BranchId, c.BranchId))
-                    + (basisDays > 0 ? input.VariableCosts.Sum(c => c.Total * BranchShare(branch.BranchId, c.BranchId)) / basisDays : 0m));
+                    + (basisDays > 0 ? input.VariableCosts.Sum(c => c.Total * BranchShare(branch.BranchId, c.BranchId) * PaidDays(c.Category)) / basisDays / days : 0m))
+                    + (wages?.Rows.Sum(row => row.Shares.Sum(share => share.Cost * BranchShare(branch.BranchId, share.BranchId))) ?? 0m);
                 branchRows.Add(new ProfitLossBranchRow(branch.BranchId, branch.BranchName, Round(branch.Sales), Round(bGross), Round(bExpenses), Round(bGross - bExpenses)));
             }
         }
@@ -246,6 +278,24 @@ public static class ProfitLossRules
             notes.Add("لم تُدخل التكاليف الثابتة (إيجار، اتصالات، ضريبة...) بعد. أدخلها من «التكاليف الثابتة» ليكون التقرير دقيقاً.");
         }
 
+        if (wages is not null)
+        {
+            notes.Add((wageDays == days ? "الرواتب واليوميات محسوبة من الدوام" : $"الرواتب واليوميات محسوبة من الدوام عن {wageDays} من {days} أيام، والباقي من المدفوع")
+                + $" ({Money(wageTotal / wageDays)} ₪ في اليوم)."
+                + (basisDays > 0 ? $" للمقارنة، المدفوع فعلياً {Money(input.VariableCosts.Where(c => c.Category == VariableCostRules.Wages).Sum(c => c.Total * ScopeShare(c.BranchId)) / basisDays)} ₪ في اليوم." : ""));
+            if (wages.Incomplete > 0) notes.Add($"{wages.Incomplete} يوم عمل بالساعة فيه دوام بلا انصراف معتمد، فساعاته غير محسوبة. أكمله من «إدارة الدوام».");
+        }
+
+        if (input.Wages is { Missing.Count: > 0 } lacking)
+        {
+            notes.Add($"عملوا بلا «طبيعة عمل»: {string.Join("، ", lacking.Missing)}. رواتب أيام عملهم محسوبة من المدفوع حتى تُحدد من «إدارة المستخدمين».");
+        }
+
+        if (input.Wages is { Unpunched.Count: > 0 } forgetful)
+        {
+            notes.Add($"باعوا بلا تسجيل دوام وأجرهم بالساعة: {string.Join("، ", forgetful.Unpunched)}. رواتب تلك الأيام محسوبة من المدفوع حتى يُضاف دوامهم من «إدارة الدوام».");
+        }
+
         if (basisDays == 0)
         {
             notes.Add("لا توجد بيانات سابقة للأجور والرواتب والكهرباء، فلم تُحسب المصاريف المتغيرة.");
@@ -276,9 +326,14 @@ public static class ProfitLossRules
             reasons,
             recommendation,
             actions,
-            basisDays > 0 ? $"المصاريف المتغيرة = المدفوع فعلياً {basisText} ÷ {basisDays} أيام ({input.VariableSource})." : null,
-            notes);
+            basisDays > 0 ? $"المصاريف المتغيرة = المدفوع فعلياً {basisText} ÷ {basisDays} أيام ({(wageDays == days ? "النفقات والمواصلات، دون الرواتب" : input.VariableSource)})." : null,
+            notes,
+            input.WageDetails && wages is not null
+                ? wageRows.Select(row => new ProfitLossWage(row.Row.EmployeeName, row.Row.Type, row.Row.Rate, row.Row.Days, row.Row.Type == WageCostRules.Hourly ? Hours(row.Row.Minutes) : null, Round(row.Cost))).ToList()
+                : null);
     }
+
+    private static decimal Hours(decimal minutes) => Math.Round(minutes / 60m, 1, MidpointRounding.AwayFromZero);
 
     public static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

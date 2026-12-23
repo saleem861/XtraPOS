@@ -311,6 +311,22 @@ export class AttendanceError extends SetupClientError {
 
 export const OFFLINE_TEXT = "الدوام يحتاج الاتصال، ولم يصل رد من الخادم.";
 
+export type PayType = "Monthly" | "Hourly" | "None";
+
+export interface StaffPayRate {
+  payType: PayType;
+  amount: number;
+  effectiveFrom: string;
+}
+
+/** «طبيعة العمل» لكل الموظفين. attendance: أول يوم دوام لكل موظف. missing: داوموا أو باعوا مؤخراً بلا طبيعة عمل. */
+export interface StaffPay {
+  today: string;
+  staff: { employeeId: string; current: StaffPayRate | null; history: (StaffPayRate & { savedAt: string; savedBy: string })[] }[];
+  attendance: { employeeId: string; firstDay: string }[];
+  missing: { employeeId: string; employeeName: string }[];
+}
+
 export function createAttendanceClient(session: DeviceSession) {
   const headers = deviceHeaders(session);
 
@@ -362,6 +378,8 @@ export function createAttendanceClient(session: DeviceSession) {
       json<AttendanceSettings>(`/manage/settings${scoped(scope, id)}${from ? `&from=${from}` : ""}`, "PUT", values),
     saveGroup: (group: { id?: string; name: string; priority: number; members: string[] }) => json<AttendanceSettings>("/manage/groups", "PUT", group),
     removeGroup: (id: string) => json<AttendanceSettings>(`/manage/groups/${id}/remove`, "POST"),
+    pay: () => json<StaffPay>("/manage/pay"),
+    savePay: (employeeId: string, input: { payType: PayType; amount: number | null; effectiveFrom: string }) => json<StaffPay>(`/manage/pay/${employeeId}`, "PUT", input),
     exportExcel: async (report: { title: string; meta: string[]; headers: string[]; rows: string[][] }) => (await send("/export", "POST", report)).blob(),
   };
 }

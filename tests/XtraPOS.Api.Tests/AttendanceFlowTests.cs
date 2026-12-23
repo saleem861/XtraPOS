@@ -7,6 +7,7 @@ using XtraPOS.Api.Attendance;
 using XtraPOS.Api.Configuration;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Data.Migrations;
+using XtraPOS.Api.Sales;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Sync;
 using Xunit;
@@ -76,6 +77,36 @@ public sealed class AttendanceFlowTests
         Assert.Equal("Completed", period.GetProperty("state").GetString());
         Assert.InRange(period.GetProperty("minutes").GetInt32(), 660, 661);
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+    }
+
+    [Fact]
+    public async Task Pay_is_for_the_manager_and_turns_the_attendance_into_wage_cost()
+    {
+        if (await OpenAsync("AttendancePay") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.PunchAsync("in");
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(HOUR, -8, InAt), WorkDate = DATEADD(DAY, -1, WorkDate), OutAt = InAt, OutSource = N'Punch';");
+        var day = LocalToday.AddDays(-1);
+        async Task<WageCost?> CostAsync()
+        {
+            await using var connection = new SqlConnection(central.ConnectionString);
+            await connection.OpenAsync();
+            return await AttendanceService.WageCostAsync(connection, Employee.BusinessId, day, day, CancellationToken.None);
+        }
+
+        Assert.Equal((0, 1), await CostAsync() is { } lacking ? (lacking.CoveredDays, lacking.Missing.Count) : default);
+        AttendanceService.PayRequest hourly = new("Hourly", 15.5m, day);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.SavePayAsync(SupervisorActor, false, Employee.UserId, hourly, CancellationToken.None))).StatusCode);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.PayAsync(SupervisorActor, false, CancellationToken.None))).StatusCode);
+        Assert.Equal(404, (await desk.FailsAsync(service => service.SavePayAsync(ManagerActor, true, Guid.NewGuid(), hourly, CancellationToken.None))).StatusCode);
+        Assert.Single((await desk.RunAsync(service => service.PayAsync(ManagerActor, true, CancellationToken.None))).GetProperty("missing").EnumerateArray());
+        var saved = await desk.RunAsync(service => service.SavePayAsync(ManagerActor, true, Employee.UserId, hourly, CancellationToken.None));
+        Assert.Empty(saved.GetProperty("missing").EnumerateArray());
+        Assert.Equal(15.5m, Assert.Single(saved.GetProperty("staff").EnumerateArray()).GetProperty("current").GetProperty("amount").GetDecimal());
+
+        var cost = await CostAsync();
+        Assert.Equal(1, cost!.CoveredDays);
+        Assert.Equal(124m, Assert.Single(cost.Rows).Shares.Sum(share => share.Cost));
     }
 
     [Fact]
