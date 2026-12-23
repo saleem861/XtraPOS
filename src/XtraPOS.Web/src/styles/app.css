@@ -8518,6 +8518,7 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 .cash-expenses-destinations, .cash-expenses-side { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .cash-expenses-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 18px; }
 .cash-expenses-add { min-height: 48px; font-size: 17px; font-weight: 800; }
+.cash-expenses-search { flex: none; width: 100%; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; background: #fff; font: inherit; font-size: 18px; }
 .cash-expenses-new { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .cash-expenses-new input, .cash-expenses-form input { width: 100%; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; font: inherit; font-size: 20px; }
 .cash-expenses-new .primary-button { min-height: 52px; min-width: 110px; font-size: 18px; font-weight: 800; }
