@@ -149,6 +149,8 @@ public sealed record CentralFollowerRoute(
             "/api/cash-budgets",
             // «تقييم الموظفين»: الفحوص والاعتماد على المركز أصلاً.
             "/api/staff-audit",
+            // «الدوام»: دخول الموظف وخروجه على المركز (الترحيل 092).
+            "/api/attendance",
             // «أهداف البائعين» و«ملاحظات الزبائن»: على المركز أصلاً (الترحيل 088).
             "/api/seller-targets",
             "/api/customer-feedback",

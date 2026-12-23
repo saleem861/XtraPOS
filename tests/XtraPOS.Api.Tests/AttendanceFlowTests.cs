@@ -1,0 +1,221 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using XtraPOS.Api.Attendance;
+using XtraPOS.Api.Configuration;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Data.Migrations;
+using XtraPOS.Api.Security;
+using XtraPOS.Api.Sync;
+using Xunit;
+
+namespace XtraPOS.Api.Tests;
+
+/// <summary>«دوامي» و«إدارة الدوام» من جهاز تابع على مركز حقيقي. تحتاج SQL Server محلياً وإلا تُتخطى.</summary>
+[Collection("MigrationGate")]
+public sealed class AttendanceFlowTests
+{
+    private static readonly Guid Manager = Guid.Parse("50000000-0000-4000-8000-0000000000a1");
+    private static readonly Guid Supervisor = Guid.Parse("50000000-0000-4000-8000-0000000000a2");
+    private static readonly PosDeviceContext Employee = FollowerCentralDatabase.Actor;
+    private static readonly PosDeviceContext ManagerActor = Employee with { UserId = Manager, DisplayName = "المدير" };
+    private static readonly PosDeviceContext SupervisorActor = Employee with { UserId = Supervisor, DisplayName = "مشرف الفرع الثاني" };
+
+    private sealed class Desk(FollowerCentralDatabase central, AttendanceService service)
+    {
+        public Task<JsonElement> RunAsync(Func<AttendanceService, Task<object>> action) => central.AsFollowerAsync(async () =>
+            JsonDocument.Parse(JsonSerializer.Serialize(await action(service), new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.Clone());
+
+        public Task<JsonElement> PunchAsync(string action, Guid? key = null, string? previous = null, DateOnly? date = null, string? time = null) =>
+            RunAsync(target => target.PunchAsync(Employee, new(action, key ?? Guid.NewGuid(), previous, date, time), CancellationToken.None));
+
+        public Task<JsonElement> MineAsync() => RunAsync(target => target.MineAsync(Employee, null, null, CancellationToken.None));
+
+        public Task<JsonElement> SaveAsync(params (string Key, bool On, string? Value)[] values) =>
+            RunAsync(target => target.SaveSettingsAsync(ManagerActor, true, values.ToDictionary(entry => entry.Key, entry => new AttendanceSettingValue(entry.On, entry.Value)), CancellationToken.None));
+
+        public async Task<AttendanceException> FailsAsync(Func<AttendanceService, Task<object>> action) => await Assert.ThrowsAsync<AttendanceException>(() => RunAsync(action));
+    }
+
+    private static async Task<(FollowerCentralDatabase, Desk)?> OpenAsync(string name)
+    {
+        var central = await FollowerCentralDatabase.CreateAsync(name);
+        if (central is null) return null;
+        await central.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.Users (UserID, Username, NormalizedUsername, DisplayName, PasswordHash, IsActive, MustChangePassword, CreatedAt)
+             VALUES ('{Manager}', N'mgr', N'MGR', N'المدير', N'x', 1, 0, SYSUTCDATETIME()), ('{Supervisor}', N'sup', N'SUP', N'مشرف الفرع الثاني', N'x', 1, 0, SYSUTCDATETIME());
+             INSERT INTO dbo.UserBranchAccess (UserID, BranchID, IsActive, GrantedAt)
+             VALUES ('{Manager}', '{FollowerCentralDatabase.Branch}', 1, SYSUTCDATETIME()), ('{Supervisor}', '{FollowerCentralDatabase.OtherBranch}', 1, SYSUTCDATETIME());
+             """);
+        return (central, new Desk(central, new AttendanceService(central.Connections, FollowerCentralFlowTests.Endpoints(central), NullLogger<AttendanceService>.Instance)));
+    }
+
+    private static DateOnly LocalToday => AttendanceRules.LocalDay(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Hebron"));
+
+    [Fact]
+    public async Task Punching_is_one_press_never_duplicated_and_asks_about_a_forgotten_exit()
+    {
+        if (await OpenAsync("AttendancePunch") is not var (central, desk)) return;
+        await using var _ = central;
+        Assert.Equal("none", (await desk.MineAsync()).GetProperty("state").GetString());
+        Assert.Equal(409, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("out", Guid.NewGuid(), null, null, null), CancellationToken.None))).StatusCode);
+
+        // نفس الضغطة أُرسلت ثلاث مرات (شبكة بطيئة): حضور واحد.
+        var key = Guid.NewGuid();
+        await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => desk.PunchAsync("in", key)));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+        Assert.Equal("working", (await desk.MineAsync()).GetProperty("state").GetString());
+
+        // حضور من أمس بلا انصراف.
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(HOUR, -30, InAt), WorkDate = DATEADD(DAY, -1, WorkDate);");
+        var stale = await desk.MineAsync();
+        Assert.Equal("none", stale.GetProperty("state").GetString());
+        Assert.NotEqual(JsonValueKind.Null, stale.GetProperty("previous").ValueKind);
+        Assert.NotNull((await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", Guid.NewGuid(), null, null, null), CancellationToken.None))).Details);
+
+        // «ما زلت على رأس العمل» ثم حضور جديد مع إحالة السابق للمراجعة.
+        Assert.Equal("working", (await desk.PunchAsync("in", previous: "stillWorking")).GetProperty("state").GetString());
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET ConfirmedOpenAt = NULL;");
+        var fresh = await desk.PunchAsync("in", previous: "review");
+        Assert.Equal("working", fresh.GetProperty("state").GetString());
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE NeedsReview = 1 AND OutAt IS NULL;"));
+
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET InAt = DATEADD(MINUTE, -5, InAt) WHERE NeedsReview = 0;");
+        Assert.Equal("done", (await desk.PunchAsync("out")).GetProperty("state").GetString());
+        Assert.Equal(409, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", Guid.NewGuid(), null, null, null), CancellationToken.None))).StatusCode);
+        await desk.SaveAsync(("multiplePeriods", true, null));
+        Assert.Equal("working", (await desk.PunchAsync("in")).GetProperty("state").GetString());
+    }
+
+    [Fact]
+    public async Task Corrections_need_another_person_keep_the_original_and_respect_branch_scope()
+    {
+        if (await OpenAsync("AttendanceRequests") is not var (central, desk)) return;
+        await using var _ = central;
+        var day = LocalToday.AddDays(-3);
+        Task<JsonElement> Ask(string kind, DateOnly date, string? inTime, string? outTime, PosDeviceContext? who = null, Guid? id = null) =>
+            desk.RunAsync(service => service.RequestAsync(who ?? Employee, new(kind, id, date, inTime, outTime, "نسيت"), CancellationToken.None));
+        Task<JsonElement> Decide(PosDeviceContext who, bool all, Guid id, string action, string? inTime = null, string? note = null) =>
+            desk.RunAsync(service => service.DecideAsync(who, all, id, new(action, null, inTime, null, note), CancellationToken.None));
+
+        var asked = await Ask("Both", day, "08:00", "16:00");
+        var request = asked.GetProperty("requests")[0].GetProperty("id").GetGuid();
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+        await Assert.ThrowsAsync<AttendanceException>(() => Ask("Both", day, "09:00", "10:00"));
+        Assert.Equal(403, (await Assert.ThrowsAsync<AttendanceException>(() => Decide(Employee, true, request, "approve"))).StatusCode);
+        Assert.Equal(404, (await Assert.ThrowsAsync<AttendanceException>(() => Decide(SupervisorActor, false, request, "approve"))).StatusCode);
+        await Assert.ThrowsAsync<AttendanceException>(() => Decide(ManagerActor, true, request, "reject"));
+
+        // «التعديل والموافقة»، ثم لا يُبت فيه مرتين.
+        await Decide(ManagerActor, true, request, "approve", "08:30");
+        Assert.Equal(409, (await Assert.ThrowsAsync<AttendanceException>(() => Decide(ManagerActor, true, request, "approve"))).StatusCode);
+        var mine = await desk.RunAsync(service => service.MineAsync(Employee, day, day, CancellationToken.None));
+        var period = Assert.Single(mine.GetProperty("periods").EnumerateArray());
+        Assert.Equal(450, period.GetProperty("minutes").GetInt32());
+        Assert.Equal(1, mine.GetProperty("unseen").GetInt32());
+        Assert.Equal(1, mine.GetProperty("summary").GetProperty("forgotten").GetInt32());
+
+        // التداخل مرفوض، والتصحيح يبقي القيم السابقة في السجل.
+        await Assert.ThrowsAsync<AttendanceException>(() => Ask("Both", day, "10:00", "11:00"));
+        var fix = (await Ask("Fix", day, null, "17:00", id: period.GetProperty("id").GetGuid())).GetProperty("requests").EnumerateArray().First(entry => entry.GetProperty("status").GetString() == "Pending").GetProperty("id").GetGuid();
+        await Decide(ManagerActor, true, fix, "approve");
+        var log = await desk.RunAsync(service => service.LogAsync(ManagerActor, true, day, day, CancellationToken.None));
+        Assert.Equal(["Update", "Create"], log.GetProperty("rows").EnumerateArray().Select(entry => entry.GetProperty("action").GetString()));
+        Assert.Equal(TimeSpan.FromHours(1), log.GetProperty("rows")[0].GetProperty("newOut").GetDateTime() - log.GetProperty("rows")[0].GetProperty("oldOut").GetDateTime());
+
+        // المشرف لا يرى فرعاً غير فرعه، والمدير يرى الكل.
+        var narrow = await desk.RunAsync(service => service.ManageAsync(SupervisorActor, false, day, day, CancellationToken.None));
+        Assert.Empty(narrow.GetProperty("periods").EnumerateArray());
+        Assert.Single(narrow.GetProperty("branches").EnumerateArray());
+        var wide = await desk.RunAsync(service => service.ManageAsync(ManagerActor, true, day, day, CancellationToken.None));
+        Assert.Single(wide.GetProperty("periods").EnumerateArray());
+        Assert.Equal(3, wide.GetProperty("employees").GetArrayLength());
+        Assert.Equal(510, wide.GetProperty("periods")[0].GetProperty("minutes").GetInt32());
+        // من سجّل خارج فروع المشرف يُعرف أنه سجّل فقط، ولا يظهر للمدير كذلك.
+        Assert.Equal(FollowerCentralDatabase.User, narrow.GetProperty("elsewhere")[0].GetGuid());
+        Assert.Empty(wide.GetProperty("elsewhere").EnumerateArray());
+
+        // رفض بسبب، وإلغاء الموظف لطلبه.
+        var other = (await Ask("Both", day.AddDays(-1), "08:00", "16:00")).GetProperty("requests").EnumerateArray().First(entry => entry.GetProperty("status").GetString() == "Pending").GetProperty("id").GetGuid();
+        await Decide(ManagerActor, true, other, "reject", note: "لم تكن في الفرع");
+        await Ask("Both", day.AddDays(-1), "09:00", "12:00");
+        var pending = (await desk.MineAsync()).GetProperty("requests").EnumerateArray().First(entry => entry.GetProperty("status").GetString() == "Pending").GetProperty("id").GetGuid();
+        await desk.RunAsync(service => service.CancelRequestAsync(Employee, pending, CancellationToken.None));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendanceRequests WHERE Status = N'Pending';"));
+    }
+
+    [Fact]
+    public async Task Settings_gate_manual_entries_locked_periods_and_automatic_approval()
+    {
+        if (await OpenAsync("AttendanceSettings") is not var (central, desk)) return;
+        await using var _ = central;
+        var day = LocalToday.AddDays(-3);
+        AttendanceService.ManualRequest Entry(DateOnly date, Guid? id = null) => new(id, FollowerCentralDatabase.User, FollowerCentralDatabase.OtherBranch, date, "08:00", "12:00", "عطل الهاتف");
+
+        Assert.Equal(403, (await desk.FailsAsync(service => service.SaveSettingsAsync(SupervisorActor, false, [], CancellationToken.None))).StatusCode);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.ManualAsync(SupervisorActor, false, Entry(day), CancellationToken.None))).StatusCode);
+        await desk.SaveAsync(("supervisorManual", true, null), ("requireApproval", false, null), ("lockPeriods", true, day.AddDays(-1).ToString("yyyy-MM-dd")));
+        await desk.RunAsync(service => service.ManualAsync(SupervisorActor, false, Entry(day), CancellationToken.None));
+        Assert.Equal(409, (await desk.FailsAsync(service => service.ManualAsync(SupervisorActor, false, Entry(day.AddDays(-1)), CancellationToken.None))).StatusCode);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.ManualAsync(ManagerActor, true, Entry(day) with { EmployeeId = Manager }, CancellationToken.None))).StatusCode);
+
+        // بلا موافقة: الطلب يُطبَّق فوراً ويبقى محفوظاً.
+        var mine = await desk.RunAsync(service => service.RequestAsync(Employee, new("Both", null, day.AddDays(1), "08:00", "15:00", null), CancellationToken.None));
+        Assert.Equal("Approved", mine.GetProperty("requests")[0].GetProperty("status").GetString());
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+
+        // الإلغاء للمدير فقط ولا يحذف الصف.
+        var id = (Guid)(await central.ScalarAsync("SELECT TOP (1) AttendanceID FROM dbo.StaffAttendance ORDER BY InAt;"))!;
+        Assert.Equal(403, (await desk.FailsAsync(service => service.VoidAsync(SupervisorActor, false, id, new("خطأ"), CancellationToken.None))).StatusCode);
+        await desk.RunAsync(service => service.VoidAsync(ManagerActor, true, id, new("خطأ"), CancellationToken.None));
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE Voided = 0;"));
+
+        await desk.SaveAsync(("enabled", false, null));
+        Assert.False((await desk.MineAsync()).GetProperty("enabled").GetBoolean());
+        Assert.Equal(409, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", Guid.NewGuid(), null, null, null), CancellationToken.None))).StatusCode);
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendanceSettingsLog;"));
+    }
+
+    [Fact]
+    public async Task A_single_device_without_a_central_keeps_attendance_in_its_own_database()
+    {
+        // قاعدة فرع كاملة بترحيلات الفرع وحدها، بلا مركز محفوظ. الاتصال (الخادم والدخول) كقاعدة الاختبار الأخرى.
+        if (await FollowerCentralDatabase.CreateAsync("AttendanceAlone") is not { } login) return;
+        await using var _ = login;
+        const string name = "XtraPOS_Branch_Test_Attendance";
+        var builder = new SqlConnectionStringBuilder(login.ConnectionString);
+        var drop = $"IF DB_ID(N'{name}') IS NOT NULL BEGIN ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{name}]; END";
+        await login.ExecuteAsync(drop);
+        await login.ExecuteAsync($"CREATE DATABASE [{name}] COLLATE Arabic_CI_AS;");
+        try
+        {
+            var own = new SqlConnectionFactory(Options.Create(new SqlServerOptions
+            {
+                Server = builder.DataSource,
+                Database = name,
+                User = string.IsNullOrEmpty(builder.UserID) ? null : builder.UserID,
+                Password = string.IsNullOrEmpty(builder.Password) ? null : builder.Password,
+                ConnectTimeoutSeconds = 15,
+            }));
+            await new MigrationRunner(own, NullLogger<MigrationRunner>.Instance).ApplyPendingAsync(CancellationToken.None);
+            var protection = new EphemeralDataProtectionProvider();
+            var endpoints = new SyncEndpointStore(own, protection, new CentralConnectionFileStore(protection, Path.GetTempPath()), new FollowerCentralFlowTests.TestHost());
+            var service = new AttendanceService(own, endpoints, NullLogger<AttendanceService>.Instance);
+            await service.PunchAsync(Employee, new("in", Guid.NewGuid(), null, null, null), CancellationToken.None);
+            await service.ManageAsync(ManagerActor, true, null, null, CancellationToken.None);
+            await using var connection = new SqlConnection(own.CreateBranchConnectionString());
+            await connection.OpenAsync();
+            await using var count = new SqlCommand("SELECT COUNT(*) FROM dbo.StaffAttendance WHERE OutAt IS NULL;", connection);
+            Assert.Equal(1, (int)(await count.ExecuteScalarAsync())!);
+        }
+        finally
+        {
+            SqlConnection.ClearAllPools();
+            await login.ExecuteAsync(drop);
+        }
+    }
+}

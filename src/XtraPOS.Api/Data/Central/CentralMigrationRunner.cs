@@ -261,6 +261,10 @@ public sealed class CentralMigrationRunner
     public const string SalaryAdvanceDestinationMigrationId = "091_CentralSalaryAdvanceDestination";
     public const string SalaryAdvanceDestinationMigrationName = "Fixed salary advance expense destination";
 
+    // «الدوام»: دخول الموظف وخروجه من التطبيق (المالك 23 ديسمبر 2026). Same SQL file as branch 089. New tables.
+    public const string AttendanceMigrationId = "092_CentralAttendance";
+    public const string AttendanceMigrationName = "Staff attendance (clock in and out)";
+
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
         (MigrationId, MigrationName, "XtraPOS.Api.Data.Central.Migrations.001_CentralFoundation.sql"),
@@ -355,6 +359,7 @@ public sealed class CentralMigrationRunner
         (CashReceiptsSplitMigrationId, CashReceiptsSplitMigrationName, "XtraPOS.Api.Data.Shared.CashReceiptsSplit.sql"),
         (PurchasePreviousCostMigrationId, PurchasePreviousCostMigrationName, "XtraPOS.Api.Data.Shared.PurchasePreviousCost.sql"),
         (SalaryAdvanceDestinationMigrationId, SalaryAdvanceDestinationMigrationName, "XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql"),
+        (AttendanceMigrationId, AttendanceMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendance.sql"),
     ];
 
     private static readonly string ApplicationVersion =

@@ -364,7 +364,7 @@ public sealed class FollowerCentralFlowTests
         return new SyncEndpointStore(central.Connections, protection, new CentralConnectionFileStore(protection, Path.GetTempPath()), new TestHost());
     }
 
-    private sealed class TestHost : IHostEnvironment
+    internal sealed class TestHost : IHostEnvironment
     {
         public string EnvironmentName { get; set; } = Environments.Production;
         public string ApplicationName { get; set; } = "XtraPOS.Tests";

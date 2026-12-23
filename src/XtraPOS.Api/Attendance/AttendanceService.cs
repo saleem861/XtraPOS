@@ -1,0 +1,414 @@
+using System.Data;
+using Microsoft.Data.SqlClient;
+using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Data;
+using XtraPOS.Api.Security;
+using XtraPOS.Api.Sync;
+using static XtraPOS.Api.Attendance.AttendanceStore;
+
+namespace XtraPOS.Api.Attendance;
+
+/// <summary>
+/// «دوامي» و«إدارة الدوام» (المالك 23 ديسمبر 2026). الوقت من خادم قاعدة البيانات.
+/// مع المركز: كل البيانات عليه، فيُحسب دوام الموظف مرة واحدة من أي فرع أو هاتف. الجهاز الواحد بلا مركز: على قاعدته نفسها.
+/// هذا الجزء: ما يفعله الموظف لنفسه. الإدارة في AttendanceService.Manage.cs.
+/// </summary>
+public sealed partial class AttendanceService(SqlConnectionFactory connections, SyncEndpointStore endpoints, ILogger<AttendanceService> logger)
+{
+    public const string CentralRequired = "الدوام يحتاج الاتصال بالمركز، والمركز غير متاح الآن.";
+    public const string MigrationMissing = "قاعدة البيانات لم تُحدَّث بعد للدوام.";
+    private const int MaxDays = 400;
+
+    /// <param name="Key">معرّف الضغطة: إعادة الإرسال بعد انقطاع لا تُسجَّل مرتين.</param>
+    /// <param name="Previous">قرار الدوام السابق المفتوح: setOut أو stillWorking أو review.</param>
+    public sealed record PunchRequest(string? Action, Guid Key, string? Previous, DateOnly? PreviousOutDate, string? PreviousOutTime);
+
+    public sealed record CorrectionRequest(string? Kind, Guid? AttendanceId, DateOnly? Date, string? InTime, string? OutTime, string? Reason);
+
+    public async Task<object> MineAsync(PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        return await ReadMineAsync(central, actor, from, to, cancellationToken);
+    }
+
+    public async Task<object> PunchAsync(PosDeviceContext actor, PunchRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Action is not ("in" or "out") || request.Key == Guid.Empty) throw new AttendanceException("طلب التسجيل غير مكتمل.");
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        await using (var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken))
+        {
+            await LockEmployeeAsync(central, transaction, actor.UserId, cancellationToken);
+            var settings = await LoadSettingsAsync(central, transaction, actor.BusinessId, cancellationToken);
+            if (!settings.On("enabled")) throw new AttendanceException("نظام الدوام غير مفعّل.", StatusCodes.Status409Conflict);
+            if (!await KeyUsedAsync(central, transaction, actor, request.Key, cancellationToken))
+            {
+                var now = await NowAsync(central, transaction, cancellationToken);
+                var open = await PeriodsAsync(central, transaction, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.OutAt IS NULL AND period.NeedsReview = 0",
+                    now, settings.On("overnight"), cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId));
+                if (request.Action == "out") await PunchOutAsync(central, transaction, actor, request.Key, open, now, cancellationToken);
+                else await PunchInAsync(central, transaction, actor, request, settings, open, now, cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return await ReadMineAsync(central, actor, null, null, cancellationToken);
+    }
+
+    private static async Task PunchOutAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid key, List<AttendancePeriod> open, DateTime now, CancellationToken cancellationToken)
+    {
+        var period = open.FirstOrDefault(entry => entry.State == AttendanceRules.Working)
+            ?? throw new AttendanceException("لا يوجد حضور مفتوح لتسجيل انصرافه. إن نسيت التسجيل فاستعمل «نسيت التسجيل؟».", StatusCodes.Status409Conflict);
+        await RunAsync(Command(central, transaction,
+            "UPDATE dbo.StaffAttendance SET OutAt = @now, OutSource = N'Punch', OriginalOut = @now, OutDeviceID = @device, OutKey = @key WHERE AttendanceID = @id AND OutAt IS NULL;",
+            ("@now", now), ("@device", actor.DeviceId), ("@key", key), ("@id", period.Id)), cancellationToken);
+    }
+
+    private static async Task PunchInAsync(
+        SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, PunchRequest request, AttendanceSettings settings, List<AttendancePeriod> open, DateTime now, CancellationToken cancellationToken)
+    {
+        var today = AttendanceRules.LocalDay(now, Zone);
+        if (open.FirstOrDefault() is { } previous)
+        {
+            switch (request.Previous)
+            {
+                case "stillWorking" when settings.On("overnight") || previous.WorkDate == today:
+                    await RunAsync(Command(central, transaction,
+                        "UPDATE dbo.StaffAttendance SET ConfirmedOpenAt = @now, InKey = @key WHERE AttendanceID = @id;", ("@now", now), ("@key", request.Key), ("@id", previous.Id)), cancellationToken);
+                    return;
+                case "setOut":
+                    var date = request.PreviousOutDate ?? previous.WorkDate;
+                    var outAt = AttendanceRules.ToUtc(date, request.PreviousOutTime, Zone) ?? throw new AttendanceException("أدخل وقت الانصراف السابق.");
+                    if (outAt <= previous.InAt) throw new AttendanceException("وقت الانصراف يجب أن يكون بعد وقت الحضور.");
+                    if (outAt > now) throw new AttendanceException("لا يمكن تسجيل وقت لم يأتِ بعد.");
+                    await MarkForReviewAsync(central, transaction, previous.Id, cancellationToken);
+                    await SubmitAsync(central, transaction, actor, settings, "Out", previous, previous.WorkDate, null, outAt, "نسيان الانصراف من دوام سابق", now, cancellationToken);
+                    break;
+                case "review":
+                    await MarkForReviewAsync(central, transaction, previous.Id, cancellationToken);
+                    break;
+                default:
+                    throw new AttendanceException(
+                        "لديك دوام سابق لم يتم تسجيل الانصراف منه. هل نسيت تسجيل الانصراف؟",
+                        StatusCodes.Status409Conflict,
+                        new { id = previous.Id, inAt = previous.InAt, workDate = previous.WorkDate });
+            }
+        }
+
+        // المتبقي مفتوحاً من قبل (نادر) يُحال للمراجعة أيضاً، فلا تبقى فترتان جاريتان.
+        foreach (var older in open.Skip(1)) await MarkForReviewAsync(central, transaction, older.Id, cancellationToken);
+        if (!settings.On("multiplePeriods") && await CountAsync(central, transaction,
+                "SELECT COUNT(*) FROM dbo.StaffAttendance WHERE BusinessID = @business AND EmployeeID = @employee AND WorkDate = @today AND Voided = 0 AND OutAt IS NOT NULL;",
+                cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@today", today)) > 0)
+        {
+            throw new AttendanceException("انتهى دوامك اليوم. إن كان في الوقت خطأ فأرسل طلب تصحيح.", StatusCodes.Status409Conflict);
+        }
+
+        await InsertAsync(central, transaction, actor, actor.UserId, actor.DisplayName, actor.BranchId, today, now, null, AttendanceRules.Punch, request.Key, cancellationToken);
+    }
+
+    public async Task<object> RequestAsync(PosDeviceContext actor, CorrectionRequest request, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        await using (var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken))
+        {
+            await LockEmployeeAsync(central, transaction, actor.UserId, cancellationToken);
+            var settings = await LoadSettingsAsync(central, transaction, actor.BusinessId, cancellationToken);
+            var allowed = request.Kind switch { "Fix" => settings.On("fixRequests"), "In" or "Out" or "Both" => settings.On("forgotRequests"), _ => throw new AttendanceException("حدد ما الذي نسيت تسجيله.") };
+            if (!settings.On("enabled") || !allowed) throw new AttendanceException("هذا النوع من الطلبات غير مفعّل.", StatusCodes.Status409Conflict);
+            if (settings.On("requireReason") && string.IsNullOrWhiteSpace(request.Reason)) throw new AttendanceException("اكتب سبب الطلب.");
+
+            var now = await NowAsync(central, transaction, cancellationToken);
+            var overnight = settings.On("overnight");
+            AttendancePeriod? target = null;
+            if (request.AttendanceId is Guid id)
+            {
+                target = (await PeriodsAsync(central, transaction, "period.AttendanceID = @id AND period.BusinessID = @business AND period.EmployeeID = @employee", now, overnight, cancellationToken,
+                    ("@id", id), ("@business", actor.BusinessId), ("@employee", actor.UserId))).FirstOrDefault() ?? throw new AttendanceException("سجل الدوام غير موجود.", StatusCodes.Status404NotFound);
+            }
+            else if (request.Kind is "Out" or "Fix")
+            {
+                var day = request.Date ?? throw new AttendanceException("حدد التاريخ.");
+                var found = await PeriodsAsync(central, transaction, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.WorkDate = @day", now, overnight, cancellationToken,
+                    ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@day", day));
+                target = request.Kind == "Out" ? found.FirstOrDefault(period => period.OutAt is null) : found.Count == 1 ? found[0] : null;
+                if (target is null)
+                {
+                    throw new AttendanceException(request.Kind == "Out"
+                        ? "لا يوجد حضور بلا انصراف في هذا اليوم. اختر «نسيت الحضور والانصراف»."
+                        : found.Count > 1 ? "في هذا اليوم أكثر من فترة. اختر الفترة من «سجل دوامي»." : "لا يوجد دوام مسجّل في هذا اليوم. اختر «نسيت الحضور والانصراف».", StatusCodes.Status404NotFound);
+                }
+            }
+
+            var date = target?.WorkDate ?? request.Date ?? throw new AttendanceException("حدد التاريخ.");
+            var (inAt, outAt, error) = AttendanceRules.Times(date, request.Kind == "Out" ? null : request.InTime, request.Kind == "In" ? null : request.OutTime, target?.InAt, overnight, now, Zone);
+            if (error is not null) throw new AttendanceException(error);
+            if (request.Kind is "In" or "Both" && inAt is null) throw new AttendanceException("أدخل وقت الحضور.");
+            if (request.Kind is "Out" or "Both" && outAt is null) throw new AttendanceException("أدخل وقت الانصراف.");
+            if (request.Kind == "Fix" && inAt is null && outAt is null) throw new AttendanceException("أدخل الوقت الصحيح.");
+            if (settings.Number("requestDeadline") is int days && AttendanceRules.LocalDay(now, Zone).DayNumber - date.DayNumber > days)
+            {
+                throw new AttendanceException($"انتهت مهلة تقديم الطلب ({days} يوم بعد يوم الدوام). راجع المسؤول.");
+            }
+
+            if (settings.Number("monthlyLimit") is int limit)
+            {
+                var first = new DateOnly(date.Year, date.Month, 1);
+                var sent = await CountAsync(central, transaction,
+                    "SELECT COUNT(*) FROM dbo.StaffAttendanceRequests WHERE BusinessID = @business AND EmployeeID = @employee AND WorkDate >= @first AND WorkDate < @next AND Status <> N'Cancelled';",
+                    cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@first", first), ("@next", first.AddMonths(1)));
+                if (sent >= limit) throw new AttendanceException($"وصلت الحد الشهري للطلبات ({limit}). راجع المسؤول.");
+            }
+
+            await SubmitAsync(central, transaction, actor, settings, request.Kind!, target, date, inAt, outAt, request.Reason, now, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return await ReadMineAsync(central, actor, null, null, cancellationToken);
+    }
+
+    public async Task<object> CancelRequestAsync(PosDeviceContext actor, Guid requestId, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        if (!(await LoadSettingsAsync(central, null, actor.BusinessId, cancellationToken)).On("cancelRequests")) throw new AttendanceException("إلغاء الطلبات غير مفعّل.", StatusCodes.Status409Conflict);
+        var changed = await RunAsync(Command(central, null,
+            "UPDATE dbo.StaffAttendanceRequests SET Status = N'Cancelled', DecidedAt = SYSUTCDATETIME(), SeenAt = SYSUTCDATETIME() WHERE RequestID = @id AND BusinessID = @business AND EmployeeID = @employee AND Status = N'Pending';",
+            ("@id", requestId), ("@business", actor.BusinessId), ("@employee", actor.UserId)), cancellationToken);
+        if (changed == 0) throw new AttendanceException("الطلب لم يعد معلقاً.", StatusCodes.Status409Conflict);
+        return await ReadMineAsync(central, actor, null, null, cancellationToken);
+    }
+
+    /// <summary>الموظف رأى نتائج طلباته: تختفي شارتها من البطاقة.</summary>
+    public async Task<object> SeenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        await RunAsync(Command(central, null,
+            "UPDATE dbo.StaffAttendanceRequests SET SeenAt = SYSUTCDATETIME() WHERE BusinessID = @business AND EmployeeID = @employee AND SeenAt IS NULL AND Status IN (N'Approved', N'Rejected');",
+            ("@business", actor.BusinessId), ("@employee", actor.UserId)), cancellationToken);
+        return new { seen = true };
+    }
+
+    private static async Task<object> ReadMineAsync(SqlConnection central, PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
+    {
+        var settings = await LoadSettingsAsync(central, null, actor.BusinessId, cancellationToken);
+        var now = await NowAsync(central, null, cancellationToken);
+        var today = AttendanceRules.LocalDay(now, Zone);
+        var overnight = settings.On("overnight");
+        var (start, end) = Range(from, to, today);
+        (string, object?)[] self = [("@business", actor.BusinessId), ("@employee", actor.UserId)];
+        var periods = await PeriodsAsync(central, null, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.WorkDate BETWEEN @from AND @to",
+            now, overnight, cancellationToken, [.. self, ("@from", start), ("@to", end)]);
+        var current = await PeriodsAsync(central, null, "period.BusinessID = @business AND period.EmployeeID = @employee AND (period.WorkDate = @today OR (period.OutAt IS NULL AND period.NeedsReview = 0))",
+            now, overnight, cancellationToken, [.. self, ("@today", today)]);
+        var requests = await RequestsAsync(central, null,
+            "request.BusinessID = @business AND request.EmployeeID = @employee AND (request.WorkDate BETWEEN @from AND @to OR request.Status = N'Pending' OR request.SeenAt IS NULL)",
+            cancellationToken, [.. self, ("@from", start), ("@to", end)]);
+        var working = current.FirstOrDefault(period => period.State == AttendanceRules.Working);
+        var finished = current.Where(period => period.WorkDate == today && period.State == AttendanceRules.Completed).OrderBy(period => period.InAt).ToList();
+        return new
+        {
+            enabled = settings.On("enabled"),
+            settings = settings.Effective(),
+            timeZone = ZoneId,
+            now,
+            today,
+            from = start,
+            to = end,
+            state = working is not null ? "working" : finished.Count > 0 ? "done" : "none",
+            current = working,
+            finished,
+            // دوام سابق لم يُغلق ولم يُحَل للمراجعة: تُسأل عنه البطاقة عند الحضور الجديد.
+            previous = current.FirstOrDefault(period => period.State == AttendanceRules.Incomplete && !period.NeedsReview),
+            periods,
+            requests,
+            unseen = requests.Count(request => request.SeenAt is null && request.Status is "Approved" or "Rejected" && request.SeenAt is null),
+            summary = AttendanceRules.Summarize(actor.UserId, actor.DisplayName, periods, requests.Count(request => IsForgotten(request) && request.WorkDate >= start && request.WorkDate <= end)),
+        };
+    }
+
+    /// <summary>اسم IANA للمتصفح، مهما كان اسم المنطقة على نظام الخادم.</summary>
+    private static string ZoneId => Zone.HasIanaId ? Zone.Id : "Asia/Hebron";
+
+    private static bool IsForgotten(Request request) => request.Kind != "Fix" && request.Status is not "Cancelled" and not "Rejected";
+
+    /// <summary>الافتراض: هذا الشهر. الفترة لا تتجاوز سنة تقريباً.</summary>
+    internal static (DateOnly From, DateOnly To) Range(DateOnly? from, DateOnly? to, DateOnly today)
+    {
+        var end = to ?? (from is DateOnly first ? new DateOnly(first.Year, first.Month, 1).AddMonths(1).AddDays(-1) : new DateOnly(today.Year, today.Month, 1).AddMonths(1).AddDays(-1));
+        var start = from ?? new DateOnly(end.Year, end.Month, 1);
+        if (end < start) (start, end) = (end, start);
+        return end.DayNumber - start.DayNumber > MaxDays ? (end.AddDays(-MaxDays), end) : (start, end);
+    }
+
+    /// <summary>يحفظ الطلب، ويطبقه فوراً إن كانت الموافقة غير مطلوبة.</summary>
+    private static async Task SubmitAsync(
+        SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, AttendanceSettings settings, string kind, AttendancePeriod? target, DateOnly date,
+        DateTime? newIn, DateTime? newOut, string? reason, DateTime now, CancellationToken cancellationToken)
+    {
+        CheckLock(settings, date);
+        if (await CountAsync(central, transaction,
+                "SELECT COUNT(*) FROM dbo.StaffAttendanceRequests WHERE BusinessID = @business AND EmployeeID = @employee AND WorkDate = @day AND Status = N'Pending' AND (Kind = @kind OR (AttendanceID IS NOT NULL AND AttendanceID = @target));",
+                cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@day", date), ("@kind", kind), ("@target", target?.Id ?? Guid.Empty)) > 0)
+        {
+            throw new AttendanceException("لديك طلب معلق لنفس اليوم. انتظر الرد أو ألغه ثم أرسل طلباً جديداً.", StatusCodes.Status409Conflict);
+        }
+
+        await CheckTimesAsync(central, transaction, actor.BusinessId, actor.UserId, target, newIn ?? target?.InAt, newOut ?? target?.OutAt, settings.On("overnight"), now, cancellationToken);
+        var id = Guid.NewGuid();
+        var approve = !settings.On("requireApproval");
+        var branch = target?.BranchId ?? actor.BranchId;
+        await RunAsync(Command(central, transaction,
+            """
+            INSERT INTO dbo.StaffAttendanceRequests
+                (RequestID, BusinessID, EmployeeID, EmployeeName, BranchID, BranchName, AttendanceID, Kind, WorkDate, OldIn, OldOut, NewIn, NewOut, Reason, Status)
+            VALUES (@id, @business, @employee, @name, @branch, ISNULL((SELECT BranchName FROM dbo.Branches WHERE BranchID = @branch), N''), @target, @kind, @day, @oldIn, @oldOut, @newIn, @newOut, @reason, N'Pending');
+            """,
+            ("@id", id), ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@name", actor.DisplayName), ("@branch", branch), ("@kind", kind), ("@day", date))
+            .With("@target", SqlDbType.UniqueIdentifier, target?.Id)
+            .With("@oldIn", SqlDbType.DateTime2, target?.InAt)
+            .With("@oldOut", SqlDbType.DateTime2, target?.OutAt)
+            .With("@newIn", SqlDbType.DateTime2, newIn)
+            .With("@newOut", SqlDbType.DateTime2, newOut)
+            .With("@reason", SqlDbType.NVarChar, Clip(reason)), cancellationToken);
+        if (!approve) return;
+        var request = (await RequestsAsync(central, transaction, "request.RequestID = @id", cancellationToken, ("@id", id)))[0];
+        await ApplyAsync(central, transaction, actor, settings, request, newIn, newOut, "Correction", now, cancellationToken);
+        await DecideRowAsync(central, transaction, id, "Approved", null, "موافقة تلقائية (الموافقة غير مطلوبة)", null, cancellationToken);
+    }
+
+    /// <summary>يطبق طلباً على الفترة: يعدّلها أو ينشئها، مع سجل التعديل. الأوقات الأصلية تبقى.</summary>
+    private static async Task ApplyAsync(
+        SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, AttendanceSettings settings, Request request, DateTime? newIn, DateTime? newOut, string source, DateTime now, CancellationToken cancellationToken)
+    {
+        CheckLock(settings, request.WorkDate);
+        var overnight = settings.On("overnight");
+        if (request.AttendanceId is Guid id)
+        {
+            var period = (await PeriodsAsync(central, transaction, "period.AttendanceID = @id", now, overnight, cancellationToken, ("@id", id))).FirstOrDefault()
+                ?? throw new AttendanceException("سجل الدوام المطلوب تصحيحه أُلغي.", StatusCodes.Status409Conflict);
+            await UpdateAsync(central, transaction, actor, period, newIn ?? period.InAt, newOut ?? period.OutAt, source, request.Id, request.Reason, overnight, now, cancellationToken);
+            return;
+        }
+
+        var inAt = newIn ?? throw new AttendanceException("وقت الحضور مطلوب.");
+        await CheckTimesAsync(central, transaction, actor.BusinessId, request.EmployeeId, null, inAt, newOut, overnight, now, cancellationToken);
+        var created = await InsertAsync(central, transaction, actor, request.EmployeeId, request.EmployeeName, request.BranchId, AttendanceRules.LocalDay(inAt, Zone), inAt, newOut, source, null, cancellationToken);
+        await WriteLogAsync(central, transaction, actor.BusinessId, created, "Create", source, inAt, newOut, request.Id, request.Reason, actor.UserId, actor.DisplayName, cancellationToken);
+    }
+
+    private static async Task UpdateAsync(
+        SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, AttendancePeriod period, DateTime inAt, DateTime? outAt, string source, Guid? requestId, string? reason, bool overnight, DateTime now, CancellationToken cancellationToken)
+    {
+        await CheckTimesAsync(central, transaction, actor.BusinessId, period.EmployeeId, period, inAt, outAt, overnight, now, cancellationToken);
+        await RunAsync(Command(central, transaction,
+            """
+            UPDATE dbo.StaffAttendance
+            SET InSource = CASE WHEN InAt = @in THEN InSource ELSE @source END,
+                OutSource = CASE WHEN @out IS NULL THEN NULL WHEN OutAt = @out THEN OutSource ELSE @source END,
+                NeedsReview = CASE WHEN @out IS NULL THEN NeedsReview ELSE 0 END,
+                InAt = @in, OutAt = @out, WorkDate = @day
+            WHERE AttendanceID = @id;
+            """,
+            ("@in", inAt), ("@source", source), ("@day", AttendanceRules.LocalDay(inAt, Zone)), ("@id", period.Id))
+            .With("@out", SqlDbType.DateTime2, outAt), cancellationToken);
+        await WriteLogAsync(central, transaction, actor.BusinessId, period, "Update", source, inAt, outAt, requestId, reason, actor.UserId, actor.DisplayName, cancellationToken);
+    }
+
+    private static async Task<AttendancePeriod> InsertAsync(
+        SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid employee, string employeeName, Guid branch, DateOnly day, DateTime inAt, DateTime? outAt, string source, Guid? key, CancellationToken cancellationToken)
+    {
+        var id = Guid.NewGuid();
+        var punched = source == AttendanceRules.Punch;
+        await RunAsync(Command(central, transaction,
+            """
+            INSERT INTO dbo.StaffAttendance
+                (AttendanceID, BusinessID, EmployeeID, EmployeeName, BranchID, BranchName, WorkDate, InAt, OutAt, InSource, OutSource, OriginalIn, InDeviceID, InKey, CreatedByID, CreatedByName)
+            VALUES (@id, @business, @employee, @name, @branch, ISNULL((SELECT BranchName FROM dbo.Branches WHERE BranchID = @branch), N''), @day, @in, @out, @source,
+                    CASE WHEN @out IS NULL THEN NULL ELSE @source END, @original, @device, @key, @actor, @actorName);
+            """,
+            ("@id", id), ("@business", actor.BusinessId), ("@employee", employee), ("@name", employeeName), ("@branch", branch), ("@day", day), ("@in", inAt), ("@source", source),
+            ("@actor", actor.UserId), ("@actorName", actor.DisplayName))
+            .With("@out", SqlDbType.DateTime2, outAt)
+            .With("@original", SqlDbType.DateTime2, punched ? inAt : null)
+            .With("@device", SqlDbType.UniqueIdentifier, punched ? actor.DeviceId : null)
+            .With("@key", SqlDbType.UniqueIdentifier, key), cancellationToken);
+        return new AttendancePeriod { Id = id, EmployeeId = employee, EmployeeName = employeeName, BranchId = branch, WorkDate = day, InAt = inAt, OutAt = outAt, InSource = source };
+    }
+
+    private static async Task CheckTimesAsync(
+        SqlConnection central, SqlTransaction transaction, Guid business, Guid employee, AttendancePeriod? self, DateTime? inAt, DateTime? outAt, bool overnight, DateTime now, CancellationToken cancellationToken)
+    {
+        if (inAt is not DateTime start) throw new AttendanceException("وقت الحضور مطلوب.");
+        if (outAt is DateTime end)
+        {
+            if (end <= start) throw new AttendanceException("وقت الانصراف يجب أن يكون بعد وقت الحضور.");
+            if (end - start > TimeSpan.FromHours(24)) throw new AttendanceException("مدة الدوام أكثر من 24 ساعة. تحقق من التاريخ والوقت.");
+        }
+
+        var day = AttendanceRules.LocalDay(start, Zone);
+        var near = await PeriodsAsync(central, transaction, "period.BusinessID = @business AND period.EmployeeID = @employee AND period.WorkDate BETWEEN @from AND @to",
+            now, overnight, cancellationToken, ("@business", business), ("@employee", employee), ("@from", day.AddDays(-2)), ("@to", day.AddDays(2)));
+        if (AttendanceRules.Overlap(start, outAt, self?.Id, near, now) is { } other)
+        {
+            string Local(DateTime? time) => time is DateTime value ? TimeZoneInfo.ConvertTimeFromUtc(value, Zone).ToString("HH:mm") : "—";
+            throw new AttendanceException($"الوقت يتداخل مع دوام مسجّل ({other.WorkDate:yyyy-MM-dd}: {Local(other.InAt)} – {Local(other.OutAt)}).", StatusCodes.Status409Conflict);
+        }
+    }
+
+    private static void CheckLock(AttendanceSettings settings, DateOnly date)
+    {
+        if (settings.Date("lockPeriods") is DateOnly locked && date <= locked)
+        {
+            throw new AttendanceException($"فترة الدوام مغلقة حتى {locked:yyyy-MM-dd} ولا يمكن تعديلها.", StatusCodes.Status409Conflict);
+        }
+    }
+
+    private static Task MarkForReviewAsync(SqlConnection central, SqlTransaction transaction, Guid id, CancellationToken cancellationToken) =>
+        RunAsync(Command(central, transaction, "UPDATE dbo.StaffAttendance SET NeedsReview = 1 WHERE AttendanceID = @id AND OutAt IS NULL;", ("@id", id)), cancellationToken);
+
+    private static async Task<bool> KeyUsedAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Guid key, CancellationToken cancellationToken) =>
+        await CountAsync(central, transaction, "SELECT COUNT(*) FROM dbo.StaffAttendance WHERE BusinessID = @business AND EmployeeID = @employee AND (InKey = @key OR OutKey = @key);",
+            cancellationToken, ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@key", key)) > 0;
+
+    private static async Task<int> CountAsync(SqlConnection central, SqlTransaction? transaction, string sql, CancellationToken cancellationToken, params (string, object?)[] values)
+    {
+        await using var command = Command(central, transaction, sql, values);
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken));
+    }
+
+    private static Task DecideRowAsync(SqlConnection central, SqlTransaction transaction, Guid id, string status, Guid? by, string byName, string? note, CancellationToken cancellationToken) =>
+        RunAsync(Command(central, transaction,
+            "UPDATE dbo.StaffAttendanceRequests SET Status = @status, DecidedAt = SYSUTCDATETIME(), DecidedByID = @by, DecidedByName = @byName, DecisionNote = @note WHERE RequestID = @id AND Status = N'Pending';",
+            ("@id", id), ("@status", status), ("@byName", byName))
+            .With("@by", SqlDbType.UniqueIdentifier, by)
+            .With("@note", SqlDbType.NVarChar, Clip(note)), cancellationToken);
+
+    private static string? Clip(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim() is { Length: > 500 } value ? value[..500] : text.Trim();
+
+    /// <summary>
+    /// قاعدة الدوام: المركز إن كان الجهاز مربوطاً به (حتى لو انقطع: لا تُكتب نسخة محلية تضيع)، وإلا قاعدة الجهاز الواحد.
+    /// </summary>
+    private async Task<SqlConnection> OpenDatabaseAsync(CancellationToken cancellationToken)
+    {
+        var settings = CentralFollowerRoute.Current?.Central ?? await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        if (settings is not null && CentralReachability.IsOffline) throw new AttendanceException(CentralRequired, StatusCodes.Status503ServiceUnavailable);
+        var connection = new SqlConnection(settings is null
+            ? connections.CreateBranchConnectionString()
+            : new SqlConnectionStringBuilder(settings.BuildConnectionString(settings.DatabaseName)) { ConnectTimeout = CentralReachability.ConnectTimeout(6) }.ConnectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            if (await CountAsync(connection, null, "SELECT CASE WHEN OBJECT_ID(N'dbo.StaffAttendanceSettings', N'U') IS NULL THEN 0 ELSE 1 END;", cancellationToken) == 1) return connection;
+        }
+        catch (Exception exception)
+        {
+            await connection.DisposeAsync();
+            if (exception is not (SqlException or InvalidOperationException or TimeoutException)) throw;
+            logger.LogInformation(exception, "The attendance database was not reachable.");
+            throw new AttendanceException(settings is null ? "تعذر الاتصال بقاعدة البيانات." : CentralRequired, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        await connection.DisposeAsync();
+        throw new AttendanceException(MigrationMissing, StatusCodes.Status503ServiceUnavailable);
+    }
+}

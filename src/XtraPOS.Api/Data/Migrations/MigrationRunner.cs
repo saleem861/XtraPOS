@@ -209,6 +209,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // وجهة النفقة الثابتة «سلفة على الراتب الشهري» (المالك 23 ديسمبر 2026). Same SQL file as central 091. One seed row.
     public const string SalaryAdvanceDestinationMigrationId = "088_SalaryAdvanceDestination";
     public const string SalaryAdvanceDestinationMigrationName = "Fixed salary advance expense destination";
+
+    // «دوامي»: للجهاز الواحد بلا مركز. مع المركز تُستعمل جداول المركز وحدها. Same SQL file as central 092. New tables.
+    public const string AttendanceMigrationId = "089_StaffAttendance";
+    public const string AttendanceMigrationName = "Staff attendance (clock in and out)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -571,6 +575,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             SalaryAdvanceDestinationMigrationId,
             SalaryAdvanceDestinationMigrationName,
             "XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql"),
+        new(
+            AttendanceMigrationId,
+            AttendanceMigrationName,
+            "XtraPOS.Api.Data.Shared.StaffAttendance.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
