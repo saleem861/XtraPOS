@@ -78,6 +78,9 @@ public sealed class CashExpenseRulesTests
         Assert.True(CashExpenseService.MaySeeSalaryAdvance(User(RoleCodes.Supervisor)));
         Assert.False(CashExpenseService.MaySeeSalaryAdvance(User(RoleCodes.User)));
         Assert.False(CashExpenseService.MaySeeSalaryAdvance(null));
+        Assert.True(CashExpenseService.MayAddDestination(User(RoleCodes.Admin)));
+        Assert.True(CashExpenseService.MayAddDestination(User(RoleCodes.Supervisor)));
+        Assert.False(CashExpenseService.MayAddDestination(User(RoleCodes.User)));
     }
 
     [Fact]

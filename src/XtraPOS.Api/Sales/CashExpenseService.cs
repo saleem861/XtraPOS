@@ -35,9 +35,14 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     public static bool MaySeeSalaryAdvance(CurrentUserResponse? user) =>
         user is not null && user.Roles.Any(role => role.RoleCode is RoleCodes.Admin or RoleCodes.Supervisor);
 
+    public const string AddDestinationForbidden = "إضافة وجهة جديدة للمدير والمشرف فقط.";
+
+    /// <summary>إضافة وجهة (نفقات أو ميزانية) للمدير والمشرف فقط (المالك 23 ديسمبر 2026).</summary>
+    public static bool MayAddDestination(CurrentUserResponse? user) => MaySeeSalaryAdvance(user);
+
     private static readonly string[] SalaryAdvanceWords = ["سلفه", "سلف", "علي", "من", "راتب", "الراتب", "شهري", "الشهري", "شهريه", "الشهريه"];
 
-    public async Task<object> ScreenAsync(PosDeviceContext actor, bool seeSalaryAdvance, CancellationToken cancellationToken)
+    public async Task<object> ScreenAsync(PosDeviceContext actor, bool seeSalaryAdvance, bool canAddDestination, CancellationToken cancellationToken)
     {
         await using var local = await OpenLocalAsync(cancellationToken);
         await RequireReadyAsync(local, cancellationToken);
@@ -48,17 +53,13 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         {
             destinations = destinations.Where(row => row.IsActive && (seeSalaryAdvance || row.DestinationId != SalaryAdvanceDestinationId)).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
             expenses = recent,
+            canAddDestination,
         };
     }
 
-    public async Task<object> AddDestinationAsync(string? name, bool seeSalaryAdvance, CancellationToken cancellationToken)
+    public async Task<object> AddDestinationAsync(string? name, CancellationToken cancellationToken)
     {
         var clean = CleanName(name);
-        if (!seeSalaryAdvance && IsSalaryAdvanceName(clean))
-        {
-            throw new CashExpenseException(SalaryAdvanceForbidden, StatusCodes.Status403Forbidden);
-        }
-
         if (clean.Length == 0)
         {
             throw new CashExpenseException("اكتب اسم وجهة الإنفاق.", StatusCodes.Status400BadRequest);

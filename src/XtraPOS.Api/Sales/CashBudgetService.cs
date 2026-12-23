@@ -24,7 +24,7 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
     public const int MaxNameLength = 100;
     public const int MaxNoteLength = 300;
 
-    public async Task<object> ScreenAsync(PosDeviceContext actor, bool canApprove, CancellationToken cancellationToken)
+    public async Task<object> ScreenAsync(PosDeviceContext actor, bool canApprove, bool canAddDestination, CancellationToken cancellationToken)
     {
         await using var local = await OpenLocalAsync(cancellationToken);
         await RequireReadyAsync(local, cancellationToken);
@@ -35,6 +35,7 @@ public sealed class CashBudgetService(SqlConnectionFactory connections, SyncEndp
             destinations = destinations.Where(row => row.IsActive).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
             budgets = recent,
             canApprove,
+            canAddDestination,
         };
     }
 

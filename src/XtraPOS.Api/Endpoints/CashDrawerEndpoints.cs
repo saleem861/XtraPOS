@@ -43,7 +43,8 @@ public static class CashDrawerEndpoints
         if (actor.Result is not null) return actor.Result;
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         var canApprove = current is not null && await permissions.HasPermissionAsync(current.UserId, PermissionCodes.CashDrawerBudgetApprove, cancellationToken);
-        return await BudgetResultAsync(() => budgets.ScreenAsync(actor.Context!, canApprove, cancellationToken));
+        var canAddDestination = CashExpenseService.MayAddDestination(await auth.GetCurrentAsync(http, cancellationToken));
+        return await BudgetResultAsync(() => budgets.ScreenAsync(actor.Context!, canApprove, canAddDestination, cancellationToken));
     }
 
     private static async Task<IResult> AddBudgetAsync(ExpenseBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashBudgetService budgets, CancellationToken cancellationToken)
@@ -64,6 +65,11 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerBudget, cancellationToken);
         if (actor.Result is not null) return actor.Result;
+        if (!CashExpenseService.MayAddDestination(await auth.GetCurrentAsync(http, cancellationToken)))
+        {
+            return Results.Json(new { message = CashExpenseService.AddDestinationForbidden }, statusCode: StatusCodes.Status403Forbidden);
+        }
+
         return await BudgetResultAsync(() => budgets.AddDestinationAsync(body?.Name, cancellationToken));
     }
 
@@ -90,8 +96,12 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        var seeSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
-        return await ExpenseResultAsync(() => expenses.ScreenAsync(actor.Context!, seeSalaryAdvance, cancellationToken));
+        var current = await auth.GetCurrentAsync(http, cancellationToken);
+        return await ExpenseResultAsync(() => expenses.ScreenAsync(
+            actor.Context!,
+            CashExpenseService.MaySeeSalaryAdvance(current),
+            CashExpenseService.MayAddDestination(current),
+            cancellationToken));
     }
 
     private static async Task<IResult> AddExpenseAsync(ExpenseBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
@@ -113,8 +123,12 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        var seeSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
-        return await ExpenseResultAsync(() => expenses.AddDestinationAsync(body?.Name, seeSalaryAdvance, cancellationToken));
+        if (!CashExpenseService.MayAddDestination(await auth.GetCurrentAsync(http, cancellationToken)))
+        {
+            return Results.Json(new { message = CashExpenseService.AddDestinationForbidden }, statusCode: StatusCodes.Status403Forbidden);
+        }
+
+        return await ExpenseResultAsync(() => expenses.AddDestinationAsync(body?.Name, cancellationToken));
     }
 
     private static async Task<IResult> ExpenseResultAsync(Func<Task<object>> action)

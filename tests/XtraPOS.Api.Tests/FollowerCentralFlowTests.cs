@@ -82,7 +82,7 @@ public sealed class FollowerCentralFlowTests
             var expenseDestination = await central.ScalarAsync("SELECT TOP (1) DestinationID FROM dbo.CashExpenseDestinations WHERE IsActive = 1;");
             if (expenseDestination is not Guid destination)
             {
-                destination = Guid.Parse(((dynamic)await expenses.AddDestinationAsync("كهرباء", true, CancellationToken.None)).destinationId.ToString());
+                destination = Guid.Parse(((dynamic)await expenses.AddDestinationAsync("كهرباء", CancellationToken.None)).destinationId.ToString());
             }
 
             var expense = Guid.NewGuid();
@@ -91,11 +91,13 @@ public sealed class FollowerCentralFlowTests
 
             // «سلفة على الراتب الشهري»: ثابتة من الترحيل، وللمدير والمشرف فقط.
             var advance = XtraPOS.Api.Sales.CashExpenseService.SalaryAdvanceDestinationName;
-            var forManager = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, true, CancellationToken.None), PlainArabic);
-            var forEmployee = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, false, CancellationToken.None), PlainArabic);
+            var forManager = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, true, true, CancellationToken.None), PlainArabic);
+            var forEmployee = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, false, false, CancellationToken.None), PlainArabic);
             Assert.Contains(advance, forManager);
             Assert.DoesNotContain(advance, forEmployee);
-            await Assert.ThrowsAsync<XtraPOS.Api.Sales.CashExpenseException>(() => expenses.AddDestinationAsync("سلفة", false, CancellationToken.None));
+            // اسم السلفة بأي كتابة يعود للوجهة الثابتة نفسها.
+            var readded = System.Text.Json.JsonSerializer.Serialize(await expenses.AddDestinationAsync("سلفه", CancellationToken.None), PlainArabic);
+            Assert.Contains(XtraPOS.Api.Sales.CashExpenseService.SalaryAdvanceDestinationId.ToString(), readded);
             await Assert.ThrowsAsync<XtraPOS.Api.Sales.CashExpenseException>(() => expenses.AddExpenseAsync(
                 actor, Guid.NewGuid(), XtraPOS.Api.Sales.CashExpenseService.SalaryAdvanceDestinationId, 5m, null, false, CancellationToken.None));
 

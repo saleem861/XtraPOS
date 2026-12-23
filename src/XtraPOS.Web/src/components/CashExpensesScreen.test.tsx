@@ -81,7 +81,7 @@ describe("cash drawer expenses and manager view", () => {
       if (init?.method === "POST") {
         return Promise.resolve({ ok: true, json: async () => ({ expenseId: "e1", duplicate: false }) });
       }
-      return Promise.resolve({ ok: true, json: async () => ({ destinations: [...destinations], expenses: [] }) });
+      return Promise.resolve({ ok: true, json: async () => ({ destinations: [...destinations], expenses: [], canAddDestination: true }) });
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -108,5 +108,14 @@ describe("cash drawer expenses and manager view", () => {
     fireEvent.click(screen.getByRole("button", { name: "إضافة" }));
     const added = await screen.findByRole("radio", { name: "صيانة" });
     await vi.waitFor(() => expect(added.getAttribute("aria-checked")).toBe("true"));
+  });
+
+  it("hides adding a destination from an employee who is not a manager or supervisor", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ destinations: [{ destinationId: "d1", name: "ضيافة", isDefault: true }], expenses: [], canAddDestination: false }) })));
+    render(<CashExpensesScreen session={session} desktop={false} onBack={() => undefined} />);
+    await screen.findByRole("radio", { name: "ضيافة" });
+    expect(screen.queryByRole("button", { name: "+ وجهة جديدة" })).toBeNull();
+    expect(screen.getByLabelText("بحث في وجهات الإنفاق")).toBeTruthy();
   });
 });

@@ -50,6 +50,7 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
   const [amount, setAmount] = useState("");
   const [receipts, setReceipts] = useState("");
   const [note, setNote] = useState("");
+  const [canAdd, setCanAdd] = useState(false);
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [message, setMessage] = useState("");
@@ -61,12 +62,13 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
   async function load(selectDefault: boolean) {
     try {
       const response = await fetch("/api/cash-budgets", { headers: deviceHeaders(session) });
-      const payload = await readJson<{ destinations?: ExpenseDestination[]; budgets?: BudgetRow[]; canApprove?: boolean }>(response);
+      const payload = await readJson<{ destinations?: ExpenseDestination[]; budgets?: BudgetRow[]; canApprove?: boolean; canAddDestination?: boolean }>(response);
       if (!response.ok) throw new Error(payload.message || "تعذر تحميل الميزانية.");
       const list = Array.isArray(payload.destinations) ? payload.destinations : [];
       setDestinations(list);
       setBudgets(Array.isArray(payload.budgets) ? payload.budgets : []);
       setCanApprove(Boolean(payload.canApprove));
+      setCanAdd(payload.canAddDestination === true);
       if (selectDefault) setDestinationId((current) => current || list.find((item) => item.isDefault)?.destinationId || "");
     } catch (error) {
       setDestinations((current) => current ?? []);
@@ -180,18 +182,20 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
         <div className="cash-expenses-destinations">
           <div className="cash-expenses-title">
             <strong>وجهة الميزانية</strong>
-            <button className="ghost-button cash-expenses-add" type="button" onClick={() => { setAdding((value) => !value); setMessage(""); }}>
-              {adding ? "إلغاء" : "+ وجهة جديدة"}
-            </button>
+            {canAdd ? (
+              <button className="ghost-button cash-expenses-add" type="button" onClick={() => { setAdding((value) => !value); setMessage(""); }}>
+                {adding ? "إلغاء" : "+ وجهة جديدة"}
+              </button>
+            ) : null}
           </div>
-          {adding ? (
+          {canAdd && adding ? (
             <form className="cash-expenses-new" onSubmit={(event) => { event.preventDefault(); void addDestination(); }}>
               <input autoFocus maxLength={100} aria-label="اسم الوجهة الجديدة" placeholder="اسم الوجهة الجديدة" value={newName} onChange={(event) => setNewName(event.target.value)} />
               <button className="primary-button" type="submit" disabled={pending || newName.trim() === ""}>إضافة</button>
             </form>
           ) : null}
           {destinations === null ? <p className="cash-expenses-muted">جاري التحميل…</p> : null}
-          {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهات. أضف وجهة جديدة.</p> : null}
+          {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">{canAdd ? "لا توجد وجهات. أضف وجهة جديدة." : "لا توجد وجهات."}</p> : null}
           <div className="cash-expenses-grid" role="radiogroup" aria-label="وجهة الميزانية">
             {(destinations ?? []).map((item) => (
               <button
