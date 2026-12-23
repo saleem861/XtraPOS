@@ -2,6 +2,7 @@ import { Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { createAttendanceClient, type AttendanceLevel, type AttendanceSettings, type SettingDefinition, type SettingScope, type SettingValue, type SettingValues } from "../api/attendance";
 import type { DeviceSession } from "../types/setup";
+import { Dialog } from "./AttendanceDialogs";
 import { AttendanceGroupsDialog } from "./AttendanceGroupsDialog";
 import { AttendanceSettingInput, BranchPlaces, settingText } from "./AttendanceSettingInput";
 import { DateInput } from "./DateInput";
@@ -33,6 +34,7 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
   const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   function apply(next: AttendanceSettings) {
     setData(next);
@@ -69,14 +71,17 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
     setValues((current) => Object.fromEntries(Object.entries(current).filter(([entry]) => entry !== key)));
   }
 
-  async function save() {
+  /** true: حُفظت. */
+  async function save(): Promise<boolean> {
     setSaving(true);
     setError("");
     try {
       apply(await client.saveSettings(values, target.scope, target.id, from || undefined));
       setInfo("حُفظت إعدادات الدوام.");
+      return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "تعذر حفظ الإعدادات.");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -95,7 +100,7 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
 
   return (
     <section className="card settings-screen attendance-settings" dir="rtl">
-      <ScreenHeader title="إعدادات الدوام" onBack={onBack} />
+      <ScreenHeader title="إعدادات الدوام" onBack={() => (data?.canEdit && changes.length ? setLeaving(true) : onBack())} />
       {data ? (
         <div className="attendance-scope">
           <label>الإعدادات لـ
@@ -166,12 +171,23 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
       {data?.canEdit && loaded ? (
-        <div className="attendance-settings-actions">
+        <div className={`attendance-settings-actions${changes.length ? " is-unsaved" : ""}`}>
+          {changes.length ? <p role="status">تغييرات لم تُحفظ بعد. اضغط «حفظ» حتى تعمل.</p> : null}
           <button type="button" className="primary-button" disabled={saving || !changes.length} onClick={() => void save()}>{saving ? "جاري الحفظ…" : "حفظ"}</button>
           {general
             ? <button type="button" className="ghost-button" disabled={saving || definitions.every((item) => same(valueOf(item), defaultOf(item)))} onClick={() => { setInfo(""); setValues(Object.fromEntries(definitions.map((item) => [item.key, defaultOf(item)]))); }}>استعادة الإعدادات الافتراضية</button>
             : <button type="button" className="ghost-button" disabled={saving || !Object.keys(values).length} onClick={() => { setInfo(""); setValues({}); }}>إلغاء كل التخصيص</button>}
         </div>
+      ) : null}
+      {leaving ? (
+        <Dialog title="لم تحفظ التغييرات" onCancel={() => setLeaving(false)}>
+          <p>ما غيّرته لا يعمل قبل الحفظ.</p>
+          <div className="attendance-dialog-actions">
+            <button type="button" className="primary-button" autoFocus disabled={saving} onClick={() => void save().then((saved) => (saved ? onBack() : setLeaving(false)))}>{saving ? "جاري الحفظ…" : "حفظ والخروج"}</button>
+            <button type="button" className="ghost-button" disabled={saving} onClick={onBack}>خروج بلا حفظ</button>
+            <button type="button" className="ghost-button" disabled={saving} onClick={() => setLeaving(false)}>رجوع</button>
+          </div>
+        </Dialog>
       ) : null}
       {groups && data ? (
         <AttendanceGroupsDialog

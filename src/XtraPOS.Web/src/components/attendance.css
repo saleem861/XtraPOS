@@ -267,6 +267,9 @@
 .attendance-places > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; font-weight: 700; }
 .attendance-places button { flex: none; min-height: 42px; padding: 0 12px; }
 .attendance-settings-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+/* الصفحة طويلة: زر الحفظ يبقى ظاهراً ما دام هناك تغيير لم يُحفظ. */
+.attendance-settings-actions.is-unsaved { position: sticky; z-index: 5; bottom: 0; align-items: center; margin-inline: -8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border: 1px solid #f5c26b; border-radius: 14px; background: #fff8e6; box-shadow: 0 -6px 18px rgb(15 23 42 / 14%); }
+.attendance-settings-actions p { flex: 1 1 260px; margin: 0; color: #7a2e0e; font-weight: 700; }
 
 /* الموبايل */
 html.is-phone .attendance-card.attendance-card { gap: 12px; padding: 16px; border-radius: 16px; }
@@ -312,6 +315,8 @@ html.is-phone .attendance-span { flex: 1 1 100%; }
 html.is-phone .attendance-span input { flex: 1; width: 0; font-size: 16px; text-align: center; }
 html.is-phone .attendance-span input::-webkit-calendar-picker-indicator { display: none; }
 html.is-phone .attendance-settings-actions button { flex: 1 1 100%; }
+html.is-phone .attendance-settings-actions.is-unsaved p { flex-basis: 100%; font-size: 14px; }
+html.is-phone .attendance-settings-actions.is-unsaved button { flex: 1 1 40%; min-height: 46px; padding: 4px 8px; font-size: 15px; }
 @media (max-width: 350px) {
   html.is-phone .attendance-table.is-dense table { font-size: 13px; }
   html.is-phone .attendance-table.is-dense :is(th, td) { padding-inline: 3px; }

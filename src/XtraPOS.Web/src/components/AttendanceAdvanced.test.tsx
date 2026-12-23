@@ -214,6 +214,24 @@ describe("management", () => {
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PUT", body: { approvers: { on: true, value: "e1" }, network: { on: true, value: "203.0.113.7" } } }));
   });
 
+  it("never loses a setting silently: leaving with unsaved changes asks first", async () => {
+    const data = {
+      canEdit: true, canEditAll: true, today: "2026-12-23", scope: "General", id: null, levels: [], inherited: {}, branches: [], groups: [], employees: [],
+      definitions: [{ key: "multiplePeriods", section: "العامة", label: "أكثر من فترة", default: false, valueKind: null, valueLabel: null, defaultValue: null, min: 1, max: 9, general: false, needs: null }],
+      values: { multiplePeriods: { on: false, value: null } },
+    } as unknown as AttendanceSettings;
+    const calls = stub((call) => ({ body: call.method === "PUT" ? { ...data, values: call.body } : data }));
+    const onBack = vi.fn();
+    render(<AttendanceSettingsScreen session={session} onBack={onBack} />);
+    fireEvent.click(await screen.findByRole("switch", { name: "أكثر من فترة" }));
+    expect(screen.getByRole("status").textContent).toContain("لم تُحفظ بعد");
+    fireEvent.click(screen.getByRole("button", { name: /رجوع/ }));
+    expect(onBack).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "حفظ والخروج" }));
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1));
+    expect(calls.at(-1)).toMatchObject({ method: "PUT", body: { multiplePeriods: { on: true } } });
+  });
+
   it("words checks and gaps plainly", () => {
     expect(checkText([])).toBe("—");
     expect(gapText(0)).toBe("مطابق");
