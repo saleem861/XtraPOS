@@ -1,16 +1,17 @@
-import { FileSpreadsheet, Plus, Printer, RefreshCw } from "lucide-react";
+import { FileSpreadsheet, KeyRound, Plus, QrCode, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  createAttendanceClient, type AttendanceDay, type AttendanceLogEntry, type AttendancePeriod, type AttendanceRequest, type DecisionInput, type ManagedAttendance, type ManualInput, type PeriodState,
+  createAttendanceClient, type AttendanceCheck, type AttendanceComparison, type AttendanceDay, type AttendanceLogEntry, type AttendancePeriod, type AttendanceRequest, type DecisionInput, type ManagedAttendance, type ManualInput, type PeriodState,
 } from "../api/attendance";
 import {
-  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, disciplineLines, duration, hoursText, isCorrected, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, signed, SOURCE_TEXT, sourceText, spanText, stampIn, summarize,
+  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, disciplineLines, duration, gapText, hoursText, isCorrected, isOn, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, signed, SOURCE_TEXT, sourceText, spanText, stampIn, summarize,
   weekday, type AttendanceIssue, type DailyRow, type DailyState, type DayRange, type DisciplineLine,
 } from "../attendance/attendanceRules";
 import type { PrintReport } from "../attendance/attendancePrint";
 import { shortDate } from "../dateFormat";
 import type { CurrentUser, DeviceSession } from "../types/setup";
-import { PeriodDialog, ReviewDialog } from "./AttendanceDialogs";
+import { alertsOn, AttendanceAlertList, AttendanceCheckDialog, BranchCodeDialog, checkColumn, useAttendanceAlerts } from "./AttendanceChecks";
+import { AttendanceConfirmDialog, PeriodDialog, ReviewDialog } from "./AttendanceDialogs";
 import { PERIOD_TEXT, PeriodBadge } from "./AttendanceLogScreen";
 import { AttendanceSettingsScreen } from "./AttendanceSettingsScreen";
 import { AttendanceTable, downloadReport, printReport, reportOf, type AttendanceColumn } from "./AttendanceTable";
@@ -22,8 +23,8 @@ import "./employeeCashErrors.css";
 import "./attendance.css";
 
 type Tab = "daily" | "requests" | "incomplete" | "reports";
-type Report = "summary" | "statement" | "discipline" | "compare" | "issues" | "log";
-const REPORTS: Record<Report, string> = { summary: "ملخص الدوام", statement: "كشف دوام موظف", discipline: "الانضباط", compare: "الساعات المطلوبة والفعلية", issues: "الاستثناءات والمشكلات", log: "سجل التعديلات" };
+type Report = "summary" | "statement" | "discipline" | "compare" | "sales" | "issues" | "log";
+const REPORTS: Record<Report, string> = { summary: "ملخص الدوام", statement: "كشف دوام موظف", discipline: "الانضباط", compare: "الساعات المطلوبة والفعلية", sales: "الدوام وعمليات البيع", issues: "الاستثناءات والمشكلات", log: "سجل التعديلات" };
 
 interface Filters { branchId: string; employeeId: string; state: string; search: string }
 const NO_FILTERS: Filters = { branchId: "", employeeId: "", state: "", search: "" };
@@ -34,7 +35,7 @@ const sameRange = (data: ManagedAttendance | null, range: DayRange | null) => !!
 /** «إدارة الدوام»: من حضر، من على رأس العمل، من انصرف، من لم يسجل، وما يحتاج مراجعتي. */
 export function AttendanceManageScreen({ session, user, onBack }: { session: DeviceSession; user: CurrentUser; onBack: () => void }) {
   const client = useMemo(() => createAttendanceClient(session), [session]);
-  const [tab, setTab] = useState<Tab>("daily");
+  const [chosenTab, setTab] = useState<Tab>("daily");
   const [showSettings, setShowSettings] = useState(false);
   // null: يوم الخادم الحالي.
   const [day, setDay] = useState<string | null>(null);
@@ -49,7 +50,14 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
   const [info, setInfo] = useState("");
   const [review, setReview] = useState<{ request: AttendanceRequest; mode: "view" | "reject" } | null>(null);
   const [editing, setEditing] = useState<AttendancePeriod | "new" | null>(null);
+  const [checks, setChecks] = useState<AttendanceCheck[] | null>(null);
+  const [branchCode, setBranchCode] = useState(false);
+  const [resettingPin, setResettingPin] = useState("");
   const latest = useRef(0);
+  // المسؤول البديل: الطلبات وحدها.
+  const onlyRequests = data?.onlyRequests === true;
+  const tab: Tab = onlyRequests ? "requests" : chosenTab;
+  const alerts = useAttendanceAlerts(client, tab === "daily" && !onlyRequests && alertsOn(data?.settings), data?.now);
 
   const range = useMemo<DayRange | null>(() => (tab === "reports" ? month ?? (today ? monthRange(today) : null) : day ? { from: day, to: day } : null), [tab, month, today, day]);
   const needsLog = tab === "reports" && (report === "log" || report === "issues");
@@ -141,20 +149,20 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
   ) : null;
   const searchFilter = <label>بحث بالاسم<input value={filters.search} onChange={(event) => change({ search: event.target.value })} /></label>;
   // تقارير الانضباط تظهر عند احتساب شيء منها في الفترة، ويبقى المفتوح منها.
-  const hasReport = (key: Report) => report === key || (key === "discipline" ? !!data?.uses.length : key === "compare" ? !!data?.days.some((entry) => entry.required !== null) : true);
+  const hasReport = (key: Report) => report === key || (key === "discipline" ? !!data?.uses.length : key === "sales" ? !!data?.comparisons?.length : key === "compare" ? !!data?.days.some((entry) => entry.required !== null) : true);
   const branchTitle = data?.branches.find((branch) => branch.id === filters.branchId)?.name ?? (data?.all ? "كل الفروع" : "فروعي");
 
   return (
     <section className="new-customer sales-review cash-errors attendance-screen" dir="rtl" aria-label="إدارة الدوام">
       <ScreenHeader title="إدارة الدوام" context={user.branchName} onBack={onBack} />
       <div className="cash-errors-body">
-        <nav className="cash-errors-tabs attendance-tabs" aria-label="أقسام إدارة الدوام">
+        {onlyRequests ? null : <nav className="cash-errors-tabs attendance-tabs" aria-label="أقسام إدارة الدوام">
           <TabButton current={tab} value="daily" onOpen={open}>الحضور اليومي</TabButton>
           <TabButton current={tab} value="requests" count={counts.requests} onOpen={open}>طلبات التصحيح</TabButton>
           <TabButton current={tab} value="incomplete" count={counts.incomplete} onOpen={open}>غير المكتملة</TabButton>
           <TabButton current={tab} value="reports" onOpen={open}>التقارير</TabButton>
           <button type="button" onClick={() => setShowSettings(true)}>الإعدادات</button>
-        </nav>
+        </nav>}
 
         {tab === "reports" && range && today ? (
           <FloatingFilters
@@ -207,6 +215,7 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
             <div className="cash-errors-tools floating-wide">
               <button type="button" onClick={() => void load()}><RefreshCw aria-hidden="true" />تحديث</button>
               {data.canManual ? <button type="button" onClick={() => setEditing("new")}><Plus aria-hidden="true" />حركة يدوية</button> : null}
+              {isOn(data.settings, "qr") && !onlyRequests ? <button type="button" onClick={() => setBranchCode(true)}><QrCode aria-hidden="true" />رمز الفرع</button> : null}
             </div>
           </FloatingFilters>
         ) : null}
@@ -215,19 +224,20 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
         {info ? <p className="update-result is-ok" role="status">{info}</p> : null}
         {!ready && !error ? <Waiting label="جاري تحميل الدوام…" /> : null}
 
+        {tab === "daily" && data?.from === data?.today ? <AttendanceAlertList alerts={alerts} /> : null}
         {data && ready && tab === "daily" ? (
-          <Daily rows={daily} requests={counts.requests} incomplete={counts.incomplete} state={filters.state as DailyState | ""} zone={zone} manyBranches={data.branches.length > 1} uses={data.uses}
+          <Daily checks={data.checks ?? []} onChecks={setChecks} rows={daily} requests={counts.requests} incomplete={counts.incomplete} state={filters.state as DailyState | ""} zone={zone} manyBranches={data.branches.length > 1} uses={data.uses}
             onState={(state) => change({ state: filters.state === state ? "" : state })} onOpen={open} onEmployee={openStatement} />
         ) : null}
         {data && ready && tab === "requests" ? (
           <div className="attendance-results">
             <AttendanceTable
-              columns={requestColumns(zone)}
+              columns={requestColumns(zone, pending)}
               rows={pending}
               rowKey={(row) => row.id}
               empty="لا توجد طلبات بانتظار الموافقة."
               onRow={(request) => { setInfo(""); setReview({ request, mode: "view" }); }}
-              actions={(request) => (request.employeeId === data.selfId ? <small>طلبك يعتمده مسؤول آخر</small> : <>
+              actions={(request) => (request.employeeId === data.selfId ? <small>طلبك يعتمده مسؤول آخر</small> : request.firstApprovedByName && !data.all ? <small>ينتظر موافقة المدير</small> : <>
                 <button type="button" className="cash-errors-row-action is-ok" disabled={loading} onClick={() => void approve(request)}>قبول</button>
                 <button type="button" className="cash-errors-row-action is-danger" onClick={() => { setInfo(""); setReview({ request, mode: "reject" }); }}>رفض</button>
               </>)}
@@ -262,6 +272,8 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
             matches={matches}
             meta={[`الفترة: ${shortDate(range.from)}/${range.from.slice(0, 4)} – ${shortDate(range.to)}/${range.to.slice(0, 4)}`, `الفرع: ${branchTitle}`]}
             onEmployee={openStatement}
+            onChecks={setChecks}
+            onResetPin={setResettingPin}
             onExport={async (sheet) => {
               setError("");
               try { await downloadReport(client, sheet); } catch (failure) { setError(failure instanceof Error ? failure.message : "تعذر التصدير."); }
@@ -277,7 +289,15 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
         ) : null}
       </div>
 
-      {review && data ? <ReviewDialog key={review.request.id} request={review.request} data={data} initialMode={review.mode} onCancel={() => setReview(null)} onDecide={(input) => decide(review.request, input)} /> : null}
+      {review && data ? <ReviewDialog key={review.request.id} request={review.request} data={data} client={client} initialMode={review.mode} onCancel={() => setReview(null)} onDecide={(input) => decide(review.request, input)} /> : null}
+      {checks ? <AttendanceCheckDialog checks={checks} zone={zone} client={client} onClose={() => setChecks(null)} /> : null}
+      {resettingPin ? (
+        <AttendanceConfirmDialog title="حذف رمز الدوام؟ يختار الموظف رمزاً جديداً عند أول تسجيل." onCancel={() => setResettingPin("")} onConfirm={() => {
+          setResettingPin("");
+          saved(client.resetPin(resettingPin)).catch((failure) => setError(failure instanceof Error ? failure.message : "تعذر حذف الرمز."));
+        }} />
+      ) : null}
+      {branchCode && data ? <BranchCodeDialog client={client} branches={data.branches} initialBranch={filters.branchId || session.branchId} onClose={() => setBranchCode(false)} /> : null}
       {editing && data ? (
         <PeriodDialog
           period={editing === "new" ? undefined : editing}
@@ -299,17 +319,18 @@ function TabButton({ current, value, count = 0, onOpen, children }: { current: T
   );
 }
 
-function requestColumns(zone: string): AttendanceColumn<AttendanceRequest>[] {
+function requestColumns(zone: string, rows: AttendanceRequest[]): AttendanceColumn<AttendanceRequest>[] {
   return [
     { title: "الموظف", text: (row) => row.employeeName },
     { title: "الفرع", text: (row) => row.branchName },
     { title: "اليوم", text: (row) => `${weekday(row.workDate)} ${shortDate(row.workDate)}`, sort: (row) => row.workDate },
     { title: "نوع الطلب", text: (row) => KIND_TEXT[row.kind] },
     { title: "الوقت المطلوب", text: (row) => requestedText(row, zone), render: (row) => <strong>{requestedText(row, zone)}</strong> },
+    ...(rows.some((row) => row.firstApprovedByName) ? [{ title: "الموافقة الأولى", text: (row: AttendanceRequest) => row.firstApprovedByName ?? "—" }] : []),
   ];
 }
 
-function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, onState, onOpen, onEmployee }: {
+function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, checks, onState, onOpen, onEmployee, onChecks }: {
   rows: DailyRow[];
   requests: number;
   incomplete: number;
@@ -317,6 +338,8 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, on
   zone: string;
   manyBranches: boolean;
   uses: string[];
+  checks: AttendanceCheck[];
+  onChecks: (checks: AttendanceCheck[]) => void;
   onState: (state: DailyState | "") => void;
   onOpen: (tab: Tab) => void;
   onEmployee: (id: string) => void;
@@ -329,6 +352,7 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, on
     { title: "الانصراف", text: (row) => clock(row.outAt, zone), sort: (row) => row.outAt },
     { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes },
     ...(uses.includes("late") ? [{ title: "التأخير", text: (row: DailyRow) => (row.late ? duration(row.late) : "—"), sort: (row: DailyRow) => row.late }] : []),
+    ...(checks.length ? [checkColumn((row: DailyRow) => checks.filter((check) => row.periods.some((period) => period.id === check.attendanceId)), onChecks)] : []),
     { title: "الحالة", text: (row) => DAILY_TEXT[row.state], render: (row) => <span className="attendance-badge" data-state={row.state}>{DAILY_TEXT[row.state]}</span> },
   ];
   const indicator = (value: DailyState | "", label: string, amount: number) => (
@@ -354,7 +378,7 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, on
 
 interface SummaryLine extends ReturnType<typeof summarize> { employeeId: string; name: string }
 
-function ReportView({ report, data, log, filters, matches, meta, onEmployee, onExport, onIssue, editButton }: {
+function ReportView({ report, data, log, filters, matches, meta, onEmployee, onChecks, onResetPin, onExport, onIssue, editButton }: {
   report: Report;
   data: ManagedAttendance;
   log: AttendanceLogEntry[];
@@ -362,6 +386,8 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
   matches: (row: { employeeId: string; branchId: string | null }, name: string) => boolean;
   meta: string[];
   onEmployee: (id: string) => void;
+  onChecks: (checks: AttendanceCheck[]) => void;
+  onResetPin: (employeeId: string) => void;
   onExport: (sheet: PrintReport) => Promise<void>;
   onIssue: (issue: AttendanceIssue) => void;
   editButton: (period: AttendancePeriod) => ReactNode;
@@ -383,6 +409,7 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
     const name = employee?.name ?? periods[0]?.employeeName ?? "";
     const summary = summarize(periods, requests);
     const rows = [...periods].filter((period) => !filters.state || period.state === filters.state).sort((a, b) => a.inAt.localeCompare(b.inAt));
+    const checksOf = (period: AttendancePeriod) => (data.checks ?? []).filter((check) => check.attendanceId === period.id);
     const facts: [string, string][] = [
       ["أيام العمل", daysText(summary.workDays)],
       ["إجمالي ساعات العمل", summary.completedMinutes ? hoursText(summary.completedMinutes) : "—"],
@@ -398,12 +425,15 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
       { title: "الحضور", text: (row) => clock(row.inAt, zone) },
       { title: "الانصراف", text: (row) => clock(row.outAt, zone) },
       { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes },
+      ...(rows.some((row) => row.breakMinutes) ? [{ title: "الاستراحة", text: (row: AttendancePeriod) => (row.breakMinutes ? duration(row.breakMinutes) : "—"), sort: (row: AttendancePeriod) => row.breakMinutes ?? 0 }] : []),
       { title: "الحالة", text: (row) => PERIOD_TEXT[row.state], render: (row) => <PeriodBadge period={row} /> },
+      ...(rows.some((row) => checksOf(row).length) ? [checkColumn(checksOf, onChecks)] : []),
       ...(rows.some(isCorrected) ? [{ title: "المصدر", text: sourceText }] : []),
     ];
     return (
       <>
         <div className="cash-errors-statement-head"><h2>{name}</h2>{tools(reportOf(`كشف دوام ${name}`, meta, columns, rows, facts))}</div>
+        {isOn(data.settings, "pin") ? <div className="cash-errors-tools attendance-tools"><button type="button" onClick={() => onResetPin(filters.employeeId)}><KeyRound aria-hidden="true" />نسي رمز الدوام</button></div> : null}
         <div className="cash-errors-cards attendance-cards">
           {facts.map(([label, value]) => <article key={label}><span>{label}</span><strong>{value}</strong></article>)}
         </div>
@@ -444,7 +474,7 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
       { title: "الموظف", text: (row) => row.name },
       amount("المطلوب", (line) => line.required, duration),
       amount("الفعلي", (line) => line.actual, duration),
-      { title: "الفرق", text: (row) => (row.open ? `غير نهائي (${row.open})` : signed(row.actual - row.required)), sort: (row) => (row.open ? null : row.actual - row.required), total: open ? "غير نهائي" : signed(total((line) => line.actual - line.required)) },
+      { title: "الفرق", text: (row) => (row.open ? `غير نهائي (${row.open})` : row.actual === row.required ? "مطابق" : signed(row.actual - row.required)), sort: (row) => (row.open ? null : row.actual - row.required), total: open ? "غير نهائي" : signed(total((line) => line.actual - line.required)) },
     ] : [
       { title: "الموظف", text: (row) => row.name },
       ...(uses("absence") ? [amount("أيام الغياب", (line) => line.absent)] : []),
@@ -459,6 +489,35 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
         {tools(reportOf(REPORTS[report], meta, columns, lines))}
         <p className="attendance-hint">{report === "compare" ? "حتى أمس. " : ""}{open ? "أيام فيها دوام غير مكتمل أو طلب معلق لا نتيجة نهائية لها حتى تُراجع. " : ""}للمراجعة فقط، ولا يُخصم شيء من الراتب.</p>
         <div className="attendance-results"><AttendanceTable columns={columns} rows={lines} rowKey={(row) => row.employeeId} empty="لا توجد أيام محتسبة في هذه الفترة." onRow={(row) => onEmployee(row.employeeId)} /></div>
+      </>
+    );
+  }
+
+  if (report === "sales") {
+    const rows = (data.comparisons ?? []).filter((row) => matches(row, row.employeeName));
+    const first = rows.some((row) => row.firstSale);
+    const last = rows.some((row) => row.lastSale);
+    const gap = (minutes: number | null, far: boolean) => (far ? <strong className="attendance-outside">{gapText(minutes)}</strong> : gapText(minutes));
+    const columns: AttendanceColumn<AttendanceComparison>[] = [
+      { title: "الموظف", text: (row) => row.employeeName },
+      { title: "اليوم", text: (row) => `${weekday(row.date)} ${shortDate(row.date)}`, sort: (row) => row.date },
+      { title: "الحضور", text: (row) => clock(row.inAt, zone) },
+      ...(first ? [
+        { title: "أول بيع", text: (row: AttendanceComparison) => clock(row.firstSale, zone) },
+        { title: "أول بيع عن الحضور", text: (row: AttendanceComparison) => gapText(row.firstGap), sort: (row: AttendanceComparison) => row.firstGap, render: (row: AttendanceComparison) => gap(row.firstGap, row.firstFar) },
+      ] : []),
+      ...(last ? [
+        { title: "آخر بيع", text: (row: AttendanceComparison) => clock(row.lastSale, zone) },
+        { title: "الانصراف", text: (row: AttendanceComparison) => clock(row.outAt, zone) },
+        { title: "الانصراف عن آخر بيع", text: (row: AttendanceComparison) => gapText(row.lastGap), sort: (row: AttendanceComparison) => row.lastGap, render: (row: AttendanceComparison) => gap(row.lastGap, row.lastFar) },
+      ] : []),
+      { title: "عدد المبيعات", text: (row) => String(row.sales), sort: (row) => row.sales },
+    ];
+    return (
+      <>
+        {tools(reportOf(REPORTS.sales, meta, columns, rows))}
+        <p className="attendance-hint">للسؤال فقط، ولا يغيّر الدوام. من لم يبع في ذلك اليوم لا يظهر هنا.</p>
+        <div className="attendance-results"><AttendanceTable columns={columns} rows={rows} rowKey={(row) => `${row.employeeId}${row.date}`} empty="لا توجد أيام للمقارنة في هذه الفترة." /></div>
       </>
     );
   }

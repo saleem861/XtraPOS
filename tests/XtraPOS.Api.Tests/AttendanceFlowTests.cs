@@ -84,20 +84,20 @@ public sealed class AttendanceFlowTests
         if (await OpenAsync("AttendanceFingerprint") is not var (central, desk)) return;
         await using var _ = central;
         var asked = 0;
-        Func<Task> refuse = () => { asked++; throw new AttendanceException("أكّد ببصمتك لتسجيل الدوام.", 403); };
+        Func<Task<bool>> confirm = () => { asked++; throw new AttendanceException("أكّد ببصمتك لتسجيل الدوام.", 403); };
         var key = Guid.NewGuid();
-        Assert.Equal(403, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, refuse))).StatusCode);
+        Assert.Equal(403, (await desk.FailsAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, new(null, confirm)))).StatusCode);
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
 
-        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, () => Task.CompletedTask));
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, new(null, () => Task.FromResult(true))));
         // الحركة نفسها بعد انقطاع: سُجلت ببصمتها، فلا تُطلب ثانية ولا تتكرر.
-        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, refuse));
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("in", key, null, null, null), CancellationToken.None, new(null, confirm)));
         Assert.Equal(1, asked);
         Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.StaffAttendance;"));
 
         // أوقفها المدير: السحب وحده.
         await desk.SaveAsync(("fingerprint", false, null));
-        await desk.RunAsync(service => service.PunchAsync(Employee, new("out", Guid.NewGuid(), null, null, null), CancellationToken.None, refuse));
+        await desk.RunAsync(service => service.PunchAsync(Employee, new("out", Guid.NewGuid(), null, null, null), CancellationToken.None, new(null, confirm)));
         Assert.Equal(1, asked);
     }
 

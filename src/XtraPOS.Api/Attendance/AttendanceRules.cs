@@ -19,6 +19,10 @@ public sealed record AttendancePeriod
     public DateTime? OriginalOut { get; init; }
     public DateTime? ConfirmedOpenAt { get; init; }
     public bool NeedsReview { get; init; }
+    /// <summary>دقائق الاستراحات المنتهية. المدة نفسها لا تُنقص منها.</summary>
+    public int BreakMinutes { get; init; }
+    /// <summary>بداية استراحة جارية.</summary>
+    public DateTime? BreakSince { get; init; }
     /// <summary>Completed أو Working أو Incomplete أو Estimated.</summary>
     public string State { get; init; } = "";
     /// <summary>دقائق الفترة المكتملة، أو الجارية حتى الآن. الناقصة بلا مدة (لا تُعد صفراً).</summary>

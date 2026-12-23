@@ -1,3 +1,4 @@
+import { leaveOnLogout } from "../attendance/autoPunch";
 import { Home, LogOut, UserRound } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useState, type FormEvent } from "react";
@@ -192,6 +193,7 @@ export function CentralHostApp({
   }
 
   async function logout(session: DeviceSession) {
+    await leaveOnLogout(session);
     await saveSignedIn(session.deviceId, null).catch(() => undefined);
     if (isOnline()) await orUnreachable(followerLogout(session)).catch(() => undefined);
     setView({ kind: "login", session });

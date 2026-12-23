@@ -90,7 +90,7 @@ export function AttendanceLogScreen({ session, user, onBack }: { session: Device
     { title: "التاريخ", text: (row) => shortDate(row.workDate), sort: (row) => row.inAt, render: (row) => <>{shortDate(row.workDate)}<small className="cash-errors-sub">{weekday(row.workDate)}</small></> },
     { title: "الحضور", text: (row) => clock(row.inAt, zone) },
     { title: "الانصراف", text: (row) => clock(row.outAt, zone), render: (row) => <>{clock(row.outAt, zone)}{nextDay(row) ? <small className="cash-errors-sub">اليوم التالي</small> : null}</> },
-    { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes },
+    { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes, render: (row) => <>{duration(row.minutes)}{row.breakMinutes ? <small className="cash-errors-sub">استراحة {duration(row.breakMinutes)}</small> : null}</> },
     { title: "الحالة", text: (row) => PERIOD_TEXT[row.state], render: (row) => <PeriodBadge period={row} /> },
   ];
 
@@ -156,7 +156,7 @@ export function AttendanceLogScreen({ session, user, onBack }: { session: Device
                       <strong>{KIND_TEXT[request.kind]}</strong>
                       <span>{weekday(request.workDate)} {shortDate(request.workDate)} · {requestedText(request, zone)}</span>
                       {request.decisionNote && request.status !== "Pending" ? <span>{request.status === "Rejected" ? "سبب الرفض: " : ""}{request.decisionNote}</span> : null}
-                      <small>أُرسل {stampIn(request.createdAt, zone)}{request.decidedByName ? ` · ${request.decidedByName}` : ""}</small>
+                      <small>أُرسل {stampIn(request.createdAt, zone)}{request.decidedByName ? ` · ${request.decidedByName}` : request.firstApprovedByName ? ` · وافق ${request.firstApprovedByName} وينتظر المدير` : ""}</small>
                     </div>
                     <span className="attendance-badge" data-state={request.status}>{STATUS_TEXT[request.status]}</span>
                     {request.status === "Pending" && isOn(mine.settings, "cancelRequests") ? <button type="button" className="cash-errors-row-action" onClick={() => void cancel(request)}>إلغاء الطلب</button> : null}

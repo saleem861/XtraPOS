@@ -264,6 +264,9 @@ public sealed class CentralMigrationRunner
     // «الدوام»: دخول الموظف وخروجه من التطبيق (المالك 23 ديسمبر 2026). Same SQL file as branch 089. New tables.
     public const string AttendanceMigrationId = "092_CentralAttendance";
     public const string AttendanceMigrationName = "Staff attendance (clock in and out)";
+    // التحقق والاستراحات ورمز الدوام وإثبات الطلب. نفس الملف على المركز (094) والفرع (091). إضافي.
+    public const string AttendanceChecksMigrationId = "094_CentralAttendanceChecks";
+    public const string AttendanceChecksMigrationName = "Attendance breaks, optional punch checks, personal code and request evidence";
     // مجموعات الدوام وتاريخ سريان إعداداته. Same SQL file as branch 090. Additive.
     public const string AttendancePoliciesMigrationId = "093_CentralAttendancePolicies";
     public const string AttendancePoliciesMigrationName = "Attendance groups and effective dates";
@@ -364,6 +367,7 @@ public sealed class CentralMigrationRunner
         (SalaryAdvanceDestinationMigrationId, SalaryAdvanceDestinationMigrationName, "XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql"),
         (AttendanceMigrationId, AttendanceMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendance.sql"),
         (AttendancePoliciesMigrationId, AttendancePoliciesMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendancePolicies.sql"),
+        (AttendanceChecksMigrationId, AttendanceChecksMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
     ];
 
     private static readonly string ApplicationVersion =

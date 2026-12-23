@@ -4,7 +4,7 @@ using XtraPOS.Api.Membership;
 
 namespace XtraPOS.Api.Attendance;
 
-public sealed class AttendanceException(string message, int statusCode = StatusCodes.Status400BadRequest, object? details = null) : Exception(message)
+public class AttendanceException(string message, int statusCode = StatusCodes.Status400BadRequest, object? details = null) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
     /// <summary>معلومات للشاشة (مثل الدوام السابق المفتوح).</summary>
@@ -29,6 +29,8 @@ internal static class AttendanceStore
                 case bool flag: command.Parameters.Add(name, SqlDbType.Bit).Value = flag; break;
                 case int number: command.Parameters.Add(name, SqlDbType.Int).Value = number; break;
                 case string text: command.Parameters.Add(name, SqlDbType.NVarChar, -1).Value = text; break;
+                case decimal amount: command.Parameters.AddWithValue(name, amount); break;
+                case byte[] bytes: command.Parameters.Add(name, SqlDbType.VarBinary, -1).Value = bytes; break;
                 case null: command.Parameters.AddWithValue(name, DBNull.Value); break;
                 default: throw new ArgumentException($"Unsupported parameter {name}.");
             }
@@ -78,8 +80,10 @@ internal static class AttendanceStore
             Command(central, transaction,
                 $"""
                  SELECT period.AttendanceID, period.EmployeeID, period.EmployeeName, period.BranchID, period.BranchName, period.WorkDate, period.InAt, period.OutAt,
-                        period.InSource, period.OutSource, period.OriginalIn, period.OriginalOut, period.ConfirmedOpenAt, period.NeedsReview
+                        period.InSource, period.OutSource, period.OriginalIn, period.OriginalOut, period.ConfirmedOpenAt, period.NeedsReview, rest.Seconds, rest.OpenAt
                  FROM dbo.StaffAttendance AS period
+                 OUTER APPLY (SELECT SUM(CASE WHEN pause.EndAt IS NULL THEN 0 ELSE DATEDIFF(SECOND, pause.StartAt, pause.EndAt) END) AS Seconds, MAX(CASE WHEN pause.EndAt IS NULL THEN pause.StartAt END) AS OpenAt
+                              FROM dbo.StaffAttendanceBreaks AS pause WHERE pause.AttendanceID = period.AttendanceID) AS rest
                  WHERE period.Voided = 0 AND {where}
                  ORDER BY period.InAt DESC;
                  """, values),
@@ -99,6 +103,8 @@ internal static class AttendanceStore
                 OriginalOut = UtcOrNull(reader, 11),
                 ConfirmedOpenAt = UtcOrNull(reader, 12),
                 NeedsReview = reader.GetBoolean(13),
+                BreakMinutes = reader.IsDBNull(14) ? 0 : reader.GetInt32(14) / 60,
+                BreakSince = UtcOrNull(reader, 15),
             },
             cancellationToken);
         return rows.Select(period => AttendanceRules.Evaluate(period, now, today, shifts)).ToList();
@@ -107,7 +113,7 @@ internal static class AttendanceStore
     public sealed record Request(
         Guid Id, Guid EmployeeId, string EmployeeName, Guid BranchId, string BranchName, Guid? AttendanceId, string Kind, DateOnly WorkDate,
         DateTime? OldIn, DateTime? OldOut, DateTime? NewIn, DateTime? NewOut, string? Reason, string Status, DateTime CreatedAt,
-        DateTime? DecidedAt, string? DecidedByName, string? DecisionNote, DateTime? SeenAt);
+        DateTime? DecidedAt, string? DecidedByName, string? DecisionNote, DateTime? SeenAt, bool HasEvidence = false, Guid? FirstApprovedById = null, string? FirstApprovedByName = null);
 
     public static Task<List<Request>> RequestsAsync(
         SqlConnection central, SqlTransaction? transaction, string where, CancellationToken cancellationToken, params (string Name, object? Value)[] values) =>
@@ -116,7 +122,8 @@ internal static class AttendanceStore
                 $"""
                  SELECT request.RequestID, request.EmployeeID, request.EmployeeName, request.BranchID, request.BranchName, request.AttendanceID, request.Kind, request.WorkDate,
                         request.OldIn, request.OldOut, request.NewIn, request.NewOut, request.Reason, request.Status, request.CreatedAt,
-                        request.DecidedAt, request.DecidedByName, request.DecisionNote, request.SeenAt
+                        request.DecidedAt, request.DecidedByName, request.DecisionNote, request.SeenAt,
+                        CASE WHEN request.EvidenceType IS NULL THEN 0 ELSE 1 END, request.FirstApprovedByID, request.FirstApprovedByName
                  FROM dbo.StaffAttendanceRequests AS request
                  WHERE {where}
                  ORDER BY request.CreatedAt DESC;
@@ -125,7 +132,7 @@ internal static class AttendanceStore
                 reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetGuid(3), reader.GetString(4),
                 reader.IsDBNull(5) ? null : reader.GetGuid(5), reader.GetString(6), DateOnly.FromDateTime(reader.GetDateTime(7)),
                 UtcOrNull(reader, 8), UtcOrNull(reader, 9), UtcOrNull(reader, 10), UtcOrNull(reader, 11), Text(reader, 12), reader.GetString(13), Utc(reader, 14),
-                UtcOrNull(reader, 15), Text(reader, 16), Text(reader, 17), UtcOrNull(reader, 18)),
+                UtcOrNull(reader, 15), Text(reader, 16), Text(reader, 17), UtcOrNull(reader, 18), reader.GetInt32(19) == 1, reader.IsDBNull(20) ? null : reader.GetGuid(20), Text(reader, 21)),
             cancellationToken);
 
     public static async Task<AttendanceSettings> LoadSettingsAsync(SqlConnection central, SqlTransaction? transaction, Guid business, CancellationToken cancellationToken)

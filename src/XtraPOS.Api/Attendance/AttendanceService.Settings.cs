@@ -31,6 +31,12 @@ public sealed partial class AttendanceService
             "SELECT GroupID, EmployeeID FROM dbo.StaffAttendanceGroupMembers WHERE BusinessID = @business AND ToDate IS NULL;", ("@business", actor.BusinessId)),
             reader => (Group: reader.GetGuid(0), Employee: reader.GetGuid(1)), cancellationToken);
 
+        // ما يُختار منه في «الأجهزة المعتمدة»، والفروع التي ينقصها الموقع.
+        var devices = await ListAsync(Command(central, null,
+            $"SELECT device.DeviceID, device.DeviceName, device.BranchID FROM dbo.Devices AS device INNER JOIN dbo.Branches AS branch ON branch.BranchID = device.BranchID WHERE branch.BusinessID = @business AND device.IsActive = 1 AND {string.Format(Scope, "branch")} ORDER BY device.DeviceName;", values),
+            reader => new { id = reader.GetGuid(0), name = reader.GetString(1), branchId = reader.GetGuid(2) }, cancellationToken);
+        var located = (await ListAsync(Command(central, null, "SELECT BranchID FROM dbo.Branches WHERE BusinessID = @business AND Latitude IS NOT NULL AND Longitude IS NOT NULL;", ("@business", actor.BusinessId)),
+            reader => reader.GetGuid(0), cancellationToken)).ToHashSet();
         var general = policy.GeneralOn(today);
         var (own, inherited) = (scope ?? AttendancePolicy.General, scopeId) switch
         {
@@ -54,7 +60,8 @@ public sealed partial class AttendanceService
             // العامة: كل القيم. المخصصة: ما حُدد في هذا النطاق وحده، وما سواه من inherited.
             values = scope is null or AttendancePolicy.General ? own.Effective() : own.Saved,
             inherited = inherited.Effective(),
-            branches = branches.Select(branch => new { branch.Id, branch.Name, custom = Has(AttendancePolicy.Branch, branch.Id) }),
+            branches = branches.Select(branch => new { branch.Id, branch.Name, custom = Has(AttendancePolicy.Branch, branch.Id), hasLocation = located.Contains(branch.Id) }),
+            devices,
             groups = groups.Select(group => new
             {
                 group.Id, group.Name, group.Priority, custom = Has(AttendancePolicy.Group, group.Id), members = members.Where(member => member.Group == group.Id).Select(member => member.Employee),
@@ -63,7 +70,8 @@ public sealed partial class AttendanceService
         };
     }
 
-    private static bool CanEdit(bool all, string? scope, AttendanceSettings general) => all || (scope == AttendancePolicy.Branch && general.On("supervisorSettings"));
+    private static bool CanEdit(bool all, string? scope, AttendanceSettings general) =>
+        all || (scope == AttendancePolicy.Branch && general.On("supervisorSettings")) || (scope is null or AttendancePolicy.General && general.On("supervisorGeneral"));
 
     /// <param name="from">تاريخ السريان. الافتراضي اليوم؛ والأقدم إجراء صريح للمدير يغيّر نتائج الأيام من ذلك التاريخ.</param>
     public async Task<object> SaveSettingsAsync(

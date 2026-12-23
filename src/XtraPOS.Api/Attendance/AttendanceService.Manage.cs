@@ -80,7 +80,53 @@ public sealed partial class AttendanceService
     private static List<string> Used(AttendancePolicy policy, List<AttendanceDay> days) =>
         Counted.Where(key => days.Any(day => policy.On(day.Date, day.EmployeeId, day.BranchId).On(key))).ToList();
 
-    public async Task<object> ManageAsync(PosDeviceContext actor, bool all, DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
+    /// <summary>«مسؤول بديل للموافقة»: يرى طلبات فروعه ويبت فيها، ولا يرى سواها.</summary>
+    public async Task<bool> IsApproverAsync(PosDeviceContext actor, CancellationToken cancellationToken)
+    {
+        await using var central = await OpenDatabaseAsync(cancellationToken);
+        return (await LoadSettingsAsync(central, null, actor.BusinessId, cancellationToken)).Lists("approvers", actor.UserId.ToString());
+    }
+
+    private static Task<List<(Guid Employee, int Count)>> ForgottenAsync(SqlConnection central, (string, object?)[] scope, DateOnly today, CancellationToken cancellationToken) =>
+        ListAsync(Command(central, null,
+            $"SELECT request.EmployeeID, COUNT(*) FROM dbo.StaffAttendanceRequests AS request WHERE request.BusinessID = @business AND request.Kind <> N'Fix' AND request.Status IN (N'Pending', N'Approved') AND request.WorkDate >= @month AND {string.Format(Scope, "request")} GROUP BY request.EmployeeID;",
+            [.. scope, ("@month", new DateOnly(today.Year, today.Month, 1))]), reader => (reader.GetGuid(0), reader.GetInt32(1)), cancellationToken);
+
+    /// <summary>من سجّل في فرع خارج نطاق المشرف: يُعرف أنه سجّل، بلا وقت ولا فرع.</summary>
+    private static async Task<HashSet<(Guid Employee, DateOnly Date)>> ElsewhereAsync(SqlConnection central, (string, object?)[] scope, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        (await ListAsync(Command(central, null,
+            $"SELECT DISTINCT period.EmployeeID, period.WorkDate FROM dbo.StaffAttendance AS period WHERE period.BusinessID = @business AND period.Voided = 0 AND period.WorkDate BETWEEN @from AND @to AND NOT {string.Format(Scope, "period")};",
+            [.. scope, ("@from", from), ("@to", to)]),
+            reader => (Employee: reader.GetGuid(0), Date: DateOnly.FromDateTime(reader.GetDateTime(1))), cancellationToken)).ToHashSet();
+
+    public sealed record Comparison(Guid EmployeeId, string EmployeeName, Guid BranchId, DateOnly Date, DateTime InAt, DateTime? FirstSale, int? FirstGap, bool FirstFar, DateTime? OutAt, DateTime? LastSale, int? LastGap, bool LastFar, int Sales);
+
+    /// <summary>أول حضور وآخر انصراف مقابل أول وآخر بيع. الفرق سبب للسؤال فقط: من لا يبيع لا يظهر، ولا يتغير دوام أحد.</summary>
+    private static List<Comparison> Compare(AttendancePolicy policy, List<AttendancePeriod> periods, List<ActivityRow> activity)
+    {
+        var sales = activity.ToDictionary(row => (row.EmployeeId, row.Date));
+        var rows = new List<Comparison>();
+        foreach (var day in periods.GroupBy(period => (period.EmployeeId, period.WorkDate)))
+        {
+            if (!sales.TryGetValue(day.Key, out var sold)) continue;
+            var first = day.MinBy(period => period.InAt)!;
+            var last = day.MaxBy(period => period.InAt)!;
+            var settings = policy.On(day.Key.WorkDate, day.Key.EmployeeId, first.BranchId);
+            var (inLimit, outLimit) = (settings.Number("compareFirst"), settings.Number("compareLast"));
+            if (inLimit is null && outLimit is null) continue;
+            // دوام امتد لليوم التالي: بيع ما بعد منتصف الليل في يوم آخر، فلا يُقارن الانصراف.
+            var outAt = last.State == AttendanceRules.Completed && AttendanceRules.LocalDay(last.OutAt!.Value, Zone) == day.Key.WorkDate ? last.OutAt : null;
+            int? firstGap = inLimit is null ? null : (int)Math.Round((sold.First - first.InAt).TotalMinutes);
+            int? lastGap = outLimit is null || outAt is null ? null : (int)Math.Round((outAt.Value - sold.Last).TotalMinutes);
+            rows.Add(new(day.Key.EmployeeId, first.EmployeeName, first.BranchId, day.Key.WorkDate, first.InAt, inLimit is null ? null : sold.First, firstGap, Math.Abs(firstGap ?? 0) > inLimit,
+                outAt, outLimit is null ? null : sold.Last, lastGap, Math.Abs(lastGap ?? 0) > outLimit, sold.Count));
+        }
+
+        return rows;
+    }
+
+    /// <param name="onlyRequests">مسؤول بديل: الطلبات وحدها.</param>
+    public async Task<object> ManageAsync(PosDeviceContext actor, bool all, DateOnly? from, DateOnly? to, CancellationToken cancellationToken, bool onlyRequests = false)
     {
         await using var central = await OpenDatabaseAsync(cancellationToken);
         await CloseStaleAsync(central, actor.BusinessId, cancellationToken);
@@ -98,17 +144,28 @@ public sealed partial class AttendanceService
         // دوام بدأ أمس وما زال جارياً يظهر مع حضور اليوم، والناقص السابق يظهر مهما كانت الفترة المعروضة.
         var unfinished = await PeriodsAsync(central, null, $"period.BusinessID = @business AND (period.OutAt IS NULL OR period.NeedsReview = 1) AND {string.Format(Scope, "period")}", now, shifts, cancellationToken, scope);
         var requests = await RequestsAsync(central, null, $"request.BusinessID = @business AND (request.Status = N'Pending' OR request.WorkDate BETWEEN @from AND @to) AND {string.Format(Scope, "request")}", cancellationToken, range);
-        var monthStart = new DateOnly(today.Year, today.Month, 1);
-        var forgotThisMonth = await ListAsync(Command(central, null,
-            $"SELECT request.EmployeeID, COUNT(*) FROM dbo.StaffAttendanceRequests AS request WHERE request.BusinessID = @business AND request.Kind <> N'Fix' AND request.Status IN (N'Pending', N'Approved') AND request.WorkDate >= @month AND {string.Format(Scope, "request")} GROUP BY request.EmployeeID;",
-            [.. scope, ("@month", monthStart)]), reader => new { employeeId = reader.GetGuid(0), count = reader.GetInt32(1) }, cancellationToken);
-
-        // من سجّل في فرع خارج نطاق المشرف: يُعرف أنه سجّل، بلا وقت ولا فرع.
-        var elsewhere = await ListAsync(Command(central, null,
-            $"SELECT DISTINCT period.EmployeeID, period.WorkDate FROM dbo.StaffAttendance AS period WHERE period.BusinessID = @business AND period.Voided = 0 AND period.WorkDate BETWEEN @from AND @to AND NOT {string.Format(Scope, "period")};", range),
-            reader => (Employee: reader.GetGuid(0), Date: DateOnly.FromDateTime(reader.GetDateTime(1))), cancellationToken);
         var policy = await LoadPolicyAsync(central, null, actor.BusinessId, cancellationToken);
-        var days = Days(policy, employees, periods, requests, elsewhere.ToHashSet(), start, end, now);
+        if (onlyRequests)
+        {
+            return new
+            {
+                now, today, from = start, to = end, timeZone = ZoneId, all = false, onlyRequests = true, selfId = actor.UserId, canManual = false, settings = settings.Effective(), branches,
+                employees = employees.Where(employee => requests.Any(request => request.EmployeeId == employee.Id)),
+                periods = Array.Empty<object>(), working = Array.Empty<object>(), incomplete = Array.Empty<object>(), requests, forgotThisMonth = Array.Empty<object>(),
+                elsewhere = Array.Empty<Guid>(), days = Array.Empty<object>(), uses = Array.Empty<string>(), checks = Array.Empty<object>(), comparisons = Array.Empty<object>(),
+            };
+        }
+
+        await ForgetOldChecksAsync(central, actor.BusinessId, policy.GeneralOn(today), cancellationToken);
+        var forgotten = await ForgottenAsync(central, scope, today, cancellationToken);
+        var elsewhere = await ElsewhereAsync(central, scope, start, end, cancellationToken);
+        var days = Days(policy, employees, periods, requests, elsewhere, start, end, now);
+        var shown = periods.Concat(unfinished).Select(period => period.Id).ToHashSet();
+        var checks = shown.Count == 0 ? [] : (await ChecksAsync(central, actor.BusinessId,
+                AttendanceRules.ToUtc(start.AddDays(-1), "00:00", Zone)!.Value, AttendanceRules.ToUtc(end.AddDays(3), "00:00", Zone)!.Value, cancellationToken))
+            .Where(check => check.AttendanceId is Guid period && shown.Contains(period)).ToList();
+        var compared = policy.Uses("compareFirst") || policy.Uses("compareLast")
+            ? Compare(policy, periods, await ActivityAsync(central, actor.BusinessId, start, end, cancellationToken)) : [];
 
         return new
         {
@@ -127,7 +184,10 @@ public sealed partial class AttendanceService
             working = unfinished.Where(period => period.State == AttendanceRules.Working),
             incomplete = unfinished.Where(period => period.State is AttendanceRules.Incomplete or AttendanceRules.Estimated),
             requests,
-            forgotThisMonth,
+            forgotThisMonth = forgotten.Select(entry => new { employeeId = entry.Employee, count = entry.Count }),
+            checks,
+            comparisons = compared,
+            onlyRequests = false,
             elsewhere = elsewhere.Select(entry => entry.Employee).Distinct(),
             days,
             // أي الأعمدة والتقارير تظهر: المفعّل في أي نطاق (عام أو فرع أو مجموعة أو موظف).
@@ -187,6 +247,13 @@ public sealed partial class AttendanceService
         {
             var settings = await LoadSettingsAsync(central, transaction, actor.BusinessId, cancellationToken);
             var now = await NowAsync(central, transaction, cancellationToken);
+            if (!all && settings.On("managerApproval") && settings.On("requireApproval"))
+            {
+                await FirstApprovalAsync(central, transaction, actor, request, decision, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return new { message = "سُجلت موافقتك، وينتظر الطلب موافقة المدير." };
+            }
+
             var (inAt, outAt) = (request.NewIn, request.NewOut);
             // «التعديل والموافقة»: أوقات المسؤول بدل المطلوبة، ويبقى الطلب الأصلي محفوظاً كما هو.
             if (!string.IsNullOrWhiteSpace(decision.InTime) || !string.IsNullOrWhiteSpace(decision.OutTime))
@@ -205,6 +272,16 @@ public sealed partial class AttendanceService
         await transaction.CommitAsync(cancellationToken);
         logger.LogInformation("Attendance request {Request} {Action} by {User}.", requestId, decision.Action, actor.UserId);
         return new { message = decision.Action == "approve" ? "تمت الموافقة على الطلب." : "رُفض الطلب." };
+    }
+
+    /// <summary>«اشتراط موافقة المدير بعد المشرف»: موافقة المشرف تُسجَّل ولا تغيّر الدوام.</summary>
+    private static async Task FirstApprovalAsync(SqlConnection central, SqlTransaction transaction, PosDeviceContext actor, Request request, DecisionRequest decision, CancellationToken cancellationToken)
+    {
+        if (request.FirstApprovedById is not null) throw new AttendanceException("وافق المشرف على هذا الطلب، وينتظر المدير.", StatusCodes.Status409Conflict);
+        if (!string.IsNullOrWhiteSpace(decision.InTime) || !string.IsNullOrWhiteSpace(decision.OutTime)) throw new AttendanceException("تعديل الوقت للمدير. وافق على الطلب كما هو أو ارفضه.", StatusCodes.Status403Forbidden);
+        await RunAsync(Command(central, transaction,
+            "UPDATE dbo.StaffAttendanceRequests SET FirstApprovedByID = @actor, FirstApprovedByName = @name, FirstApprovedAt = SYSUTCDATETIME() WHERE RequestID = @id AND Status = N'Pending';",
+            ("@actor", actor.UserId), ("@name", actor.DisplayName), ("@id", request.Id)), cancellationToken);
     }
 
     /// <summary>إضافة حركة يدوية أو تعديل فترة مسجلة. السبب إلزامي، ولا يعدّل أحد دوامه بنفسه.</summary>
