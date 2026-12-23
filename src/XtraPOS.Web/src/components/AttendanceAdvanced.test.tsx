@@ -129,6 +129,50 @@ describe("optional checks", () => {
   });
 });
 
+describe("outside the branch and the map", () => {
+  it("records a far punch and tells the employee until dismissed", async () => {
+    stub((call) => ({ body: call.path === "/punch" ? { ...working(), outsideMeters: 785 } : mine() }));
+    render(<Card />);
+    await swipe("اسحب لتسجيل الحضور", -100);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("تم تسجيل حضورك");
+    expect(alert.textContent).toContain("خارج الفرع بنحو 790 متر");
+    expect(screen.getByText("على رأس العمل")).toBeTruthy();
+    fireEvent.click(within(alert).getByRole("button", { name: "حسناً" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sets a branch's place on the map without standing in it, and only after the pin is moved", async () => {
+    const data = {
+      canEdit: true, canEditAll: true, today: "2026-12-23", scope: "General", id: null, levels: [], inherited: {}, groups: [], employees: [],
+      branches: [{ id: "b1", name: "الأول", custom: false, hasLocation: true, latitude: 32.31, longitude: 35.03 }, { id: "b2", name: "الثاني", custom: false, hasLocation: false }],
+      definitions: [{ key: "location", section: "التحقق", label: "الموقع", default: false, valueKind: "number", valueLabel: "النطاق", defaultValue: "150", min: 30, max: 5000, general: false, needs: null }],
+      values: { location: on("60") },
+    } as unknown as AttendanceSettings;
+    const calls = stub((call) => ({ body: call.method === "PUT" ? { message: "" } : data }));
+    render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "موقع الثاني على الخريطة" }));
+    const dialog = screen.getByRole("dialog", { name: "موقع الثاني" });
+    expect(dialog.textContent).toContain("تبدأ الخريطة من الأول");
+    expect(dialog.textContent).toContain("60 متر");
+    const save = within(dialog).getByRole("button", { name: "تثبيت الموقع" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    const map = within(dialog).getByRole("application");
+    for (const [type, clientX] of [["pointerdown", 200], ["pointermove", 100], ["pointerup", 100]] as const) {
+      fireEvent(map, Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1 }));
+    }
+    fireEvent.click(save);
+    await screen.findByText("ثُبّت موقع الثاني.");
+    const sent = calls.at(-1)!;
+    expect(sent.path).toBe("/manage/branches/b2/location");
+    // سُحبت الخريطة 100 بكسل إلى اليسار: المكان إلى الشرق على خط العرض نفسه.
+    expect(sent.body!.latitude).toBeCloseTo(32.31, 6);
+    expect(sent.body!.longitude).toBeCloseTo(35.03 + (100 * 360) / (256 * 2 ** 16), 6);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getAllByText("موقعه محفوظ")).toHaveLength(2);
+  });
+});
+
 describe("offline, breaks and automatic punches", () => {
   it("keeps a swipe made without a connection and sends it once the connection is back", async () => {
     let online = false;

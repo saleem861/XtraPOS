@@ -1,7 +1,7 @@
-import { CalendarClock, CircleCheck, Coffee, X } from "lucide-react";
+import { CalendarClock, CircleCheck, Coffee, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceError, createAttendanceClient, type AttendanceClient, type AttendancePeriod, type MyAttendance, type PasskeyOptions, type PunchInput, type PunchProof, type RequestKind } from "../api/attendance";
-import type { GeoPoint } from "../api/branchLocations";
+import { formatDistance, type GeoPoint } from "../api/branchLocations";
 import { clock, clock12, dayIn, daysText, duration, hoursText, isOn, monthTitle, startPending } from "../attendance/attendanceRules";
 import { rememberLeaving, shouldEnter } from "../attendance/autoPunch";
 import { offlinePunches, type OfflinePunches } from "../attendance/offlinePunches";
@@ -80,7 +80,12 @@ export function useMyAttendance(session: DeviceSession, userId = ""): MyAttendan
   return { session, client, owner, offline, refused, mine, error, serverNow, apply, load };
 }
 
-interface Notice { text: string; kind: "ok" | "error"; renew?: boolean; ask?: boolean }
+interface Notice { text: string; kind: "ok" | "error" | "outside"; renew?: boolean; ask?: boolean }
+
+/** خارج نطاق الفرع: سُجّلت الحركة، والتنبيه يبقى ظاهراً حتى يغلقه الموظف. */
+const recorded = (text: string, next: MyAttendance): Notice => (next.outsideMeters == null ? { kind: "ok", text }
+  : { kind: "outside", text: `${text}، لكنك خارج الفرع بنحو ${formatDistance(next.outsideMeters)}. يظهر ذلك للمسؤول.` });
+
 interface PunchOptions { renew?: boolean; proof?: PunchProof; /** الخطأ يظهر داخل النافذة المفتوحة. */ inDialog?: boolean }
 
 /** بطاقة «دوامي» (المالك 23 ديسمبر 2026): الحالة وسحبة واحدة للحضور أو الانصراف، بلا نوافذ ولا أسئلة افتراضياً. */
@@ -127,7 +132,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       const next = await client.punch({ action: "in", key: crypto.randomUUID(), auto: true, proof: silentProof(mine, place) }).catch(() => null);
       if (!next) return;
       apply(next);
-      if (next.current) setNotice({ kind: "ok", text: `تم تسجيل حضورك ${clock12(next.current.inAt, next.timeZone)}` });
+      if (next.current) setNotice(recorded(`تم تسجيل حضورك ${clock12(next.current.inAt, next.timeZone)}`, next));
     })();
   }, [mine, client, apply]);
 
@@ -190,12 +195,9 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       apply(next);
       // الانصراف بعد منتصف الليل يُحسب على يوم الحضور، فلا يظهر ضمن دوام اليوم.
       const last = [...next.periods, ...next.finished].find((period) => period.id === current?.id);
-      setNotice({
-        kind: "ok",
-        text: extra.previous === "stillWorking" ? "أنت على رأس العمل."
-          : action === "in" ? `تم تسجيل حضورك ${next.current ? clock12(next.current.inAt, timeZone) : ""}`
-            : `تم تسجيل انصرافك ${clock12(last?.outAt ?? next.now, timeZone)}`,
-      });
+      setNotice(recorded(extra.previous === "stillWorking" ? "أنت على رأس العمل"
+        : action === "in" ? `تم تسجيل حضورك ${next.current ? clock12(next.current.inAt, timeZone) : ""}`
+          : `تم تسجيل انصرافك ${clock12(last?.outAt ?? next.now, timeZone)}`, next));
     } catch (failure) {
       passkey.current = null;
       const known = failure instanceof AttendanceError ? failure : null;
@@ -300,7 +302,8 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
         />
       ) : null}
 
-      {notice ? <p className={`attendance-notice is-${notice.kind}`} role={notice.kind === "ok" ? "status" : "alert"}>{notice.text}
+      {notice ? <p className={`attendance-notice is-${notice.kind}`} role={notice.kind === "ok" ? "status" : "alert"}>{notice.kind === "outside" ? <TriangleAlert aria-hidden="true" /> : null}<span>{notice.text}</span>
+        {notice.kind === "outside" ? <button type="button" className="cash-errors-link" onClick={() => setNotice(null)}>حسناً</button> : null}
         {notice.renew ? <button type="button" className="cash-errors-link" disabled={busy} onClick={() => void punch({}, { renew: true })}>تفعيل البصمة من جديد</button> : null}
         {notice.ask ? <button type="button" className="cash-errors-link" onClick={() => setAsking(true)}>إرسال طلب إلى المسؤول</button> : null}
       </p> : null}

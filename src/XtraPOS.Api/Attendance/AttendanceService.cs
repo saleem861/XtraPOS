@@ -67,7 +67,10 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
             throw;
         }
 
-        return await ReadMineAsync(central, actor, null, null, cancellationToken);
+        // من سجل الحركة نفسها، فيبقى التنبيه صحيحاً إن أُعيد الإرسال بعد انقطاع.
+        var outside = await ListAsync(Command(central, null, "SELECT DistanceMeters FROM dbo.StaffAttendanceChecks WHERE PunchID = @key AND EmployeeID = @employee AND OutsideBranch = 1 AND DistanceMeters IS NOT NULL;",
+            ("@key", request.Key), ("@employee", actor.UserId)), reader => (int?)reader.GetInt32(0), cancellationToken);
+        return await ReadMineAsync(central, actor, null, null, cancellationToken, outside.FirstOrDefault());
     }
 
     private static async Task LivePunchAsync(
@@ -430,7 +433,7 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
         return new { seen = true };
     }
 
-    private static async Task<object> ReadMineAsync(SqlConnection central, PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
+    private static async Task<object> ReadMineAsync(SqlConnection central, PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken, int? outsideMeters = null)
     {
         var policy = await LoadPolicyAsync(central, null, actor.BusinessId, cancellationToken);
         var now = await NowAsync(central, null, cancellationToken);
@@ -468,6 +471,8 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
             state = working is not null ? "working" : finished.Count > 0 ? "done" : "none",
             current = working,
             finished,
+            // بعد تسجيل خارج نطاق الفرع فقط: يُنبَّه الموظف ولا يُمنع.
+            outsideMeters,
             branchId = actor.BranchId,
             branches,
             hasPin,

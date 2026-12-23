@@ -1,9 +1,11 @@
 import { X } from "lucide-react";
-import { useId, useState } from "react";
-import { currentPosition } from "../api/branchLocations";
+import { useEffect, useId, useState } from "react";
+import { currentPosition, type GeoPoint } from "../api/branchLocations";
 import type { AttendanceClient, AttendanceSettings, SettingDefinition, SettingValue } from "../api/attendance";
 import { hoursText } from "../attendance/attendanceRules";
 import { shortDate } from "../dateFormat";
+import { Dialog, useSaving } from "./AttendanceDialogs";
+import { BranchMap } from "./BranchMap";
 import { DateInput } from "./DateInput";
 
 /** ترتيب العرض من السبت، والرقم كما على الخادم (الأحد 0). */
@@ -153,9 +155,59 @@ function Addresses({ label, value, client, onChange }: { label: string; value: s
   );
 }
 
+type Place = AttendanceSettings["branches"][number];
+
+/** لا موقع محفوظاً ولا موقع للجهاز: تبدأ الخريطة من الضفة الغربية مصغرة. */
+const FAR_START = { point: { latitude: 32.0, longitude: 35.2 }, zoom: 9 };
+
+const placeOf = (branch?: Place): GeoPoint | null => (branch?.latitude != null && branch.longitude != null ? { latitude: branch.latitude, longitude: branch.longitude } : null);
+
+/** اختيار موقع الفرع على الخريطة دون الحاجة إلى الوقوف فيه. لا يُحفظ قبل أن يحرّك المسؤول الدبوس. */
+function PlaceDialog({ branch, branches, client, range, onClose, onSaved }: { branch: Place; branches: Place[]; client: AttendanceClient; range?: number; onClose: () => void; onSaved: (point: GeoPoint) => void }) {
+  const saved = placeOf(branch);
+  const [near] = useState(() => branches.find((other) => placeOf(other)));
+  const [start, setStart] = useState(() => { const point = saved ?? placeOf(near); return point && { point, zoom: saved ? 18 : 16 }; });
+  const [picked, setPicked] = useState<GeoPoint | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const { saving, error, run } = useSaving();
+
+  useEffect(() => {
+    if (start) return;
+    let active = true;
+    void currentPosition(8000).then((here) => { if (active) setStart(here ? { point: here, zoom: 17 } : FAR_START); });
+    return () => { active = false; };
+  }, [start]);
+
+  async function here() {
+    setLocating(true);
+    setMissing(false);
+    const place = await currentPosition();
+    setLocating(false);
+    if (place) setPicked(place);
+    else setMissing(true);
+  }
+
+  return (
+    <Dialog title={`موقع ${branch.name}`} onCancel={onClose}>
+      <p className="attendance-hint">اسحب الخريطة حتى يقف الدبوس على الفرع، أو انقر على مكانه.{!saved && near ? ` تبدأ الخريطة من ${near.name}.` : ""}</p>
+      {start ? <BranchMap point={picked ?? start.point} startZoom={start.zoom} saved={!!saved && !picked} range={range} onPick={setPicked} /> : <p className="attendance-hint" role="status">جاري فتح الخريطة…</p>}
+      {range ? <p className="attendance-hint attendance-map-range">الدائرة هي نطاق الفرع: {range} متر.</p> : null}
+      {missing ? <p className="form-error" role="alert">تعذر تحديد موقعك. حرّك الخريطة بيدك.</p> : null}
+      {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <div className="attendance-dialog-actions">
+        <button type="button" className="primary-button" disabled={!picked || saving || locating} onClick={() => { if (picked) void run(async () => { await client.setLocation(branch.id, picked.latitude, picked.longitude); onSaved(picked); }); }}>{saving ? "جاري الحفظ…" : "تثبيت الموقع"}</button>
+        <button type="button" className="ghost-button" disabled={saving || locating} onClick={() => void here()}>{locating ? "جاري التحديد…" : "مكاني الآن"}</button>
+        <button type="button" className="ghost-button" disabled={saving} onClick={onClose}>إلغاء</button>
+      </div>
+    </Dialog>
+  );
+}
+
 /** موقع كل فرع: بلا موقع محفوظ لا يُحكم على أحد بأنه خارج الفرع. */
-export function BranchPlaces({ data, client, onSaved }: { data: AttendanceSettings; client: AttendanceClient; onSaved: (branchId: string) => void }) {
+export function BranchPlaces({ data, client, range, onSaved }: { data: AttendanceSettings; client: AttendanceClient; range?: number; onSaved: (branchId: string, point: GeoPoint) => void }) {
   const [busy, setBusy] = useState("");
+  const [mapped, setMapped] = useState<Place | null>(null);
   const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null);
   async function save(branch: { id: string; name: string }) {
     setBusy(branch.id);
@@ -165,7 +217,7 @@ export function BranchPlaces({ data, client, onSaved }: { data: AttendanceSettin
       if (!place) throw new Error("تعذر تحديد موقعك. اسمح للتطبيق بالموقع ثم أعد المحاولة.");
       if ((place.accuracy ?? 0) > 150) throw new Error("موقع هذا الجهاز غير دقيق. ثبّت الموقع من هاتف داخل الفرع.");
       await client.setLocation(branch.id, place.latitude, place.longitude);
-      onSaved(branch.id);
+      onSaved(branch.id, place);
       setNote({ text: `ثُبّت موقع ${branch.name}.`, ok: true });
     } catch (failure) {
       setNote({ text: failure instanceof Error ? failure.message : "تعذر حفظ الموقع.", ok: false });
@@ -175,13 +227,20 @@ export function BranchPlaces({ data, client, onSaved }: { data: AttendanceSettin
   }
   return (
     <div className="attendance-places">
-      <p className="attendance-hint">قف داخل الفرع ثم ثبّت موقعه. الفرع بلا موقع لا يُمنع التسجيل فيه.</p>
+      <p className="attendance-hint">ثبّت موقع الفرع وأنت داخله، أو اختره على الخريطة. الفرع بلا موقع لا يُمنع التسجيل فيه.</p>
       {data.branches.map((branch) => (
         <div key={branch.id}><span>{branch.name}<small>{branch.hasLocation ? "موقعه محفوظ" : "بلا موقع"}</small></span>
-          <button type="button" className="ghost-button" disabled={!!busy} onClick={() => void save(branch)}>{busy === branch.id ? "جاري التحديد…" : branch.hasLocation ? "تغيير إلى مكاني الآن" : "تثبيت مكاني الآن"}</button>
+          <div className="attendance-place-actions">
+            <button type="button" className="ghost-button" disabled={!!busy} aria-label={`موقع ${branch.name} على الخريطة`} onClick={() => { setNote(null); setMapped(branch); }}>على الخريطة</button>
+            <button type="button" className="ghost-button" disabled={!!busy} onClick={() => void save(branch)}>{busy === branch.id ? "جاري التحديد…" : branch.hasLocation ? "تغيير إلى مكاني الآن" : "تثبيت مكاني الآن"}</button>
+          </div>
         </div>
       ))}
       {note ? <p className={note.ok ? "update-result is-ok" : "form-error"} role={note.ok ? "status" : "alert"}>{note.text}</p> : null}
+      {mapped ? (
+        <PlaceDialog branch={mapped} branches={data.branches} client={client} range={range} onClose={() => setMapped(null)}
+          onSaved={(point) => { onSaved(mapped.id, point); setMapped(null); setNote({ text: `ثُبّت موقع ${mapped.name}.`, ok: true }); }} />
+      ) : null}
     </div>
   );
 }

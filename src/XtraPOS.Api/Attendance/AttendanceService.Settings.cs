@@ -35,8 +35,8 @@ public sealed partial class AttendanceService
         var devices = await ListAsync(Command(central, null,
             $"SELECT device.DeviceID, device.DeviceName, device.BranchID FROM dbo.Devices AS device INNER JOIN dbo.Branches AS branch ON branch.BranchID = device.BranchID WHERE branch.BusinessID = @business AND device.IsActive = 1 AND {string.Format(Scope, "branch")} ORDER BY device.DeviceName;", values),
             reader => new { id = reader.GetGuid(0), name = reader.GetString(1), branchId = reader.GetGuid(2) }, cancellationToken);
-        var located = (await ListAsync(Command(central, null, "SELECT BranchID FROM dbo.Branches WHERE BusinessID = @business AND Latitude IS NOT NULL AND Longitude IS NOT NULL;", ("@business", actor.BusinessId)),
-            reader => reader.GetGuid(0), cancellationToken)).ToHashSet();
+        var located = (await ListAsync(Command(central, null, "SELECT BranchID, Latitude, Longitude FROM dbo.Branches WHERE BusinessID = @business AND Latitude IS NOT NULL AND Longitude IS NOT NULL;", ("@business", actor.BusinessId)),
+            reader => (Id: reader.GetGuid(0), Latitude: reader.GetDecimal(1), Longitude: reader.GetDecimal(2)), cancellationToken)).ToDictionary(place => place.Id);
         var general = policy.GeneralOn(today);
         var (own, inherited) = (scope ?? AttendancePolicy.General, scopeId) switch
         {
@@ -60,7 +60,11 @@ public sealed partial class AttendanceService
             // العامة: كل القيم. المخصصة: ما حُدد في هذا النطاق وحده، وما سواه من inherited.
             values = scope is null or AttendancePolicy.General ? own.Effective() : own.Saved,
             inherited = inherited.Effective(),
-            branches = branches.Select(branch => new { branch.Id, branch.Name, custom = Has(AttendancePolicy.Branch, branch.Id), hasLocation = located.Contains(branch.Id) }),
+            branches = branches.Select(branch =>
+            {
+                var placed = located.TryGetValue(branch.Id, out var place);
+                return new { branch.Id, branch.Name, custom = Has(AttendancePolicy.Branch, branch.Id), hasLocation = placed, latitude = placed ? place.Latitude : (decimal?)null, longitude = placed ? place.Longitude : (decimal?)null };
+            }),
             devices,
             groups = groups.Select(group => new
             {

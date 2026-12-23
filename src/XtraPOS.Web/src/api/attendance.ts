@@ -115,7 +115,7 @@ export interface AttendanceSettings {
   /** للعامة كل القيم، ولغيرها ما حُدد في هذا النطاق فقط. */
   values: SettingValues;
   inherited: SettingValues;
-  branches: { id: string; name: string; custom: boolean; hasLocation?: boolean }[];
+  branches: { id: string; name: string; custom: boolean; hasLocation?: boolean; latitude?: number | null; longitude?: number | null }[];
   devices?: { id: string; name: string; branchId: string }[];
   groups: AttendanceGroup[];
   employees: { id: string; name: string; custom: boolean }[];
@@ -141,6 +141,8 @@ export interface MyAttendance {
   summary: AttendanceSummary;
   /** ما يلي للخيارات المتقدمة، ويغيب من خادم أقدم. */
   branchId?: string;
+  /** في رد التسجيل فقط: سُجّل وهو خارج نطاق الفرع بهذه المسافة. */
+  outsideMeters?: number | null;
   /** فروعه المصرح بها عند «تحديد الفرع يدوياً». */
   branches?: { id: string; name: string }[];
   hasPin?: boolean;
