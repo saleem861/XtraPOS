@@ -9,6 +9,7 @@ import { clearFollowerDevice, releaseFollowerDevice } from "../api/centralHost";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
+import { alertsOn, useAttendanceAlerts } from "./AttendanceChecks";
 import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
 import { AttendanceManageScreen } from "./AttendanceManageScreen";
@@ -111,7 +112,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showTransfers, setShowTransfers] = useState(false);
   const [showAi, setShowAi] = useState(false);
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
-  const attendance = useMyAttendance(session);
+  const attendance = useMyAttendance(session, user.userId);
   const [showTargets, setShowTargets] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
   const [showComplaints, setShowComplaints] = useState(false);
@@ -148,6 +149,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   // «الإعدادات» (ومعها «تنظيم الواجهة») كما كانت: لمن يملك إعداداً واحداً على الأقل، لا للكاشير.
   // «أهداف البائعين» و«شكاوى الزبائن»: مدير النظام والمدير والمشرف.
   const isLead = isManager || canReviewDrawer;
+  const managesAttendance = attendance.mine?.enabled === true && (isLead || attendance.mine.approver === true);
+  const attendanceAlerts = useAttendanceAlerts(attendance.client, managesAttendance && alertsOn(attendance.mine?.settings), attendance.mine?.now)?.alerts.reduce((total, alert) => total + alert.count, 0) ?? 0;
   const canOpenSettings = isLead || isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
   const canManageCustomers = isAdmin || user.permissions.includes("Customers.Manage");
   const canCreateCustomers = canManageCustomers || user.permissions.includes("Customers.Create");
@@ -244,7 +247,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(isLead ? [
       { id: "audit.targets", group: AUDIT, title: "أهداف الموظفين", description: "نتائج الأهداف لكل شيفت وموظف", icon: Trophy, open: () => setShowTargetsReport(true) },
       { id: "home.complaints", group: HOME_GROUP, title: "شكاوى الزبائن", description: "ملاحظات الجودة والسعر والإجراء", icon: MessageSquareWarning, open: () => setShowComplaints(true) },
-      ...(attendance.mine?.enabled ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
+      ...(managesAttendance ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
       ...(attendance.mine ? [{ id: "settings.attendance", group: SETTINGS, title: "إعدادات الدوام", icon: CalendarCog, open: () => setAttendanceView("settings") }] : []),
       { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
     ] : []),
@@ -426,7 +429,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setAttendanceView(null);
       void attendance.load();
     };
-    if (attendanceView === "manage" && isLead) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
+    if (attendanceView === "manage" && managesAttendance) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
     if (attendanceView === "settings" && isLead) return <AttendanceSettingsScreen session={session} onBack={back} />;
     return <AttendanceLogScreen session={session} user={user} onBack={back} />;
   }
@@ -969,12 +972,12 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        {isLead && attendance.mine?.enabled ? (
+        {managesAttendance ? (
           <button className="home-nav-card" type="button" data-screen="home.attendanceManage" onClick={() => setAttendanceView("manage")}>
             <span className="home-nav-icon" aria-hidden="true"><CalendarCog /></span>
             <span>
               <strong>إدارة الدوام</strong>
-              <small>الحضور والطلبات والتقارير</small>
+              <small>{attendanceAlerts ? `تنبيهات تحتاج نظرك: ${attendanceAlerts}` : "الحضور والطلبات والتقارير"}</small>
             </span>
           </button>
         ) : null}

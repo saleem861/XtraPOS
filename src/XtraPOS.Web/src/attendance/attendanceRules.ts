@@ -1,4 +1,6 @@
 import type {
+  AttendanceCheck,
+  AttendanceComparison,
   AttendanceDay,
   AttendanceLogEntry,
   AttendancePeriod,
@@ -126,6 +128,30 @@ export function sourceText(period: AttendancePeriod): string {
 }
 
 export const isCorrected = (period: AttendancePeriod) => sourceText(period) !== SOURCE_TEXT.Punch;
+
+export const CHECK_TEXT: Record<string, string> = { qr: "رمز الفرع", network: "شبكة الفرع", device: "جهاز معتمد", location: "الموقع", pin: "رمز الدوام", photo: "صورة", fingerprint: "بصمة" };
+
+/** «خارج الفرع» يغلب ما سواه، وإلا ما تم التحقق به. */
+export function checkText(checks: AttendanceCheck[]): string {
+  if (!checks.length) return "—";
+  if (checks.some((check) => check.outside)) return "خارج الفرع";
+  const methods = [...new Set(checks.flatMap((check) => check.methods.split(",").filter(Boolean)))];
+  return methods.map((method) => CHECK_TEXT[method] ?? method).join("، ") || "بلا تحقق";
+}
+
+/** «بعد 1:20» أو «قبل 0:10» بالنسبة لوقت الدوام. */
+export function gapText(minutes: number | null): string {
+  if (minutes === null) return "—";
+  return minutes === 0 ? "مطابق" : `${minutes > 0 ? "بعد" : "قبل"} ${duration(Math.abs(minutes))}`;
+}
+
+/** ما يُسأل عنه في مقارنة الدوام بالبيع. */
+export function comparisonProblems(row: AttendanceComparison, zone: string): { key: string; problem: string; detail: string }[] {
+  return [
+    ...(row.firstFar ? [{ key: "first", problem: "فرق كبير بين الحضور وأول بيع", detail: `حضور ${clock(row.inAt, zone)} وأول بيع ${clock(row.firstSale, zone)}` }] : []),
+    ...(row.lastFar ? [{ key: "last", problem: "فرق كبير بين الانصراف وآخر بيع", detail: `انصراف ${clock(row.outAt, zone)} وآخر بيع ${clock(row.lastSale, zone)}` }] : []),
+  ];
+}
 
 const isForgotten = (request: AttendanceRequest) => request.kind !== "Fix" && (request.status === "Pending" || request.status === "Approved");
 
@@ -295,6 +321,16 @@ export function attendanceIssues(data: ManagedAttendance, log: AttendanceLogEntr
       issues.push({ ...base(period), key: `manual-${period.id}`, problem: "حركة مسجلة يدوياً", detail: spanText(period.inAt, period.outAt, zone), action: "راجع سببها في سجل التعديلات", showLog: true });
     }
   });
+  const known = new Map([...data.periods, ...data.working, ...data.incomplete].map((period) => [period.id, period]));
+  for (const check of (data.checks ?? []).filter((entry) => entry.outside)) {
+    const period = known.get(check.attendanceId);
+    if (period) issues.push({ ...base(period), key: `outside-${check.id}`, problem: "تسجيل خارج الفرع", detail: `${check.side === "In" ? "حضور" : "انصراف"} ${clock(check.at, zone)}`, action: "اسأل الموظف عن مكانه" });
+  }
+  for (const row of data.comparisons ?? []) {
+    for (const entry of comparisonProblems(row, zone)) {
+      issues.push({ ...entry, key: `${entry.key}-${row.employeeId}-${row.date}`, employeeId: row.employeeId, employeeName: row.employeeName, branchId: row.branchId, branchName: branchName(row.branchId), date: row.date, action: "راجع الوقت مع الموظف" });
+    }
+  }
   const edits = new Map<string, AttendanceLogEntry[]>();
   for (const entry of log.filter((row) => inRange(row.workDate))) {
     const key = `${entry.employeeId}|${entry.workDate}`;

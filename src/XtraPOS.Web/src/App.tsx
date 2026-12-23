@@ -1,3 +1,4 @@
+import { leaveOnLogout } from "./attendance/autoPunch";
 import { Home, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
 import { FollowerConnectionBadge } from "./offline/FollowerConnectionBadge";
@@ -685,6 +686,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
 
     const session = phase.session;
     setPhase({ ...phase, pending: true });
+    await leaveOnLogout(session);
     if (session.follower) await saveSignedIn(session.deviceId, null).catch(() => undefined);
     try {
       await logout(session);

@@ -1,7 +1,9 @@
+import { Paperclip } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { AttendancePeriod, AttendanceRequest, CorrectionInput, DecisionInput, ManagedAttendance, ManualInput, MyAttendance, PunchInput, RequestKind } from "../api/attendance";
+import type { AttendanceClient, AttendancePeriod, AttendanceRequest, CorrectionInput, DecisionInput, ManagedAttendance, ManualInput, MyAttendance, PunchInput, RequestKind } from "../api/attendance";
 import { clock, clock12, isOn, KIND_TEXT, requestedText, spanText, stampIn, weekday } from "../attendance/attendanceRules";
+import { fileText } from "../attendance/punchProof";
 import { formatDate, shortDate } from "../dateFormat";
 import { DateInput } from "./DateInput";
 import "./attendance.css";
@@ -78,9 +80,12 @@ const FORGOT_OPTIONS: { kind: RequestKind; setting: string; label: string }[] = 
 ];
 
 /** «نسيت التسجيل؟»: السؤال أولاً، ثم خانات الاختيار فقط. `period`: تصحيح سجل بعينه من «سجل دوامي». */
-export function ForgotDialog({ mine, initialKind = "", period, retry, onCancel, onSubmit }: {
+export function ForgotDialog({ mine, initialKind = "", initialTime = "", title, period, retry, onCancel, onSubmit }: {
   mine: MyAttendance;
   initialKind?: RequestKind | "";
+  /** تسجيل رُفض الآن: وقته جاهز، والموظف يؤكد فقط. */
+  initialTime?: string;
+  title?: string;
   period?: AttendancePeriod;
   /** طلب مرفوض أو ملغى يُعاد تقديمه بقيمه. */
   retry?: AttendanceRequest;
@@ -92,9 +97,10 @@ export function ForgotDialog({ mine, initialKind = "", period, retry, onCancel, 
   const [kind, setKind] = useState<RequestKind | "">(retry?.kind ?? initialKind);
   const [date, setDate] = useState(retry?.workDate ?? period?.workDate ?? mine.today);
   const [chosenId, setChosenId] = useState(retry?.attendanceId ?? period?.id ?? "");
-  const [inTime, setInTime] = useState(timeOf(retry?.newIn, timeZone));
-  const [outTime, setOutTime] = useState(timeOf(retry?.newOut, timeZone));
+  const [inTime, setInTime] = useState(retry ? timeOf(retry.newIn, timeZone) : initialKind === "In" ? initialTime : "");
+  const [outTime, setOutTime] = useState(retry ? timeOf(retry.newOut, timeZone) : initialKind === "Out" ? initialTime : "");
   const [reason, setReason] = useState(retry?.reason ?? "");
+  const [evidence, setEvidence] = useState("");
   const { saving, error, setError, run } = useSaving();
 
   const ofDay = periods.filter((entry) => entry.workDate === date);
@@ -121,6 +127,7 @@ export function ForgotDialog({ mine, initialKind = "", period, retry, onCancel, 
       return;
     }
     if (isOn(settings, "requireReason") && !reason.trim()) { setError("اكتب سبب الطلب."); return; }
+    if (isOn(settings, "requireEvidence") && !evidence) { setError("أرفق صورة الإثبات."); return; }
     void run(() => onSubmit({
       kind,
       attendanceId: target?.id ?? (kind === "Fix" || kind === "Out" ? retry?.attendanceId ?? undefined : undefined),
@@ -128,13 +135,14 @@ export function ForgotDialog({ mine, initialKind = "", period, retry, onCancel, 
       inTime: changedIn || undefined,
       outTime: changedOut || undefined,
       reason: reason.trim() || undefined,
+      evidence: evidence || undefined,
     }));
   }
 
   return (
-    <Dialog title={period ? `تصحيح دوام ${weekday(period.workDate)} ${shortDate(period.workDate)}` : "نسيت التسجيل؟"} onCancel={onCancel}>
+    <Dialog title={title ?? (period ? `تصحيح دوام ${weekday(period.workDate)} ${shortDate(period.workDate)}` : "نسيت التسجيل؟")} onCancel={onCancel}>
       <form onSubmit={(event) => { event.preventDefault(); submit(); }}>
-        {period ? null : (
+        {period || title ? null : (
           <fieldset className="attendance-options">
             <legend>ما الذي نسيت تسجيله؟</legend>
             {options.map((option) => (
@@ -162,6 +170,14 @@ export function ForgotDialog({ mine, initialKind = "", period, retry, onCancel, 
             <label className="is-wide">{isOn(settings, "requireReason") ? "السبب" : "السبب (اختياري)"}
               <input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} />
             </label>
+            {isOn(settings, "requireEvidence") ? (
+              <label className="attendance-proof-button is-wide" data-done={!!evidence}><Paperclip aria-hidden="true" />{evidence ? "أُرفقت الصورة" : "إرفاق صورة إثبات"}
+                <input type="file" accept="image/*" onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (file) void run(async () => setEvidence(await fileText(file)));
+                }} />
+              </label>
+            ) : null}
           </div>
         ) : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
@@ -218,11 +234,31 @@ export function PreviousShiftDialog({ previous, timeZone, canContinue, onCancel,
   );
 }
 
+/** صورة محفوظة على الخادم، لمن يحق له رؤيتها فقط. */
+export function AttendanceImage({ load, alt }: { load: () => Promise<Blob>; alt: string }) {
+  const [url, setUrl] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let made = "";
+    let active = true;
+    load().then(
+      (blob) => { if (active) { made = URL.createObjectURL(blob); setUrl(made); } },
+      (failure) => { if (active) setError(failureText(failure)); },
+    );
+    return () => { active = false; if (made) URL.revokeObjectURL(made); };
+    // الصورة لا تتغير بعد حفظها.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (error) return <p className="attendance-hint">{error}</p>;
+  return url ? <a className="attendance-image" href={url} target="_blank" rel="noreferrer"><img src={url} alt={alt} /></a> : <p className="attendance-hint">جاري تحميل الصورة…</p>;
+}
+
 /** مراجعة طلب: الأصل والمطلوب والسبب، ثم موافقة أو تعديل وموافقة أو رفض بسبب. */
-export function ReviewDialog({ request, data, initialMode = "view", onCancel, onDecide }: {
+export function ReviewDialog({ request, data, initialMode = "view", client, onCancel, onDecide }: {
   request: AttendanceRequest;
   data: ManagedAttendance;
   initialMode?: "view" | "reject";
+  client: AttendanceClient;
   onCancel: () => void;
   onDecide: (input: DecisionInput) => Promise<void>;
 }) {
@@ -234,6 +270,9 @@ export function ReviewDialog({ request, data, initialMode = "view", onCancel, on
   const { saving, error, setError, run } = useSaving();
   const forgot = data.forgotThisMonth.find((row) => row.employeeId === request.employeeId)?.count ?? 0;
   const own = request.employeeId === data.selfId;
+  // «موافقة المدير بعد المشرف»: المشرف يوافق كما هو، والتعديل والقرار الأخير للمدير.
+  const first = !data.all && isOn(data.settings, "managerApproval") && isOn(data.settings, "requireApproval");
+  const passed = first && !!request.firstApprovedByName;
   const hasOld = request.oldIn || request.oldOut;
 
   return (
@@ -247,6 +286,8 @@ export function ReviewDialog({ request, data, initialMode = "view", onCancel, on
         <div><dt>وقت التقديم</dt><dd>{stampIn(request.createdAt, zone)}</dd></div>
         <div><dt>النسيان هذا الشهر</dt><dd>{forgot}</dd></div>
       </dl>
+      {request.hasEvidence ? <AttendanceImage load={() => client.evidence(request.id)} alt="صورة الإثبات" /> : null}
+      {request.firstApprovedByName ? <p className="attendance-hint">وافق {request.firstApprovedByName}، وينتظر الطلب موافقة المدير.</p> : null}
       {own ? <p className="attendance-hint">هذا طلبك أنت، ويعتمده مسؤول آخر.</p> : null}
       {mode === "edit" ? (
         <div className="attendance-fields">
@@ -262,8 +303,8 @@ export function ReviewDialog({ request, data, initialMode = "view", onCancel, on
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="attendance-dialog-actions">
         {own ? null : mode === "view" ? <>
-          <button type="button" className="primary-button" disabled={saving} onClick={() => void run(() => onDecide({ action: "approve" }))}>موافقة</button>
-          <button type="button" className="ghost-button" disabled={saving} onClick={() => setMode("edit")}>تعديل وموافقة</button>
+          {passed ? null : <button type="button" className="primary-button" disabled={saving} onClick={() => void run(() => onDecide({ action: "approve" }))}>موافقة</button>}
+          {first ? null : <button type="button" className="ghost-button" disabled={saving} onClick={() => setMode("edit")}>تعديل وموافقة</button>}
           <button type="button" className="ghost-button is-danger" disabled={saving} onClick={() => setMode("reject")}>رفض</button>
         </> : mode === "edit" ? (
           <button type="button" className="primary-button" disabled={saving} onClick={() => void run(() => onDecide({

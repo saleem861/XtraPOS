@@ -23,6 +23,10 @@ export interface AttendancePeriod {
   state: PeriodState;
   /** null للناقصة: لا تُعرض صفراً. */
   minutes: number | null;
+  /** الاستراحات المنتهية، ولا تُنقص من المدة. */
+  breakMinutes?: number;
+  /** بداية استراحة جارية. */
+  breakSince?: string | null;
 }
 
 export interface AttendanceRequest {
@@ -45,6 +49,9 @@ export interface AttendanceRequest {
   decidedByName: string | null;
   decisionNote: string | null;
   seenAt: string | null;
+  hasEvidence?: boolean;
+  /** وافق المشرف وينتظر المدير. */
+  firstApprovedByName?: string | null;
 }
 
 export interface AttendanceSummary {
@@ -81,7 +88,7 @@ export interface SettingDefinition {
   section: string;
   label: string;
   default: boolean;
-  valueKind: "number" | "hours" | "date" | "time" | "week" | "days" | "dates" | null;
+  valueKind: "number" | "hours" | "date" | "time" | "week" | "days" | "dates" | "branch" | "employees" | "devices" | "ips" | null;
   valueLabel: string | null;
   defaultValue: string | null;
   min: number;
@@ -107,7 +114,8 @@ export interface AttendanceSettings {
   /** للعامة كل القيم، ولغيرها ما حُدد في هذا النطاق فقط. */
   values: SettingValues;
   inherited: SettingValues;
-  branches: { id: string; name: string; custom: boolean }[];
+  branches: { id: string; name: string; custom: boolean; hasLocation?: boolean }[];
+  devices?: { id: string; name: string; branchId: string }[];
   groups: AttendanceGroup[];
   employees: { id: string; name: string; custom: boolean }[];
 }
@@ -130,6 +138,52 @@ export interface MyAttendance {
   days: AttendanceDay[];
   unseen: number;
   summary: AttendanceSummary;
+  /** ما يلي للخيارات المتقدمة، ويغيب من خادم أقدم. */
+  branchId?: string;
+  /** فروعه المصرح بها عند «تحديد الفرع يدوياً». */
+  branches?: { id: string; name: string }[];
+  hasPin?: boolean;
+  /** مسؤول بديل للموافقة على الطلبات. */
+  approver?: boolean;
+  shift?: { startAt: string; endAt: string } | null;
+  lastMonth?: { month: string; summary: AttendanceSummary } | null;
+}
+
+/** ما جُمع لحظة التسجيل. methods: qr وnetwork وdevice وlocation وpin وphoto وfingerprint. */
+export interface AttendanceCheck {
+  id: string;
+  attendanceId: string;
+  employeeId: string;
+  side: "In" | "Out";
+  at: string;
+  methods: string;
+  outside: boolean;
+  distance: number | null;
+  address: string | null;
+  deviceInfo: string | null;
+  hasPhoto: boolean;
+}
+
+/** الدوام مقابل أول وآخر بيع. الفرق بالدقائق، وnull لما لا يُقارن. */
+export interface AttendanceComparison {
+  employeeId: string;
+  employeeName: string;
+  branchId: string;
+  date: string;
+  inAt: string;
+  firstSale: string | null;
+  firstGap: number | null;
+  firstFar: boolean;
+  outAt: string | null;
+  lastSale: string | null;
+  lastGap: number | null;
+  lastFar: boolean;
+  sales: number;
+}
+
+export interface AttendanceAlerts {
+  alerts: { key: string; label: string; count: number; names: string[] }[];
+  summary: { present: number; working: number; finished: number; pending: number } | null;
 }
 
 export interface AttendanceEmployee { id: string; name: string; number: string | null; branchId: string | null }
@@ -158,6 +212,10 @@ export interface ManagedAttendance {
   days: AttendanceDay[];
   /** ما يُحتسب فعلاً في هذه الفترة: late وearlyLeave وovertime وshortage وabsence. */
   uses: string[];
+  checks?: AttendanceCheck[];
+  comparisons?: AttendanceComparison[];
+  /** مسؤول بديل: الطلبات وحدها. */
+  onlyRequests?: boolean;
 }
 
 export interface AttendanceLogEntry {
@@ -189,13 +247,30 @@ export interface PasskeyOptions {
   credentials?: string[];
 }
 
+export interface PunchProof {
+  branchId?: string;
+  latitude?: number;
+  longitude?: number;
+  accuracy?: number;
+  qr?: string;
+  /** JPEG بترميز base64. */
+  photo?: string;
+  pin?: string;
+  newPin?: string;
+  deviceInfo?: string;
+}
+
 export interface PunchInput {
-  action: "in" | "out";
+  action: "in" | "out" | "break" | "resume";
   key: string;
   previous?: "setOut" | "stillWorking" | "review";
   previousOutDate?: string;
   previousOutTime?: string;
   passkey?: PunchPasskey;
+  proof?: PunchProof;
+  /** سُحبت دون اتصال قبل هذا العدد من الثواني. */
+  agoSeconds?: number;
+  auto?: boolean;
 }
 
 export interface CorrectionInput {
@@ -205,6 +280,8 @@ export interface CorrectionInput {
   inTime?: string;
   outTime?: string;
   reason?: string;
+  /** صورة الإثبات، JPEG بترميز base64. */
+  evidence?: string;
 }
 
 export interface ManualInput {
@@ -222,7 +299,7 @@ export interface DecisionInput { action: "approve" | "reject"; date?: string; in
 /** status = 0: لم يصل رد من الخادم، فقد تكون العملية وصلت أو لم تصل. */
 export class AttendanceError extends SetupClientError {
   readonly status: number;
-  readonly details: { id?: string; inAt?: string; workDate?: string; fingerprint?: boolean } | null;
+  readonly details: { id?: string; inAt?: string; workDate?: string; fingerprint?: boolean; canAsk?: boolean; newPin?: boolean } | null;
 
   constructor(message: string, status: number, details: AttendanceError["details"] = null) {
     super(message);
@@ -272,6 +349,13 @@ export function createAttendanceClient(session: DeviceSession) {
     decide: (id: string, input: DecisionInput) => json<{ message: string }>(`/manage/requests/${id}/decide`, "POST", input),
     savePeriod: (input: ManualInput) => json<{ message: string }>("/manage/periods", "POST", input),
     voidPeriod: (id: string, reason: string) => json<{ message: string }>(`/manage/periods/${id}/void`, "POST", { reason }),
+    alerts: () => json<AttendanceAlerts>("/manage/alerts"),
+    branchCode: (branchId: string) => json<{ code: string; expiresIn: number; branchName: string }>(`/manage/qr?branch=${branchId}`),
+    network: () => json<{ address: string | null }>("/manage/network"),
+    setLocation: (branchId: string, latitude: number, longitude: number) => json<{ message: string }>(`/manage/branches/${branchId}/location`, "PUT", { latitude, longitude }),
+    resetPin: (employeeId: string) => json<{ message: string }>(`/manage/employees/${employeeId}/reset-pin`, "POST"),
+    photo: async (id: string) => (await send(`/manage/photos/${id}`)).blob(),
+    evidence: async (id: string) => (await send(`/manage/requests/${id}/evidence`)).blob(),
     settings: (scope: SettingScope = "General", id: string | null = null) => json<AttendanceSettings>(`/manage/settings${scoped(scope, id)}`),
     saveSettings: (values: SettingValues, scope: SettingScope = "General", id: string | null = null, from?: string) =>
       json<AttendanceSettings>(`/manage/settings${scoped(scope, id)}${from ? `&from=${from}` : ""}`, "PUT", values),
