@@ -350,6 +350,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
       variableValueDiscountPercent: Number.isFinite(parsed) ? parsed : undefined,
       passkeySessionId: !customerId && passkeyVerified ? passkeySessionId ?? undefined : undefined,
       membershipAttemptId: !customerId && pendingEnrollment ? pendingEnrollment : undefined,
+      withoutElectronicId: !customerId && skipMembership && !pendingEnrollment ? true : undefined,
       specialPrices: customerId ? undefined : specials.filter((row) => row.isActive).map((row) => ({
         itemNumber: row.itemNumber,
         minimumQuantity: row.minimumQuantity,

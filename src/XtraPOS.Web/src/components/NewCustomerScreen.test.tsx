@@ -160,6 +160,31 @@ describe("إضافة زبون جديد", () => {
     expect(notes).toBeTruthy();
   });
 
+  it("saves a new customer with the manager exception and tells the server so (phone OTP hidden)", async () => {
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (String(url).endsWith("/classifications")) return json({ classifications: [{ customerClassificationId: "class", name: "عادي" }] });
+      if (String(url).endsWith("/price-types")) return json([{ priceTypeId: "price", priceCode: "Price0", priceName: "السعر" }]);
+      if (String(url).endsWith("/calling-codes")) return json([{ code: "972", name: "إسرائيل" }]);
+      return json({ customer: { customerId: "customer-9", name: "سمير", customerNumber: "0525122328", rowVersion: "AQIDBAUGBwg=", priceCode: "Price0", classificationName: "عادي" } });
+    }));
+    render(<NewCustomerScreen session={session} permissions={["Customers.Manage"]} onBack={() => undefined} onSaved={() => undefined} />);
+    fireEvent.change(await screen.findByLabelText("رقم الزبون"), { target: { value: "0525122328" } });
+    fireEvent.change(screen.getByLabelText("اسم الزبون"), { target: { value: "سمير" } });
+    fireEvent.click(await screen.findByLabelText("نوع الزبون"));
+    fireEvent.click(screen.getByRole("option", { name: "عادي" }));
+    fireEvent.click(screen.getByLabelText("نوع التسعيرة"));
+    fireEvent.click(screen.getByRole("option", { name: "عادي" }));
+    expect((screen.getByRole("button", { name: "حفظ الزبون" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(await screen.findByLabelText("تسجيل الزبون بدون تعريف إلكتروني"));
+    expect((screen.getByRole("button", { name: "حفظ الزبون" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "حفظ الزبون" })); });
+    const saveCall = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.find((call) => String(call[0]).endsWith("/api/customers") && call[1]?.method === "POST");
+    const payload = JSON.parse(String(saveCall?.[1].body));
+    expect(payload).toMatchObject({ customerNumber: "0525122328", name: "سمير", withoutElectronicId: true });
+    expect(payload.verificationId).toBeUndefined();
+  });
+
   it("renders the custom keyboard only for a fine pointer with hover", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => {
       if (String(url).endsWith("/classifications")) return json({ classifications: [] });

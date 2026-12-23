@@ -289,7 +289,7 @@ public sealed class CustomerMasterService(
                 await EnsurePriceTypeAsync(connection, transaction, writeDraft.PriceTypeId, cancellationToken);
                 await EnsureClassificationAsync(connection, transaction, businessId, writeDraft.ClassificationId, cancellationToken);
                 await EnsureCustomerNumberAvailableAsync(connection, transaction, businessId, writeDraft.CustomerNumber, cancellationToken);
-                var verifiedPhone = claimedCustomerId is null && !membershipVerified && offlineId is null
+                var verifiedPhone = claimedCustomerId is null && !membershipVerified && offlineId is null && request?.WithoutElectronicId != true
                     ? await LockRegistrationAsync(connection, transaction, request, businessId, draft.CustomerNumber, draft.WhatsAppPhoneE164, cancellationToken)
                     : null;
                 await using var command = Command(

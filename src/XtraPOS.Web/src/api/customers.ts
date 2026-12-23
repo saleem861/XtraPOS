@@ -60,6 +60,8 @@ export interface CustomerWriteBody {
   verificationId?: string;
   passkeySessionId?: string;
   membershipAttemptId?: string;
+  /** «تسجيل الزبون بدون تعريف إلكتروني»: يقبله الخادم من مدير الزبائن فقط. */
+  withoutElectronicId?: boolean;
   specialPrices?: { itemNumber: string; minimumQuantity: number; bundlePrice: number }[];
 }
 
