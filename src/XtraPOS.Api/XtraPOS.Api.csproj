@@ -435,6 +435,9 @@
     <EmbeddedResource Include="Data\Shared\SupplierCashPayments.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.SupplierCashPayments.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\SalaryAdvanceDestination.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\CashBudgetReversals.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CashBudgetReversals.sql</LogicalName>
     </EmbeddedResource>

@@ -206,6 +206,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «التكلفة قبل» في فاتورة الشراء: آخر تكلفة شراء للصنف بوحدة السطر (المالك 20 ديسمبر 2026). Same SQL file as central 090. Additive.
     public const string PurchasePreviousCostMigrationId = "087_PurchasePreviousCost";
     public const string PurchasePreviousCostMigrationName = "Previous purchase cost on purchase invoice lines";
+    // وجهة النفقة الثابتة «سلفة على الراتب الشهري» (المالك 23 ديسمبر 2026). Same SQL file as central 091. One seed row.
+    public const string SalaryAdvanceDestinationMigrationId = "088_SalaryAdvanceDestination";
+    public const string SalaryAdvanceDestinationMigrationName = "Fixed salary advance expense destination";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -564,6 +567,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             PurchasePreviousCostMigrationId,
             PurchasePreviousCostMigrationName,
             "XtraPOS.Api.Data.Shared.PurchasePreviousCost.sql"),
+        new(
+            SalaryAdvanceDestinationMigrationId,
+            SalaryAdvanceDestinationMigrationName,
+            "XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
