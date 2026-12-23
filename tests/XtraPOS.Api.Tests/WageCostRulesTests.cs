@@ -138,6 +138,18 @@ public sealed class WageCostRulesTests
     }
 
     [Theory]
+    [InlineData("Working", "Requested")]
+    [InlineData("Unapproved", "Requested")]
+    [InlineData("Estimated", "Punch")]
+    public void A_shift_waiting_for_the_manager_is_reported_and_not_paid(string state, string source)
+    {
+        var now = new DateTime(2026, 12, 23, 16, 0, 0, DateTimeKind.Utc);
+        AttendancePeriod period = new() { EmployeeId = Ali, EmployeeName = "علي", BranchId = Shop1, WorkDate = Day1, InAt = now.AddHours(-3), InSource = source, State = state, Minutes = 180 };
+        var day = Assert.Single(AttendanceService.WorkedDays(new AttendancePolicy([], []), [period], new HashSet<Guid> { Shop1 }, now));
+        Assert.Equal((0m, true), (day.Minutes, day.Incomplete));
+    }
+
+    [Theory]
     [InlineData("Monthly", 2500.0, true)]
     [InlineData("Hourly", 12.5, true)]
     [InlineData("None", null, true)]
