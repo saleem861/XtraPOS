@@ -57,6 +57,31 @@ public sealed class CashExpenseRulesTests
         Assert.Contains("CHECK (CountedAmount >= 0);", sql);
         Assert.DoesNotContain("CHECK (CountedAmount >= 0 AND ExpectedAmount", sql);
     }
+
+    [Theory]
+    [InlineData("سلفة على الراتب الشهري", true)]
+    [InlineData("سلفة", true)]
+    [InlineData("السلف", true)]
+    [InlineData("سلفه علي الراتب", true)]
+    [InlineData("سلفة محمد", false)]
+    [InlineData("الراتب الشهري", false)]
+    [InlineData("منظفات", false)]
+    public void SalaryAdvanceName_IsRecognisedHoweverItIsWritten(string name, bool expected) =>
+        Assert.Equal(expected, CashExpenseService.IsSalaryAdvanceName(name));
+
+    [Fact]
+    public void SalaryAdvanceDestination_IsFixedOnBothDatabases_AndCountsAsWages()
+    {
+        using var stream = typeof(CashExpenseService).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Shared.SalaryAdvanceDestination.sql");
+        Assert.NotNull(stream);
+        var sql = new StreamReader(stream!).ReadToEnd();
+        Assert.Contains(CashExpenseService.SalaryAdvanceDestinationId.ToString().ToUpperInvariant(), sql);
+        Assert.Contains($"N'{CashExpenseService.SalaryAdvanceDestinationName}'", sql);
+        Assert.Equal("088_SalaryAdvanceDestination", XtraPOS.Api.Data.Migrations.MigrationRunner.SalaryAdvanceDestinationMigrationId);
+        Assert.Equal("091_CentralSalaryAdvanceDestination", XtraPOS.Api.Data.Central.CentralMigrationRunner.SalaryAdvanceDestinationMigrationId);
+        Assert.Equal(VariableCostRules.Wages, VariableCostRules.CategoryOfExpense(CashExpenseService.SalaryAdvanceDestinationName));
+    }
+
     [Fact]
     public void ReversalNote_PrefixesTheReason()
     {

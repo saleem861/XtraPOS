@@ -26,6 +26,11 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     public static readonly Guid SupplierPaymentDestinationId = new("5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10");
     public const string SupplierPaymentDestinationName = "دفع تاجر";
 
+    /// <summary>وجهة ثابتة «سلفة على الراتب الشهري» على كل القواعد، وتُحسب مع الرواتب. انظر SalaryAdvanceDestination.sql.</summary>
+    public static readonly Guid SalaryAdvanceDestinationId = new("3DB40A23-2C19-488E-9792-1C7F04B4BC65");
+    public const string SalaryAdvanceDestinationName = "سلفة على الراتب الشهري";
+    private static readonly string[] SalaryAdvanceWords = ["سلفه", "سلف", "علي", "من", "راتب", "الراتب", "شهري", "الشهري", "شهريه", "الشهريه"];
+
     public async Task<object> ScreenAsync(PosDeviceContext actor, CancellationToken cancellationToken)
     {
         await using var local = await OpenLocalAsync(cancellationToken);
@@ -51,7 +56,9 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         await using var local = await OpenLocalAsync(cancellationToken);
         await RequireReadyAsync(local, cancellationToken);
         var existing = (await ReadDestinationsAsync(local, cancellationToken))
-            .FirstOrDefault(row => string.Equals(row.Name, clean, StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(row => IsSalaryAdvanceName(clean)
+                ? row.DestinationId == SalaryAdvanceDestinationId
+                : string.Equals(row.Name, clean, StringComparison.OrdinalIgnoreCase));
         if (existing is not null && existing.DestinationId == SupplierPaymentDestinationId)
         {
             throw new CashExpenseException("«دفع تاجر» تُسجَّل من شاشة دفع التجار وليست وجهة نفقة.", StatusCodes.Status400BadRequest);
@@ -213,6 +220,18 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     {
         var text = string.Join(' ', (name ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return Trim(text, MaxNameLength);
+    }
+
+    /// <summary>
+    /// اسم عام للسلفة بأي كتابة («سلفة»، «سلفه علي الراتب»): يعود للوجهة الثابتة بدل وجهة ثانية بنفس المعنى.
+    /// اسم فيه كلمة أخرى («سلفة محمد») يبقى وجهة مستقلة.
+    /// </summary>
+    public static bool IsSalaryAdvanceName(string name)
+    {
+        var words = name.Replace('ة', 'ه').Replace('ى', 'ي').Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => word is "السلفه" or "السلف" ? word[2..] : word)
+            .ToArray();
+        return words.Any(word => word is "سلفه" or "سلف") && words.All(word => SalaryAdvanceWords.Contains(word));
     }
 
     public static string? CleanNote(string? note)

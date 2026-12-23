@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { CashDrawerScreen } from "./CashDrawerScreen";
-import { CashExpensesScreen, expenseProblem } from "./CashExpensesScreen";
+import { CashExpensesScreen, expenseProblem, filterDestinations } from "./CashExpensesScreen";
 
 const session = {
   deviceId: "device",
@@ -32,6 +32,14 @@ describe("cash drawer expenses and manager view", () => {
     expect(expenseProblem("")).toBe("أدخل مبلغ النفقة.");
     expect(expenseProblem("0")).toBe("أدخل مبلغ النفقة.");
     expect(expenseProblem("12.5")).toBeNull();
+  });
+
+  it("filters destinations by any word, ignoring hamza and taa marbuta spelling", () => {
+    const list = ["سلفة على الراتب الشهري", "إيجار مخزن", "منظفات"].map((name) => ({ destinationId: name, name, isDefault: false }));
+    expect(filterDestinations(list, " ")).toHaveLength(3);
+    expect(filterDestinations(list, "راتب سلفه").map((item) => item.name)).toEqual(["سلفة على الراتب الشهري"]);
+    expect(filterDestinations(list, "ايجار").map((item) => item.name)).toEqual(["إيجار مخزن"]);
+    expect(filterDestinations(list, "دعاية")).toEqual([]);
   });
 
   it("shows the drawer value to the manager and no expenses or transfer buttons in the count", async () => {
@@ -80,9 +88,17 @@ describe("cash drawer expenses and manager view", () => {
     render(<CashExpensesScreen session={session} desktop={false} onBack={() => undefined} />);
     const selected = await screen.findByRole("radio", { name: "منظفات" });
     expect(selected.getAttribute("aria-checked")).toBe("true");
+    // البحث يخفي البلاطات فقط: الوجهة المختارة تبقى مختارة، ويُفرَّغ بعد الحفظ.
+    const search = screen.getByLabelText("بحث في وجهات الإنفاق") as HTMLInputElement;
+    fireEvent.change(search, { target: { value: "ضياف" } });
+    expect(screen.queryByRole("radio", { name: "منظفات" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "ضيافة" })).toBeTruthy();
+    fireEvent.change(search, { target: { value: "xyz" } });
+    expect(screen.getByText("لا توجد وجهة بهذا الاسم.")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("مبلغ النفقة"), { target: { value: "15" } });
     fireEvent.click(screen.getByRole("button", { name: "حفظ النفقة" }));
     expect((await screen.findByRole("status")).textContent).toContain("منظفات");
+    expect(search.value).toBe("");
     const body = JSON.parse(String(fetchMock.mock.calls.find((call) => call[1]?.method === "POST")![1]!.body));
     expect(body.destinationId).toBe("d2");
     expect(body.amount).toBe(15);

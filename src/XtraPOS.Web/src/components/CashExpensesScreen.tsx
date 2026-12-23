@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { deviceHeaders } from "../api/client";
+import { normalizeLoose } from "../offline/arabicSearch";
 import type { DeviceSession } from "../types/setup";
 import { cleanAmount, newRequestId } from "./CashTransferDialogs";
 import { FullKeyboard } from "./FullKeyboard";
@@ -28,6 +29,15 @@ export function expenseProblem(amount: string): string | null {
   return null;
 }
 
+/** وجهات فيها كل كلمات البحث، بأي ترتيب وبلا فرق بين أ/ا وة/ه. بحث فارغ = الكل. */
+export function filterDestinations(list: ExpenseDestination[], search: string): ExpenseDestination[] {
+  const words = normalizeLoose(search).split(" ").filter(Boolean);
+  return words.length === 0 ? list : list.filter((item) => {
+    const name = normalizeLoose(item.name);
+    return words.every((word) => name.includes(word));
+  });
+}
+
 async function readJson<T>(response: Response): Promise<T & { message?: string }> {
   try {
     return await response.json() as T & { message?: string };
@@ -46,6 +56,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
   const [destinationId, setDestinationId] = useState("");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
+  const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
   const [message, setMessage] = useState("");
@@ -75,6 +86,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
 
   const target = destinations?.find((item) => item.destinationId === destinationId) ?? null;
   const problem = expenseProblem(amount);
+  const shown = filterDestinations(destinations ?? [], search);
 
   async function save() {
     setMessage("");
@@ -101,6 +113,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       }
       setSuccess(`تم تسجيل ₪ ${money(Number(amount))} على «${target.name}» وخُصم من الجرار.`);
       setAmount("");
+      setSearch("");
       setNote("");
       setRequestId(newRequestId());
       await load(false);
@@ -133,6 +146,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       }
       setAdding(false);
       setNewName("");
+      setSearch("");
       await load(false);
       setDestinationId(payload.destinationId);
     } catch {
@@ -149,6 +163,15 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       <ScreenHeader title="النفقات" onBack={onBack} />
       <div className="cash-expenses-body">
         <div className="cash-expenses-destinations">
+          <input
+            className="cash-expenses-search"
+            type="search"
+            autoComplete="off"
+            aria-label="بحث في وجهات الإنفاق"
+            placeholder="ابحث عن وجهة"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
           <div className="cash-expenses-title">
             <strong>وجهة الإنفاق</strong>
             <button className="ghost-button cash-expenses-add" type="button" onClick={() => { setAdding((value) => !value); setMessage(""); }}>
@@ -163,8 +186,9 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
           ) : null}
           {destinations === null ? <p className="cash-expenses-muted">جاري التحميل…</p> : null}
           {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهات. أضف وجهة جديدة.</p> : null}
+          {destinations !== null && destinations.length > 0 && shown.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهة بهذا الاسم.</p> : null}
           <div className="cash-expenses-grid" role="radiogroup" aria-label="وجهة الإنفاق">
-            {(destinations ?? []).map((item) => (
+            {shown.map((item) => (
               <button
                 key={item.destinationId}
                 type="button"
