@@ -116,6 +116,46 @@ describe("InventoryScreen on the phone (legacy look)", () => {
     expect(within(counted).getByRole("button", { name: "تعديل" })).toBeTruthy();
   });
 
+  it("starts the secret items count from the type step, not from the custom list, and comes back to the type step", async () => {
+    const started: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/inventory/configuration")) {
+        return ok({
+          businessDate: "2026-12-23", periodType: "AM", cutoff: "16:00", pageCount: 12, defaultPage: 7, importantItems: 2, pageItems: [],
+          customInventories: [
+            { customInventoryId: "c1", name: "جرد الفحم", items: 4 },
+            { customInventoryId: "sec", name: "الأصناف السرية", items: 3, secret: true, branches: [{ branchName: "فرع نابلس", completed: false }] },
+          ],
+        });
+      }
+      if (url === "/api/inventory/sessions") {
+        started.push(String(init?.body));
+        return ok({ session: { ...openSession, inventoryType: "Custom" }, resumed: false });
+      }
+      if (url.includes("/items")) return ok({ session: openSession, items: [item({})] });
+      return ok({});
+    }));
+    render(<InventoryScreen session={session} permissions={["Inventory.Count"]} onBack={() => undefined} userName="سليم" phone />);
+    await userEvent.click(screen.getByRole("button", { name: /^الجرد/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /فرع نابلس/ }));
+    await userEvent.click(within(await screen.findByRole("group", { name: "تم اختيار الفرع" })).getByRole("button", { name: "متابعة" }));
+
+    expect((await screen.findByRole("button", { name: /جرد الأصناف السرية/ })).textContent).toContain("فرع نابلس (غير مكتمل)");
+    await userEvent.click(screen.getByRole("button", { name: /^جرد يدوي/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^الجرد المخصص/ }));
+    expect(await screen.findByRole("button", { name: /جرد الفحم/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /السرية/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+
+    await userEvent.click(await screen.findByRole("button", { name: /جرد الأصناف السرية/ }));
+    await screen.findByRole("textbox", { name: "الكمية الفعلية فحم سريع" });
+    expect(started).toHaveLength(1);
+    expect(started[0]).toContain("sec");
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(await screen.findByText("اختر نوع الجرد")).toBeTruthy();
+  });
+
   it("moves to the item right after the saved one and keeps it at the same place on the screen", async () => {
     stubApi(["i1", "i2", "i3", "i4"].map((id, index) => item({ itemId: id, sessionItemId: id, itemNumber: `10${index + 1}`, itemName: `صنف ${index + 1}` })));
     const { container } = render(<InventoryScreen session={session} permissions={["Inventory.Count"]} onBack={() => undefined} userName="سليم" phone />);
