@@ -380,7 +380,6 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const memberMismatchRef = useRef<(customerId: string) => boolean>(() => false);
   // م3: حساب ممسوح غير مسجّل؛ البائع يضيف زبوناً جديداً أو يربطه بزبون موجود.
   const [unlinkedAccount, setUnlinkedAccount] = useState<string | null>(null);
-  const [linkConfirm, setLinkConfirm] = useState<CustomerListItem | null>(null);
   const [replaceAsk, setReplaceAsk] = useState<CustomerListItem | null>(null);
   const [linkError, setLinkError] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
@@ -667,6 +666,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   useEffect(() => {
     if (customerOpen) customerInputRef.current?.focus();
+    // أُغلقت شاشة الربط دون اختيار: البحث العادي بعدها لا يربط البطاقة بمن يُختار.
+    else if (pendingLinkRef.current === "existing") pendingLinkRef.current = null;
   }, [customerOpen]);
 
   useEffect(() => {
@@ -1090,6 +1091,18 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     setCustomerMessage("");
   }
 
+  /** «ربط بزبون»: شاشة البحث نفسها بعنوان الربط، واختيار الزبون فيها يربط البطاقة به. */
+  function openLinkSearch() {
+    pendingLinkRef.current = "existing";
+    setCustomerTarget("sale");
+    setCustomerQuery("");
+    setCustomerResults([]);
+    setCustomerTotal(0);
+    setCustomerDone(false);
+    setCustomerSelected(-1);
+    openCustomerSearch();
+  }
+
   async function searchCustomers(page = 1) {
     const term = customerQuery.trim();
     setCustomerError("");
@@ -1168,20 +1181,22 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   function endAccountLink() {
     pendingLinkRef.current = null;
     setUnlinkedAccount(null);
-    setLinkConfirm(null);
     setLinkError("");
   }
 
-  async function confirmAccountLink(customer: CustomerListItem) {
-    if (!(await linkAccount(customer.customerId))) return;
+  /** يربط البطاقة الممسوحة بالزبون ويدخله البيع متحققاً. إن فشل الربط يبقى الشريط ومعه السبب. */
+  async function linkToCustomer(customer: CustomerListItem, viaRouting = false) {
+    pendingLinkRef.current = null;
+    if (!(await linkAccount(customer.customerId, viaRouting))) return;
     endAccountLink();
     chooseCustomer(customer, true);
   }
 
   function chooseCustomer(customer: CustomerListItem, verified = false) {
     if (pendingLinkRef.current === "existing" && !verified && customerTarget !== "collection") {
+      // المالك، 23 ديسمبر 2026: الشاشة فُتحت للربط، فاختيار الزبون يربط البطاقة به مباشرة دون «تأكيد» ثانٍ في الشريط.
       setCustomerOpen(false);
-      setLinkConfirm(customer);
+      void linkToCustomer(customer);
       return;
     }
     if (customerTarget === "collection") {
@@ -1935,6 +1950,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     setReceipt(null);
   }
 
+  // شاشة بحث الزبون مفتوحة لربط بطاقة ممسوحة.
+  const linkSearch = customerOpen && Boolean(unlinkedAccount) && pendingLinkRef.current === "existing";
+
   // شريط العضوية: يحل مكان اسم الزبون في شريط المجموع، ولا يغطي البيع (11 ديسمبر 2026).
   const linkDenied = canLinkAccounts ? undefined : "ليست لديك صلاحية إضافة زبون أو ربط حساب.";
   const memberBar: { tone: "warn" | "ask"; label?: string; text: ReactNode; error?: string; actions: { label: string; run: () => void; primary?: boolean; disabled?: boolean; title?: string }[] } | null =
@@ -1945,21 +1963,24 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         { label: "استبدال", primary: true, run: () => { const next = replaceAsk; setReplaceAsk(null); chooseCustomer(next, true); } },
         { label: "إبقاء الحالي", run: () => setReplaceAsk(null) },
       ],
-    } : unlinkedAccount && linkConfirm ? {
+    } : unlinkedAccount && !registerOpen && saleCustomer ? {
+      // الزبون أُدخل بعد مسح البطاقة (أو تعذر ربطه تلقائياً): زر واحد يربط به، دون فتح شاشة البحث.
       tone: "ask",
-      text: <>ربط <strong dir="ltr">{unlinkedAccount}</strong> بالزبون <strong>{linkConfirm.name}</strong>؟</>,
+      label: unlinkedAccount,
+      text: <>ربط البطاقة بـ <strong>{saleCustomer.name}</strong>؟</>,
       error: linkError,
       actions: [
-        { label: "تأكيد", primary: true, disabled: linkBusy, run: () => void confirmAccountLink(linkConfirm) },
-        { label: "رجوع", run: () => { setLinkConfirm(null); setLinkError(""); pendingLinkRef.current = null; } },
+        { label: "ربط", primary: true, disabled: linkBusy, run: () => void linkToCustomer(saleCustomer, true) },
+        { label: "زبون آخر", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
+        { label: "إلغاء", run: endAccountLink },
       ],
     } : unlinkedAccount && !registerOpen ? {
       tone: "warn",
-      label: "حساب غير مسجّل",
+      label: "بطاقة غير مربوطة",
       text: <strong dir="ltr">{unlinkedAccount}</strong>,
       error: linkError,
       actions: [
-        { label: "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "existing"; setCustomerTarget("sale"); openCustomerSearch(); } },
+        { label: "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
         { label: "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
         { label: "إلغاء", run: endAccountLink },
       ],
@@ -2614,10 +2635,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="بحث عن زبون">
           <header className="new-customer-bar">
             <strong className="new-customer-brand">VellPOS</strong>
-            <h2>بحث عن زبون</h2>
+            <h2>{linkSearch ? "ربط البطاقة بزبون" : "بحث عن زبون"}</h2>
             <button type="button" className="new-customer-back" onClick={() => setCustomerOpen(false)}><ArrowLeft aria-hidden="true" />رجوع</button>
           </header>
-          <form className="customer-search-content" onSubmit={(event) => { event.preventDefault(); void searchCustomers(1); }}>
+          <form className={linkSearch ? "customer-search-content is-link" : "customer-search-content"} onSubmit={(event) => { event.preventDefault(); void searchCustomers(1); }}>
+            {linkSearch ? <p className="customer-link-note" role="status">اكتب رقم الزبون أو اسمه، ثم اضغط على اسمه: تُربط البطاقة به فوراً.</p> : null}
             <div className="pos-search-row">
               <input ref={customerInputRef} autoFocus enterKeyHint="search" aria-label="بحث عن زبون" value={customerQuery} placeholder="اسم الزبون أو رقمه أو الهاتف..." onChange={(event) => { setCustomerQuery(event.target.value); setCustomerDone(false); setCustomerSort(null); }} onKeyDown={(event) => {
                 if (event.key === "Enter") { event.preventDefault(); void searchCustomers(1); }
@@ -2661,11 +2683,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             </div>
             {customerResults.length < customerTotal ? <button className="nav-button" type="button" onClick={() => void searchCustomers(customerPage + 1)}>المزيد</button> : null}
             <div className="pos-customer-actions">
-              <button className="nav-button" type="button" onClick={() => { setCustomerOpen(false); setEditCustomerId(undefined); setRegisterOpen(true); }}>زبون جديد</button>
+              <button className="nav-button" type="button" onClick={() => { if (linkSearch) pendingLinkRef.current = "new"; setCustomerOpen(false); setEditCustomerId(undefined); setRegisterOpen(true); }}>زبون جديد</button>
+              {linkSearch ? null : <>
               <button className="nav-button" type="button" disabled={!orderedCustomers[customerSelected]} onClick={() => { const customer = orderedCustomers[customerSelected]; if (!customer) return; setCustomerOpen(false); setEditCustomerId(customer.customerId); setRegisterOpen(true); }}>تعديل الزبون</button>
               <button className="nav-button" type="button" disabled={!orderedCustomers[customerSelected] || !(user.permissions.includes("Credit.View") || user.permissions.includes("System.Administer"))} onClick={() => { const customer = orderedCustomers[customerSelected]; if (!customer) return; setDebtCustomer({ customerId: customer.customerId, customerNumber: customer.customerNumber, name: customer.name, phone: customer.phone }); setDebtRepay(false); setCustomerOpen(false); }}>حساب ديون الزبون</button>
               <button className="nav-button" type="button" onClick={setWalkInCustomer}>استخدام زبون عادي</button>
-              <button className="primary-button" type="button" disabled={customerSelected < 0 || !orderedCustomers[customerSelected]} onClick={() => { const customer = orderedCustomers[customerSelected]; if (customer) chooseCustomer(customer); }}>إدخال</button>
+              </>}
+              <button className="primary-button" type="button" disabled={customerSelected < 0 || !orderedCustomers[customerSelected]} onClick={() => { const customer = orderedCustomers[customerSelected]; if (customer) chooseCustomer(customer); }}>{linkSearch ? "ربط بهذا الزبون" : "إدخال"}</button>
             </div>
           </form>
           {desktopKeyboard ? <KeyboardToggle /> : null}

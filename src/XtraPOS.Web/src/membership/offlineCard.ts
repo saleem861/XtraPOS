@@ -47,6 +47,33 @@ export function saveCardPasswordId(id: string | null | undefined) {
   }
 }
 
+/**
+ * مفتاح هذا الهاتف: على هاتف بلا بصمة يدخل الزبون بلمسة دون كلمة سر (المالك، 23 ديسمبر 2026)، فتولّد الصفحة سراً عشوائياً
+ * وتحفظه في الهاتف وترسله مكان كلمة السر. الهاتف نفسه هو الإثبات، ومعرّف البطاقة وحده لا يفتحها.
+ */
+export const cardSecretKey = "vellpos-card-secret";
+
+export function newCardSecret() {
+  return base64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+export function readCardSecret() {
+  try {
+    return localStorage.getItem(cardSecretKey) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function saveCardSecret(secret: string) {
+  try {
+    if (secret) localStorage.setItem(cardSecretKey, secret);
+    else localStorage.removeItem(cardSecretKey);
+  } catch {
+    // بلا تخزين (تصفح خاص): البطاقة تظهر الآن فقط.
+  }
+}
+
 function base64Url(bytes: Uint8Array) {
   let text = "";
   for (const byte of bytes) text += String.fromCharCode(byte);
