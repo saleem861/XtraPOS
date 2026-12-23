@@ -53,6 +53,8 @@ public sealed class FollowerCentralFlowTests
         Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.BranchOperationLog;"));
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions PlainArabic = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
     [Fact]
     public async Task Drawer_expense_budget_transfer_and_count_land_on_central_once()
     {
@@ -80,12 +82,22 @@ public sealed class FollowerCentralFlowTests
             var expenseDestination = await central.ScalarAsync("SELECT TOP (1) DestinationID FROM dbo.CashExpenseDestinations WHERE IsActive = 1;");
             if (expenseDestination is not Guid destination)
             {
-                destination = Guid.Parse(((dynamic)await expenses.AddDestinationAsync("كهرباء", CancellationToken.None)).destinationId.ToString());
+                destination = Guid.Parse(((dynamic)await expenses.AddDestinationAsync("كهرباء", true, CancellationToken.None)).destinationId.ToString());
             }
 
             var expense = Guid.NewGuid();
-            await expenses.AddExpenseAsync(actor, expense, destination, 10m, null, CancellationToken.None);
-            await expenses.AddExpenseAsync(actor, expense, destination, 10m, null, CancellationToken.None);
+            await expenses.AddExpenseAsync(actor, expense, destination, 10m, null, true, CancellationToken.None);
+            await expenses.AddExpenseAsync(actor, expense, destination, 10m, null, true, CancellationToken.None);
+
+            // «سلفة على الراتب الشهري»: ثابتة من الترحيل، وللمدير والمشرف فقط.
+            var advance = XtraPOS.Api.Sales.CashExpenseService.SalaryAdvanceDestinationName;
+            var forManager = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, true, CancellationToken.None), PlainArabic);
+            var forEmployee = System.Text.Json.JsonSerializer.Serialize(await expenses.ScreenAsync(actor, false, CancellationToken.None), PlainArabic);
+            Assert.Contains(advance, forManager);
+            Assert.DoesNotContain(advance, forEmployee);
+            await Assert.ThrowsAsync<XtraPOS.Api.Sales.CashExpenseException>(() => expenses.AddDestinationAsync("سلفة", false, CancellationToken.None));
+            await Assert.ThrowsAsync<XtraPOS.Api.Sales.CashExpenseException>(() => expenses.AddExpenseAsync(
+                actor, Guid.NewGuid(), XtraPOS.Api.Sales.CashExpenseService.SalaryAdvanceDestinationId, 5m, null, false, CancellationToken.None));
 
             var budgetDestination = await central.ScalarAsync("SELECT TOP (1) DestinationID FROM dbo.CashBudgetDestinations WHERE IsActive = 1;");
             if (budgetDestination is not Guid budgetTo)

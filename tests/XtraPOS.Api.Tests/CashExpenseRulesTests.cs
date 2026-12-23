@@ -1,4 +1,5 @@
 using XtraPOS.Api.Sales;
+using XtraPOS.Api.Security;
 using Xunit;
 
 namespace XtraPOS.Api.Tests;
@@ -68,6 +69,16 @@ public sealed class CashExpenseRulesTests
     [InlineData("منظفات", false)]
     public void SalaryAdvanceName_IsRecognisedHoweverItIsWritten(string name, bool expected) =>
         Assert.Equal(expected, CashExpenseService.IsSalaryAdvanceName(name));
+
+    [Fact]
+    public void SalaryAdvance_IsShownToManagerAndSupervisorOnly()
+    {
+        static CurrentUserResponse User(string role) => new() { Roles = [new RoleInfo(role, role)], Permissions = [PermissionCodes.CashDrawerExpense] };
+        Assert.True(CashExpenseService.MaySeeSalaryAdvance(User(RoleCodes.Admin)));
+        Assert.True(CashExpenseService.MaySeeSalaryAdvance(User(RoleCodes.Supervisor)));
+        Assert.False(CashExpenseService.MaySeeSalaryAdvance(User(RoleCodes.User)));
+        Assert.False(CashExpenseService.MaySeeSalaryAdvance(null));
+    }
 
     [Fact]
     public void SalaryAdvanceDestination_IsFixedOnBothDatabases_AndCountsAsWages()

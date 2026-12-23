@@ -90,19 +90,22 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        return await ExpenseResultAsync(() => expenses.ScreenAsync(actor.Context!, cancellationToken));
+        var seeSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
+        return await ExpenseResultAsync(() => expenses.ScreenAsync(actor.Context!, seeSalaryAdvance, cancellationToken));
     }
 
     private static async Task<IResult> AddExpenseAsync(ExpenseBody? body, HttpContext http, AuthService auth, PermissionService permissions, CashExpenseService expenses, CancellationToken cancellationToken)
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
         if (actor.Result is not null) return actor.Result;
+        var seeSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
         return await ExpenseResultAsync(() => expenses.AddExpenseAsync(
             actor.Context!,
             body?.RequestId ?? Guid.Empty,
             body?.DestinationId ?? Guid.Empty,
             body?.Amount,
             body?.Note,
+            seeSalaryAdvance,
             cancellationToken));
     }
 
@@ -110,7 +113,8 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerExpense, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        return await ExpenseResultAsync(() => expenses.AddDestinationAsync(body?.Name, cancellationToken));
+        var seeSalaryAdvance = CashExpenseService.MaySeeSalaryAdvance(await auth.GetCurrentAsync(http, cancellationToken));
+        return await ExpenseResultAsync(() => expenses.AddDestinationAsync(body?.Name, seeSalaryAdvance, cancellationToken));
     }
 
     private static async Task<IResult> ExpenseResultAsync(Func<Task<object>> action)
