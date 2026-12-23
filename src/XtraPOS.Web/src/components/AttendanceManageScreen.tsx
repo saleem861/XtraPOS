@@ -1,11 +1,11 @@
 import { FileSpreadsheet, Plus, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  createAttendanceClient, type AttendanceLogEntry, type AttendancePeriod, type AttendanceRequest, type DecisionInput, type ManagedAttendance, type ManualInput, type PeriodState,
+  createAttendanceClient, type AttendanceDay, type AttendanceLogEntry, type AttendancePeriod, type AttendanceRequest, type DecisionInput, type ManagedAttendance, type ManualInput, type PeriodState,
 } from "../api/attendance";
 import {
-  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, duration, hoursText, isCorrected, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, SOURCE_TEXT, sourceText, spanText, stampIn, summarize,
-  weekday, type AttendanceIssue, type DailyRow, type DailyState, type DayRange,
+  attendanceIssues, clock, DAILY_TEXT, dailyRows, daysText, disciplineLines, duration, hoursText, isCorrected, KIND_TEXT, monthRange, presetRanges, rangeText, requestedText, signed, SOURCE_TEXT, sourceText, spanText, stampIn, summarize,
+  weekday, type AttendanceIssue, type DailyRow, type DailyState, type DayRange, type DisciplineLine,
 } from "../attendance/attendanceRules";
 import type { PrintReport } from "../attendance/attendancePrint";
 import { shortDate } from "../dateFormat";
@@ -22,8 +22,8 @@ import "./employeeCashErrors.css";
 import "./attendance.css";
 
 type Tab = "daily" | "requests" | "incomplete" | "reports";
-type Report = "summary" | "statement" | "issues" | "log";
-const REPORTS: Record<Report, string> = { summary: "ملخص الدوام", statement: "كشف دوام موظف", issues: "الاستثناءات والمشكلات", log: "سجل التعديلات" };
+type Report = "summary" | "statement" | "discipline" | "compare" | "issues" | "log";
+const REPORTS: Record<Report, string> = { summary: "ملخص الدوام", statement: "كشف دوام موظف", discipline: "الانضباط", compare: "الساعات المطلوبة والفعلية", issues: "الاستثناءات والمشكلات", log: "سجل التعديلات" };
 
 interface Filters { branchId: string; employeeId: string; state: string; search: string }
 const NO_FILTERS: Filters = { branchId: "", employeeId: "", state: "", search: "" };
@@ -140,6 +140,8 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
     </label>
   ) : null;
   const searchFilter = <label>بحث بالاسم<input value={filters.search} onChange={(event) => change({ search: event.target.value })} /></label>;
+  // تقارير الانضباط تظهر عند احتساب شيء منها في الفترة، ويبقى المفتوح منها.
+  const hasReport = (key: Report) => report === key || (key === "discipline" ? !!data?.uses.length : key === "compare" ? !!data?.days.some((entry) => entry.required !== null) : true);
   const branchTitle = data?.branches.find((branch) => branch.id === filters.branchId)?.name ?? (data?.all ? "كل الفروع" : "فروعي");
 
   return (
@@ -163,7 +165,7 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
             main={<>
               <label>التقرير
                 <select value={report} onChange={(event) => { setReport(event.target.value as Report); change({ state: "" }); }}>
-                  {Object.entries(REPORTS).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
+                  {(Object.keys(REPORTS) as Report[]).filter(hasReport).map((key) => <option key={key} value={key}>{REPORTS[key]}</option>)}
                 </select>
               </label>
               <label>الموظف
@@ -214,7 +216,7 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
         {!ready && !error ? <Waiting label="جاري تحميل الدوام…" /> : null}
 
         {data && ready && tab === "daily" ? (
-          <Daily rows={daily} requests={counts.requests} incomplete={counts.incomplete} state={filters.state as DailyState | ""} zone={zone} manyBranches={data.branches.length > 1}
+          <Daily rows={daily} requests={counts.requests} incomplete={counts.incomplete} state={filters.state as DailyState | ""} zone={zone} manyBranches={data.branches.length > 1} uses={data.uses}
             onState={(state) => change({ state: filters.state === state ? "" : state })} onOpen={open} onEmployee={openStatement} />
         ) : null}
         {data && ready && tab === "requests" ? (
@@ -241,11 +243,12 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
                 { title: "الفرع", text: (row) => row.branchName },
                 { title: "اليوم", text: (row) => `${weekday(row.workDate)} ${shortDate(row.workDate)}`, sort: (row) => row.inAt },
                 { title: "الحضور", text: (row) => clock(row.inAt, zone) },
+                ...(incomplete.some((row) => row.outAt) ? [{ title: "الانصراف التقديري", text: (row: AttendancePeriod) => clock(row.outAt, zone) }] : []),
               ]}
               rows={incomplete}
               rowKey={(row) => row.id}
               empty="لا توجد سجلات غير مكتملة."
-              actions={data.canManual ? (row) => editButton(row, "إدخال الانصراف") : undefined}
+              actions={data.canManual ? (row) => editButton(row, row.outAt ? "مراجعة الوقت" : "إدخال الانصراف") : undefined}
             />
           </div>
         ) : null}
@@ -306,13 +309,14 @@ function requestColumns(zone: string): AttendanceColumn<AttendanceRequest>[] {
   ];
 }
 
-function Daily({ rows, requests, incomplete, state, zone, manyBranches, onState, onOpen, onEmployee }: {
+function Daily({ rows, requests, incomplete, state, zone, manyBranches, uses, onState, onOpen, onEmployee }: {
   rows: DailyRow[];
   requests: number;
   incomplete: number;
   state: DailyState | "";
   zone: string;
   manyBranches: boolean;
+  uses: string[];
   onState: (state: DailyState | "") => void;
   onOpen: (tab: Tab) => void;
   onEmployee: (id: string) => void;
@@ -324,6 +328,7 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, onState,
     { title: "الحضور", text: (row) => clock(row.inAt, zone), sort: (row) => row.inAt },
     { title: "الانصراف", text: (row) => clock(row.outAt, zone), sort: (row) => row.outAt },
     { title: "المدة", text: (row) => duration(row.minutes), sort: (row) => row.minutes },
+    ...(uses.includes("late") ? [{ title: "التأخير", text: (row: DailyRow) => (row.late ? duration(row.late) : "—"), sort: (row: DailyRow) => row.late }] : []),
     { title: "الحالة", text: (row) => DAILY_TEXT[row.state], render: (row) => <span className="attendance-badge" data-state={row.state}>{DAILY_TEXT[row.state]}</span> },
   ];
   const indicator = (value: DailyState | "", label: string, amount: number) => (
@@ -335,6 +340,7 @@ function Daily({ rows, requests, incomplete, state, zone, manyBranches, onState,
         {indicator("", "الموظفون النشطون", rows.length)}
         {indicator("working", "على رأس العمل", count("working"))}
         {indicator("done", "أنهوا الدوام", count("done"))}
+        {uses.includes("absence") && count("absent") ? indicator("absent", "غائبون", count("absent")) : null}
         {indicator("none", "لم يسجلوا حضورهم", count("none"))}
         <button type="button" data-state="Pending" onClick={() => onOpen("requests")}><span>طلبات تحتاج مراجعة</span><strong>{requests}</strong></button>
         <button type="button" data-state="incomplete" onClick={() => onOpen("incomplete")}><span>سجلات غير مكتملة</span><strong>{incomplete}</strong></button>
@@ -404,6 +410,55 @@ function ReportView({ report, data, log, filters, matches, meta, onEmployee, onE
         <div className="attendance-results">
           <AttendanceTable columns={columns} rows={rows} rowKey={(row) => row.id} empty="لا يوجد دوام مسجل في هذه الفترة." actions={data.canManual && filters.employeeId !== data.selfId ? editButton : undefined} />
         </div>
+      </>
+    );
+  }
+
+  if (report === "discipline" || report === "compare") {
+    const days = data.days.filter((day) => matches(day, day.employeeName));
+    const lines = disciplineLines(days, data.today);
+    const uses = (key: string) => data.uses.includes(key);
+    const total = (pick: (line: DisciplineLine) => number) => lines.reduce((sum, line) => sum + pick(line), 0);
+    const amount = (title: string, pick: (line: DisciplineLine) => number, text: (value: number) => string = String): AttendanceColumn<DisciplineLine> =>
+      ({ title, text: (line) => (pick(line) ? text(pick(line)) : "—"), sort: pick, total: total(pick) ? text(total(pick)) : "—" });
+    if (report === "discipline" && filters.employeeId) {
+      const columns: AttendanceColumn<AttendanceDay>[] = [
+        { title: "اليوم", text: (row) => `${weekday(row.date)} ${shortDate(row.date)}`, sort: (row) => row.date },
+        { title: "المدة", text: (row) => duration(row.actual), sort: (row) => row.actual },
+        ...(uses("late") ? [{ title: "التأخير", text: (row: AttendanceDay) => (row.late ? duration(row.late) : "—"), sort: (row: AttendanceDay) => row.late }] : []),
+        ...(uses("earlyLeave") ? [{ title: "انصراف مبكر", text: (row: AttendanceDay) => (row.early ? duration(row.early) : "—"), sort: (row: AttendanceDay) => row.early }] : []),
+        ...(uses("overtime") ? [{ title: "إضافي", text: (row: AttendanceDay) => (row.overtime ? duration(row.overtime) : "—"), sort: (row: AttendanceDay) => row.overtime }] : []),
+        ...(uses("shortage") ? [{ title: "نقص", text: (row: AttendanceDay) => (row.shortage ? duration(row.shortage) : "—"), sort: (row: AttendanceDay) => row.shortage }] : []),
+        { title: "النتيجة", text: (row) => (row.absent ? "غائب" : row.open ? "غير نهائية" : row.off ? "يوم عطلة" : "حاضر") },
+      ];
+      const name = data.employees.find((entry) => entry.id === filters.employeeId)?.name ?? "";
+      return (
+        <>
+          <div className="cash-errors-statement-head"><h2>{name}</h2>{tools(reportOf(`انضباط ${name}`, meta, columns, days))}</div>
+          <div className="attendance-results"><AttendanceTable columns={columns} rows={days} rowKey={(row) => row.date} empty="لا توجد أيام محتسبة في هذه الفترة." /></div>
+        </>
+      );
+    }
+    const open = lines.some((line) => line.open);
+    const columns: AttendanceColumn<DisciplineLine>[] = report === "compare" ? [
+      { title: "الموظف", text: (row) => row.name },
+      amount("المطلوب", (line) => line.required, duration),
+      amount("الفعلي", (line) => line.actual, duration),
+      { title: "الفرق", text: (row) => (row.open ? `غير نهائي (${row.open})` : signed(row.actual - row.required)), sort: (row) => (row.open ? null : row.actual - row.required), total: open ? "غير نهائي" : signed(total((line) => line.actual - line.required)) },
+    ] : [
+      { title: "الموظف", text: (row) => row.name },
+      ...(uses("absence") ? [amount("أيام الغياب", (line) => line.absent)] : []),
+      ...(uses("late") ? [amount("مرات التأخير", (line) => line.lateCount), amount("مدة التأخير", (line) => line.late, duration)] : []),
+      ...(uses("earlyLeave") ? [amount("مرات الانصراف المبكر", (line) => line.earlyCount), amount("مدة الانصراف المبكر", (line) => line.early, duration)] : []),
+      ...(uses("overtime") ? [amount("ساعات إضافية", (line) => line.overtime, duration)] : []),
+      ...(uses("shortage") ? [amount("نقص الساعات", (line) => line.shortage, duration)] : []),
+      ...(open ? [amount("أيام غير نهائية", (line) => line.open)] : []),
+    ];
+    return (
+      <>
+        {tools(reportOf(REPORTS[report], meta, columns, lines))}
+        <p className="attendance-hint">{report === "compare" ? "حتى أمس. " : ""}{open ? "أيام فيها دوام غير مكتمل أو طلب معلق لا نتيجة نهائية لها حتى تُراجع. " : ""}للمراجعة فقط، ولا يُخصم شيء من الراتب.</p>
+        <div className="attendance-results"><AttendanceTable columns={columns} rows={lines} rowKey={(row) => row.employeeId} empty="لا توجد أيام محتسبة في هذه الفترة." onRow={(row) => onEmployee(row.employeeId)} /></div>
       </>
     );
   }

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AttendancePeriod, AttendanceRequest, ManagedAttendance, MyAttendance, SettingValues } from "../api/attendance";
+import type { AttendanceDay, AttendancePeriod, AttendanceRequest, ManagedAttendance, MyAttendance, SettingDefinition, SettingValues } from "../api/attendance";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
@@ -29,7 +29,7 @@ const request = (value: Partial<AttendanceRequest> = {}): AttendanceRequest => (
 });
 const mine = (value: Partial<MyAttendance> = {}): MyAttendance => ({
   enabled: true, settings, timeZone: "Asia/Hebron", now: new Date(NOW).toISOString(), today: "2026-12-23", from: "2026-12-01", to: "2026-12-31", state: "none", current: null, finished: [], previous: null,
-  periods: [], requests: [], unseen: 0, summary: { workDays: 0, completedMinutes: 0, averageMinutes: null, runningMinutes: 0, incomplete: 0, forgotten: 0, corrected: 0 }, ...value,
+  periods: [], requests: [], days: [], unseen: 0, summary: { workDays: 0, completedMinutes: 0, averageMinutes: null, runningMinutes: 0, incomplete: 0, forgotten: 0, corrected: 0 }, ...value,
 });
 const working = mine({ state: "working", current: period(), periods: [period()] });
 const finished = period({ outAt: "2026-12-23T14:15:00Z", state: "Completed", minutes: 480 });
@@ -199,7 +199,7 @@ const managed = (value: Partial<ManagedAttendance> = {}): ManagedAttendance => (
   branches: [{ id: "b1", name: "الرئيسي" }, { id: "b2", name: "الثاني" }],
   employees: [{ id: "e1", name: "أحمد", number: null, branchId: "b1" }, { id: "e2", name: "محمد", number: null, branchId: "b1" }, { id: "e3", name: "خالد", number: null, branchId: "b2" }],
   periods: [period(), period({ ...finished, id: "p2", employeeId: "e2", employeeName: "محمد" })],
-  working: [period()], incomplete: [], requests: [request()], forgotThisMonth: [{ employeeId: "e1", count: 3 }], elsewhere: [], ...value,
+  working: [period()], incomplete: [], requests: [request()], forgotThisMonth: [{ employeeId: "e1", count: 3 }], elsewhere: [], days: [], uses: [], ...value,
 });
 function stubManage(value: Partial<ManagedAttendance> = {}) {
   return stub((call) => {
@@ -256,28 +256,120 @@ describe("«إدارة الدوام»", () => {
   });
 });
 
+const day = (value: Partial<AttendanceDay> = {}): AttendanceDay => ({
+  employeeId: "e1", employeeName: "أحمد", branchId: "b1", date: "2026-12-21", required: 480, actual: 450, late: 30, early: 0, overtime: 0, shortage: 30, absent: false, off: false, open: false, ...value,
+});
+
+describe("«الانضباط»", () => {
+  it("does not offer its reports while nothing of it is counted", async () => {
+    stubManage();
+    render(<AttendanceManageScreen session={session} user={person(["Manager"])} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "التقارير" }));
+    await screen.findByLabelText("التقرير");
+    expect(screen.queryByRole("option", { name: "الانضباط" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "الساعات المطلوبة والفعلية" })).toBeNull();
+  });
+
+  it("shows only the counted columns, and no final difference while a day is open", async () => {
+    stubManage({ uses: ["late"], days: [day(), day({ employeeId: "e2", employeeName: "محمد", actual: null, late: 0, shortage: 0, open: true })] });
+    render(<AttendanceManageScreen session={session} user={person(["Manager"])} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "التقارير" }));
+    fireEvent.change(await screen.findByLabelText("التقرير"), { target: { value: "discipline" } });
+    expect(await screen.findByRole("columnheader", { name: "مدة التأخير" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "أيام الغياب" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("التقرير"), { target: { value: "compare" } });
+    expect(await screen.findByText("\u200e-0:30")).toBeTruthy();
+    expect(screen.getByText("غير نهائي (1)")).toBeTruthy();
+  });
+
+  it("asks to confirm the time of an automatically closed shift", async () => {
+    const calls = stubManage({ incomplete: [period({ id: "p9", workDate: "2026-12-22", inAt: "2026-12-22T06:00:00Z", outAt: "2026-12-22T14:00:00Z", outSource: "Auto", needsReview: true, state: "Estimated", minutes: 480 })] });
+    render(<AttendanceManageScreen session={session} user={person(["Manager"])} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /غير المكتملة/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "مراجعة الوقت" }));
+    fireEvent.change(screen.getByLabelText("السبب"), { target: { value: "أكده الموظف" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await screen.findByText("تم");
+    expect(calls.find((call) => call.path === "/manage/periods")?.body).toMatchObject({ attendanceId: "p9", outTime: "16:00" });
+  });
+});
+
 describe("«إعدادات الدوام»", () => {
-  const definitions = [
-    { key: "confirmPunch", section: "عام", label: "طلب تأكيد", default: false, valueKind: null, valueLabel: null, defaultValue: null },
-    { key: "requestDeadline", section: "عام", label: "مهلة الطلب", default: false, valueKind: "number", valueLabel: "عدد الأيام", defaultValue: "7" },
-  ];
-  const values = { confirmPunch: off, requestDeadline: { on: false, value: "7" } };
+  const definition = (key: string, label: string, value: Partial<SettingDefinition> = {}): SettingDefinition => ({
+    key, section: "عام", label, default: false, valueKind: null, valueLabel: null, defaultValue: null, min: 1, max: 366, general: false, needs: null, ...value,
+  });
+  const base = {
+    canEdit: true, canEditAll: true, today: "2026-12-23", scope: "General", id: null,
+    definitions: [
+      definition("enabled", "تفعيل النظام", { default: true, general: true }),
+      definition("requestDeadline", "مهلة الطلب", { valueKind: "number", valueLabel: "عدد الأيام", defaultValue: "7" }),
+      definition("schedule", "وقت الدوام", { valueKind: "time", valueLabel: "البداية والنهاية", defaultValue: "08:00-16:00" }),
+      definition("late", "احتساب التأخير", { needs: ["schedule"] }),
+    ],
+    levels: [{ key: "simple", title: "بسيط", description: "", values: {} }, { key: "organized", title: "منظم", description: "", values: { schedule: { on: true, value: "08:00-16:00" }, late: on } }],
+    values: { enabled: on, requestDeadline: { on: false, value: "7" }, schedule: { on: false, value: "08:00-16:00" }, late: off },
+    inherited: { enabled: on, requestDeadline: { on: false, value: "7" }, schedule: { on: false, value: "08:00-16:00" }, late: off },
+    branches: [{ id: "b1", name: "الرئيسي", custom: false }], groups: [], employees: [{ id: "e1", name: "أحمد", custom: false }],
+  };
+  const reply = (call: Call) => {
+    const target = new URLSearchParams(call.path.split("?")[1]);
+    const scope = target.get("scope") ?? "General";
+    return { body: { ...base, scope, id: target.get("id"), values: call.method === "PUT" ? call.body : scope === "General" ? base.values : {} } };
+  };
 
   it("shows a value field only once its option is on, and saves", async () => {
-    const calls = stub((call) => ({ body: { canEdit: true, definitions, values: call.body ?? values } }));
+    const calls = stub(reply);
     render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
     fireEvent.click(await screen.findByRole("switch", { name: "مهلة الطلب" }));
     fireEvent.change(screen.getByLabelText("عدد الأيام"), { target: { value: "3" } });
     fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await screen.findByText("حُفظت إعدادات الدوام.");
-    expect(calls.at(-1)).toMatchObject({ method: "PUT", body: { requestDeadline: { on: true, value: "3" } } });
+    expect(calls.at(-1)).toMatchObject({ method: "PUT", path: "/manage/settings?scope=General", body: { requestDeadline: { on: true, value: "3" } } });
+  });
+
+  it("previews a ready level before saving, and unlocks an option only with what it needs", async () => {
+    const calls = stub(reply);
+    render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
+    expect((await screen.findByRole("switch", { name: "احتساب التأخير" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "بسيط" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "منظم" }));
+    expect(screen.getByText("وقت الدوام: 08:00 – 16:00")).toBeTruthy();
+    expect(screen.getByText("نتائج الأيام السابقة تبقى كما هي.")).toBeTruthy();
+    expect((screen.getByRole("switch", { name: "احتساب التأخير" }) as HTMLInputElement).disabled).toBe(false);
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+  });
+
+  it("saves for one employee only what was changed there, and can return to the inherited value", async () => {
+    const calls = stub(reply);
+    render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("الإعدادات لـ"), { target: { value: "Employee|e1" } });
+    fireEvent.click(await screen.findByRole("switch", { name: "وقت الدوام" }));
+    expect(screen.queryByRole("switch", { name: "تفعيل النظام" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "إرجاع إلى الموروث" }));
+    expect((screen.getByRole("button", { name: "حفظ" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("switch", { name: "وقت الدوام" }));
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await screen.findByText("حُفظت إعدادات الدوام.");
+    expect(calls.at(-1)).toMatchObject({ path: "/manage/settings?scope=Employee&id=e1", body: { schedule: { on: true, value: "08:00-16:00" } } });
+    expect(Object.keys(calls.at(-1)?.body ?? {})).toEqual(["schedule"]);
+  });
+
+  it("creates a group with its employees", async () => {
+    const calls = stub(reply);
+    render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "المجموعات" }));
+    fireEvent.click(screen.getByRole("button", { name: "مجموعة جديدة" }));
+    fireEvent.change(screen.getByLabelText("الاسم"), { target: { value: "المسائية" } });
+    fireEvent.click(screen.getByLabelText("أحمد"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(calls.at(-1)).toMatchObject({ path: "/manage/groups", body: { name: "المسائية", priority: 1, members: ["e1"] } }));
   });
 
   it("is read-only for a supervisor", async () => {
-    stub(() => ({ body: { canEdit: false, definitions, values } }));
+    stub((call) => ({ body: { ...reply(call).body, canEdit: false, canEditAll: false } }));
     render(<AttendanceSettingsScreen session={session} onBack={() => {}} />);
     await screen.findByText("تشاهد الإعدادات فقط. التعديل للمدير.");
     expect(screen.queryByRole("button", { name: "حفظ" })).toBeNull();
-    expect((screen.getByRole("switch", { name: "طلب تأكيد" }) as HTMLInputElement).matches(":disabled")).toBe(true);
+    expect((screen.getByRole("switch", { name: "مهلة الطلب" }) as HTMLInputElement).matches(":disabled")).toBe(true);
   });
 });

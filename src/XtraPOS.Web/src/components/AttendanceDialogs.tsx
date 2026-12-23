@@ -23,7 +23,7 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
   );
 }
 
-function Dialog({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) {
+export function Dialog({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) {
   useEffect(() => {
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
     window.addEventListener("keydown", close);
@@ -41,7 +41,7 @@ function Dialog({ title, onCancel, children }: { title: string; onCancel: () => 
 }
 
 /** حفظ واحد في كل مرة، ورسالة الخطأ داخل النافذة. */
-function useSaving() {
+export function useSaving() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   async function run(action: () => Promise<unknown>) {
@@ -314,7 +314,7 @@ export function PeriodDialog({ period, data, onCancel, onSave, onVoid }: {
         if (!inTime) { setError("أدخل وقت الحضور."); return; }
         const changed = (value: string, old: string | null | undefined) => (value && value !== timeOf(old, zone) ? value : undefined);
         withReason((text) => onSave(period
-          ? { attendanceId: period.id, date, inTime: changed(inTime, period.inAt), outTime: changed(outTime, period.outAt), reason: text }
+          ? { attendanceId: period.id, date, inTime: changed(inTime, period.inAt), outTime: period.state === "Estimated" ? outTime || undefined : changed(outTime, period.outAt), reason: text }
           : { employeeId, branchId, date, inTime, outTime: outTime || undefined, reason: text }));
       }}>
         <div className="attendance-fields">
@@ -339,6 +339,7 @@ export function PeriodDialog({ period, data, onCancel, onSave, onVoid }: {
           </>}
           <TimeField label="وقت الحضور" value={inTime} onChange={setInTime} />
           <TimeField label="وقت الانصراف" value={outTime} onChange={setOutTime} />
+          {period?.state === "Estimated" ? <p className="attendance-hint">أُغلق الدوام تلقائياً ووقت الانصراف تقديري. صححه أو احفظه كما هو لاعتماده.</p> : null}
           <label className="is-wide">السبب<input value={reason} maxLength={300} onChange={(event) => setReason(event.target.value)} /></label>
         </div>
         {error ? <p className="form-error" role="alert">{error}</p> : null}

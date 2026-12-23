@@ -16,7 +16,7 @@ const managed = (value: Partial<ManagedAttendance> = {}): ManagedAttendance => (
   now: "2026-12-23T12:00:00Z", today: "2026-12-23", from: "2026-12-23", to: "2026-12-23", timeZone: zone, all: true, selfId: "m1", canManual: true, settings: {},
   branches: [{ id: "b1", name: "الرئيسي" }, { id: "b2", name: "الثاني" }],
   employees: ["e1", "e2", "e3", "e4"].map((id) => ({ id, name: id, number: null, branchId: "b1" })),
-  periods: [], working: [], incomplete: [], requests: [], forgotThisMonth: [], elsewhere: [], ...value,
+  periods: [], working: [], incomplete: [], requests: [], forgotThisMonth: [], days: [], uses: [], elsewhere: [], ...value,
 });
 
 describe("attendance rules", () => {
@@ -50,7 +50,7 @@ describe("attendance rules", () => {
     const rows = dailyRows(managed({
       periods: [period({ minutes: 240 }), period({ id: "p2", inAt: "2026-12-23T15:00:00Z", outAt: "2026-12-23T17:00:00Z", minutes: 120 })],
       working: [period({ id: "p3", employeeId: "e2", workDate: "2026-12-22", state: "Working", outAt: null, minutes: 600 })],
-      elsewhere: ["e4"],
+      days: [], uses: [], elsewhere: ["e4"],
     }));
     expect(rows.map((row) => [row.employeeId, row.state, row.minutes])).toEqual([["e1", "done", 360], ["e2", "working", 600], ["e3", "none", null], ["e4", "elsewhere", null]]);
   });

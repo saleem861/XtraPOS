@@ -36,10 +36,14 @@ public static class AttendanceEndpoints
             LeadAsync(http, auth, permissions, (actor, all) => service.ManualAsync(actor, all, body, token), token));
         manage.MapPost("/periods/{id:guid}/void", (Guid id, AttendanceService.VoidRequest body, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.VoidAsync(actor, all, id, body, token), token));
-        manage.MapGet("/settings", (HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
-            LeadAsync(http, auth, permissions, (actor, all) => service.SettingsAsync(actor, all, token), token));
-        manage.MapPut("/settings", (Dictionary<string, AttendanceSettingValue> body, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
-            LeadAsync(http, auth, permissions, (actor, all) => service.SaveSettingsAsync(actor, all, body, token), token));
+        manage.MapGet("/settings", (string? scope, Guid? id, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.SettingsAsync(actor, all, scope, id, token), token));
+        manage.MapPut("/settings", (string? scope, Guid? id, DateOnly? from, Dictionary<string, AttendanceSettingValue> body, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.SaveSettingsAsync(actor, all, body, scope, id, from, token), token));
+        manage.MapPut("/groups", (AttendanceService.GroupRequest body, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.SaveGroupAsync(actor, all, body, token), token));
+        manage.MapPost("/groups/{id:guid}/remove", (Guid id, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.RemoveGroupAsync(actor, all, id, token), token));
     }
 
     /// <summary>ملف Excel لما هو معروض في الشاشة نفسها (كتقارير المبيعات).</summary>
