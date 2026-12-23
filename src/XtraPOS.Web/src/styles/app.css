@@ -4473,6 +4473,16 @@ html.pos-pro-shell .topbar {
   overflow-x: hidden;
   padding: 10px 14px 0;
 }
+.customer-link-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff4d6;
+  color: #6b4a00;
+  font-weight: 700;
+  text-align: center;
+}
+
 .customer-search-content .pos-search-table {
   flex: 1 1 auto;
   min-height: 0;

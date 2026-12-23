@@ -1057,6 +1057,59 @@ describe("POS cashier screen", () => {
     expect(screen.queryByRole("button", { name: "ربط بزبون" })).toBeNull();
   });
 
+  it.each([
+    ["from the linking search", true],
+    ["with one press after the customer was entered", false],
+  ])("links a card scanned before any customer %s", async (_name, viaSearch) => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const linkBodies: unknown[] = [];
+    let waiting = true;
+    const customer = { customerId: "c9", customerNumber: "056", name: "رانيا", phone: "056", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/c9")) return json({ action: "None", required: false, hasMembership: false });
+      if (path.includes("/api/pos/membership-counter/result")) {
+        const body = waiting ? { status: "Unlinked", account: "بطاقة عضوية · …8454" } : { status: "Waiting" };
+        waiting = false;
+        return json(body);
+      }
+      if (init?.method === "POST" && path.includes("/api/pos/membership-counter/link")) {
+        linkBodies.push(JSON.parse(String(init.body)));
+        return json({ linked: true });
+      }
+      if (path.includes("/api/customers/c9/membership")) return json({ display: null });
+      if (path.includes("/api/customers/c9")) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={{ ...user, permissions: [...user.permissions, "Customers.Create"] }} onBack={() => undefined} />);
+    const link = await screen.findByRole("button", { name: "ربط بزبون" }, { timeout: 4000 });
+    if (viaSearch) {
+      await cashier.click(link);
+      expect(screen.getByRole("heading", { name: "ربط البطاقة بزبون" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "استخدام زبون عادي" })).toBeNull();
+    } else {
+      // شاشة الربط أُغلقت دون اختيار، ثم أُدخل الزبون من البحث العادي.
+      await cashier.click(link);
+      await cashier.click(within(screen.getByRole("region", { name: "بحث عن زبون" })).getByRole("button", { name: "رجوع" }));
+      await cashier.click(screen.getByRole("button", { name: /رقم الزبون/ }));
+      expect(screen.getByRole("heading", { name: "بحث عن زبون" })).toBeTruthy();
+    }
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "ران");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("رانيا"));
+    if (!viaSearch) {
+      expect(linkBodies).toEqual([]);
+      await cashier.click(await screen.findByRole("button", { name: "ربط" }));
+    }
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 4000 })).toBeTruthy();
+    expect(linkBodies).toEqual([{ customerId: "c9", routing: !viaSearch }]);
+    expect(screen.queryByRole("button", { name: "ربط" })).toBeNull();
+  });
+
   it("offers «ربط الحساب» for a typed customer with no membership, without blocking the sale", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();

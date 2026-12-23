@@ -25,7 +25,7 @@ describe("MembershipCardPage", () => {
     window.history.replaceState(null, "", "/");
   });
 
-  it("offers the password by itself on a phone with no fingerprint, activates the card and opens it later by the password", async () => {
+  it("lets a phone with no fingerprint in with one press, asks for no password, and opens the card by itself later", async () => {
     const posts: { url: string; body: Record<string, unknown> }[] = [];
     const opened = { kind: "Counter", delivered: true, ticket: "ticket-1", session: "session-1", code: "9945000000000009", otp: "4712", seconds: 60, passkey: true, card, passwordId: "pw-abc123" };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -39,56 +39,78 @@ describe("MembershipCardPage", () => {
     vi.stubGlobal("fetch", fetchMock);
     const first = render(<MembershipCardPage pathname="/membership/card/counter-token" />);
 
-    const submit = await screen.findByRole("button", { name: "ادخل بكلمة السر" });
-    // لا بصمة على هذا الهاتف: لا زر بصمة ولا رجوع إليها.
-    expect(screen.queryByRole("button", { name: "ادخل إلى بطاقتي" })).toBeNull();
+    const submit = await screen.findByRole("button", { name: "ادخل إلى بطاقتي" });
+    // لا بصمة على هذا الهاتف: لا كلمة سر ولا زر بصمة.
+    expect(screen.queryByLabelText("كلمة السر")).toBeNull();
     expect(screen.queryByRole("button", { name: /الدخول بالبصمة/ })).toBeNull();
     // دخول مباشر: لا اسم ولا رقم جوال.
     expect(screen.queryByLabelText("الاسم")).toBeNull();
     expect(screen.queryByLabelText("رقم الجوال")).toBeNull();
-    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "123" } });
-    expect((submit as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "2468" } });
     fireEvent.click(submit);
 
     // أول اختبار في الملف: على جهاز النشر البطيء قد يتجاوز التوقيع أول مرة ثانية واحدة.
     await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
     expect(posts[0].url).toBe("/api/membership/card/counter-token/password");
-    expect(posts[0].body).toEqual({ ticket: "", password: "2468" });
+    const secret = localStorage.getItem("vellpos-card-secret") ?? "";
+    expect(secret.length).toBeGreaterThanOrEqual(40);
+    expect(secret.length).toBeLessThanOrEqual(64);
+    expect(posts[0].body).toEqual({ ticket: "", password: secret });
     expect(screen.getByText("وصلت بطاقتك للبائع الآن.")).toBeTruthy();
     expect(localStorage.getItem("vellpos-card-password")).toBe("pw-abc123");
     expect(localStorage.getItem(walletTicketKey)).toBe("ticket-1");
     first.unmount();
 
-    // الزيارة التالية من الأيقونة المثبتة: كلمة السر مع المعرّف المحفوظ في الهاتف.
+    // الزيارة التالية من الأيقونة المثبتة: تفتح وحدها بما حفظه الهاتف.
     posts.length = 0;
     render(<MembershipCardPage pathname="/membership/card" />);
-    fireEvent.change(await screen.findByLabelText("كلمة السر"), { target: { value: "2468" } });
-    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
     await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
-    expect(posts[0]).toEqual({ url: "/api/membership/my-card/password", body: { id: "pw-abc123", password: "2468" } });
+    expect(posts[0]).toEqual({ url: "/api/membership/my-card/password", body: { id: "pw-abc123", password: secret } });
   });
 
-  it("asks only for a password when the cashier chose the customer", async () => {
+  it("asks a customer who chose a password earlier for it once, then remembers it on the phone", async () => {
+    localStorage.setItem("vellpos-card-password", "pw-abc123");
+    const posts: { url: string; body: Record<string, unknown> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      posts.push({ url, body });
+      if (body.password === "0000") return { ok: true, status: 200, json: async () => ({ session: "session-1", code: "9945000000000009", otp: "4712", seconds: 60, passkey: true, card, passwordId: "pw-abc123" }) };
+      return { ok: false, status: 409, json: async () => ({ code: "MEMBERSHIP_PASSWORD_WRONG", message: "كلمة السر غير صحيحة." }) };
+    }));
+    const first = render(<MembershipCardPage pathname="/membership/card" />);
+    fireEvent.change(await screen.findByLabelText("كلمة السر"), { target: { value: "1111" } });
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
+    expect(await screen.findByText("كلمة السر غير صحيحة.")).toBeTruthy();
+    expect(localStorage.getItem("vellpos-card-secret")).toBeNull();
+    fireEvent.change(screen.getByLabelText("كلمة السر"), { target: { value: "0000" } });
+    fireEvent.click(screen.getByRole("button", { name: "افتح بطاقتي" }));
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
+    first.unmount();
+    posts.length = 0;
+    render(<MembershipCardPage pathname="/membership/card" />);
+    await waitFor(() => expect(screen.getByText("أظهر الرمز للبائع")).toBeTruthy(), { timeout: 5000 });
+    expect(posts[0]).toEqual({ url: "/api/membership/my-card/password", body: { id: "pw-abc123", password: "0000" } });
+  });
+
+  it("asks for nothing when the cashier chose the customer", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ kind: "Enrollment", customerName: "أحمد خليل", hasCard: false, card: { ...card, tier: "ذهبي" } }) })));
     render(<MembershipCardPage pathname="/membership/card/enroll-token" />);
-    expect(await screen.findByRole("button", { name: "ادخل بكلمة السر" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "ادخل إلى بطاقتي" })).toBeTruthy();
     expect(screen.queryByLabelText("الاسم")).toBeNull();
-    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
+    expect(screen.queryByLabelText("كلمة السر")).toBeNull();
     expect(screen.getByText("ذهبي")).toBeTruthy();
   });
 
-  it("shows the password choice by itself when the phone supports passkeys but has no fingerprint or screen lock", async () => {
+  it("goes in without a password when the phone supports passkeys but has no fingerprint or screen lock", async () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("PublicKeyCredential", Object.assign(function PublicKeyCredential() { /* متصفح يدعم مفاتيح المرور */ }, { isUserVerifyingPlatformAuthenticatorAvailable: async () => false }));
     vi.stubGlobal("navigator", { ...navigator, userAgent: "Android", credentials: { create: vi.fn(), get: vi.fn() } });
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ kind: "Counter", shopName: "محل التجربة", customerName: null, hasCard: false }) })));
     render(<MembershipCardPage pathname="/membership/card/counter-token" />);
-    expect(await screen.findByRole("button", { name: "ادخل بكلمة السر" })).toBeTruthy();
-    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "ادخل إلى بطاقتي" })).toBeTruthy();
+    expect(screen.queryByLabelText("كلمة السر")).toBeNull();
   });
 
-  it("switches to the password after a fingerprint that did not complete, and lets the customer go back", async () => {
+  it("lets the customer in without a fingerprint that did not complete, and go back to it", async () => {
     vi.stubGlobal("isSecureContext", true);
     vi.stubGlobal("PublicKeyCredential", Object.assign(function PublicKeyCredential() { /* متصفح يدعم البصمة */ }, { isUserVerifyingPlatformAuthenticatorAvailable: async () => true }));
     const create = vi.fn(async () => { throw Object.assign(new Error("refused"), { name: "NotAllowedError" }); });
@@ -99,12 +121,11 @@ describe("MembershipCardPage", () => {
     }));
     render(<MembershipCardPage pathname="/membership/card/counter-token" />);
     fireEvent.click(await screen.findByRole("button", { name: "ادخل إلى بطاقتي" }));
-    expect(await screen.findByRole("button", { name: "ادخل بكلمة السر" })).toBeTruthy();
-    expect(screen.getByText(/لم تكتمل البصمة على هذا الهاتف/)).toBeTruthy();
-    expect(screen.getByLabelText("كلمة السر")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "الدخول بالبصمة بدل كلمة السر" }));
+    expect(await screen.findByText(/لم تكتمل البصمة على هذا الهاتف/)).toBeTruthy();
+    expect(screen.queryByLabelText("كلمة السر")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "الدخول بالبصمة" }));
     expect(screen.getByRole("button", { name: "ادخل إلى بطاقتي" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "البصمة لا تعمل؟ ادخل بكلمة سر" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "البصمة لا تعمل؟ ادخل بدونها" })).toBeTruthy();
   });
 
   it("activates the card with a fingerprint and shows a changing code and the install button", async () => {
