@@ -45,6 +45,7 @@ import { StatusScreen } from "./components/StatusScreen";
 import { UnregisteredDeviceScreen } from "./components/UnregisteredDeviceScreen";
 import { asDeviceSession } from "./storage/deviceSession";
 import { clearPersistedDevice, loadPersistedDevice, savePersistedDevice } from "./storage/deviceConfig";
+import { isLicensedSite, takeActivationCode } from "./setup/activation";
 import { registerSecondaryDevice } from "./setup/secondaryDevice";
 import {
   emptyBranchSetup,
@@ -305,6 +306,14 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
       const ready = status.status === "Configured" || status.status === "ConfiguredButAdminMissing";
       organizationReady.current = ready;
       if (status.status === "NotConfigured") {
+        const activation = takeActivationCode();
+        if (activation) {
+          clearSetupProgress();
+          setDraft({ ...emptyBranchSetup, deviceRole: "MainBranch", roleLocked: true, licenseRequired: true, licenseCode: activation });
+          setWizardIndex(0);
+          setPhase({ kind: "wizard" });
+          return;
+        }
         const saved = readSetupProgress();
         if (saved) {
           const steps = visibleSteps(saved.draft);
@@ -808,7 +817,8 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
                 return;
               }
 
-              setDraft({ ...emptyBranchSetup, deviceRole: "MainBranch", roleLocked: true });
+              // الموقع الحقيقي يرفض شركة جديدة بلا رمز ترخيص، فخطوة الرمز تظهر أولاً بدل الرفض في آخر الإعداد.
+              setDraft({ ...emptyBranchSetup, deviceRole: "MainBranch", roleLocked: true, licenseRequired: isLicensedSite() });
               setWizardIndex(0);
               setPhase({ kind: "wizard" });
             }}

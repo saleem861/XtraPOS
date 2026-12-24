@@ -53,7 +53,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
     public const string Unavailable = "تعذر الاتصال بقاعدة المنصّة. حاول بعد قليل.";
 
     private static readonly SemaphoreSlim MigrationGate = new(1, 1);
-    private static volatile bool migrated;
+    private volatile bool migrated;
 
     public bool IsConfigured => options.Value.IsConfigured;
 
@@ -157,6 +157,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
         ("002_CompanyActivation", "XtraPOS.Api.Platform.Migrations.002_CompanyActivation.sql"),
         ("003_DevicePasskeys", "XtraPOS.Api.Platform.Migrations.003_DevicePasskeys.sql"),
         ("004_DeviceSlots", "XtraPOS.Api.Platform.Migrations.004_DeviceSlots.sql"),
+        ("005_Subscriptions", "XtraPOS.Api.Platform.Migrations.005_Subscriptions.sql"),
     ];
 
     private static async Task<string> ReadResourceAsync(string name)
