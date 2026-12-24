@@ -1,4 +1,4 @@
-import { Calendar, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Search, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Calendar, ChevronsUpDown, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Search, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
 import { ScanWrap } from "./ScanButton";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { deviceHeaders } from "../api/client";
@@ -70,6 +70,32 @@ interface InquiryPayload {
 
 const pageSize = 50;
 
+/** أعمدة الجدول القابلة للترتيب؛ المفتاح هو نفسه في الخادم (SalesInquirySort). */
+const sortColumns = [
+  { key: "saleNumber", label: "رقم الطلبية" },
+  { key: "itemNumber", label: "رقم الصنف" },
+  { key: "itemName", label: "اسم الصنف" },
+  { key: "quantity", label: "الكمية" },
+  { key: "originalPrice", label: "السعر الأصلي" },
+  { key: "customerPrice", label: "سعر الزبون" },
+  { key: "executedPrice", label: "السعر المنفذ" },
+  { key: "total", label: "الإجمالي" },
+  { key: "unitCost", label: "تكلفة الوحدة", earns: true },
+  { key: "unitProfit", label: "ربح الوحدة", earns: true },
+  { key: "cost", label: "تكلفة الكمية", earns: true },
+  { key: "earn", label: "ربح الكمية", earns: true },
+  { key: "completedAt", label: "التاريخ والوقت" },
+  { key: "customerName", label: "اسم الزبون" },
+  { key: "customerNumber", label: "رقم الزبون" },
+  { key: "stationNumber", label: "النقطة" },
+  { key: "modified", label: "تم التعديل" },
+] as const;
+
+type SortKey = typeof sortColumns[number]["key"];
+
+/** الترتيب المعتاد: الأحدث أولاً. لا يُرسل للخادم لأنه ترتيبه الأصلي. */
+const newestFirst: { key: SortKey; descending: boolean } = { key: "completedAt", descending: true };
+
 function today() {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Hebron" });
 }
@@ -120,6 +146,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
   const [message, setMessage] = useState("");
   const [page, setPage] = useState(0);
   const [reloadKey, setReloadKey] = useState(0);
+  const [sort, setSort] = useState(newestFirst);
   const requestId = useRef(0);
   const filters = useMemo(() => ({
     useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useItem, matchItem, itemNumber, useSaleNumber, saleNumber,
@@ -175,6 +202,10 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
       classifications: source.classifications.join("\u001e"),
       modifiedOnly: String(source.modifiedOnly),
     });
+    if (sort.key !== newestFirst.key || sort.descending !== newestFirst.descending) {
+      params.set("sortBy", sort.key);
+      params.set("sortDescending", String(sort.descending));
+    }
     return params;
   }
 
@@ -234,7 +265,13 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, reloadKey]);
+  }, [page, reloadKey, sort]);
+
+  // الترتيب يتم في الخادم على كل النتائج، فتبدأ القائمة من صفحتها الأولى.
+  function sortBy(key: SortKey, descending: boolean) {
+    setSort({ key, descending });
+    setPage(0);
+  }
 
   function applyFilters() {
     appliedRef.current = filters;
@@ -338,6 +375,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
   );
 
   const phone = isPhoneUi();
+  const visibleColumns = sortColumns.filter((column) => seeEarns || !("earns" in column));
   const branchChoices = distinctBy(options.branches?.length ? options.branches : [{ branchId: session.branchId, branchName: session.branchName }], (branch) => branch.branchName);
   const filterCount = [useTime, useStation, useUser, useName, useSaleNumber, useCustomer, useCustomerName, useClass, matchItem, modifiedOnly].filter(Boolean).length;
   // على الموبايل: الفلتران الرئيسيان في الأعلى يُطبَّقان وحدهما بعد لحظة، وفلاتر الستارة بزر «عرض».
@@ -531,13 +569,34 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
             </div>
           ) : (
           <>
+          {phone ? (
+            <div className="sales-review-sort-bar">
+              <label>ترتيب حسب
+                <select value={sort.key} onChange={(event) => sortBy(event.target.value as SortKey, sort.descending)}>
+                  {visibleColumns.map((column) => <option key={column.key} value={column.key}>{column.label}</option>)}
+                </select>
+              </label>
+              <button type="button" onClick={() => sortBy(sort.key, !sort.descending)}>
+                {sort.descending ? <ArrowDown aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}{sort.descending ? "تنازلي" : "تصاعدي"}
+              </button>
+            </div>
+          ) : null}
           <div className="sales-review-table">
             <table>
               <thead>
                 <tr>
-                  <th>عرض</th><th>رقم الطلبية</th><th>رقم الصنف</th><th className="is-name">اسم الصنف</th><th>الكمية</th><th>السعر الأصلي</th><th>سعر الزبون</th><th>السعر المنفذ</th><th>الإجمالي</th>
-                  {seeEarns ? <><th>تكلفة الوحدة</th><th>ربح الوحدة</th><th>تكلفة الكمية</th><th>ربح الكمية</th></> : null}
-                  <th>التاريخ والوقت</th><th>اسم الزبون</th><th>رقم الزبون</th><th>النقطة</th><th>تم التعديل</th>
+                  <th>عرض</th>
+                  {visibleColumns.map((column) => {
+                    const active = sort.key === column.key;
+                    const Icon = !active ? ChevronsUpDown : sort.descending ? ArrowDown : ArrowUp;
+                    return (
+                      <th key={column.key} className={column.key === "itemName" ? "is-name" : undefined} aria-sort={active ? (sort.descending ? "descending" : "ascending") : "none"}>
+                        <button type="button" className={active ? "sales-review-sort is-active" : "sales-review-sort"} title={active && !sort.descending ? "ترتيب تنازلي" : "ترتيب تصاعدي"} onClick={() => sortBy(column.key, active && !sort.descending)}>
+                          <span>{column.label}</span><Icon aria-hidden="true" />
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>

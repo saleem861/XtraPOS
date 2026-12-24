@@ -807,6 +807,13 @@ html.is-phone .sales-review-line.is-single > * {
 html.is-phone .sales-review-filter input:not([type="checkbox"]),
 html.is-phone .sales-review-filter select { flex: 1 1 auto; min-width: 0; height: 44px; }
 html.is-phone .sales-review-pager { flex-wrap: wrap; gap: 6px; }
+html.is-phone .sales-review-sort { min-height: 44px; padding-left: 18px; }
+html.is-phone .sales-review-sort svg { left: 0; }
+html.is-phone .sales-review-sort-bar { display: flex; align-items: center; gap: 8px; }
+html.is-phone .sales-review-sort-bar label { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; color: #14365c; font-weight: 700; white-space: nowrap; }
+html.is-phone .sales-review-sort-bar select { flex: 1 1 0; min-width: 0; height: 44px; padding: 0 10px; border: 1px solid #c9d7e8; border-radius: 10px; background: #fff; font: inherit; }
+html.is-phone .sales-review-sort-bar button { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6px; min-width: 104px; height: 44px; border: 1px solid #175cd3; border-radius: 10px; background: #fff; color: #175cd3; font: inherit; font-weight: 700; }
+html.is-phone .sales-review-sort-bar button svg { width: 18px; height: 18px; }
 
 /* أي جدول عريض: يُمرَّر أفقياً داخل مكانه بدل أن يخرج عن الشاشة. */
 html.is-phone .sales-review-table,
