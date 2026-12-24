@@ -56,4 +56,11 @@ public sealed class PublishedReleaseTests
         Assert.Equal(PasswordVerificationResult.Success, passwords.Verify(user, hash, AccountAccessRepair.Password));
         Assert.Equal("905017083", AccountIdentity.NormalizeUsername(AccountAccessRepair.Username));
     }
+
+    [Fact]
+    public void Startup_repair_does_not_reactivate_deactivated_employees()
+    {
+        Assert.DoesNotContain("IsActive", AccountAccessRepair.ClearLockoutsSql, StringComparison.Ordinal);
+        Assert.Contains("EmployeeNumber = @name", AccountAccessRepair.RestoreAccountSql, StringComparison.Ordinal);
+    }
 }
