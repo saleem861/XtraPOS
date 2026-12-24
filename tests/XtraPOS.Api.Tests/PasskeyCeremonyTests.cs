@@ -54,7 +54,7 @@ public class PasskeyCeremonyTests
         return data;
     }
 
-    private static string Attestation(ECDsa key, byte[] credentialId, byte flags)
+    internal static string Attestation(ECDsa key, byte[] credentialId, byte flags)
     {
         var parameters = key.ExportParameters(false);
         var coseWriter = new System.Formats.Cbor.CborWriter();

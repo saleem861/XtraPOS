@@ -1,11 +1,10 @@
 using System.Data;
-using System.Security.Claims;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Security;
+using XtraPOS.Api.Subscriptions;
 
 namespace XtraPOS.Api.Platform;
 
@@ -84,7 +83,7 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
             """
             MERGE dbo.VendorUsers WITH (HOLDLOCK) AS target
             USING (SELECT @normalized AS NormalizedUsername) AS source ON target.NormalizedUsername = source.NormalizedUsername
-            WHEN MATCHED THEN UPDATE SET PasswordHash = @hash, IsActive = 1
+            WHEN MATCHED THEN UPDATE SET PasswordHash = @hash, IsActive = 1, SessionVersion = target.SessionVersion + 1
             WHEN NOT MATCHED THEN INSERT (VendorUserID, Username, NormalizedUsername, PasswordHash) VALUES (@id, @name, @normalized, @hash)
             OUTPUT $action;
             """,
@@ -135,17 +134,6 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
 
         await LogAsync(connection, null, null, "VendorLogin", name, address, cancellationToken);
         return id;
-    }
-
-    public static Task SignInAsync(HttpContext http, Guid vendorUserId, string username) =>
-        http.SignInAsync(Scheme, new ClaimsPrincipal(new ClaimsIdentity(
-            new[] { new Claim(VendorClaim, vendorUserId.ToString()), new Claim(ClaimTypes.Name, username) },
-            Scheme)));
-
-    public static async Task<Guid?> CurrentVendorAsync(HttpContext http)
-    {
-        var result = await http.AuthenticateAsync(Scheme);
-        return result.Succeeded && Guid.TryParse(result.Principal?.FindFirstValue(VendorClaim), out var id) ? id : null;
     }
 
     // ------------------------------------------------------------------
@@ -223,47 +211,65 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
         var code = PlatformRules.NewLicenseCode();
         var id = Guid.NewGuid();
         await using var connection = await platform.OpenAsync(cancellationToken);
-        await using (var insert = new SqlCommand(
-            """
-            INSERT INTO dbo.Licenses
-                (LicenseID, CodeHash, CodeHint, CompanyName, Kind, MaxBranches, MaxDevices, ExpiresAt, Note,
-                 CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected, CreatedByVendorUserID)
-            VALUES
-                (@id, @hash, @hint, @company, @kind, @branches, @devices, @expires, @note,
-                 @server, @port, @database, @user, @password, @vendor);
-            """,
-            connection))
-        {
-            insert.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
-            insert.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(code);
-            insert.Parameters.Add("@hint", SqlDbType.NVarChar, 8).Value = PlatformRules.Hint(code);
-            insert.Parameters.Add("@company", SqlDbType.NVarChar, 200).Value = company;
-            insert.Parameters.Add("@kind", SqlDbType.NVarChar, 20).Value = kind;
-            insert.Parameters.Add("@branches", SqlDbType.Int).Value = input.MaxBranches;
-            insert.Parameters.Add("@devices", SqlDbType.Int).Value = input.MaxDevices;
-            insert.Parameters.Add("@expires", SqlDbType.Date).Value = (object?)input.ExpiresAt?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
-            insert.Parameters.Add("@note", SqlDbType.NVarChar, 500).Value = (object?)Trimmed(input.Note, 500) ?? DBNull.Value;
-            var central = kind == PlatformRules.KindCentral;
-            insert.Parameters.Add("@server", SqlDbType.NVarChar, 200).Value = central ? input.CentralServer!.Trim() : DBNull.Value;
-            insert.Parameters.Add("@port", SqlDbType.Int).Value = central && input.CentralPort is int port ? port : DBNull.Value;
-            insert.Parameters.Add("@database", SqlDbType.NVarChar, 128).Value = central ? input.CentralDatabase!.Trim() : DBNull.Value;
-            insert.Parameters.Add("@user", SqlDbType.NVarChar, 128).Value = central ? input.CentralUser!.Trim() : DBNull.Value;
-            insert.Parameters.Add("@password", SqlDbType.NVarChar).Value = (object?)protectedPassword ?? DBNull.Value;
-            insert.Parameters.Add("@vendor", SqlDbType.UniqueIdentifier).Value = vendorUserId;
-            await insert.ExecuteNonQueryAsync(cancellationToken);
-        }
-
+        await InsertLicenseAsync(connection, null, id, code, null, input with { CompanyName = company, Kind = kind }, protectedPassword, vendorUserId, cancellationToken);
         await LogAsync(connection, id, null, "LicenseIssued", $"{company} — {kind}, {input.MaxBranches} فروع، {input.MaxDevices} أجهزة", address, cancellationToken);
         return (id, code);
     }
 
-    public async Task UpdateAsync(Guid licenseId, int maxBranches, int maxDevices, DateOnly? expiresAt, string? note, string? address, CancellationToken cancellationToken)
+    /// <summary>
+    /// سطر الترخيص نفسه، من صفحة البائع أو من بوابة الاشتراك بعد دفع مؤكد (داخل معاملتها، وبرمز له مدة).
+    /// المدخلات مُتحقَّق منها عند المتصل.
+    /// </summary>
+    internal static async Task InsertLicenseAsync(
+        SqlConnection connection,
+        SqlTransaction? transaction,
+        Guid id,
+        string code,
+        DateTime? codeExpiresAt,
+        NewLicenseInput input,
+        string? protectedPassword,
+        Guid createdBy,
+        CancellationToken cancellationToken)
+    {
+        await using var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.Licenses
+                (LicenseID, CodeHash, CodeHint, CompanyName, Kind, MaxBranches, MaxDevices, ExpiresAt, Note,
+                 CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected, CreatedByVendorUserID, CodeExpiresAt)
+            VALUES
+                (@id, @hash, @hint, @company, @kind, @branches, @devices, @expires, @note,
+                 @server, @port, @database, @user, @password, @vendor, @codeExpires);
+            """,
+            connection,
+            transaction);
+        insert.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = id;
+        insert.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(code);
+        insert.Parameters.Add("@hint", SqlDbType.NVarChar, 8).Value = PlatformRules.Hint(code);
+        insert.Parameters.Add("@company", SqlDbType.NVarChar, 200).Value = input.CompanyName!.Trim();
+        insert.Parameters.Add("@kind", SqlDbType.NVarChar, 20).Value = input.Kind;
+        insert.Parameters.Add("@branches", SqlDbType.Int).Value = input.MaxBranches;
+        insert.Parameters.Add("@devices", SqlDbType.Int).Value = input.MaxDevices;
+        insert.Parameters.Add("@expires", SqlDbType.Date).Value = (object?)input.ExpiresAt?.ToDateTime(TimeOnly.MinValue) ?? DBNull.Value;
+        insert.Parameters.Add("@note", SqlDbType.NVarChar, 500).Value = (object?)Trimmed(input.Note, 500) ?? DBNull.Value;
+        var central = input.Kind == PlatformRules.KindCentral;
+        insert.Parameters.Add("@server", SqlDbType.NVarChar, 200).Value = central ? input.CentralServer!.Trim() : DBNull.Value;
+        insert.Parameters.Add("@port", SqlDbType.Int).Value = central && input.CentralPort is int port ? port : DBNull.Value;
+        insert.Parameters.Add("@database", SqlDbType.NVarChar, 128).Value = central ? input.CentralDatabase!.Trim() : DBNull.Value;
+        insert.Parameters.Add("@user", SqlDbType.NVarChar, 128).Value = central ? input.CentralUser!.Trim() : DBNull.Value;
+        insert.Parameters.Add("@password", SqlDbType.NVarChar).Value = (object?)protectedPassword ?? DBNull.Value;
+        insert.Parameters.Add("@vendor", SqlDbType.UniqueIdentifier).Value = createdBy;
+        insert.Parameters.Add("@codeExpires", SqlDbType.DateTime2).Value = (object?)codeExpiresAt ?? DBNull.Value;
+        await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    public async Task UpdateAsync(Guid licenseId, int maxBranches, int maxDevices, DateOnly? expiresAt, string? note, string? address, CancellationToken cancellationToken, Actor? actor = null, string? reason = null)
     {
         if (!PlatformRules.IsValidLimit(maxBranches) || !PlatformRules.IsValidLimit(maxDevices))
         {
             throw new PlatformException("حدود الفروع والأجهزة يجب أن تكون أرقاماً موجبة.");
         }
 
+        var before = (await LicensesAsync(cancellationToken)).FirstOrDefault(item => item.LicenseId == licenseId);
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
             """
@@ -279,9 +285,15 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
         command.Parameters.Add("@note", SqlDbType.NVarChar, 500).Value = (object?)Trimmed(note, 500) ?? DBNull.Value;
         if (await command.ExecuteNonQueryAsync(cancellationToken) == 0) throw new PlatformException("الترخيص غير موجود.", StatusCodes.Status404NotFound);
         await LogAsync(connection, licenseId, null, "LicenseUpdated", $"{maxBranches} فروع، {maxDevices} أجهزة، الانتهاء {(expiresAt?.ToString("yyyy-MM-dd") ?? "بلا انتهاء")}", address, cancellationToken);
+        await AuditAsync(connection, actor, "LicenseUpdated", licenseId, reason,
+            new { before!.MaxBranches, before.MaxDevices, before.ExpiresAt, before.Note }, new { MaxBranches = maxBranches, MaxDevices = maxDevices, ExpiresAt = expiresAt, Note = note }, cancellationToken);
     }
 
-    public async Task SetSuspendedAsync(Guid licenseId, bool suspended, string? address, CancellationToken cancellationToken)
+    /// <summary>التعديل اليدوي على ترخيص: من ومتى ولماذا، والقيم قبل وبعد.</summary>
+    private static Task AuditAsync(SqlConnection connection, Actor? actor, string action, Guid licenseId, string? reason, object before, object after, CancellationToken cancellationToken) =>
+        actor is null ? Task.CompletedTask : AdminLog.WriteAsync(connection, null, actor, action, licenseId.ToString(), reason, before, after, cancellationToken);
+
+    public async Task SetSuspendedAsync(Guid licenseId, bool suspended, string? address, CancellationToken cancellationToken, Actor? actor = null, string? reason = null)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
@@ -296,6 +308,7 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
         }
 
         await LogAsync(connection, licenseId, null, suspended ? "LicenseSuspended" : "LicenseResumed", null, address, cancellationToken);
+        await AuditAsync(connection, actor, suspended ? "LicenseSuspended" : "LicenseResumed", licenseId, reason, new { suspended = !suspended }, new { suspended }, cancellationToken);
     }
 
     public async Task<IReadOnlyList<VendorEvent>> EventsAsync(int take, CancellationToken cancellationToken)
