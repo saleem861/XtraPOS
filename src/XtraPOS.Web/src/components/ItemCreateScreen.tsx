@@ -37,6 +37,8 @@ import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { FailureDialog } from "./FailureDialog";
+import { SuccessToast, type SuccessNotice } from "./SuccessToast";
+import { mobilePlatform } from "../centralHost/mobile";
 import "./purchases.css";
 import "./itemCreate.css";
 
@@ -373,6 +375,8 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   /** فشل الحفظ يظهر في نافذة منبثقة واضحة، لا سطراً قد لا يُرى في أعلى النموذج. */
   const [saveFailure, setSaveFailure] = useState<{ title: string; message: string } | null>(null);
   const [info, setInfo] = useState("");
+  /** نجاح الحفظ يظهر وسط الشاشة، لا سطراً في أعلى النموذج. */
+  const [saved, setSaved] = useState<SuccessNotice | null>(null);
   const [adding, setAdding] = useState<{ kind: AttributeKind; label: string; text: string; step: number } | null>(null);
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
@@ -602,11 +606,20 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   function failSave(reason: string, title = editing ? "لم تُحفظ تعديلات الصنف" : "لم يُحفظ الصنف") {
     setError("");
     setInfo("");
+    setSaved(null);
     setSaveFailure({ title, message: reason });
+  }
+
+  function showSaved(title: string, number: string, itemName: string) {
+    setInfo("");
+    setSaved((current) => ({ id: (current?.id ?? 0) + 1, title, detail: `${number} — ${itemName}` }));
   }
 
   async function save() {
     if (!setup || busy) return;
+    // الهاتف والتابليت: تُغلق لوحة مفاتيح الجهاز فلا تغطي رسالة الحفظ.
+    const nativeKeyboard = mobilePlatform() !== null;
+    if (nativeKeyboard && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     const problem = validateItemForm(form, setup, name);
     if (problem) {
       failSave(problem);
@@ -616,9 +629,9 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setBusy(true);
       setError("");
       try {
-        const saved = await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        const result = await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
         // بلا إعادة تحميل: الإصدار الجديد يكفي للحفظ التالي، والنموذج يبقى كما عدّله المستخدم.
-        setFull((current) => current ? { ...current, rowVersion: saved.rowVersion } : current);
+        setFull((current) => current ? { ...current, rowVersion: result.rowVersion } : current);
         if (image && client.saveImage) {
           try {
             await client.saveImage(itemId, await itemImageBody(image));
@@ -630,7 +643,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           setImageKey((current) => current + 1);
           setPhotoVersion((current) => current + 1);
         }
-        setInfo(`تم حفظ الصنف: ${full.itemNumber} — ${name.trim()}`);
+        showSaved("تم حفظ الصنف بنجاح", full.itemNumber, name.trim());
       } catch (failure) {
         failSave(message(failure, "تعذر حفظ الصنف لسبب غير معروف. أعد المحاولة."));
       } finally {
@@ -660,8 +673,10 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setSuggestedPage(next);
       setUnitStock(null);
       setForm({ ...EMPTY_FORM, page: String(next) });
-      setFocusRequest(1);
-      setInfo(`${created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف"}: ${created.itemNumber} — ${created.itemName}`);
+      // المؤشر في خانة الرقم يفتح لوحة أرقام الهاتف فوق الرسالة: هناك نعود إلى أعلى النموذج فقط.
+      if (nativeKeyboard) document.querySelector('[data-step="1"]')?.scrollIntoView?.({ block: "center" });
+      else setFocusRequest(1);
+      showSaved(created.existing ? "الصنف محفوظ سابقاً" : "تم حفظ الصنف بنجاح", created.itemNumber, created.itemName);
     } catch (failure) {
       failSave(message(failure, "تعذر حفظ الصنف لسبب غير معروف. أعد المحاولة."));
     } finally {
@@ -1032,6 +1047,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         );
       })() : null}
+      <SuccessToast notice={saved} onClose={() => setSaved(null)} />
       {saveFailure ? <FailureDialog title={saveFailure.title} message={saveFailure.message} onClose={() => setSaveFailure(null)} /> : null}
       {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} canCorrectQuantity={canCorrectQuantity} onClose={() => setDialog(null)} /> : null}
     </section>

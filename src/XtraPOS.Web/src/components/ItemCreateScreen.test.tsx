@@ -108,7 +108,12 @@ describe("ItemCreateScreen", () => {
     expect(input.prices).toContainEqual({ priceCode: "Dealer", price: 6 });
     expect(input.prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
     expect(input.requestId).toBeTruthy();
-    expect(await screen.findByText("تم حفظ الصنف: 4521 — معسل الضحى تفاحتين")).toBeTruthy();
+    const toast = (await screen.findByText("تم حفظ الصنف بنجاح")).closest('[role="status"]')!;
+    expect(toast.textContent).toContain("4521 — معسل الضحى تفاحتين");
+    // على الحاسوب يعود المؤشر إلى رقم الصنف للصنف التالي.
+    await waitFor(() => expect(document.activeElement).toBe(field(/رقم الصنف/)));
+    fireEvent.click(screen.getByText("تم حفظ الصنف بنجاح"));
+    expect(screen.queryByText("تم حفظ الصنف بنجاح")).toBeNull();
     // الحفظ لا يعيد تحميل القوائم كلها: نموذج فارغ فوراً.
     expect(client.setup).toHaveBeenCalledTimes(1);
     expect(field(/رقم الصنف/).value).toBe("");
@@ -385,6 +390,26 @@ describe("ItemCreateScreen", () => {
     expect(saved[0]).toMatchObject({ rowVersion: "rv1", itemName: "معسل الضحى", unitCost: null, inventoryPage: 3, internalUnitItemNumber: "4521" });
     expect(saved[0].prices).toContainEqual({ priceCode: "Price0", price: 13 });
     expect(saved[0].prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
+    expect(await screen.findByText("تم حفظ الصنف بنجاح")).toBeTruthy();
+  });
+
+  it("does not open the phone keypad after saving", async () => {
+    const agent = vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14)");
+    try {
+      const { client } = fakeClient();
+      render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+      await waitFor(() => expect(document.activeElement).toBe(field(/رقم الصنف/)));
+      fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+      fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+      fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+      fireEvent.change(field(/^العادي/), { target: { value: "10" } });
+      fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
+      expect(await screen.findByText("تم حفظ الصنف بنجاح")).toBeTruthy();
+      expect(field(/رقم الصنف/).value).toBe("");
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      agent.mockRestore();
+    }
   });
 
   it("shows why the edits were not saved in a popup", async () => {
