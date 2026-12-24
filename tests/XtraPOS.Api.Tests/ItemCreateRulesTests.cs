@@ -115,11 +115,37 @@ public sealed class ItemCreateRulesTests
     }
 
     [Fact]
-    public void Internal_unit_cost_is_package_cost_divided_by_units()
+    public void Cost_change_on_any_unit_reaches_every_linked_unit()
     {
-        Assert.Equal(10m, ItemCreateRules.InternalUnitCost(100m, 10m));
-        Assert.Equal(3.3333m, ItemCreateRules.InternalUnitCost(10m, 3m));
-        Assert.Equal(7m, ItemCreateRules.InternalUnitCost(7m, 1m));
+        Guid piece = Guid.NewGuid(), box = Guid.NewGuid(), carton = Guid.NewGuid(), other = Guid.NewGuid(), otherPack = Guid.NewGuid();
+        StockUnitLink[] links = [new(box, piece, 10m), new(carton, box, 5m), new(otherPack, other, 4m)];
+
+        Dictionary<Guid, decimal> From(Guid item, decimal cost) =>
+            LinkedUnitCosts.For(item, cost, links).ToDictionary(row => row.ItemId, row => row.UnitCost);
+
+        Assert.Equal(new() { [box] = 120m, [carton] = 600m }, From(piece, 12m));
+        Assert.Equal(new() { [piece] = 12m, [carton] = 600m }, From(box, 120m));
+        Assert.Equal(new() { [piece] = 12m, [box] = 120m }, From(carton, 600m));
+        Assert.Empty(From(Guid.NewGuid(), 5m));
+    }
+
+    [Fact]
+    public void Linked_cost_does_not_carry_the_rounding_of_the_piece()
+    {
+        Guid piece = Guid.NewGuid(), three = Guid.NewGuid(), six = Guid.NewGuid();
+        var costs = LinkedUnitCosts.For(three, 10m, [new(three, piece, 3m), new(six, piece, 6m)])
+            .ToDictionary(row => row.ItemId, row => row.UnitCost);
+        Assert.Equal(3.3333m, costs[piece]);
+        Assert.Equal(20m, costs[six]);
+    }
+
+    [Fact]
+    public void Broken_unit_links_are_left_out_without_stopping_the_rest()
+    {
+        Guid piece = Guid.NewGuid(), pack = Guid.NewGuid(), ambiguous = Guid.NewGuid(), a = Guid.NewGuid(), b = Guid.NewGuid();
+        StockUnitLink[] links = [new(pack, piece, 10m), new(ambiguous, piece, 2m), new(ambiguous, piece, 3m), new(a, b, 2m), new(b, a, 2m)];
+        Assert.Equal([(pack, 50m)], LinkedUnitCosts.For(piece, 5m, links));
+        Assert.Empty(LinkedUnitCosts.For(a, 5m, links));
     }
 
     [Theory]
