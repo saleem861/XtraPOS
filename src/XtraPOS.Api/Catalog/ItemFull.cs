@@ -230,6 +230,11 @@ public static partial class ItemCatalogStore
         ItemCreateRules.CheckUnits(request.UnitsPerPackage, request.UnitCost);
         var version = RowVersions.Parse(request.RowVersion);
 
+        // التكلفة كما ظهرت في البطاقة، قبل أي كتابة.
+        var shownCost = costAllowed && request.UnitCost is not null
+            ? await ItemViewCost.ReadAsync(connection, caller.BranchId, itemId, cancellationToken)
+            : null;
+
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
         await AuthorizeAsync(connection, transaction, caller, [PermissionCodes.ItemsEditMaster], cancellationToken);
         var stored = await ReadStoredAsync(connection, transaction, itemId, cancellationToken)
@@ -379,17 +384,11 @@ public static partial class ItemCatalogStore
                 })));
             }
 
-            // قرار المالك: تكلفة الوحدة الداخلية تُستبدل دائماً بتكلفة العبوة ÷ عدد الوحدات.
-            if (inner is { } innerUnit && (currentCost != cost || unitChanged))
+            // قرار المالك (24 ديسمبر): تغيير التكلفة من أي بطاقة يعدّل كل الوحدات المرتبطة، الداخلية والخارجية.
+            // الحفظ دون تغيير التكلفة الظاهرة لا يلمس الوحدات الأخرى.
+            if (cost != shownCost || (unitChanged && inner is not null))
             {
-                var innerCost = ItemCreateRules.InternalUnitCost(cost, request.UnitsPerPackage);
-                await SetCostAsync(connection, transaction, innerUnit.Id, businessId, innerCost, cancellationToken);
-                pending.Add(new PendingLog("ItemCosts", innerUnit.Id, "Upsert", CentralChangeApply.Serialize(new
-                {
-                    unitCost = innerCost,
-                    seedMissing = true,
-                    businessId,
-                })));
+                pending.AddRange(await WriteLinkedCostsAsync(connection, transaction, itemId, businessId, cost, cancellationToken));
             }
         }
 
@@ -607,6 +606,51 @@ public static partial class ItemCatalogStore
         }
 
         return logs;
+    }
+
+    /// <summary>يكتب تكلفة كل الوحدات المرتبطة في فروع المنشأة، ويعيد قيود المزامنة التي توصلها إلى الفروع.</summary>
+    private static async Task<List<PendingLog>> WriteLinkedCostsAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        Guid itemId,
+        Guid? businessId,
+        decimal cost,
+        CancellationToken cancellationToken)
+    {
+        var logs = new List<PendingLog>();
+        foreach (var (unitId, unitCost) in LinkedUnitCosts.For(itemId, cost, await ReadUnitLinksAsync(connection, transaction, cancellationToken)))
+        {
+            await SetCostAsync(connection, transaction, unitId, businessId, unitCost, cancellationToken);
+            logs.Add(new PendingLog("ItemCosts", unitId, "Upsert", CentralChangeApply.Serialize(new
+            {
+                unitCost,
+                seedMissing = true,
+                businessId,
+            })));
+        }
+
+        return logs;
+    }
+
+    private static async Task<List<StockUnitLink>> ReadUnitLinksAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
+    {
+        // READCOMMITTED: المعاملة Serializable، وقراءة الجدول كله بها تقفله على بقية الأجهزة.
+        await using var command = new SqlCommand(
+            """
+            SELECT ItemID, InternalUnitItemID, UnitsPerPackage
+            FROM dbo.ItemUnits WITH (READCOMMITTED)
+            WHERE IsActive = 1 AND InternalUnitItemID IS NOT NULL AND UnitsPerPackage > 0;
+            """,
+            connection,
+            transaction);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        var links = new List<StockUnitLink>();
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            links.Add(new StockUnitLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetDecimal(2)));
+        }
+
+        return links;
     }
 
     private static async Task<Guid?> BusinessOfAsync(SqlConnection connection, SqlTransaction transaction, Guid branchId, CancellationToken cancellationToken)

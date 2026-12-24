@@ -105,10 +105,6 @@ public static class ItemCreateRules
     public static int NextInventoryPage(int? lastPage) =>
         lastPage is int page && page is >= 1 and <= 12 ? page % 12 + 1 : 1;
 
-    /// <summary>تكلفة الوحدة الداخلية = تكلفة العبوة ÷ عدد الوحدات (قرار المالك: تُستبدل دائماً).</summary>
-    public static decimal InternalUnitCost(decimal packageCost, decimal unitsPerPackage) =>
-        unitsPerPackage <= 0 ? packageCost : decimal.Round(packageCost / unitsPerPackage, 4, MidpointRounding.AwayFromZero);
-
     /// <summary>الرقم المقترح: أعلى رقم صنف رقمي صافٍ + 1، أو 1 إن لم يوجد.</summary>
     public static string NextNumber(long? maxNumeric) => maxNumeric is long max && max >= 0 ? (max + 1).ToString(System.Globalization.CultureInfo.InvariantCulture) : "1";
 
@@ -566,17 +562,10 @@ public static partial class ItemCatalogStore
                 businessId,
             })));
 
-            // قرار المالك (8 ديسمبر): تكلفة الوحدة الداخلية تُستبدل دائماً بتكلفة العبوة ÷ عدد الوحدات.
-            if (internalUnit is { } inner)
+            // قرار المالك (8 و24 ديسمبر): تكلفة العبوة الجديدة تعدّل الوحدة الداخلية وكل الوحدات المرتبطة بها.
+            if (internalUnit is not null)
             {
-                var innerCost = ItemCreateRules.InternalUnitCost(cost, request.UnitsPerPackage);
-                await SetCostAsync(connection, transaction, inner.Id, businessId, innerCost, cancellationToken);
-                pending.Add(new PendingLog("ItemCosts", inner.Id, "Upsert", CentralChangeApply.Serialize(new
-                {
-                    unitCost = innerCost,
-                    seedMissing = true,
-                    businessId,
-                })));
+                pending.AddRange(await WriteLinkedCostsAsync(connection, transaction, itemId, businessId, cost, cancellationToken));
             }
         }
 
