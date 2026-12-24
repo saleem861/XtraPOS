@@ -48,6 +48,31 @@ public sealed class LinkedUnitCostFlowTests
         await SaveAsync(central, box, 150m);
         await ExpectAsync(central, (piece, 15m), (box, 150m), (carton, 300m));
 
+        // الأسعار: الوحدات من الأصغر بتكاليفها، وحفظ وحدتين معاً؛ وصنف خارج الربط يُرفض ولا يُحفظ معه شيء.
+        await using (var connection = await central.OpenAsync())
+        {
+            var units = await ItemCatalogStore.ReadLinkedUnitsAsync(connection, box, Caller.BranchId, true, CancellationToken.None);
+            Assert.Equal([(piece, 1m, 15m), (box, 10m, 150m), (carton, 20m, 300m)], units.Select(unit => (unit.ItemId, unit.Pieces, unit.UnitCost!.Value)));
+
+            SaveLinkedUnitPricesRequest Prices(Guid second) => new()
+            {
+                Units =
+                [
+                    new() { ItemId = carton, Prices = [new("Price0", 380m), new("Dealer", 340m)] },
+                    new() { ItemId = second, Prices = [new("Price0", 20m)] },
+                ],
+            };
+            await Assert.ThrowsAsync<ItemEditException>(() => ItemCatalogStore.SaveLinkedUnitPricesAsync(connection, Caller, box, Prices(Guid.NewGuid()), CancellationToken.None));
+            Assert.Empty((await ItemCatalogStore.ReadLinkedUnitsAsync(connection, box, Caller.BranchId, false, CancellationToken.None))[2].Prices);
+
+            await ItemCatalogStore.SaveLinkedUnitPricesAsync(connection, Caller, box, Prices(piece), CancellationToken.None);
+            units = await ItemCatalogStore.ReadLinkedUnitsAsync(connection, piece, Caller.BranchId, false, CancellationToken.None);
+            Assert.Equal(20m, units[0].Prices.Single(price => price.PriceCode == "Price0").Price);
+            Assert.Equal(380m, units[2].Prices.Single(price => price.PriceCode == "Price0").Price);
+            Assert.Equal(340m, units[2].Prices.Single(price => price.PriceCode == "Dealer").Price);
+            Assert.All(units, unit => Assert.Null(unit.UnitCost));
+        }
+
         // حفظ البطاقة دون تغيير التكلفة لا يلمس الوحدات الأخرى.
         await central.ExecuteAsync($"UPDATE dbo.BranchStockBalances SET UnitCost = 290 WHERE ItemID = '{carton}';");
         await SaveAsync(central, piece, 15m);
