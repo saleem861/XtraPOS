@@ -22,6 +22,7 @@ import {
   type UpdateItemFullInput,
   unitPricing,
 } from "../api/itemCreate";
+import { hasPricingChange, suggestPrices, type LinkedUnit, type PricePoint, type UnitPrice, type UnitSuggestion } from "../api/linkedUnits";
 import { createItemClient } from "../api/items";
 import { formatQuantity, priceLabel } from "../catalog/format";
 import type { ItemCatalogClient, ItemListItem } from "../catalog/types";
@@ -34,6 +35,7 @@ import { ItemStockDialog } from "./ItemFormDialogs";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
+import { LinkedUnitPricingDialog, LinkedUnitsCard } from "./LinkedUnitPricing";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { FailureDialog } from "./FailureDialog";
@@ -202,6 +204,10 @@ export function buildCreateInput(form: FormState, setup: ItemCreateSetup, name: 
   };
 }
 
+function fullPrice(view: ItemFullView, code: string): number | null {
+  return view.prices.find((price) => price.priceCode === code)?.price ?? null;
+}
+
 function amountText(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(Number(value));
 }
@@ -257,6 +263,8 @@ export function formFromFull(view: ItemFullView, kinds: ItemCreateSetup["kinds"]
 
 export function buildUpdateInput(form: FormState, setup: ItemCreateSetup, name: string, view: ItemFullView): UpdateItemFullInput {
   const base = buildCreateInput(form, setup, name, "");
+  const unitChanged = base.unitsPerPackage !== view.unitsPerPackage
+    || (base.internalUnitItemNumber ?? view.itemNumber) !== (view.internalUnitItemNumber ?? view.itemNumber);
   return {
     rowVersion: view.rowVersion,
     itemName: base.itemName,
@@ -275,7 +283,8 @@ export function buildUpdateInput(form: FormState, setup: ItemCreateSetup, name: 
     isActive: base.isActive,
     isProhibited: base.isProhibited,
     isPublishedOnline: base.isPublishedOnline,
-    unitCost: view.costVisible ? base.unitCost : null,
+    // التكلفة تُرسل فقط إن تغيّرت (أو تغيّرت الوحدة): حفظ تعديل آخر لا يعيد كتابة تكلفة الوحدات المرتبطة.
+    unitCost: view.costVisible && (base.unitCost !== (view.unitCost ?? null) || unitChanged) ? base.unitCost : null,
     prices: base.prices,
     inventoryImportant: base.inventoryImportant,
     inventoryPage: base.inventoryPage,
@@ -341,13 +350,15 @@ export function pasteItemProperties(form: FormState, data: ItemClipboard): FormS
  * «إضافة صنف»: الاسم يتركّب من الخصائص ويمكن تعديله، والخصائص من قوائم مع زر «+»،
  * وسلّم الأسعار يُحسب من الجملة والعادي ويثبت كل سعر عُدِّل يدوياً.
  */
-export function ItemCreateScreen({ session, client: injected, canManageLists = true, canCorrectQuantity = false, onBack, mode = "create", itemId, catalog }: {
+export function ItemCreateScreen({ session, client: injected, canManageLists = true, canCorrectQuantity = false, onBack, onOpenItem, mode = "create", itemId, catalog }: {
   session?: DeviceSession;
   client?: ItemCreateClient;
   canManageLists?: boolean;
   /** «تصحيح الكمية» في نافذة المخزون (Inventory.CorrectQuantity). */
   canCorrectQuantity?: boolean;
   onBack: () => void;
+  /** فتح بطاقة صنف آخر (وحدة مرتبطة) مكان هذه. */
+  onOpenItem?: (itemId: string) => void;
   /** edit: «تفاصيل الصنف» بنفس الشاشة، مع زرَّي «المخزون» و«الحركة». */
   mode?: "create" | "edit";
   itemId?: string;
@@ -362,6 +373,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const [suggestedPage, setSuggestedPage] = useState(1);
   const [hasClipboard, setHasClipboard] = useState(() => readItemClipboard() !== null);
   // الوحدة الداخلية حين تكون صنفاً آخر: كميتها في هذا الفرع (الملاحظة 3).
+  const [linkedUnits, setLinkedUnits] = useState<LinkedUnit[]>([]);
+  /** نافذة «تسعير الوحدات المرتبطة» بعد حفظ سعر أو تكلفة. */
+  const [unitPricingOpen, setUnitPricingOpen] = useState<{ units: LinkedUnit[]; suggestions: UnitSuggestion[] } | null>(null);
+  /** النموذج كما حُمّل أو حُفظ آخر مرة: للتنبيه قبل فتح وحدة أخرى بتعديلات غير محفوظة. */
+  const baseline = useRef("");
   const [unitStock, setUnitStock] = useState<{ number: string; quantity: number | null } | null>(null);
   const [pickUnit, setPickUnit] = useState(false);
   const [defineUnit, setDefineUnit] = useState<{ number: string; packing: string } | null>(null);
@@ -401,7 +417,11 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       if (editing && itemId && client.loadFull) {
         const view = await client.loadFull(itemId);
         setFull(view);
-        if (!keepForm) setForm(formFromFull(view, data.kinds));
+        const loaded = formFromFull(view, data.kinds);
+        baseline.current = JSON.stringify(loaded);
+        if (!keepForm) setForm(loaded);
+        // القسم للعرض: تعذّر تحميله (المركز غير متاح مثلاً) لا يمنع فتح الصنف.
+        void client.loadLinkedUnits?.(itemId).then(setLinkedUnits).catch(() => setLinkedUnits([]));
       } else {
         const page = data.suggestedInventoryPage ?? 1;
         setSuggestedPage(page);
@@ -615,6 +635,57 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
     setSaved((current) => ({ id: (current?.id ?? 0) + 1, title, detail: `${number} — ${itemName}` }));
   }
 
+  /** بعد حفظ الصنف: يحدّث الوحدات المرتبطة، ويفتح نافذة تسعيرها إن تغيّر سعر أو تكلفة. */
+  async function offerUnitPricing(id: string, before: PricePoint, after: PricePoint): Promise<boolean> {
+    if (!client.loadLinkedUnits) return false;
+    try {
+      const units = await client.loadLinkedUnits(id);
+      setLinkedUnits(units);
+      if (units.length < 2 || !client.saveLinkedPrices || !hasPricingChange(before, after)) return false;
+      const suggestions = suggestPrices(units, id, before, after);
+      if (suggestions.length === 0) return false;
+      setUnitPricingOpen({ units, suggestions });
+      return true;
+    } catch {
+      // الصنف حُفظ؛ الوحدات تُسعَّر من بطاقاتها إن تعذّر تحميلها الآن.
+      return false;
+    }
+  }
+
+  async function saveUnitPrices(units: { itemId: string; prices: UnitPrice[] }[]) {
+    if (!itemId || !full || !client.saveLinkedPrices) return;
+    await client.saveLinkedPrices(itemId, units);
+    setUnitPricingOpen(null);
+    showSaved("تم حفظ أسعار الوحدات", full.itemNumber, name.trim());
+    const own = units.find((unit) => unit.itemId === itemId);
+    if (own) {
+      const text = (code: string, current: string) => amountText(own.prices.find((price) => price.priceCode === code)?.price) || current;
+      const next: FormState = {
+        ...form,
+        dealer: text(DEALER_CODE, form.dealer),
+        retail: text(RETAIL_CODE, form.retail),
+        ladder: Object.fromEntries(LADDER.map((step) => [step.code, text(step.code, form.ladder[step.code] ?? "")])),
+      };
+      baseline.current = JSON.stringify(next);
+      setForm(next);
+      setFull((current) => current ? {
+        ...current,
+        prices: current.prices.map((price) => ({ ...price, price: own.prices.find((item) => item.priceCode === price.priceCode)?.price ?? price.price })),
+      } : current);
+    }
+    const saved = new Map(units.map((unit) => [unit.itemId, unit.prices]));
+    setLinkedUnits((current) => current.map((unit) => {
+      const prices = saved.get(unit.itemId);
+      return prices ? { ...unit, prices: [...unit.prices.filter((old) => !prices.some((price) => price.priceCode === old.priceCode)), ...prices] } : unit;
+    }));
+  }
+
+  function openLinkedUnit(id: string) {
+    if (!onOpenItem) return;
+    if (!readOnly && JSON.stringify(form) !== baseline.current && !window.confirm("في هذا الصنف تعديلات غير محفوظة. فتح الوحدة الأخرى يلغيها. متابعة؟")) return;
+    onOpenItem(id);
+  }
+
   async function save() {
     if (!setup || busy) return;
     // الهاتف والتابليت: تُغلق لوحة مفاتيح الجهاز فلا تغطي رسالة الحفظ.
@@ -629,9 +700,20 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
       setBusy(true);
       setError("");
       try {
-        const result = await client.saveFull(itemId, buildUpdateInput(form, setup, name, full));
+        const input = buildUpdateInput(form, setup, name, full);
+        const result = await client.saveFull(itemId, input);
         // بلا إعادة تحميل: الإصدار الجديد يكفي للحفظ التالي، والنموذج يبقى كما عدّله المستخدم.
-        setFull((current) => current ? { ...current, rowVersion: result.rowVersion } : current);
+        const before: PricePoint = { cost: full.unitCost ?? null, dealer: fullPrice(full, DEALER_CODE), retail: fullPrice(full, RETAIL_CODE) };
+        const after: PricePoint = { cost: full.costVisible ? parseAmount(form.cost) : null, dealer: parseAmount(form.dealer) ?? before.dealer, retail: parseAmount(form.retail) };
+        setFull((current) => current ? {
+          ...current,
+          rowVersion: result.rowVersion,
+          unitCost: after.cost ?? current.unitCost,
+          unitsPerPackage: input.unitsPerPackage,
+          internalUnitItemNumber: input.internalUnitItemNumber,
+          prices: current.prices.map((price) => ({ ...price, price: input.prices.find((item) => item.priceCode === price.priceCode)?.price ?? price.price })),
+        } : current);
+        baseline.current = JSON.stringify(form);
         if (image && client.saveImage) {
           try {
             await client.saveImage(itemId, await itemImageBody(image));
@@ -643,7 +725,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           setImageKey((current) => current + 1);
           setPhotoVersion((current) => current + 1);
         }
-        showSaved("تم حفظ الصنف بنجاح", full.itemNumber, name.trim());
+        if (!(await offerUnitPricing(itemId, before, after))) showSaved("تم حفظ الصنف بنجاح", full.itemNumber, name.trim());
       } catch (failure) {
         failSave(message(failure, "تعذر حفظ الصنف لسبب غير معروف. أعد المحاولة."));
       } finally {
@@ -975,10 +1057,13 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
             </div>
             </fieldset>
           ) : null}
+          {editing && itemId && full && !loading && linkedUnits.length > 1 ? (
+            <LinkedUnitsCard units={linkedUnits} currentId={itemId} costVisible={full.costVisible} onOpen={onOpenItem ? openLinkedUnit : undefined} />
+          ) : null}
           </div>
 
           {desktopKeyboard && !loading ? <KeyboardToggle lettersOnly /> : null}
-          {desktopKeyboard && !loading && keyboardVisible && adding === null && dialog === null && !pickUnit && defineUnit === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
+          {desktopKeyboard && !loading && keyboardVisible && adding === null && dialog === null && !pickUnit && defineUnit === null && unitPricingOpen === null ? <FullKeyboard withPad={false} onEnter={() => pressPad("Enter")} /> : null}
         </div>
 
         <aside className="pos-sidebar pos-pro purchase-sidebar" aria-label="الإجراءات" onMouseDown={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.preventDefault(); }}>
@@ -1047,6 +1132,17 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
           </div>
         );
       })() : null}
+      {unitPricingOpen && full ? (
+        <LinkedUnitPricingDialog
+          itemLabel={`${full.itemNumber} — ${name.trim()}`}
+          units={unitPricingOpen.units}
+          suggestions={unitPricingOpen.suggestions}
+          costVisible={full.costVisible}
+          priceCodes={priceCodes}
+          onSave={saveUnitPrices}
+          onKeep={() => setUnitPricingOpen(null)}
+        />
+      ) : null}
       <SuccessToast notice={saved} onClose={() => setSaved(null)} />
       {saveFailure ? <FailureDialog title={saveFailure.title} message={saveFailure.message} onClose={() => setSaveFailure(null)} /> : null}
       {dialog && catalog && itemId ? <ItemStockDialog catalog={catalog} itemId={itemId} initialView={dialog} canCorrectQuantity={canCorrectQuantity} onClose={() => setDialog(null)} /> : null}

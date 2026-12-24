@@ -632,7 +632,7 @@ public static partial class ItemCatalogStore
         return logs;
     }
 
-    private static async Task<List<StockUnitLink>> ReadUnitLinksAsync(SqlConnection connection, SqlTransaction transaction, CancellationToken cancellationToken)
+    private static async Task<List<StockUnitLink>> ReadUnitLinksAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
         // READCOMMITTED: المعاملة Serializable، وقراءة الجدول كله بها تقفله على بقية الأجهزة.
         await using var command = new SqlCommand(

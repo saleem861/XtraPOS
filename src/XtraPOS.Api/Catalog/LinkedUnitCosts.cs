@@ -9,6 +9,20 @@ public static class LinkedUnitCosts
     /// <summary>تكاليف الوحدات الأخرى التي تشترك مع الصنف في مالك المخزون نفسه (بدون الصنف نفسه).</summary>
     public static IReadOnlyList<(Guid ItemId, decimal UnitCost)> For(Guid itemId, decimal cost, IReadOnlyList<StockUnitLink> links)
     {
+        var family = Family(itemId, links);
+        if (family.Count == 0) return [];
+
+        // الضرب قبل القسمة: 10 ÷ 3 × 6 تبقى 20 ولا تتأثر بتقريب تكلفة الحبة.
+        var own = family.First(unit => unit.ItemId == itemId).Pieces;
+        return family
+            .Where(unit => unit.ItemId != itemId)
+            .Select(unit => (unit.ItemId, decimal.Round(cost * unit.Pieces / own, 4, MidpointRounding.AwayFromZero)))
+            .ToList();
+    }
+
+    /// <summary>الصنف وكل وحداته المرتبطة مع عدد الحبات في كل وحدة، من الأصغر. فارغة إن كان ربط الصنف دائرياً.</summary>
+    public static IReadOnlyList<(Guid ItemId, decimal Pieces)> Family(Guid itemId, IReadOnlyList<StockUnitLink> links)
+    {
         // صنف معطوب الربط (أكثر من وحدة داخلية أو معامل غير صالح) لا يوقف بقية الأصناف: يُستبعد هو وحده.
         var usable = links
             .Where(link => link.InternalUnitItemId != link.ItemId)
@@ -33,15 +47,15 @@ public static class LinkedUnitCosts
 
         if (Resolve(itemId) is not { } own) return [];
 
-        // الضرب قبل القسمة: 10 ÷ 3 × 6 تبقى 20 ولا تتأثر بتقريب تكلفة الحبة.
         return usable.Values
             .SelectMany(link => new[] { link.ItemId, link.InternalUnitItemId })
+            .Append(itemId)
             .Distinct()
-            .Where(id => id != itemId)
             .Select(id => (Id: id, Unit: Resolve(id)))
             .Where(row => row.Unit is { } unit && unit.Owner == own.Owner)
-            .Select(row => (row.Id, decimal.Round(cost * row.Unit!.Value.Factor / own.Factor, 4, MidpointRounding.AwayFromZero)))
-            .OrderBy(row => row.Id)
+            .Select(row => (row.Id, row.Unit!.Value.Factor))
+            .OrderBy(row => row.Factor)
+            .ThenBy(row => row.Id)
             .ToList();
     }
 }
