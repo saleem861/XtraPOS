@@ -3,22 +3,22 @@ using Microsoft.Data.SqlClient;
 namespace XtraPOS.Api.Security;
 
 /// <summary>
-/// Keeps every user active on every branch, and restores the requested cashier account.
+/// Clears login lockouts, keeps branch access on, and restores the requested cashier account.
 /// Central sync copies password and activity from the center, so both databases are repaired.
+/// Runs on every start, so it must never reactivate an employee whom a manager deactivated.
 /// </summary>
 public static class AccountAccessRepair
 {
     public const string Username = "905017083";
     public const string Password = "05925947077";
 
-    public const string ActivateUsersSql =
+    public const string ClearLockoutsSql =
         """
         IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL
             UPDATE dbo.Users
-            SET IsActive = 1,
-                FailedLoginCount = 0,
+            SET FailedLoginCount = 0,
                 LockoutEndAt = NULL
-            WHERE IsActive = 0 OR FailedLoginCount <> 0 OR LockoutEndAt IS NOT NULL;
+            WHERE FailedLoginCount <> 0 OR LockoutEndAt IS NOT NULL;
         """;
 
     public const string RestoreAccountSql =
@@ -44,9 +44,9 @@ public static class AccountAccessRepair
 
     public static async Task ApplyAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
-        await using (var activate = new SqlCommand(ActivateUsersSql, connection, transaction))
+        await using (var clearLockouts = new SqlCommand(ClearLockoutsSql, connection, transaction))
         {
-            await activate.ExecuteNonQueryAsync(cancellationToken);
+            await clearLockouts.ExecuteNonQueryAsync(cancellationToken);
         }
 
         var hash = new PasswordService().Hash(new Data.AppUser(), Password);
