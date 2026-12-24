@@ -6675,6 +6675,32 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 /* العناوين تلتف على سطرين لتضييق الأعمدة؛ اسم الصنف يأخذ باقي العرض ويلتف إذا طال. */
 .sales-review-table th { width: 1%; white-space: normal; line-height: 1.25; vertical-align: middle; }
 .sales-review-table th.is-name { width: auto; }
+/* رأس العمود زر ترتيب: الخلية كلها قابلة للضغط، والسهم ظاهر في العمود المرتَّب وخافت في غيره. */
+.sales-review-table th:has(> .sales-review-sort) { padding: 0; }
+.sales-review-sort {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 5px 6px 11px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+  text-align: right;
+  cursor: pointer;
+}
+/* السهم في هامش الخلية حتى لا يعرّض الجدول (كان يخرج عن شاشة 1600). */
+.sales-review-sort svg { position: absolute; left: -3px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); stroke-width: 2.5; opacity: 0.6; }
+.sales-review-table th:has(> .sales-review-sort:hover) { background: #14558c; }
+.sales-review-sort:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.sales-review-table th:has(> .sales-review-sort.is-active),
+.sales-review-table th:has(> .sales-review-sort.is-active:hover) { background: #175cd3; }
+.sales-review-sort:hover svg,
+.sales-review-sort.is-active svg { opacity: 1; }
 .sales-review-table .is-name { min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 .sales-review-datetime span { display: block; line-height: 1.25; }
 .sales-review-datetime span + span { color: #475467; font-size: 0.9em; }
