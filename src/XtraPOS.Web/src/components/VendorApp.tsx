@@ -16,6 +16,7 @@ import {
   testCentral,
   updateLicense,
   vendorLogin,
+  vendorLoginPasskey,
   vendorLogout,
   vendorMe,
   VendorUnauthorizedError,
@@ -28,9 +29,18 @@ import {
   type VendorJoinCode,
   type VendorLicense,
   type VendorLinkQr,
+  type VendorMe,
 } from "../api/vendor";
 import { DateInput } from "./DateInput";
-import { formatDateTime } from "../dateFormat";
+import { formatDate, formatDateTime } from "../dateFormat";
+import { askPasskey } from "../portal/passkeys";
+import { vendorPortal } from "../vendor/api";
+import { Catalog } from "../vendor/Catalog";
+import { Dashboard, Payments } from "../vendor/Dashboard";
+import { LinkBox, ReasonDialog } from "../vendor/parts";
+import { Commissions, Customers, Leads, Staff } from "../vendor/Sales";
+import { Security } from "../vendor/Security";
+import "../vendor/vendor.css";
 
 type View =
   | { kind: "loading" }
@@ -39,7 +49,46 @@ type View =
   | { kind: "new" }
   | { kind: "issued"; license: IssuedLicense; companyName: string }
   | { kind: "edit"; license: VendorLicense }
-  | { kind: "events" };
+  | { kind: "events" }
+  | { kind: "dashboard" }
+  | { kind: "payments"; status: string }
+  | { kind: "catalog" }
+  | { kind: "sales" }
+  | { kind: "customers" }
+  | { kind: "commissions" }
+  | { kind: "security" };
+
+const isOwner = (me: VendorMe) => me.role !== "Sales";
+
+/** أول شاشة لكل دور: المالك على التراخيص كما كانت، وموظف المبيعات على أول ما يملكه. */
+function firstView(me: VendorMe): View {
+  if (isOwner(me)) return { kind: "licenses" };
+  const permissions = me.permissions ?? [];
+  if (permissions.includes("Leads")) return { kind: "sales" };
+  if (permissions.includes("Customers")) return { kind: "customers" };
+  return permissions.includes("Commissions") ? { kind: "commissions" } : { kind: "security" };
+}
+
+function tabsOf(me: VendorMe): Array<{ label: string; view: View; also?: Array<View["kind"]> }> {
+  if (isOwner(me)) {
+    return [
+      { label: "التراخيص", view: { kind: "licenses" }, also: ["new", "issued", "edit"] },
+      { label: "الملخص", view: { kind: "dashboard" } },
+      { label: "المدفوعات", view: { kind: "payments", status: "" } },
+      { label: "الباقات", view: { kind: "catalog" } },
+      { label: "المبيعات", view: { kind: "sales" } },
+      { label: "الأمان", view: { kind: "security" } },
+      { label: "السجل", view: { kind: "events" } },
+    ];
+  }
+  const permissions = me.permissions ?? [];
+  return [
+    ...(permissions.includes("Leads") ? [{ label: "العملاء المحتملون", view: { kind: "sales" } as View }] : []),
+    ...(permissions.includes("Customers") ? [{ label: "عملائي", view: { kind: "customers" } as View }] : []),
+    ...(permissions.includes("Commissions") ? [{ label: "عمولاتي", view: { kind: "commissions" } as View }] : []),
+    { label: "الأمان", view: { kind: "security" } },
+  ];
+}
 
 const emptyLicense: NewLicense = {
   companyName: "",
@@ -70,8 +119,11 @@ function dateText(value: string | null): string {
  */
 export function VendorApp() {
   const [view, setView] = useState<View>({ kind: "loading" });
-  const [username, setUsername] = useState("");
+  const [me, setMe] = useState<VendorMe>({ username: "" });
   const [error, setError] = useState("");
+  // الضغط على التبويب المفتوح نفسه يعيد قراءة بياناته.
+  const [visit, setVisit] = useState(0);
+  const owner = isOwner(me);
 
   const fail = useCallback((caught: unknown, fallback: string) => {
     if (caught instanceof VendorUnauthorizedError) {
@@ -84,9 +136,9 @@ export function VendorApp() {
   useEffect(() => {
     document.title = "VellPOS — البائع";
     vendorMe()
-      .then((me) => {
-        setUsername(me.username);
-        setView({ kind: "licenses" });
+      .then((user) => {
+        setMe(user);
+        setView(firstView(user));
       })
       .catch((caught: unknown) => {
         if (caught instanceof VendorUnauthorizedError) setView({ kind: "login" });
@@ -99,6 +151,7 @@ export function VendorApp() {
 
   const go = (next: View) => {
     setError("");
+    setVisit((value) => value + 1);
     setView(next);
   };
 
@@ -111,9 +164,9 @@ export function VendorApp() {
       <main className="vendor-page" dir="rtl">
         <VendorLogin
           initialError={error}
-          onDone={(name) => {
-            setUsername(name);
-            go({ kind: "licenses" });
+          onDone={(user) => {
+            setMe(user);
+            go(firstView(user));
           }}
         />
       </main>
@@ -125,12 +178,10 @@ export function VendorApp() {
       <header className="vendor-bar">
         <h1>VellPOS — البائع</h1>
         <nav className="vendor-tabs">
-          <button type="button" className={view.kind === "events" ? "ghost-button" : "primary-button"} onClick={() => go({ kind: "licenses" })}>
-            التراخيص
-          </button>
-          <button type="button" className={view.kind === "events" ? "primary-button" : "ghost-button"} onClick={() => go({ kind: "events" })}>
-            السجل
-          </button>
+          {tabsOf(me).map((tab) => {
+            const active = tab.view.kind === view.kind || Boolean(tab.also?.includes(view.kind));
+            return <button key={tab.label} type="button" aria-current={active ? "page" : undefined} className={active ? "primary-button" : "ghost-button"} onClick={() => go(tab.view)}>{tab.label}</button>;
+          })}
           <button
             type="button"
             className="ghost-button"
@@ -138,11 +189,12 @@ export function VendorApp() {
               void vendorLogout().finally(() => go({ kind: "login" }));
             }}
           >
-            خروج ({username})
+            خروج ({me.displayName ?? me.username})
           </button>
         </nav>
       </header>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
+      <Fragment key={visit}>
       {view.kind === "licenses" ? (
         <LicenseList onNew={() => go({ kind: "new" })} onEdit={(license) => go({ kind: "edit", license })} onError={fail} />
       ) : null}
@@ -160,11 +212,21 @@ export function VendorApp() {
         <EditLicense license={view.license} onDone={() => go({ kind: "licenses" })} onError={fail} />
       ) : null}
       {view.kind === "events" ? <EventList onError={fail} /> : null}
+      {view.kind === "dashboard" ? <Dashboard onError={fail} onPayments={(status) => go({ kind: "payments", status })} /> : null}
+      {view.kind === "payments" ? <Payments initialStatus={view.status} onError={fail} /> : null}
+      {view.kind === "catalog" ? <Catalog onError={fail} /> : null}
+      {view.kind === "sales" ? <Leads owner={owner} onError={fail} /> : null}
+      {view.kind === "sales" && owner ? <Commissions owner onError={fail} /> : null}
+      {view.kind === "sales" && owner ? <Staff onError={fail} /> : null}
+      {view.kind === "customers" ? <Customers onError={fail} /> : null}
+      {view.kind === "commissions" ? <Commissions owner={false} onError={fail} /> : null}
+      {view.kind === "security" ? <Security owner={owner} onError={fail} onEnrolled={() => void vendorMe().then(setMe).catch(() => undefined)} /> : null}
+      </Fragment>
     </main>
   );
 }
 
-function VendorLogin({ initialError, onDone }: { initialError: string; onDone: (username: string) => void }) {
+function VendorLogin({ initialError, onDone }: { initialError: string; onDone: (me: VendorMe) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -175,11 +237,12 @@ function VendorLogin({ initialError, onDone }: { initialError: string; onDone: (
     setBusy(true);
     setError("");
     try {
-      const me = await vendorLogin(username.trim(), password);
+      const answer = await vendorLogin(username.trim(), password);
+      if (answer.passkey) await vendorLoginPasskey(await askPasskey(answer.passkey));
       setPassword("");
-      onDone(me.username);
+      onDone(await vendorMe());
     } catch (caught) {
-      setError(errorText(caught, "تعذر الدخول."));
+      setError(caught instanceof DOMException ? "لم يكتمل التأكيد بمفتاح الحماية. أعد المحاولة." : errorText(caught, "تعذر الدخول."));
     } finally {
       setBusy(false);
     }
@@ -272,18 +335,27 @@ function LicenseList({
     }
   };
 
-  const toggle = async (license: VendorLicense) => {
-    const suspend = license.status !== "Suspended";
-    if (suspend && !window.confirm(`إيقاف ترخيص «${license.companyName}»؟ يتوقف البيع في كل أجهزتها.`)) return;
-    setBusyId(license.licenseId);
+  const [toggling, setToggling] = useState<VendorLicense | null>(null);
+  const [claiming, setClaiming] = useState<VendorLicense | null>(null);
+  const [claim, setClaim] = useState<{ url: string; expiresAt: string; companyName: string } | null>(null);
+
+  const toggle = async (license: VendorLicense, reason: string) => {
     try {
-      await setSuspended(license.licenseId, suspend);
+      await setSuspended(license.licenseId, license.status !== "Suspended", reason);
       load();
     } catch (caught) {
       onError(caught, "تعذر تنفيذ الطلب.");
-    } finally {
-      setBusyId(null);
     }
+    setToggling(null);
+  };
+
+  const createClaim = async (license: VendorLicense, reason: string) => {
+    try {
+      setClaim({ ...(await vendorPortal.claimLink(license.licenseId, reason)), companyName: license.companyName });
+    } catch (caught) {
+      onError(caught, "تعذر إنشاء الرابط.");
+    }
+    setClaiming(null);
   };
 
   return (
@@ -296,7 +368,7 @@ function LicenseList({
       {licenses?.length === 0 ? <p className="form-notice">لا تراخيص بعد.</p> : null}
       {licenses && licenses.length > 0 ? (
         <div className="vendor-table-wrap">
-          <table className="vendor-table">
+          <table className="vendor-table vendor-cards">
             <thead>
               <tr>
                 <th>الشركة</th>
@@ -314,18 +386,18 @@ function LicenseList({
               {licenses.map((license) => (
                 <Fragment key={license.licenseId}>
                 <tr>
-                  <td>
+                  <td data-label="الشركة">
                     <strong>{license.companyName}</strong>
                     {license.note ? <div className="vendor-muted">{license.note}</div> : null}
                   </td>
-                  <td>{kindLabel[license.kind]}</td>
-                  <td><span className={`vendor-status vendor-status-${license.status.toLowerCase()}`}>{statusLabel[license.status]}</span></td>
-                  <td dir="ltr">{license.codeHint}</td>
-                  <td>{license.usedBranches} / {license.maxBranches}</td>
-                  <td>{license.usedDevices} / {license.maxDevices}</td>
-                  <td>{license.expiresAt ?? "بلا انتهاء"}</td>
-                  <td dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</td>
-                  <td className="vendor-actions">
+                  <td data-label="النوع">{kindLabel[license.kind]}</td>
+                  <td data-label="الحالة"><span className={`vendor-status vendor-status-${license.status.toLowerCase()}`}>{statusLabel[license.status]}</span></td>
+                  <td data-label="الرمز"><bdi dir="ltr">{license.codeHint}</bdi></td>
+                  <td data-label="الفروع"><span>{license.usedBranches} / {license.maxBranches}</span></td>
+                  <td data-label="الأجهزة"><span>{license.usedDevices} / {license.maxDevices}</span></td>
+                  <td data-label="ينتهي">{license.expiresAt ?? "بلا انتهاء"}</td>
+                  <td data-label="قاعدة المركز"><bdi dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</bdi></td>
+                  <td className="vendor-actions" data-label="">
                     <button type="button" className="ghost-button" onClick={() => onEdit(license)}>تعديل</button>
                     {license.activatedAt ? (
                       <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showCode(license, false)}>رمز الشركة</button>
@@ -336,11 +408,12 @@ function LicenseList({
                     {license.activatedAt ? (
                       <button type="button" className="ghost-button" disabled={busyId === license.licenseId} onClick={() => void showDevices(license)}>الأجهزة</button>
                     ) : null}
+                    <button type="button" className="ghost-button" onClick={() => setClaiming(license)}>ربط بحساب العميل</button>
                     <button
                       type="button"
                       className={license.status === "Suspended" ? "primary-button" : "danger-button"}
                       disabled={busyId === license.licenseId}
-                      onClick={() => void toggle(license)}
+                      onClick={() => setToggling(license)}
                     >
                       {license.status === "Suspended" ? "استئناف" : "إيقاف"}
                     </button>
@@ -384,6 +457,26 @@ function LicenseList({
           </table>
         </div>
       ) : null}
+      {toggling ? (
+        <ReasonDialog
+          title={toggling.status === "Suspended" ? `استئناف ترخيص «${toggling.companyName}»` : `إيقاف ترخيص «${toggling.companyName}»`}
+          text={toggling.status === "Suspended" ? "يعود العمل في كل أجهزتها." : "يتوقف البيع في كل أجهزتها. لا تُحذف أي بيانات."}
+          action={toggling.status === "Suspended" ? "تأكيد الاستئناف" : "تأكيد الإيقاف"}
+          danger={toggling.status !== "Suspended"}
+          onClose={() => setToggling(null)}
+          onConfirm={(reason) => toggle(toggling, reason)}
+        />
+      ) : null}
+      {claiming ? (
+        <ReasonDialog
+          title={`ربط «${claiming.companyName}» بحساب العميل`}
+          text="رابط لمرة واحدة. من يفتحه ويدخل يصير الاشتراك في حسابه، فيجدده ويدير أجهزته بنفسه. أرسله إلى صاحب الشركة فقط."
+          action="إنشاء الرابط"
+          onClose={() => setClaiming(null)}
+          onConfirm={(reason) => createClaim(claiming, reason)}
+        />
+      ) : null}
+      {claim ? <LinkBox title={`رابط «${claim.companyName}»`} url={claim.url} text={`صالح حتى ${formatDate(claim.expiresAt)}، ولمرة واحدة.`} onClose={() => setClaim(null)} /> : null}
     </section>
   );
 }
@@ -657,13 +750,14 @@ function EditLicense({
   const [maxDevices, setMaxDevices] = useState(license.maxDevices);
   const [expiresAt, setExpiresAt] = useState(license.expiresAt ?? "");
   const [note, setNote] = useState(license.note ?? "");
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
     try {
-      await updateLicense(license.licenseId, maxBranches, maxDevices, expiresAt || null, note);
+      await updateLicense(license.licenseId, maxBranches, maxDevices, expiresAt || null, note, reason);
       onDone();
     } catch (caught) {
       onError(caught, "تعذر حفظ التعديل.");
@@ -696,6 +790,10 @@ function EditLicense({
         <label className="field">
           <span>ملاحظة</span>
           <input value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} />
+        </label>
+        <label className="field">
+          <span>سبب التعديل</span>
+          <input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={300} required />
         </label>
         <div className="vendor-actions">
           <button type="submit" className="primary-button" disabled={busy}>{busy ? "جاري الحفظ…" : "حفظ"}</button>

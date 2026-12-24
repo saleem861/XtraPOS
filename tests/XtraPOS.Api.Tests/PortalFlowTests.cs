@@ -708,16 +708,22 @@ public sealed class PortalFlowTests
         await (await site.OwnerAsync()).GetAsync("/api/vendor/licenses");
     }
 
-    [Fact]
-    public async Task Central_plan_gets_its_own_database_and_a_login_that_sees_nothing_else()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Central_plan_gets_its_own_database_and_a_login_that_reaches_nothing_else(bool limitedHost)
     {
+        // حساب الموقع على خادم القواعد: مدير كامل، أو بأقل صلاحية تكفي (الموصى به).
+        var host = "host_" + Guid.NewGuid().ToString("N")[..8];
+        var hostPassword = "Zk1!" + Guid.NewGuid().ToString("N");
         await using var site = await PortalTestSite.CreateAsync(settings =>
         {
             settings["Subscriptions:CentralHosting:Server"] = "localhost";
-            settings["Subscriptions:CentralHosting:User"] = "sa";
-            settings["Subscriptions:CentralHosting:Password"] = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD");
+            settings["Subscriptions:CentralHosting:User"] = limitedHost ? host : "sa";
+            settings["Subscriptions:CentralHosting:Password"] = limitedHost ? hostPassword : Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD");
         });
         if (site is null) return;
+        if (limitedHost) await site.SqlAsync($"USE master; CREATE LOGIN [{host}] WITH PASSWORD = N'{hostPassword}'; ALTER SERVER ROLE dbcreator ADD MEMBER [{host}]; GRANT ALTER ANY LOGIN TO [{host}];");
         var plan = await site.PlanAsync(item => item with { Kind = "Central", MaxBranches = 5 });
         string? database = null;
         try
@@ -732,7 +738,7 @@ public sealed class PortalFlowTests
             await using var connection = new SqlConnection(login.BuildConnectionString("master"));
             await connection.OpenAsync();
             await using var visible = new SqlCommand("SELECT STRING_AGG(name, N',') FROM sys.databases WHERE database_id > 4;", connection);
-            Assert.Equal(database, await visible.ExecuteScalarAsync());
+            if (!limitedHost) Assert.Equal(database, await visible.ExecuteScalarAsync());
             await using var admin = new SqlCommand("SELECT IS_SRVROLEMEMBER('sysadmin') + IS_SRVROLEMEMBER('dbcreator');", connection);
             Assert.Equal(0, await admin.ExecuteScalarAsync());
             await using var other = new SqlCommand($"SELECT COUNT(*) FROM [{site.Database.Database}].dbo.Licenses;", connection);
@@ -745,6 +751,8 @@ public sealed class PortalFlowTests
             {
                 await site.SqlAsync($"USE master; ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]; DROP LOGIN [{database}];");
             }
+
+            if (limitedHost) await site.SqlAsync($"USE master; DROP LOGIN [{host}];");
         }
     }
 

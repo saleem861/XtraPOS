@@ -34,6 +34,8 @@ public sealed class PortalAccountService(PlatformDatabase platform, PasskeyChall
     /// <summary>صاحب هذه الوسيلة، أو حساب جديد لها. لا ربط بتشابه البريد أو الاسم.</summary>
     public async Task<Guid> SignInAsync(string provider, string subject, string? display, string language, CancellationToken cancellationToken)
     {
+        // بريد Google/Apple للتذكير والإيصال فقط، يغيّره العميل متى شاء؛ ولا يُستعمل أبداً لمطابقة الحسابات.
+        var email = provider == "Phone" ? null : ProviderEmail(display);
         await using var connection = await platform.OpenAsync(cancellationToken);
         for (var attempt = 0; ; attempt++)
         {
@@ -58,10 +60,10 @@ public sealed class PortalAccountService(PlatformDatabase platform, PasskeyChall
             {
                 await PortalSql.ExecuteAsync(connection, transaction,
                     """
-                    INSERT INTO dbo.PortalAccounts (AccountID, Language, NotifyChannel, LastLoginAt) VALUES (@id, @language, @notify, SYSUTCDATETIME());
+                    INSERT INTO dbo.PortalAccounts (AccountID, Email, Language, NotifyChannel, LastLoginAt) VALUES (@id, @email, @language, @notify, SYSUTCDATETIME());
                     INSERT INTO dbo.PortalIdentities (AccountID, Provider, Subject, Display) VALUES (@id, @provider, @subject, @display);
                     """,
-                    cancellationToken, ("id", id), ("language", language), ("notify", provider == "Phone" ? "WhatsApp" : "Email"), ("provider", provider), ("subject", subject), ("display", PortalSql.Clip(display, 254)));
+                    cancellationToken, ("id", id), ("language", language), ("notify", provider == "Phone" ? "WhatsApp" : email is null ? "None" : "Email"), ("email", email), ("provider", provider), ("subject", subject), ("display", PortalSql.Clip(display, 254)));
                 await transaction.CommitAsync(cancellationToken);
                 return id;
             }
@@ -169,6 +171,18 @@ public sealed class PortalAccountService(PlatformDatabase platform, PasskeyChall
         await using var connection = await platform.OpenAsync(cancellationToken);
         await PortalSql.ExecuteAsync(connection, null, "UPDATE dbo.PortalAccounts SET Email = @email, NotifyChannel = @notify, Language = @language WHERE AccountID = @id;",
             cancellationToken, ("email", address), ("notify", notifyChannel), ("language", language == "en" ? "en" : "ar"), ("id", accountId));
+    }
+
+    private static string? ProviderEmail(string? value)
+    {
+        try
+        {
+            return NormalizeEmail(value);
+        }
+        catch (PortalException)
+        {
+            return null;
+        }
     }
 
     public static string? NormalizeEmail(string? email)

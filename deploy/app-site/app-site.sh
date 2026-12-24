@@ -11,6 +11,10 @@
 #   sudo bash app-site.sh platform         # the vendor platform database (licenses): XtraPOS_Platform
 #   sudo bash app-site.sh vendor <name>    # create the vendor account (or reset its password)
 #   sudo bash app-site.sh license-key      # license signing key (created once), prints the public key
+#   sudo bash app-site.sh portal           # subscription portal keys (Lahza, Twilio, Google, Apple, SQL, messages)
+#   sudo bash app-site.sh portal on|off    # open or close the portal for customers
+#   sudo bash app-site.sh portal-headers   # nginx protection headers for /account and /vendor
+#   sudo bash app-site.sh vendor-keys-reset <name>  # remove lost security keys of a vendor user
 #   sudo bash app-site.sh status
 #
 # It asks for the SQL server, the account, and the database names. Passwords are typed by the owner,
@@ -197,14 +201,142 @@ license_key() {
   openssl ec -in "$key" -pubout 2>/dev/null
 }
 
+# One setting in the environment file. The value never appears on the command line or the screen.
+set_env() {
+  local key="$1" value="$2"
+  [[ "$value" != *"'"* && "$value" != *$'\n'* ]] || die "$key must not contain a single quote"
+  umask 077
+  grep -v "^$key=" "$ENV_FILE" >"$ENV_FILE.new" || true
+  printf "%s='%s'\n" "$key" "$value" >>"$ENV_FILE.new"
+  chmod 600 "$ENV_FILE.new"
+  mv -f "$ENV_FILE.new" "$ENV_FILE"
+  umask 022
+}
+
+# Enter keeps what is already saved. A secret is never shown, only whether it is saved.
+keep_or_set() {
+  local key="$1" prompt="$2" secret="${3:-}" value state="empty"
+  grep -q "^$key='..*'" "$ENV_FILE" && state="saved"
+  if [[ -n "$secret" ]]; then
+    read -r -s -p "$prompt [$state, Enter = keep]: " value; echo >&2
+  else
+    read -r -p "$prompt [$state, Enter = keep]: " value
+  fi
+  [[ -z "$value" ]] || set_env "$key" "$value"
+  value=""
+}
+
+# Subscription portal settings. Nothing opens for customers until: app-site.sh portal on
+portal_settings() {
+  [[ -f "$ENV_FILE" ]] || die "settings file not found: $ENV_FILE"
+  grep -q '^Platform__Server=' "$ENV_FILE" || die "run first: app-site.sh platform"
+  local S="Subscriptions__"
+  grep -q "^${S}Enabled=" "$ENV_FILE" || set_env "${S}Enabled" "false"
+  echo; echo "General"
+  keep_or_set "${S}SupportPhone" "Support phone, digits with country code (970...)"
+  keep_or_set "${S}AdminEmail" "Email for owner alerts"
+  echo; echo "Lahza (live secret key; a test key is refused on this site)"
+  keep_or_set "${S}Lahza__SecretKey" "Lahza secret key" secret
+  echo; echo "Twilio Verify (6 digit service with WhatsApp and SMS)"
+  keep_or_set "${S}Otp__AccountSid" "Twilio Account SID (AC...)"
+  keep_or_set "${S}Otp__ApiKeySid" "Twilio API key SID (SK...)"
+  keep_or_set "${S}Otp__ApiKeySecret" "Twilio API key secret" secret
+  keep_or_set "${S}Otp__ServiceSid" "Verify service SID (VA...)"
+  echo; echo "Google sign-in"
+  keep_or_set "${S}Google__ClientId" "Google client ID"
+  keep_or_set "${S}Google__ClientSecret" "Google client secret" secret
+  echo; echo "Apple sign-in (put the .p8 file in $KEYS first, owned by $USER_NAME, mode 600)"
+  keep_or_set "${S}Apple__ClientId" "Apple Services ID"
+  keep_or_set "${S}Apple__TeamId" "Apple Team ID"
+  keep_or_set "${S}Apple__KeyId" "Apple Key ID"
+  keep_or_set "${S}Apple__PrivateKeyPath" "Path of the .p8 file"
+  echo; echo "SQL server where a new Central customer gets a database"
+  keep_or_set "${S}CentralHosting__Server" "SQL server address"
+  keep_or_set "${S}CentralHosting__Port" "SQL server port"
+  keep_or_set "${S}CentralHosting__User" "SQL user (create databases and logins only, not sa)"
+  keep_or_set "${S}CentralHosting__Password" "SQL password" secret
+  echo; echo "Reminder messages"
+  keep_or_set "${S}Messaging__WhatsAppFrom" "Twilio WhatsApp sender (+...)"
+  keep_or_set "${S}Messaging__SmsFrom" "Twilio SMS sender"
+  local kind
+  for kind in Subscribed Renewed Upgraded Expiring PaymentFailed; do
+    keep_or_set "${S}Messaging__Templates__$kind" "Approved WhatsApp template for $kind (HX...)"
+  done
+  keep_or_set "${S}Messaging__SmtpHost" "SMTP host"
+  keep_or_set "${S}Messaging__SmtpUser" "SMTP user"
+  keep_or_set "${S}Messaging__SmtpPassword" "SMTP password" secret
+  keep_or_set "${S}Messaging__EmailFrom" "Sender email"
+  echo "portal: saved in $ENV_FILE. Check https://app.vellpos.com/vendor (summary), then: app-site.sh portal on"
+}
+
+# HSTS, CSP and anti-framing on the two pages that hold accounts and money. The shop screens are not changed.
+portal_headers() {
+  local snippet="/etc/nginx/snippets/vellpos-portal.conf" app="${1:-app.vellpos.com}" page backup old=""
+  [[ -f "$SITE" ]] || die "nginx site not found: $SITE"
+  mkdir -p "$(dirname "$snippet")"
+  backup="$(mktemp)"; cp "$SITE" "$backup"
+  [[ -f "$snippet" ]] && old="$(mktemp)" && cp "$snippet" "$old"
+  {
+    for page in account account/ vendor vendor/; do
+      cat <<'EOF' | sed "s#PAGE#$page#"
+location = /PAGE {
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Cache-Control "no-cache" always;
+    try_files /index.html =404;
+}
+EOF
+    done
+  } >"$snippet"
+  if ! grep -q "include $snippet;" "$SITE"; then
+    # Only the HTTPS block: its server_name line gets the include when that block has the certificate.
+    awk -v name="server_name $app;" -v line="    include $snippet;" '
+      /^[[:space:]]*server[[:space:]]*\{/ && !inside { inside = 1; depth = 0; buffer = "" }
+      {
+        if (!inside) { print; next }
+        buffer = buffer $0 "\n"
+        text = $0; depth += gsub(/\{/, "", text); text = $0; depth -= gsub(/\}/, "", text)
+        if (depth == 0) {
+          at = index(buffer, name)
+          if (at && buffer ~ /ssl_certificate/) buffer = substr(buffer, 1, at + length(name)) line "\n" substr(buffer, at + length(name) + 1)
+          printf "%s", buffer; inside = 0
+        }
+      }' "$backup" >"$SITE"
+  fi
+  if ! grep -q "include $snippet;" "$SITE" || ! nginx -t; then
+    cat "$backup" >"$SITE"
+    if [[ -n "$old" ]]; then cp "$old" "$snippet"; else rm -f "$snippet"; fi
+    die "nginx was not changed; the previous configuration was restored"
+  fi
+  systemctl reload nginx
+  echo "headers: active on https://$app/account and https://$app/vendor"
+}
+
+reset_vendor_keys() {
+  local name="$1"
+  [[ "$name" =~ ^[A-Za-z0-9._@-]{1,100}$ ]] || die "usage: vendor-keys-reset <username>"
+  (
+    set -a
+    # shellcheck disable=SC1090
+    . "$ENV_FILE"
+    set +a
+    cd "$ROOT/current/api"
+    export HOME="$SHARED"
+    runuser -u "$USER_NAME" -p -- dotnet XtraPOS.Api.dll "--reset-vendor-passkeys=$name"
+  ) || die "the keys were not removed"
+}
+
 create_vendor() {
   local name="$1" password confirm
   [[ "$name" =~ ^[A-Za-z0-9._@-]{1,100}$ ]] || die "usage: vendor <username> (letters, digits, . _ @ -)"
   grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null || die "run first: app-site.sh platform"
-  password="$(ask_secret "Vendor password for $name, 10+ characters (not shown)")"
+  password="$(ask_secret "Vendor password for $name, 12+ characters (not shown)")"
   confirm="$(ask_secret "Repeat the password")"
   [[ "$password" == "$confirm" ]] || die "the passwords do not match"
-  [[ ${#password} -ge 10 ]] || die "the password must be at least 10 characters"
+  [[ ${#password} -ge 12 ]] || die "the password must be at least 12 characters"
   confirm=""
   (
     set -a
@@ -429,14 +561,33 @@ case "${1:-}" in
     [[ -f "$UNIT" ]] || die "not installed yet; run install first"
     create_vendor "${2:-}"
     ;;
+  portal)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    case "${2:-}" in
+      "") portal_settings ;;
+      on) grep -q '^Subscriptions__Lahza__SecretKey=' "$ENV_FILE" || die "run first: app-site.sh portal"; set_env Subscriptions__Enabled true ;;
+      off) set_env Subscriptions__Enabled false ;;
+      *) die "usage: portal [on|off]" ;;
+    esac
+    systemctl restart "$SERVICE"
+    health || true
+    ;;
+  portal-headers)
+    portal_headers "${2:-app.vellpos.com}"
+    ;;
+  vendor-keys-reset)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    reset_vendor_keys "${2:-}"
+    ;;
   status)
     systemctl --no-pager status "$SERVICE" | head -n 12 || true
     readlink -f "$ROOT/current" || true
     [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: saved" || echo "central: not saved"
     grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null && echo "platform: configured" || echo "platform: not configured"
     grep -q '^Platform__LicenseSigningKeyPath=' "$ENV_FILE" 2>/dev/null && echo "license key: configured" || echo "license key: not configured"
+    grep -q "^Subscriptions__Enabled=.true." "$ENV_FILE" 2>/dev/null && echo "portal: open" || echo "portal: closed"
     ;;
   *)
-    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | license-key | status"
+    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | license-key | portal [on|off] | portal-headers | vendor-keys-reset <name> | status"
     ;;
 esac

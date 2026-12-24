@@ -26,7 +26,10 @@ public sealed partial class CentralHosting(IOptions<SubscriptionOptions> options
     [GeneratedRegex("^Vp1![0-9A-F]{48}$")]
     private static partial Regex SafePassword();
 
-    /// <summary>آمن للإعادة. الحساب المولّد يملك قاعدته فقط ولا يرى أسماء القواعد الأخرى.</summary>
+    /// <summary>
+    /// آمن للإعادة. الحساب المولّد يصل إلى قاعدته فقط. حساب الموقع يكفيه dbcreator وALTER ANY LOGIN؛
+    /// نقل الملكية وإخفاء أسماء القواعد الأخرى يحتاجان sysadmin، فيُطبقان إن كان كذلك فقط (الأسماء بلا اسم شركة).
+    /// </summary>
     public async Task EnsureAsync(string database, string password, CancellationToken cancellationToken)
     {
         var hosting = options.Value.CentralHosting;
@@ -44,9 +47,23 @@ public sealed partial class CentralHosting(IOptions<SubscriptionOptions> options
                 CREATE LOGIN [{database}] WITH PASSWORD = N'{password}', CHECK_POLICY = ON, CHECK_EXPIRATION = OFF, DEFAULT_DATABASE = [{database}];
             ELSE
                 ALTER LOGIN [{database}] WITH PASSWORD = N'{password}';
-            DENY VIEW ANY DATABASE TO [{database}];
-            IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{database}' AND owner_sid = SUSER_SID(N'{database}'))
-                ALTER AUTHORIZATION ON DATABASE::[{database}] TO [{database}];
+            IF IS_SRVROLEMEMBER(N'sysadmin') = 1
+            BEGIN
+                DENY VIEW ANY DATABASE TO [{database}];
+                IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE name = N'{database}' AND owner_sid = SUSER_SID(N'{database}'))
+                    ALTER AUTHORIZATION ON DATABASE::[{database}] TO [{database}];
+            END;
+            """,
+            cancellationToken);
+        await using var customer = new SqlConnection(admin.BuildConnectionString(database));
+        await customer.OpenAsync(cancellationToken);
+        await PortalSql.ExecuteAsync(customer, null,
+            $"""
+            IF NOT EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND owner_sid = SUSER_SID(N'{database}'))
+            BEGIN
+                IF USER_ID(N'{database}') IS NULL CREATE USER [{database}] FOR LOGIN [{database}];
+                ALTER ROLE db_owner ADD MEMBER [{database}];
+            END;
             """,
             cancellationToken);
     }

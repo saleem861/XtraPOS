@@ -153,7 +153,7 @@ public sealed class SalesService(PlatformDatabase platform, PasswordService pass
     {
         if (input.CommissionBasisPoints is < 0 or > 5000) throw new PlatformException("العمولة من 0% إلى 50%.");
         var permissions = string.Join(',', (input.Permissions ?? []).Where(AllPermissions.Contains).Distinct());
-        if (input.Password is { Length: > 0 and < 10 }) throw new PlatformException("كلمة المرور يجب أن تكون 10 أحرف على الأقل.");
+        if (input.Password is { Length: > 0 and < 12 }) throw new PlatformException("كلمة المرور يجب أن تكون 12 خانة على الأقل.");
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
         var before = input.Id is Guid known ? (await UsersAsync(connection, transaction, cancellationToken)).FirstOrDefault(item => item.Id == known) : null;

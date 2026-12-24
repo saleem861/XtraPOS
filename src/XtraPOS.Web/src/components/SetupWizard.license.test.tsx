@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyBranchSetup, type BranchSetupInput } from "../types/setup";
 import { canAdvance, isCentralLinkedNewBranch, visibleSteps } from "../setup/wizardFlow";
 import { newCompanyLicenseProblem, type LicensePreview } from "../api/license";
+import { rememberActivationCode, takeActivationCode } from "../setup/activation";
 import { SetupWizard } from "./SetupWizard";
 
 afterEach(() => {
@@ -26,6 +27,24 @@ const preview: LicensePreview = {
 };
 
 describe("new company with a license", () => {
+  it("a code brought from the subscription account is checked without pressing anything", async () => {
+    const fetchMock = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) => Promise.resolve(new Response(JSON.stringify(preview), { status: 200, headers: { "Content-Type": "application/json" } })));
+    vi.stubGlobal("fetch", fetchMock);
+    function Host() {
+      const [value, setValue] = useState<BranchSetupInput>({ ...licensed, licenseCode: "XL-ABCD-EFGH-JK" });
+      return <SetupWizard value={value} onChange={setValue} onCancel={() => undefined} onSubmit={() => undefined} />;
+    }
+    render(<Host />);
+    expect(await screen.findByText("شركة النور")).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/api/license/check"))).toHaveLength(1);
+  });
+
+  it("the activation code is read once and never stays in the browser", () => {
+    rememberActivationCode("XL-ABCD-EFGH-JK");
+    expect(takeActivationCode()).toBe("XL-ABCD-EFGH-JK");
+    expect(takeActivationCode()).toBeNull();
+  });
+
   it("asks for the license code first and stops there until it is checked", () => {
     expect(visibleSteps(licensed)).toEqual(["license"]);
     expect(canAdvance(licensed, "license")).toBe(false);
