@@ -66,7 +66,7 @@ public static class PortalEndpoints
                 buffer.Write(chunk, 0, read);
             }
 
-            return await payments.ReceiveAsync(buffer.ToArray(), http.Request.Headers["x-lahza-signature"].ToString(), PortalSecurity.Address(http), cancellationToken) switch
+            return await PortalSql.RetryDeadlockAsync(() => payments.ReceiveAsync(buffer.ToArray(), http.Request.Headers["x-lahza-signature"].ToString(), PortalSecurity.Address(http), cancellationToken), cancellationToken) switch
             {
                 WebhookResult.Accepted => Results.Ok(),
                 WebhookResult.Forged => Results.Unauthorized(),
@@ -321,7 +321,9 @@ public static class PortalEndpoints
             // عودة Apple وحدها طلب POST من موقع آخر؛ تحميها state المشفّرة في الكوكي.
             var oauthReturn = http.Request.Path.Value?.EndsWith("/oauth/apple/callback", StringComparison.OrdinalIgnoreCase) == true;
             if (!oauthReturn && !PortalSecurity.IsSameOrigin(http.Request)) throw new PortalException("BAD_ORIGIN", StatusCodes.Status403Forbidden);
-            return await next(context);
+            return IsRepeatable(http.Request)
+                ? await PortalSql.RetryDeadlockAsync(() => next(context).AsTask(), http.RequestAborted)
+                : await next(context);
         }
         catch (PortalException exception)
         {
@@ -337,6 +339,11 @@ public static class PortalEndpoints
             return PortalSecurity.Problem(new PortalException("SERVER", StatusCodes.Status503ServiceUnavailable), language);
         }
     }
+
+    /// <summary>القراءة، وإنشاء الطلب والدفع: الأخيران يحميهما مفتاح منع التكرار وقفل الطلب.</summary>
+    private static bool IsRepeatable(HttpRequest request) =>
+        HttpMethods.IsGet(request.Method)
+        || request.Path.Value is { } path && path.StartsWith("/api/account/orders", StringComparison.OrdinalIgnoreCase);
 
     private static async ValueTask<object?> OpenPortalAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

@@ -57,6 +57,25 @@ internal static class PortalSql
 
     public static bool IsDuplicate(SqlException exception) => exception.Number is 2601 or 2627;
 
+    /// <summary>
+    /// يعيد العمل إن اختاره SQL Server ضحية تشابك أقفال (1205): معاملته أُلغيت كاملة، فلا أثر لها.
+    /// للأعمال الآمنة للتكرار فقط.
+    /// </summary>
+    public static async Task<T> RetryDeadlockAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await work();
+            }
+            catch (SqlException exception) when (exception.Number == 1205 && attempt < 5)
+            {
+                await Task.Delay(Random.Shared.Next(20, 80) * attempt, cancellationToken);
+            }
+        }
+    }
+
     public static string? Text(this SqlDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     public static Guid? Id(this SqlDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetGuid(index);
     public static DateTime Time(this SqlDataReader reader, int index) => DateTime.SpecifyKind(reader.GetDateTime(index), DateTimeKind.Utc);

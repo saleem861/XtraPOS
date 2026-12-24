@@ -75,7 +75,7 @@ public sealed class VendorService(PlatformDatabase platform, PasswordService pas
     {
         var name = username.Trim();
         if (name.Length is 0 or > 100) throw new PlatformException("اسم المستخدم غير صالح.");
-        if (password.Length < 10) throw new PlatformException("كلمة المرور يجب أن تكون 10 أحرف على الأقل.");
+        if (password.Length < 12) throw new PlatformException("كلمة المرور يجب أن تكون 12 حرفاً على الأقل.");
         await using var connection = await platform.OpenAsync(cancellationToken);
         var id = Guid.NewGuid();
         var hash = passwords.Hash(new AppUser { UserId = id, Username = name }, password);

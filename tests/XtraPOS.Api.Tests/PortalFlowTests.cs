@@ -287,6 +287,38 @@ public sealed class PortalFlowTests
     }
 
     [Fact]
+    public async Task Reading_an_order_while_its_payment_is_written_never_shows_an_error()
+    {
+        await using var site = await PortalTestSite.CreateAsync();
+        if (site is null) return;
+        var client = await site.Client().SignInAsync("0599000041");
+        var (order, reference) = await client.CheckoutAsync(client.Order(await site.PlanAsync(), Price));
+        await using var connection = new SqlConnection(site.Database.ConnectionString(site.Database.Database));
+        await connection.OpenAsync();
+        for (var round = 0; round < 5; round++)
+        {
+            // ترتيب كتابة الدفعة نفسه: الدفعة ثم الطلب. القارئ يمسكهما بالعكس، فيختاره SQL Server ضحية للتشابك.
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+            await using (var payment = new SqlCommand("SET DEADLOCK_PRIORITY HIGH; UPDATE dbo.SubscriptionPayments SET CheckedAt = NULL WHERE Reference = @reference;", connection, transaction))
+            {
+                payment.Parameters.AddWithValue("@reference", reference);
+                await payment.ExecuteNonQueryAsync();
+            }
+
+            var reads = Enumerable.Range(0, 3).Select(_ => client.GetAsync($"/api/account/orders/{order}")).ToArray();
+            await Task.Delay(400);
+            await using (var item = new SqlCommand("UPDATE dbo.SubscriptionOrders SET PaidAt = NULL WHERE OrderID = @order;", connection, transaction))
+            {
+                item.Parameters.AddWithValue("@order", order);
+                await item.ExecuteNonQueryAsync();
+            }
+
+            await transaction.CommitAsync();
+            Assert.All(await Task.WhenAll(reads), item => Assert.Equal("AwaitingPayment", item.GetProperty("status").GetString()));
+        }
+    }
+
+    [Fact]
     public async Task Forged_or_misleading_webhooks_change_nothing()
     {
         await using var site = await PortalTestSite.CreateAsync();
