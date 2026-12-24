@@ -38,6 +38,16 @@ if ($builtSha -ne $sha) {
     throw "The device package was built from $builtText, but the code is now at $($sha.Substring(0, 7)). Run pull-test-publish.ps1 again until it prints ALL STEPS PASSED, then run this script."
 }
 Write-Host "Device package: $built" -ForegroundColor Green
+# Every run leaves a full build and its archive here. Keep the newest 3 of each, so the disk does not fill up.
+$stagingRoot = Join-Path $root "artifacts\staging"
+if (Test-Path $stagingRoot) {
+    foreach ($old in @(
+        Get-ChildItem $stagingRoot -Directory -Filter "app-*" | Sort-Object Name -Descending | Select-Object -Skip 3
+        Get-ChildItem $stagingRoot -File -Filter "app-*.tar.gz" | Sort-Object Name -Descending | Select-Object -Skip 3
+    )) {
+        Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 $version = "app-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($sha.Substring(0, 7))"
 $release = Join-Path $root "artifacts\staging\$version"
 $apiOut = Join-Path $release "api"
