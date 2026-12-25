@@ -64,5 +64,28 @@ public class WhatsAppVerifiedCustomerTests
         // حفظ ثانٍ من الشاشة نفسها بالطلب نفسه لا يفشل ولا يلغي التحقق.
         await central.AsFollowerAsync(() => service.UpdateAsync(FollowerCentralDatabase.User, created.CustomerId, Request("593333333", "972", second, verified.RowVersion), CancellationToken.None));
         Assert.Equal("Verified|+972593333333", await StateAsync());
+
+        // التسجيل: تحقق بمقدمة 972 والكاشير حفظ الرقم بمقدمة 970، فيبقى محققاً.
+        var other = await VerifiedAsync("+972596666666");
+        var swapped = (await central.AsFollowerAsync(() => service.CreateAsync(FollowerCentralDatabase.User, new CustomerWriteRequest { CustomerNumber = "777", Name = "مقدمة أخرى", Phone = "596666666", WhatsAppCountryCode = "970", PriceTypeId = price, VerificationId = other }, CancellationToken.None))).Customer;
+        Assert.Equal("Verified", (string)(await central.ScalarAsync($"SELECT PhoneVerificationStatus FROM dbo.Customers WHERE CustomerID = '{swapped.CustomerId}';"))!);
+
+        // شاشة البيع: الرقم يُعرف بمقدمتيه، وبهاتف الزبون أو رقمه إن لم يُحفظ له واتساب.
+        Task<Guid?> FindAsync(string phone) => central.AsFollowerAsync(() => service.FindByWhatsAppAsync(phone, CancellationToken.None));
+        Assert.Equal(created.CustomerId, await FindAsync("+970593333333"));
+        Assert.Null(await FindAsync("+970594444444"));
+        var plain = (await central.AsFollowerAsync(() => service.CreateAsync(FollowerCentralDatabase.User, new CustomerWriteRequest { CustomerNumber = "0594444444", Name = "زبون قديم", PriceTypeId = price, WithoutElectronicId = true }, CancellationToken.None))).Customer;
+        Assert.Equal(plain.CustomerId, await FindAsync("+972594444444"));
+
+        // «ربط بزبون موجود»: رقم الرسالة يُحفظ للزبون محققاً، مرة واحدة.
+        var third = await VerifiedAsync("+970595555555");
+        await central.AsFollowerAsync(() => service.LinkVerifiedPhoneAsync(FollowerCentralDatabase.User, plain.CustomerId, third, CancellationToken.None));
+        Assert.Equal("+970595555555|0595555555|Verified", (string)(await central.ScalarAsync($"SELECT WhatsAppPhoneE164 + N'|' + Phone + N'|' + PhoneVerificationStatus FROM dbo.Customers WHERE CustomerID = '{plain.CustomerId}';"))!);
+        Assert.Equal(plain.CustomerId, await FindAsync("+972595555555"));
+        await Assert.ThrowsAsync<CustomerMasterException>(() => central.AsFollowerAsync(() => service.LinkVerifiedPhoneAsync(FollowerCentralDatabase.User, created.CustomerId, third, CancellationToken.None)));
+
+        // رقم محفوظ كواتساب لزبون يتقدم على زبون آخر رقمه مطابق.
+        await central.AsFollowerAsync(() => service.CreateAsync(FollowerCentralDatabase.User, new CustomerWriteRequest { CustomerNumber = "0595555555", Name = "رقم مكرر", PriceTypeId = price, WithoutElectronicId = true }, CancellationToken.None));
+        Assert.Equal(plain.CustomerId, await FindAsync("+970595555555"));
     }
 }

@@ -29,7 +29,8 @@ public sealed class WhatsAppCustomerVerification(SqlConnectionFactory connection
             ?? throw new CustomerMasterException("تعذر إنشاء رمز واتساب. تأكد من الإنترنت وحاول مرة أخرى.", StatusCodes.Status503ServiceUnavailable);
     }
 
-    public async Task<WhatsAppVerificationState> ReadAsync(Guid id, CancellationToken cancellationToken)
+    /// <param name="save">false: لا يُحفظ التحقق (دخول زبون مسجل في البيع لا يحتاج سجلاً).</param>
+    public async Task<WhatsAppVerificationState> ReadAsync(Guid id, CancellationToken cancellationToken, bool save = true)
     {
         await using var connection = await OpenAsync(cancellationToken);
         var business = await BusinessIdAsync(connection, cancellationToken);
@@ -37,7 +38,7 @@ public sealed class WhatsAppCustomerVerification(SqlConnectionFactory connection
         if (!reached) return new WhatsAppVerificationState("Offline");
         if (view is null) return new WhatsAppVerificationState("Expired");
         if (view.Status != "Verified" || view.PhoneE164 is not string phone) return new WhatsAppVerificationState(view.Status);
-        await SaveAsync(connection, id, business, phone, cancellationToken);
+        if (save) await SaveAsync(connection, id, business, phone, cancellationToken);
         return new WhatsAppVerificationState("Verified", phone, id);
     }
 

@@ -95,7 +95,9 @@ function FieldCombo({ id, label, value, placeholder, options, onChange, onKeyDow
   );
 }
 
-export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false, scannedAccount = "", phoneOtp = phoneOtpEnabled }: {
+export function NewCustomerScreen({ session, onBack, onSaved, title = "إضافة زبون جديد", customerId, permissions = [], readOnly = false, hideCredit = false, scannedAccount = "", whatsAppVerified, phoneOtp = phoneOtpEnabled }: {
+  /** رقم وصل برسالة واتساب في شاشة البيع وليس مسجلاً: يُعبّأ محققاً للزبون الجديد. */
+  whatsAppVerified?: { phoneE164: string; verificationId: string };
   /** يظهر إرسال رمز التحقق للهاتف (مخفي افتراضياً، انظر phoneOtpEnabled). */
   phoneOtp?: boolean;
   session: DeviceSession;
@@ -148,6 +150,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
   const [pendingEnrollment, setPendingEnrollment] = useState("");
   const [membershipDisplay, setMembershipDisplay] = useState(scannedAccount);
   const [skipMembership, setSkipMembership] = useState(false);
+  const [whatsAppReady, setWhatsAppReady] = useState(Boolean(whatsAppVerified));
   const [creditEnabled, setCreditEnabled] = useState(false);
   const [creditLimit, setCreditLimit] = useState("0");
   const [paymentTermDays, setPaymentTermDays] = useState("30");
@@ -339,6 +342,13 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
     setVerifiedDestination(destinationE164(phone.countryCode, phone.localNumber));
     setMessage("");
   }
+
+  const whatsAppApplied = useRef("");
+  useEffect(() => {
+    if (!whatsAppVerified || customerId || whatsAppApplied.current === whatsAppVerified.verificationId) return;
+    whatsAppApplied.current = whatsAppVerified.verificationId;
+    applyWhatsAppVerified(whatsAppVerified.phoneE164, whatsAppVerified.verificationId);
+  });
 
   function changeType(id: string) {
     setClassificationId(id);
@@ -815,9 +825,9 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
           </div>
         ) : null}
         {verifiedDestination && verifiedDestination === destination && (phoneOtp || verificationId) ? <p className="new-customer-success" role="status">تم التحقق من رقم الهاتف بنجاح</p> : null}
-        {readOnly ? null : <CustomerWhatsAppVerify session={session} onVerified={applyWhatsAppVerified} />}
+        {readOnly ? null : <CustomerWhatsAppVerify session={session} onVerified={applyWhatsAppVerified} onAvailable={() => setWhatsAppReady(true)} />}
         </fieldset>
-      {!readOnly || customerId ? <CustomerMembershipSection key={pendingEnrollment || customerId || "new"} session={session} identityKey={membershipDisplay} customerId={customerId || savedCustomerId || ""} canUnlink={!readOnly && (permissions.includes("Customers.Manage") || permissions.includes("System.Administer"))} canExcept={permissions.includes("Customers.Manage") || permissions.includes("System.Administer")} exceptionLocked={readOnly} canApproveException={permissions.includes("System.Administer")} pendingEnrollment={Boolean(pendingEnrollment)} onException={setSkipMembership} onBeforeEnroll={() => writeNewCustomerDraft({ customerNumber, name, whatsAppLocal, countryCode, classificationId, priceTypeId, discount, notes })} onPending={(attemptId, display) => { if (!attemptId) { sessionStorage.removeItem(pendingEnrollmentKey); setPendingEnrollment(""); setMembershipDisplay(""); setMessage("مفتاح التعريف مستخدم بالفعل."); return; } sessionStorage.setItem(pendingEnrollmentKey, attemptId); setPendingEnrollment(attemptId); setMembershipDisplay(display); setMessage("تم التحقق بنجاح"); }} /> : null}
+      {!readOnly || customerId ? <CustomerMembershipSection key={pendingEnrollment || customerId || "new"} session={session} identityKey={membershipDisplay} customerId={customerId || savedCustomerId || ""} canUnlink={!readOnly && (permissions.includes("Customers.Manage") || permissions.includes("System.Administer"))} canExcept={permissions.includes("Customers.Manage") || permissions.includes("System.Administer")} exceptionLocked={readOnly} canApproveException={permissions.includes("System.Administer")} pendingEnrollment={Boolean(pendingEnrollment)} hideCard={whatsAppReady} onException={setSkipMembership} onBeforeEnroll={() => writeNewCustomerDraft({ customerNumber, name, whatsAppLocal, countryCode, classificationId, priceTypeId, discount, notes })} onPending={(attemptId, display) => { if (!attemptId) { sessionStorage.removeItem(pendingEnrollmentKey); setPendingEnrollment(""); setMembershipDisplay(""); setMessage("مفتاح التعريف مستخدم بالفعل."); return; } sessionStorage.setItem(pendingEnrollmentKey, attemptId); setPendingEnrollment(attemptId); setMembershipDisplay(display); setMessage("تم التحقق بنجاح"); }} /> : null}
       {readOnly ? null : (
       <div className={phoneOtp ? "new-customer-actions" : "new-customer-actions is-save-only"}>
         {phoneOtp ? <>

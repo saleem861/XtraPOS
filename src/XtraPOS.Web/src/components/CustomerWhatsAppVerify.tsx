@@ -28,12 +28,16 @@ const phaseText: Record<Phase, string> = {
  * تحقق الزبون برسالة منه (قرار المالك 25 ديسمبر 2026): يمسح الرمز، يفتح واتسابه برسالة جاهزة، يرسلها، فيُعرف رقمه.
  * الزر يظهر فقط بعد ضبط واتساب على الموقع العام.
  */
-export function CustomerWhatsAppVerify({ session, onVerified }: {
+export function CustomerWhatsAppVerify({ session, onVerified, onAvailable }: {
+  /** يُبلَّغ مرة عند معرفة أن واتساب مضبوط على الموقع. */
+  onAvailable?: () => void;
   session: DeviceSession;
   onVerified: (phoneE164: string, verificationId: string) => void;
 }) {
   const [available, setAvailable] = useState(false);
   const [open, setOpen] = useState(false);
+  const announce = useRef(onAvailable);
+  announce.current = onAvailable;
 
   useEffect(() => {
     let stop = false;
@@ -41,7 +45,9 @@ export function CustomerWhatsAppVerify({ session, onVerified }: {
       try {
         const response = await fetch("/api/customers/whatsapp-verification", { credentials: "same-origin", headers: deviceHeaders(session) });
         const body = response.ok ? await response.json() as { available?: boolean } : {};
-        if (!stop) setAvailable(body.available === true);
+        if (stop || body.available !== true) return;
+        setAvailable(true);
+        announce.current?.();
       } catch {
         // دون اتصال: لا زر.
       }

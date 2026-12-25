@@ -166,6 +166,8 @@ public sealed record CentralFollowerRoute(
             // التحقق من العضوية بالـQR أثناء البيع: الطلب على مركز الشركة، وصفحة الزبون تكمله عليه.
             "/api/pos/membership-verifications",
             "/api/pos/membership-counter",
+            // دخول الزبون برسالة واتساب: البحث عنه وربط رقمه على مركز الشركة.
+            "/api/pos/whatsapp-entry",
             // «تحديث الأسعار»: الحاسوب التابع يقرأ أسعار المركز مباشرة، فلا شيء يُسحب (جواب فوري).
             "/api/central/refresh-prices",
         ];

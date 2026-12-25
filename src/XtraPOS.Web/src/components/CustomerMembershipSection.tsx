@@ -36,7 +36,9 @@ interface MembershipAccount {
   lastAuthenticatedAtUtc?: string | null;
 }
 
-export function CustomerMembershipSection({ session, customerId, identityKey = "", canUnlink, canExcept = false, exceptionLocked = false, canApproveException = false, pendingEnrollment = false, onBeforeEnroll, onPending, onException }: {
+export function CustomerMembershipSection({ session, customerId, identityKey = "", canUnlink, canExcept = false, exceptionLocked = false, canApproveException = false, pendingEnrollment = false, hideCard = false, onBeforeEnroll, onPending, onException }: {
+  /** التحقق بالواتساب مضبوط (25 ديسمبر 2026): زر تسجيل البطاقة يختفي، والبطاقات المربوطة سابقاً تبقى ظاهرة. */
+  hideCard?: boolean;
   session: DeviceSession;
   customerId: string;
   identityKey?: string;
@@ -224,9 +226,9 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       <section className="membership-compact" aria-label="العضوية الذكية">
         <strong>العضوية الذكية</strong>
         <span>{pendingEnrollment || scannedIdentity ? "بانتظار الحفظ" : "غير مرتبطة"}</span>
-        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : scannedIdentity ? <p>البطاقة الممسوحة تُربط بالزبون عند الحفظ.</p> : <p>يمكن تسجيل العضوية قبل حفظ الزبون.</p>}
+        {pendingEnrollment ? <p>تم التحقق بنجاح</p> : scannedIdentity ? <p>البطاقة الممسوحة تُربط بالزبون عند الحفظ.</p> : <p>{hideCard ? "يتحقق الزبون برسالة واتساب." : "يمكن تسجيل العضوية قبل حفظ الزبون."}</p>}
         <div className="membership-register-row">
-          <button type="button" onClick={() => void startQr()}>{enrollLabel}</button>
+          {hideCard ? null : <button type="button" onClick={() => void startQr()}>{enrollLabel}</button>}
           <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>
           {canExcept ? <label className="membership-exception"><input type="checkbox" disabled={exceptionLocked} checked={withoutMembership} onChange={(event) => { const next = event.target.checked; if (next && !window.confirm("سيتم تسجيل الزبون بدون تعريف إلكتروني. هل تؤكد هذا الاستثناء؟")) return; setWithoutMembership(next); onException?.(next); }} /><span>تسجيل الزبون بدون تعريف إلكتروني</span></label> : null}
         </div>
@@ -259,7 +261,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
         </ul>
       ) : null}
       <div className="membership-register-row">
-        <button type="button" onClick={() => void startQr()}>{linked ? "ربط بطاقة أخرى" : enrollLabel}</button>
+        {hideCard ? null : <button type="button" onClick={() => void startQr()}>{linked ? "ربط بطاقة أخرى" : enrollLabel}</button>}
         <label><span>مفتاح التعريف</span><input aria-label="مفتاح التعريف" readOnly value={shownIdentity} /></label>
         {canExcept ? <label className="membership-exception"><input type="checkbox" disabled={exceptionLocked} checked={withoutMembership} onChange={(event) => { const next = event.target.checked; if (next && !window.confirm("سيتم تسجيل الزبون بدون تعريف إلكتروني. هل تؤكد هذا الاستثناء؟")) return; setWithoutMembership(next); onException?.(next); }} /><span>تسجيل الزبون بدون تعريف إلكتروني</span></label> : null}
       </div>

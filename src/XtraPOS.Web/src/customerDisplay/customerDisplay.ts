@@ -46,6 +46,8 @@ export interface DisplayInput {
   receipt: CompletedSale | null;
   receiptAt: number;
   memberQr: string;
+  /** رمز العضوية يفتح واتساب برسالة جاهزة (لا بطاقة). */
+  whatsApp?: boolean;
   invoiceQr: string;
 }
 
@@ -120,7 +122,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       saleNumber: input.receipt.saleNumber,
       change: money(change),
       qr,
-      qrLabel: input.invoiceQr ? "امسح الرمز لفتح فاتورتك على هاتفك" : input.memberQr ? "امسح الرمز للانضمام إلى عضوية المحل" : "",
+      qrLabel: input.invoiceQr ? "امسح الرمز لفتح فاتورتك على هاتفك" : input.memberQr ? (input.whatsApp ? "امسح الرمز واضغط إرسال للانضمام إلى عضوية المحل" : "امسح الرمز للانضمام إلى عضوية المحل") : "",
       at: input.receiptAt,
     };
   }

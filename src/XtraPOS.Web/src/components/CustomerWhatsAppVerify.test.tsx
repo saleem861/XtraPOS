@@ -33,6 +33,24 @@ afterEach(() => {
 });
 
 describe("تحقق الزبون برسالة واتساب", () => {
+  it("opens a new customer from the sale with the sender's number already verified", async () => {
+    const calls = server({ available: false });
+    render(<NewCustomerScreen session={session} onBack={() => undefined} onSaved={() => undefined} whatsAppVerified={{ phoneE164: "+972593333333", verificationId: "sale-code" }} />);
+    expect(await screen.findByText("تم التحقق من رقم الهاتف بنجاح")).toBeTruthy();
+    expect((screen.getByLabelText("رقم الهاتف") as HTMLInputElement).value).toBe("593333333");
+    fireEvent.change(screen.getByLabelText("رقم الزبون"), { target: { value: "200" } });
+    expect((screen.getByLabelText("رقم الهاتف") as HTMLInputElement).value).toBe("593333333");
+    fireEvent.change(screen.getByLabelText("اسم الزبون"), { target: { value: "رامي" } });
+    fireEvent.click(screen.getByLabelText("نوع الزبون"));
+    fireEvent.click(await screen.findByRole("option", { name: "عادي" }));
+    const save = screen.getByRole("button", { name: "حفظ الزبون" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await act(async () => { fireEvent.click(save); });
+    await screen.findByRole("dialog", { name: "تم حفظ الزبون بنجاح" });
+    const sent = calls.find((call) => call.url.endsWith("/api/customers") && call.init?.method === "POST");
+    expect(JSON.parse(String(sent?.init?.body))).toMatchObject({ phone: "593333333", whatsAppCountryCode: "972", verificationId: "sale-code" });
+  });
+
   it("stays hidden until WhatsApp is set up on the site", async () => {
     vi.useFakeTimers();
     server({ available: false });
@@ -75,6 +93,7 @@ describe("تحقق الزبون برسالة واتساب", () => {
     expect((screen.getByLabelText("رقم الهاتف") as HTMLInputElement).value).toBe("591111111");
     expect(screen.getByLabelText("مقدمة الدولة").textContent).toContain("+970");
     expect(save.disabled).toBe(false);
+    expect(screen.queryByRole("button", { name: /بطاقة بالبصمة/ })).toBeNull();
     await act(async () => { fireEvent.click(save); });
     await screen.findByRole("dialog", { name: "تم حفظ الزبون بنجاح" });
     const sent = calls.find((call) => call.url.endsWith("/api/customers") && call.init?.method === "POST");
