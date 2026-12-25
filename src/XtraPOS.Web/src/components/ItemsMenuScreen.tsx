@@ -1,12 +1,13 @@
-import { ListChecks, PackagePlus, PackageSearch, Zap } from "lucide-react";
+import { Gift, ListChecks, PackagePlus, PackageSearch, Zap } from "lucide-react";
 import { ScreenHeader } from "./ScreenHeader";
 
-/** قائمة «الأصناف» في الرئيسية: استعراض الأصناف، إضافة صنف، الأصناف السريعة. كل بطاقة لمن يملك صلاحيتها. */
-export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onLists }: {
+/** قائمة «الأصناف» في الرئيسية: استعراض الأصناف، إضافة صنف، الأصناف السريعة، العروض والحزم. كل بطاقة لمن يملك صلاحيتها. */
+export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onOffers, onLists }: {
   onBack: () => void;
   onBrowse: () => void;
   onAddItem?: () => void;
   onQuickItems?: () => void;
+  onOffers?: () => void;
   onLists?: () => void;
 }) {
   return (
@@ -27,6 +28,12 @@ export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onL
           <button className="home-nav-card" type="button" data-screen="items.quick" onClick={onQuickItems}>
             <span className="home-nav-icon" aria-hidden="true"><Zap /></span>
             <span><strong>الأصناف السريعة</strong><small>أزرار الأصناف في شاشة البيع</small></span>
+          </button>
+        ) : null}
+        {onOffers ? (
+          <button className="home-nav-card" type="button" data-screen="items.offers" onClick={onOffers}>
+            <span className="home-nav-icon" aria-hidden="true"><Gift /></span>
+            <span><strong>العروض والحزم</strong><small>حزمة أصناف أو كمية بسعر خاص، وأداء كل عرض</small></span>
           </button>
         ) : null}
         {onLists ? (

@@ -125,6 +125,7 @@
 .cd-was { position: relative; display: inline-block; font-size: 13.3vh; font-weight: 800; line-height: 1.05; text-decoration: none; color: rgb(255 255 255 / 55%); }
 .cd-was::after { content: ""; position: absolute; inset-inline: -4%; top: 50%; height: 0.9vh; border-radius: 1vh; background: #ff4d6d; transform: rotate(-8deg); box-shadow: 0 0 1.2vh rgb(255 77 109 / 70%); }
 .cd-facts .cd-discount-row { align-items: center; margin-inline: -0.8vw; padding: 1.2vh 1.2vw; border-radius: 1.6vh; background: linear-gradient(120deg, #ff2d6f, #ff7a00, #ffc300, #ff2d6f); background-size: 300% 100%; color: #fff; box-shadow: 0 0.6vh 2vh rgb(255 61 110 / 40%); animation: cd-discount-shine 3s linear infinite, cd-discount-pop 1.6s ease-in-out infinite; }
+.cd-facts .cd-offer-row dd { overflow-wrap: anywhere; font-size: 2.4vh; }
 .cd-facts .cd-discount-row dt { color: #fff; font-size: 3.4vh; font-weight: 800; }
 .cd-facts .cd-discount-row .cd-discount { color: #fff; font-size: 4.4vh; font-weight: 800; text-shadow: 0 0.3vh 0.8vh rgb(0 0 0 / 25%); }
 @keyframes cd-discount-shine { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }

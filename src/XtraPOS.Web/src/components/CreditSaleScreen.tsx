@@ -4,6 +4,7 @@ import type { CreditPolicy } from "../api/customers";
 import { createCustomerClient } from "../api/customers";
 import type { CartDraft } from "../cart/model";
 import { cartTotals } from "../cart/model";
+import { offersJson } from "../cart/offers";
 import { subtractDecimals } from "../cart/decimal";
 import { appendDeferred, creditEligible, creditLimitMessage, splitDeferred } from "../credit/creditSale";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
@@ -37,7 +38,7 @@ const typeLabel: Record<string, string> = {
   Adjustment: "تصحيح",
 };
 
-export function CreditSaleScreen({ session, cart, customerName, customerNumber = null, cashSessionId = null, canCreate, operationId, onDeferredChange, onBack }: {
+export function CreditSaleScreen({ session, cart, customerName, customerNumber = null, cashSessionId = null, canCreate, operationId, onDeferredChange, onRefused, onBack }: {
   session: DeviceSession;
   cart: CartDraft;
   customerName: string;
@@ -48,6 +49,8 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
   canCreate: boolean;
   operationId: string;
   onDeferredChange?: (deferred: string) => void;
+  /** رفض الخادم البيع: قد تكون العروض تغيّرت، فتُقرأ من جديد. */
+  onRefused?: () => void;
   onBack: (posted: boolean) => void;
 }) {
   const customers = createCustomerClient(session);
@@ -120,7 +123,7 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
       const response = await fetch("/api/pos/credit-sales", {
         method: "POST",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: `{"operationId":"${operationId}","cartId":"${saleCartId.current}","customerId":"${cart.customerId}","invoiceTotal":${invoiceTotal},"immediatePayment":${immediateText},"cashSessionId":${cashSessionId ? `"${cashSessionId}"` : "null"},"lines":[${cart.lines.map(creditLineJson).join(",")}]}`,
+        body: `{"operationId":"${operationId}","cartId":"${saleCartId.current}","customerId":"${cart.customerId}","invoiceTotal":${invoiceTotal},"immediatePayment":${immediateText},"cashSessionId":${cashSessionId ? `"${cashSessionId}"` : "null"},"lines":[${cart.lines.map(creditLineJson).join(",")}]${offersJson(cart)}}`,
       });
       const payload = await response.json() as { state?: string; message?: string };
       setState(payload.state ?? "");
@@ -140,7 +143,10 @@ export function CreditSaleScreen({ session, cart, customerName, customerNumber =
         return;
       }
       if (payload.state === "ReconciliationRequired") setMessage("العملية بحاجة إلى مراجعة مالية.");
-      else setMessage(payload.message ?? "تم رفض البيع بالدين. السلة ما زالت موجودة.");
+      else {
+        setMessage(payload.message ?? "تم رفض البيع بالدين. السلة ما زالت موجودة.");
+        onRefused?.();
+      }
     } catch {
       setMessage("العملية قيد التأكيد.");
       setState("PendingCentral");

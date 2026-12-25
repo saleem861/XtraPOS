@@ -1,4 +1,4 @@
-import { addDecimals, decimalEquals, divideDecimals, isNonZeroDecimal, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, parseDecimal, roundDecimal } from "./decimal";
+import { addDecimals, decimalEquals, divideDecimals, isNonZeroDecimal, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, parseDecimal, roundDecimal, subtractDecimals } from "./decimal";
 
 export type PriceOverrideMode = "None" | "UnitPrice" | "LineTotal";
 
@@ -104,6 +104,16 @@ export interface VariableCartLine {
 
 export type CartLine = FixedCartLine | VariableCartLine;
 
+/** عرض طُبّق على السلة. العدد والخصم سالبان لأسطر المرتجع. */
+export interface AppliedOffer {
+  offerId: string;
+  name: string;
+  price: string;
+  count: number;
+  discount: string;
+  lineIds: string[];
+}
+
 export interface CartDraft {
   cartId: string;
   status: "Active" | "NeedsReprice";
@@ -116,6 +126,8 @@ export interface CartDraft {
   heldRowVersion?: string | null;
   /** «توجيه التحقق»: الزبون رفض التحقق الإجباري، فيُسعَّر بالمستوى الأدنى درجة. */
   pricingStepDown?: boolean;
+  /** «العروض والحزم»: محسوبة من الأسطر (cart/offers.ts) عند كل تغيير. */
+  offers?: AppliedOffer[];
 }
 
 export interface CartTotals {
@@ -296,7 +308,7 @@ export function removeLine(cart: CartDraft, lineId: string): CartDraft {
 }
 
 export function clearCart(cart: CartDraft): CartDraft {
-  return { ...cart, status: "Active", customerId: null, lines: [], failedLineIds: [] };
+  return { ...cart, status: "Active", customerId: null, lines: [], failedLineIds: [], offers: [] };
 }
 
 export function cartTotals(cart: CartDraft): CartTotals {
@@ -306,7 +318,10 @@ export function cartTotals(cart: CartDraft): CartTotals {
       (sum, line) => (line.lineType === "Fixed" ? addDecimals(sum, line.quantity) : sum),
       "0",
     ),
-    total: cart.lines.reduce((sum, line) => addDecimals(sum, line.lineTotal), "0"),
+    total: (cart.offers ?? []).reduce(
+      (sum, offer) => subtractDecimals(sum, offer.discount),
+      cart.lines.reduce((sum, line) => addDecimals(sum, line.lineTotal), "0"),
+    ),
   };
 }
 

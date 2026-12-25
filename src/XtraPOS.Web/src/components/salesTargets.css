@@ -311,3 +311,5 @@ html.is-phone .cf-badge-text { display: none; }
 .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-weight: 800; font-size: 22px; color: var(--st-tone); }
 .pos-sidebar.pos-pro > .st-gauge .st-gauge-bar { height: 16px; }
 .pos-quick-grid .pos-feedback-action svg { color: #d97706; }
+
+.st-row-money { display: flex; flex-wrap: wrap; gap: 0 10px; color: #047857; font-size: 12px; font-weight: 700; }

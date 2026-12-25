@@ -273,6 +273,9 @@ public sealed class CentralMigrationRunner
     // «طبيعة العمل»: راتب شهري أو أجر ساعة لكل موظف. Same SQL file as branch 092. New table.
     public const string StaffPayMigrationId = "095_CentralStaffPay";
     public const string StaffPayMigrationName = "Staff pay (monthly salary or hourly rate)";
+    // «العروض والحزم» وما بيع منها، ومقياس «عدد العروض المبيوعة». Same SQL file as branch 093.
+    public const string BundleOffersMigrationId = "096_CentralBundleOffers";
+    public const string BundleOffersMigrationName = "Bundle offers, offers sold per sale, and the offer-count seller target";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -372,6 +375,7 @@ public sealed class CentralMigrationRunner
         (AttendancePoliciesMigrationId, AttendancePoliciesMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendancePolicies.sql"),
         (AttendanceChecksMigrationId, AttendanceChecksMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
         (StaffPayMigrationId, StaffPayMigrationName, "XtraPOS.Api.Data.Shared.StaffPay.sql"),
+        (BundleOffersMigrationId, BundleOffersMigrationName, "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
     ];
 
     private static readonly string ApplicationVersion =

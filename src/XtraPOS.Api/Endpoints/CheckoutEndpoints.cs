@@ -78,7 +78,8 @@ public static class CheckoutEndpoints
                 CheckoutFault.None,
                 cancellationToken,
                 request.PricingStepDown,
-                offline);
+                offline,
+                request.Offers);
             return result switch
             {
                 CheckoutSucceeded succeeded => Results.Ok(succeeded.Sale),
@@ -119,6 +120,7 @@ public static class CheckoutEndpoints
         public List<CheckoutPaymentInput>? Payments { get; set; }
         public bool PricingStepDown { get; set; }
         public OfflineBody? Offline { get; set; }
+        public List<XtraPOS.Api.Offers.CheckoutOfferInput>? Offers { get; set; }
     }
 
     /// <summary>بيع تم على الحاسوب التابع دون اتصال: وقته الفعلي، ورقم فاتورته المطبوع، ومن باعه.</summary>

@@ -146,8 +146,11 @@ export function buildReceiptHtml(data: ReceiptData, paperWidth: PaperWidth): str
   const signed = (value: string) => `<bdi dir="ltr">${escapeHtml(value)}</bdi>`;
   const rows = data.lines.map((line) => {
     const returned = line.quantity.trim().startsWith("-");
+    const quantity = returned ? line.quantity.trim().slice(1) : line.quantity;
+    // سطر العرض (خصم الحزمة) بلا سعر وحدة: العدد وحده.
+    const figures = line.unitPrice ? `${escapeHtml(quantity)} × ${escapeHtml(line.unitPrice)}` : `العدد ${escapeHtml(quantity)}`;
     return `<tr><td class="name" colspan="3">${escapeHtml(line.name)}${returned ? " (مرتجع)" : ""}</td></tr>
-<tr class="nums"><td>${escapeHtml(returned ? line.quantity.trim().slice(1) : line.quantity)} × ${escapeHtml(line.unitPrice)}</td><td></td><td class="amt">${signed(line.total)}</td></tr>`;
+<tr class="nums"><td>${figures}</td><td></td><td class="amt">${signed(line.total)}</td></tr>`;
   }).join("");
   const payments = data.payments.map((payment) => {
     if (payment.amount.trim().startsWith("-")) {

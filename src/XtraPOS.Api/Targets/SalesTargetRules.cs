@@ -16,7 +16,7 @@ public static class SalesTargetRules
     public const int MaxTargets = 300;
     public const int MaxReportDays = 62;
 
-    public static readonly IReadOnlyList<string> Metrics = ["ItemQty", "SalesTotal", "MemberLink", "MemberRegister", "CustomerNotes", "DrawerMatch"];
+    public static readonly IReadOnlyList<string> Metrics = ["ItemQty", "SalesTotal", "MemberLink", "MemberRegister", "CustomerNotes", "DrawerMatch", "OfferCount"];
 
     public static string MetricLabel(string metric) => metric switch
     {
@@ -26,6 +26,7 @@ public static class SalesTargetRules
         "MemberRegister" => "تسجيل عضوية زبائن",
         "CustomerNotes" => "ملاحظات الزبائن",
         "DrawerMatch" => "صحة عد الجرار",
+        "OfferCount" => "عدد العروض المبيوعة",
         _ => metric,
     };
 
@@ -67,9 +68,11 @@ public static class SalesTargetRules
 
     /// <summary>
     /// حدث محسوب نحو هدف: بيع (القيمة = مجموع الفاتورة)، سطر صنف (القيمة = الكمية)، عضوية، ملاحظة، عد جرار مطابق.
+    /// عرض مبيع (القيمة = العدد، والمرتجع سالب، ومعه مبيعاته وربحه؛ الربح null إن جُهلت التكلفة).
     /// Local = الوقت بتوقيت المحل.
     /// </summary>
-    public sealed record TargetEvent(string Metric, Guid BranchId, Guid? UserId, DateTime Local, decimal Value, string? ItemNumber = null);
+    public sealed record TargetEvent(string Metric, Guid BranchId, Guid? UserId, DateTime Local, decimal Value, string? ItemNumber = null,
+        Guid? OfferId = null, decimal Sales = 0m, decimal? Profit = null);
 
     public sealed record Target(
         Guid TargetId,
@@ -95,15 +98,28 @@ public static class SalesTargetRules
         Guid? BranchId,
         Guid? UserId,
         decimal Target,
-        decimal Actual)
+        decimal Actual,
+        decimal? Sales = null,
+        decimal? Profit = null)
     {
         public decimal Percent => SalesTargetRules.Percent(Actual, Target);
         public bool Achieved => Actual >= Target;
     }
 
     public static bool Matches(Target target, TargetEvent entry) =>
-        entry.Metric == target.Metric && (target.Metric != "ItemQty"
-            || string.Equals(entry.ItemNumber?.Trim(), target.ItemNumber?.Trim(), StringComparison.OrdinalIgnoreCase));
+        entry.Metric == target.Metric && target.Metric switch
+        {
+            "ItemQty" => string.Equals(entry.ItemNumber?.Trim(), target.ItemNumber?.Trim(), StringComparison.OrdinalIgnoreCase),
+            // ItemId في هدف العروض = العرض، وفارغ = كل العروض.
+            "OfferCount" => target.ItemId is null || target.ItemId == entry.OfferId,
+            _ => true,
+        };
+
+    private static ResultRow Row(Target target, DateOnly day, string? shift, Guid? branch, Guid? user, List<TargetEvent> entries) =>
+        target.Metric == "OfferCount"
+            ? new ResultRow(target.TargetId, day, target.Metric, target.ScopeType, shift, branch, user, target.TargetValue, entries.Sum(entry => entry.Value),
+                entries.Sum(entry => entry.Sales), entries.All(entry => entry.Profit is not null) ? entries.Sum(entry => entry.Profit) : null)
+            : new ResultRow(target.TargetId, day, target.Metric, target.ScopeType, shift, branch, user, target.TargetValue, entries.Sum(entry => entry.Value));
 
     /// <summary>
     /// نتائج الأهداف لكل يوم من الفترة. شيفت: سطر لكل فرع × شيفت ينطبق (فروع الأحداث، ومعها كل فرع مُمرَّر).
@@ -141,10 +157,8 @@ public static class SalesTargetRules
                         if (day == today && shift == ShiftEvening && nowLocal.TimeOfDay < eveningStart) continue;
                         foreach (var branch in branchSet)
                         {
-                            var actual = dayEvents
-                                .Where(entry => entry.BranchId == branch && ShiftAt(entry.Local.TimeOfDay, eveningStart) == shift)
-                                .Sum(entry => entry.Value);
-                            rows.Add(new ResultRow(target.TargetId, day, target.Metric, ScopeShift, shift, branch, null, target.TargetValue, actual));
+                            rows.Add(Row(target, day, shift, branch, null, dayEvents
+                                .Where(entry => entry.BranchId == branch && ShiftAt(entry.Local.TimeOfDay, eveningStart) == shift).ToList()));
                         }
                     }
                 }
@@ -156,8 +170,7 @@ public static class SalesTargetRules
                         : (list ?? []).Where(entry => entry.UserId is not null).Select(entry => entry.UserId!.Value).Distinct().ToList();
                     foreach (var user in users)
                     {
-                        var actual = dayEvents.Where(entry => entry.UserId == user).Sum(entry => entry.Value);
-                        rows.Add(new ResultRow(target.TargetId, day, target.Metric, ScopeEmployee, null, null, user, target.TargetValue, actual));
+                        rows.Add(Row(target, day, null, null, user, dayEvents.Where(entry => entry.UserId == user).ToList()));
                     }
                 }
             }

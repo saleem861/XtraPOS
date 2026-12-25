@@ -126,7 +126,8 @@ public static class CreditEndpoints
                 line.ExpectedFinalSellingPrice,
                 line.ExpectedReferenceBasePrice,
                 line.ExpectedWeightKg,
-                line.ExpectedStockOwnerQuantity)).ToArray());
+                line.ExpectedStockOwnerQuantity)).ToArray(),
+            request.Offers);
         if (centralConnection is null)
         {
             var parked = await coordinator.StageAsync(null, branch, sale, false, false, false, null, cancellationToken);
@@ -220,6 +221,7 @@ public static class CreditEndpoints
         public decimal? InvoiceTotal { get; init; }
         public decimal? ImmediatePayment { get; init; }
         public List<CreditLineBody>? Lines { get; init; }
+        public List<XtraPOS.Api.Offers.CheckoutOfferInput>? Offers { get; init; }
     }
 
     private sealed class CreditLineBody

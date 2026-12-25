@@ -77,6 +77,19 @@ public sealed class PosDeviceSettingsSyncWorker(IServiceProvider services, ILogg
                     {
                         logger.LogWarning(exception, "Quick items were not pulled from central.");
                     }
+
+                    try
+                    {
+                        var offers = await scope.ServiceProvider.GetRequiredService<XtraPOS.Api.Offers.BundleOffersService>().PullAsync(stoppingToken);
+                        if (offers > 0)
+                        {
+                            logger.LogInformation("Bundle offers: copied {Copied} offer(s) from central.", offers);
+                        }
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        logger.LogWarning(exception, "Bundle offers were not pulled from central.");
+                    }
                     finally
                     {
                         BranchDatabaseOverride.Set(null);
