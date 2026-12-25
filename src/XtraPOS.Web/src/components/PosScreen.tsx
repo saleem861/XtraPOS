@@ -103,6 +103,7 @@ import { offlineCheckoutClient, offlineItemClient, offlinePricingClient, OFFLINE
 import { connectionState, subscribeConnection } from "../offline/connection";
 import { cartAfterSuccessfulHold, cartFromHeldSale, claimSingleHold, currentInvoiceNeedsGuard, holdSaveRequest } from "../cart/heldInvoice";
 import { createIndexedDbDraftDatabase, loadDraft, publishCartRestoreView, recordCartStorageEvent, saveDraft } from "../cart/draftStore";
+import { isSoldCart, rememberSoldCart } from "../cart/soldCart";
 import { addDecimals, compareDecimals, decimalEquals, formatPosMoney, isNonZeroInteger, isPositiveDecimal, multiplyDecimals, roundDecimal, subtractDecimals } from "../cart/decimal";
 import { hebronToday } from "../cart/heldDraftFilters";
 import { interpretFastEntry, sameItemNumber } from "../cart/fastEntry";
@@ -441,6 +442,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const centre = useSyncExternalStore(subscribeConnection, connectionState);
   const [cashSession, setCashSession] = useState<CashSessionState | null>(null);
   const database = useMemo(() => createIndexedDbDraftDatabase(), []);
+  const draftSaveRef = useRef(0);
   // الحاسوب التابع: الأصناف والتسعير والبيع من المحفوظ حين لا اتصال (offlineSale.ts). غيره كما هو.
   const pricing = useMemo(() => offlinePricingClient(session, createPricingClient(session)), [session]);
   const customers = useMemo(() => customerClientFor(session), [session]);
@@ -565,7 +567,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         window.clearTimeout(timer);
         note("effect-result-received");
         note("post-result-enter");
-        if (!draft) {
+        if (!draft || isSoldCart(draft.cartId)) {
           note("post-result-null-continue");
           finish(createCart(scope));
           return;
@@ -872,10 +874,24 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     return () => window.removeEventListener("keydown", onShortcut, true);
   }, []);
 
+  /** المسودة نسخة احتياطية: تعذر حفظها (متصفح بطيء أو قرص ممتلئ) لا يوقف البيع، ويُعاد حفظها في الخلفية. */
   async function persist(next: CartDraft) {
     const priced = withOffers(next);
     setCart(priced);
-    await saveDraft(database, priced);
+    draftSaveRef.current += 1;
+    await storeDraft(priced, draftSaveRef.current, 3);
+  }
+
+  async function storeDraft(draft: CartDraft, save: number, retries: number): Promise<void> {
+    try {
+      await saveDraft(database, draft);
+    } catch {
+      if (retries === 0) return;
+      window.setTimeout(() => {
+        // حُفظت سلة أحدث منها: لا تُكتب القديمة فوقها.
+        if (draftSaveRef.current === save) void storeDraft(draft, save, retries - 1);
+      }, 1000);
+    }
   }
 
   function offersNow() {
@@ -1401,9 +1417,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       if (heldId) {
         try { await heldSales.release(heldId); } catch { setMessage("تم البيع، وتعذر إغلاق المسودة المحفوظة."); }
       }
-      const next = createCart(scope);
+      // البيع تم: من هنا لا شيء على الجهاز يجوز أن يظهر كفشل للبيع أو يؤخر إغلاق نافذة الدفع.
+      rememberSoldCart(cart.cartId);
       cancelMembershipSale(cart.cartId);
-      await persist(next);
+      void persist(createCart(scope));
       setSaleCustomer(null);
       regularPricingRef.current = false;
       setRegularPricing(false);
