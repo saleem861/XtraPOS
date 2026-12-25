@@ -31,6 +31,7 @@ public static class CustomerEndpoints
         group.MapDelete("/{id:guid}/whatsapp-numbers/{numberId:long}", RemoveWhatsAppNumberAsync);
         group.MapGet("/whatsapp-inbox", WhatsAppInboxAsync);
         group.MapPost("/whatsapp-inbox/read", WhatsAppInboxReadAsync);
+        group.MapPost("/whatsapp-inbox/reply", WhatsAppInboxReplyAsync);
         app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
         app.MapGet("/api/pos/whatsapp-entry/{id:guid}", ReadWhatsAppEntryAsync);
         app.MapPost("/api/pos/whatsapp-entry/{id:guid}/link", LinkWhatsAppEntryAsync);
@@ -368,6 +369,19 @@ public static class CustomerEndpoints
         if (caller.Result is not null) return caller.Result;
         if (request.UpTo is not > 0) return Results.BadRequest();
         return await agent.MarkWhatsAppInboxReadAsync(request.UpTo.Value, cancellationToken) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    /// <summary>رد المدير على رسالة واتساب: يرسله الموقع العام إلى الزبون ويحفظه في الصندوق باسم من أرسله.</summary>
+    private static async Task<IResult> WhatsAppInboxReplyAsync(XtraPOS.Api.Platform.WhatsAppInboxReplyRequest request, HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        var text = (request.Text ?? "").Trim();
+        if (request.InboxId is not > 0 || text.Length == 0) return Results.BadRequest(new { message = "اكتب نص الرد أولاً." });
+        var sender = await auth.GetCurrentAsync(http, cancellationToken);
+        var result = await agent.ReplyWhatsAppInboxAsync(request.InboxId.Value, text, sender?.DisplayName, cancellationToken);
+        if (result is null) return Results.Json(new { message = "تعذر إرسال الرد. تأكد من الإنترنت وحاول مرة أخرى." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        return result.Sent ? Results.Ok(result) : Results.Json(new { code = result.Code, message = result.Message ?? "تعذر إرسال الرد." }, statusCode: StatusCodes.Status409Conflict);
     }
 
     private static async Task<IResult> StartWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)

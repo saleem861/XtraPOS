@@ -29,6 +29,7 @@ public static class BranchAgentEndpoints
         app.MapGet("/api/branch-agent/membership/whatsapp/{id:guid}", ReadWhatsAppCode);
         app.MapGet("/api/branch-agent/membership/whatsapp/inbox", ReadWhatsAppInbox);
         app.MapPost("/api/branch-agent/membership/whatsapp/inbox/read", MarkWhatsAppInboxRead);
+        app.MapPost("/api/branch-agent/membership/whatsapp/inbox/reply", ReplyWhatsAppInbox);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -283,13 +284,28 @@ public static class BranchAgentEndpoints
         return await codes.WaitAsync(id, business, TimeSpan.FromSeconds(seconds), http.RequestAborted) is { } view ? Results.Ok(view) : Results.NotFound();
     }
 
-    private static async Task<IResult> ReadWhatsAppInbox(int? take, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, CancellationToken cancellationToken)
+    private static async Task<IResult> ReplyWhatsAppInbox(XtraPOS.Api.Platform.WhatsAppInboxReplyRequest? request, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, XtraPOS.Api.Platform.WhatsAppReplySender sender, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        if (request?.InboxId is not > 0) return Results.BadRequest();
+        try
+        {
+            return Results.Ok(await sender.SendAsync(request.InboxId.Value, request.Text, request.SentBy, cancellationToken));
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<IResult> ReadWhatsAppInbox(int? take, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, XtraPOS.Api.Platform.WhatsAppReplySender sender, CancellationToken cancellationToken)
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
         if (!inbox.IsConfigured) return Results.NotFound();
         try
         {
-            return Results.Ok(await inbox.ListAsync(take ?? 200, cancellationToken));
+            return Results.Ok(await inbox.ListAsync(take ?? 200, cancellationToken) with { CanReply = sender.IsConfigured });
         }
         catch (XtraPOS.Api.Platform.PlatformException)
         {
