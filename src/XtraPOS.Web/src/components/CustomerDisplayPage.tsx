@@ -17,7 +17,7 @@ export function CustomerDisplayPage() {
   const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
   // رمز بطاقة العضوية لنقطة البيع (قرار المالك 19 ديسمبر 2026: البطاقة فقط، ولا رمز لحساب Google/Apple):
   // يبقى ظاهراً في كل المراحل إلا شاشة الشكر، ويتجدد كل دقيقة، وتظهر عليه علامة النجاح عند التحقق.
-  const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
+  const [member, setMember] = useState<{ qr: string; verified: boolean; whatsApp?: boolean } | null>(null);
   // الرمز نفسه بحجم أكبر لعرض «ربط الحساب».
   const [cardQr, setCardQr] = useState("");
   // «ربط الحساب»: البائع ضغط الزر لزبون بلا عضوية، فيظهر رمز الربط كبيراً مع عبارة تشجيع حتى يربط أو يخفيه البائع.
@@ -26,9 +26,9 @@ export function CustomerDisplayPage() {
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean }>) => {
       if (event.data?.type === "member") {
-        setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
+        setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified), whatsApp: Boolean(event.data.whatsApp) } : null);
         setCardQr(event.data.card ?? "");
         setLinkOffer(Boolean(event.data.link));
       }
@@ -148,8 +148,8 @@ export function CustomerDisplayPage() {
             <img src={cardQr} alt="رمز ربط العضوية" width={360} height={360} />
             <span className="cd-link-arrow is-right" aria-hidden="true">◀</span>
           </div>
-          <p>امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة</p>
-          <p className="cd-link-cheer">بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار</p>
+          <p>{member?.whatsApp ? "امسح الرمز بكاميرا هاتفك ثم اضغط إرسال في واتساب" : "امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة"}</p>
+          <p className="cd-link-cheer">{member?.whatsApp ? "رسالة واحدة: خصمك وعروضك في كل زيارة، بلا انتظار" : "بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار"}</p>
           {/* رمز الإنترنت يبقى ظاهراً: الزبون قد يحتاجه ليتصل ثم يمسح رمز الربط. */}
           {wifi ? (
             <div className="cd-code is-wifi cd-link-wifi">
@@ -185,7 +185,7 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
 }
 
 interface DisplayCodes {
-  member: { qr: string; verified: boolean } | null;
+  member: { qr: string; verified: boolean; whatsApp?: boolean } | null;
   wifi: { qr: string; ssid: string } | null;
 }
 
@@ -196,10 +196,10 @@ function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean 
     <div className={large ? "cd-codes is-large" : "cd-codes"}>
       {codes.member ? (
         <div className={codes.member.verified ? "cd-code is-verified" : "cd-code"}>
-          <img src={codes.member.qr} alt="رمز بطاقة العضوية" />
+          <img src={codes.member.qr} alt={codes.member.whatsApp ? "رمز التحقق بالواتساب" : "رمز بطاقة العضوية"} />
           <div>
-            <strong>{codes.member.verified ? "تم التحقق ✓" : "بطاقة العضوية"}</strong>
-            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز وابصم لفتح بطاقتك"}</span>
+            <strong>{codes.member.verified ? "تم التحقق ✓" : codes.member.whatsApp ? "عضويتك بالواتساب" : "بطاقة العضوية"}</strong>
+            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : codes.member.whatsApp ? "امسح الرمز واضغط إرسال" : "امسح الرمز وابصم لفتح بطاقتك"}</span>
           </div>
         </div>
       ) : null}

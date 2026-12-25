@@ -1300,6 +1300,74 @@ function openSession(opening: string) {
   };
 }
 
+describe("دخول الزبون برسالة واتساب", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function whatsAppServer(result: Record<string, unknown>, customer: Record<string, unknown>) {
+    const linkCalls: string[] = [];
+    let codes = 0;
+    let answered = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/")) return json({ action: "None", required: false, hasMembership: false });
+      if (init?.method === "POST" && path.endsWith("/api/pos/whatsapp-entry")) {
+        codes += 1;
+        return json({ id: `code-${codes}`, code: "VP-ABCD2345", link: "https://wa.me/972500000000?text=VP-ABCD2345" });
+      }
+      if (init?.method === "POST" && path.includes("/api/pos/whatsapp-entry/")) {
+        linkCalls.push(`${path} ${String(init.body)}`);
+        return json({ customer });
+      }
+      if (path.includes("/api/pos/whatsapp-entry/")) {
+        if (answered || !path.endsWith("code-1")) return json({ status: "Pending" });
+        answered = true;
+        return json(result);
+      }
+      if (path.includes(`/api/customers/${customer.customerId}/membership`)) return json({ display: null });
+      if (path.includes(`/api/customers/${customer.customerId}`)) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    return { linkCalls, codes: () => codes };
+  }
+
+  const customer = { customerId: "c9", customerNumber: "056", name: "رانيا", phone: "056", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+
+  it("enters a registered customer into the sale as verified and shows a new code", async () => {
+    installFakeIndexedDb();
+    const server = whatsAppServer({ status: "Customer", customerId: "c9", phoneE164: "+970561111111" }, customer);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("رانيا");
+    expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
+    await waitFor(() => expect(server.codes()).toBe(2));
+    expect(server.linkCalls).toEqual([]);
+  });
+
+  it("offers linking or registering for a number that is not registered, and links it to the chosen customer", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Unknown", phoneE164: "+970561111111", verificationId: "code-1" }, customer);
+    render(<PosScreen session={session} user={{ ...user, permissions: [...user.permissions, "Customers.Create"] }} onBack={() => undefined} />);
+    const link = await screen.findByRole("button", { name: "ربط بزبون موجود" }, { timeout: 5000 });
+    expect(screen.getByRole("button", { name: "تسجيل زبون جديد" })).toBeTruthy();
+    expect(screen.getByText("رقم واتساب غير مسجل")).toBeTruthy();
+    await cashier.click(link);
+    expect(screen.getByRole("heading", { name: "ربط رقم الواتساب بزبون" })).toBeTruthy();
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "ران");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("رانيا"));
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 4000 })).toBeTruthy();
+    expect(server.linkCalls).toEqual(['/api/pos/whatsapp-entry/code-1/link {"customerId":"c9","routing":false}']);
+    expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
+  });
+});
+
 function json(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 }

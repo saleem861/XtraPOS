@@ -197,3 +197,32 @@ public sealed partial class WhatsAppCodeStore
         public bool NoNumber { get; set; }
     }
 }
+
+public sealed class WhatsAppLinkBody
+{
+    public Guid CustomerId { get; set; }
+}
+
+/// <summary>
+/// صور الرقم الذي وصل من واتساب كما قد يكون محفوظاً للزبون. أرقام فلسطين تصل بـ 970 أو 972 والخط واحد،
+/// فتُجرَّب المقدمتان؛ ورقم الزبون في المحل هو هاتفه المحلي غالباً (0592594707).
+/// </summary>
+public sealed record WhatsAppPhoneForms(string Local, string[] E164, string[] Phones, string[] CustomerNumbers)
+{
+    public static WhatsAppPhoneForms For(string phoneE164)
+    {
+        var digits = new string(phoneE164.Where(char.IsAsciiDigit).ToArray());
+        string[] shared = ["970", "972"];
+        var prefix = shared.FirstOrDefault(code => digits.StartsWith(code, StringComparison.Ordinal) && digits.Length > code.Length + 6);
+        if (prefix is null)
+        {
+            return new WhatsAppPhoneForms(digits, ["+" + digits], [digits, "+" + digits, "00" + digits], []);
+        }
+
+        var national = digits[prefix.Length..].TrimStart('0');
+        var local = "0" + national;
+        var e164 = shared.Select(code => "+" + code + national).ToArray();
+        string[] phones = [local, national, .. e164, .. shared.Select(code => code + national), .. shared.Select(code => "00" + code + national)];
+        return new WhatsAppPhoneForms(local, e164, phones, [local]);
+    }
+}

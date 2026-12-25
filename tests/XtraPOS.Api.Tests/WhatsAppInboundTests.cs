@@ -67,6 +67,20 @@ public class WhatsAppInboundTests
     }
 
     [Fact]
+    public void Palestinian_numbers_are_looked_up_under_both_prefixes()
+    {
+        var forms = WhatsAppPhoneForms.For("+972591111111");
+        Assert.Equal("0591111111", forms.Local);
+        Assert.Equal(["+970591111111", "+972591111111"], forms.E164);
+        Assert.Contains("0591111111", forms.Phones);
+        Assert.Contains("00970591111111", forms.Phones);
+        Assert.Equal(["0591111111"], forms.CustomerNumbers);
+        var other = WhatsAppPhoneForms.For("+962791111111");
+        Assert.Equal(["+962791111111"], other.E164);
+        Assert.Empty(other.CustomerNumbers);
+    }
+
+    [Fact]
     public void Other_numbers_and_odd_payloads_are_ignored()
     {
         Assert.Empty(WhatsAppWebhook.TextMessages(Payload("x", phoneNumberId: "OTHER"), "PNID"));

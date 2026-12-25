@@ -82,6 +82,7 @@ import { membershipPricingCustomer } from "../membership/membershipPricing";
 import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
 import { stampedCardUrl, walletCardNumber, walletCardUrl } from "../membership/walletCard";
 import { savedMembershipIdentity } from "../membership/savedIdentity";
+import { useWhatsAppEntry } from "../membership/whatsAppEntry";
 import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
 import { SalesGrowthGauges } from "./SalesGrowthGauges";
@@ -295,7 +296,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [wifiOpen, setWifiOpen] = useState(false);
   const wifiQrRef = useRef({ qr: "", ssid: "" });
   // رمز التحقق الثابت على شاشة الزبون في كل المراحل، وحالته بعد التحقق.
-  const memberCodeRef = useRef({ qr: "", verified: false, card: "", link: false });
+  const memberCodeRef = useRef({ qr: "", verified: false, card: "", link: false, whatsApp: false });
   const canLinkAccounts = ["System.Administer", "Customers.Create", "Customers.Manage"].some((code) => user.permissions.includes(code));
   const [creditOpen, setCreditOpen] = useState(false);
   const [collectOpen, setCollectOpen] = useState(false);
@@ -387,6 +388,25 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const memberMismatchRef = useRef<(customerId: string) => boolean>(() => false);
   // م3: حساب ممسوح غير مسجّل؛ البائع يضيف زبوناً جديداً أو يربطه بزبون موجود.
   const [unlinkedAccount, setUnlinkedAccount] = useState<string | null>(null);
+  // رقم واتساب أرسل منه الزبون وليس مسجلاً لأحد: يُربط بزبون موجود أو يُسجَّل به زبون جديد (بدل البطاقة غير المربوطة).
+  const [whatsAppUnknown, setWhatsAppUnknown] = useState<{ phoneE164: string; verificationId: string } | null>(null);
+  const whatsAppUnknownRef = useRef(whatsAppUnknown);
+  whatsAppUnknownRef.current = whatsAppUnknown;
+  const whatsAppEntry = useWhatsAppEntry(session, (result) => {
+    if (result.kind === "customer") {
+      applyCounterResultRef.current("Verified", result.customerId);
+      return;
+    }
+    setMembershipOpen(false);
+    setLinkError("");
+    setWhatsAppUnknown({ phoneE164: result.phoneE164, verificationId: result.verificationId });
+    setUnlinkedAccount(result.phoneE164);
+  });
+  const whatsAppOn = whatsAppEntry !== null;
+  // واتساب مضبوط: رمزه يحل محل رمز البطاقة في كل مكان. غير ذلك تبقى البطاقة كما هي.
+  const shownCounterQr = whatsAppEntry?.qr ?? counterQr;
+  const shownCardQr = whatsAppEntry?.largeQr ?? cardQr;
+  const memberQrLabel = whatsAppOn ? "رمز التحقق بالواتساب" : "رمز بطاقة العضوية";
   const [replaceAsk, setReplaceAsk] = useState<CustomerListItem | null>(null);
   const [linkError, setLinkError] = useState("");
   const [linkBusy, setLinkBusy] = useState(false);
@@ -1216,7 +1236,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     setLinkBusy(true);
     setLinkError("");
     try {
-      const response = await fetch("/api/pos/membership-counter/link", {
+      const whatsApp = whatsAppUnknownRef.current;
+      const response = await fetch(whatsApp ? `/api/pos/whatsapp-entry/${whatsApp.verificationId}/link` : "/api/pos/membership-counter/link", {
         method: "POST",
         credentials: "same-origin",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
@@ -1224,10 +1245,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       });
       if (response.ok) return true;
       const body = await response.json().catch(() => ({})) as { message?: string };
-      setLinkError(body.message || "تعذر ربط الحساب بالزبون.");
+      setLinkError(body.message || (whatsApp ? "تعذر ربط الرقم بالزبون." : "تعذر ربط الحساب بالزبون."));
       return false;
     } catch {
-      setLinkError("تعذر ربط الحساب بالزبون.");
+      setLinkError(whatsAppUnknownRef.current ? "تعذر ربط الرقم بالزبون." : "تعذر ربط الحساب بالزبون.");
       return false;
     } finally {
       setLinkBusy(false);
@@ -1237,6 +1258,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   function endAccountLink() {
     pendingLinkRef.current = null;
     setUnlinkedAccount(null);
+    setWhatsAppUnknown(null);
     setLinkError("");
   }
 
@@ -1764,9 +1786,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     deferred: creditDeferred,
     receipt,
     receiptAt,
-    memberQr: counterQr,
+    memberQr: shownCounterQr,
+    whatsApp: whatsAppOn,
     invoiceQr,
-  }), [session.businessName, session.branchName, cart, saleCustomer, paying, payMethod, tendered, cashPart, creditOpen, creditDeferred, receipt, receiptAt, counterQr, invoiceQr]);
+  }), [session.businessName, session.branchName, cart, saleCustomer, paying, payMethod, tendered, cashPart, creditOpen, creditDeferred, receipt, receiptAt, shownCounterQr, invoiceQr]);
   const displayStateRef = useRef<CustomerDisplayState>(displayState);
   const displayChannelRef = useRef<BroadcastChannel | null>(null);
   useEffect(() => {
@@ -1788,9 +1811,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     };
   }, [session.businessName, session.branchName]);
   useEffect(() => {
-    memberCodeRef.current = { qr: counterQr, verified: membershipMark === "ok", card: cardQr, link: Boolean(linkOffer) };
+    memberCodeRef.current = { qr: shownCounterQr, verified: membershipMark === "ok", card: shownCardQr, link: Boolean(linkOffer), whatsApp: whatsAppOn };
     displayChannelRef.current?.postMessage({ type: "member", ...memberCodeRef.current });
-  }, [counterQr, membershipMark, cardQr, linkOffer]);
+  }, [shownCounterQr, membershipMark, shownCardQr, linkOffer, whatsAppOn]);
   useEffect(() => {
     let stop = false;
     void loadCustomerWifi(session).then((loaded) => { if (!stop) setWifi(loaded); }).catch(() => undefined);
@@ -2052,7 +2075,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       // الزبون أُدخل بعد مسح البطاقة (أو تعذر ربطه تلقائياً): زر واحد يربط به، دون فتح شاشة البحث.
       tone: "ask",
       label: unlinkedAccount,
-      text: <>ربط البطاقة بـ <strong>{saleCustomer.name}</strong>؟</>,
+      text: <>{whatsAppUnknown ? "ربط رقم الواتساب بـ " : "ربط البطاقة بـ "}<strong>{saleCustomer.name}</strong>؟</>,
       error: linkError,
       actions: [
         { label: "ربط", primary: true, disabled: linkBusy, run: () => void linkToCustomer(saleCustomer, true) },
@@ -2061,18 +2084,18 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       ],
     } : unlinkedAccount && !registerOpen ? {
       tone: "warn",
-      label: "بطاقة غير مربوطة",
+      label: whatsAppUnknown ? "رقم واتساب غير مسجل" : "بطاقة غير مربوطة",
       text: <strong dir="ltr">{unlinkedAccount}</strong>,
       error: linkError,
       actions: [
-        { label: "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
-        { label: "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
+        { label: whatsAppUnknown ? "ربط بزبون موجود" : "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
+        { label: whatsAppUnknown ? "تسجيل زبون جديد" : "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
         { label: "إلغاء", run: endAccountLink },
       ],
     } : routingPending && !routing.open ? {
       tone: "warn",
-      label: softMember ? "له بطاقة" : routing.decision.required ? "تحقق إجباري" : "تحقق اختياري",
-      text: <>{softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</>,
+      label: softMember && !whatsAppOn ? "له بطاقة" : softMember ? "تحقق" : routing.decision.required ? "تحقق إجباري" : "تحقق اختياري",
+      text: <>{whatsAppOn ? "يجب التحقق من هذا الزبون بالواتساب" : softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</>,
       actions: [
         { label: "إظهار", primary: true, run: () => setRouting((value) => value && { ...value, open: true }) },
         softMember
@@ -2243,18 +2266,20 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {routingPending && routing.open && !membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className={`membership-dialog routing-dialog${routing.decision.required ? " is-required" : ""}`} role="dialog" aria-modal="true" aria-label="توجيه التحقق">
-            <h2>{softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
+            <h2>{whatsAppOn ? "يجب التحقق من هذا الزبون بالواتساب" : softMember ? "يجب مسح بطاقة هذا الزبون" : routing.decision.action === "Enroll" ? "يجب إضافة عضوية لهذا الزبون" : "يجب التحقق من عضوية هذا الزبون"}</h2>
             <p className="routing-dialog-rule">{saleCustomer?.name ?? ""}{routing.decision.ruleName ? ` · ${routing.decision.ruleName}` : ""} · {softMember ? "المتابعة بالخصم مسموحة" : routing.decision.required ? "تحقق إجباري" : "تحقق اختياري"}</p>
             {memberAdd && memberAdd === routing.customerId
-              ? (cardQr ? <img src={cardQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)
-              : (counterQr ? <img src={counterQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>)}
-            <p>{memberAdd && memberAdd === routing.customerId
+              ? (shownCardQr ? <img src={shownCardQr} alt={memberQrLabel} width={220} height={220} /> : <p>جاري إظهار الرمز…</p>)
+              : (shownCounterQr ? <img src={shownCounterQr} alt={memberQrLabel} width={220} height={220} /> : <p>جاري إظهار الرمز…</p>)}
+            <p>{whatsAppOn
+              ? "اطلب من الزبون مسح الرمز بكاميرا هاتفه ثم الضغط على إرسال في واتساب. تختفي هذه الشاشة تلقائياً."
+              : memberAdd && memberAdd === routing.customerId
               ? "حساب آخر لهذا الزبون (ابنه، زوجته…): يمسح صاحب الهاتف الجديد هذا الرمز ويفعّل بطاقته بالبصمة، فتُربط بهذا الزبون. الرمز يعمل لبطاقة واحدة."
               : routing.decision.action === "Enroll"
               ? "اطلب من الزبون مسح الرمز بهاتفه وتفعيل بطاقته بالبصمة، فتُربط بطاقته بهذا الزبون وتختفي هذه الشاشة تلقائياً."
               : "اطلب من الزبون فتح بطاقته: يمسح الرمز بهاتفه ويبصم، أو تمسح أنت رمز بطاقته، أو تُدخل رقم OTP الظاهر تحته. تختفي هذه الشاشة تلقائياً."}</p>
             <div className="routing-dialog-actions">
-              {memberMismatch(routing.customerId)
+              {memberMismatch(routing.customerId) && !whatsAppOn
                 ? <button type="button" className="ghost-button" onClick={() => setMemberAdd((value) => value === routing.customerId ? "" : routing.customerId)}>{memberAdd === routing.customerId ? "رجوع للتحقق" : "إضافة حساب آخر"}</button>
                 : null}
               {softMember
@@ -2271,8 +2296,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         <div className="membership-dialog-backdrop" role="presentation">
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="ربط الحساب">
             <h2>ربط حساب الزبون</h2>
-            {cardQr ? <img src={cardQr} alt="رمز ربط العضوية" width={220} height={220} /> : <p>جاري إظهار رمز الربط…</p>}
-            <p>الرمز ظاهر الآن على شاشة الزبون. يمسحه {saleCustomer?.name ?? "الزبون"} بهاتفه ويفعّل بطاقته بالبصمة، فتُربط برقمه تلقائياً. {membershipRestrict ? "خصمه يُفعَّل فور الربط («متابعة البيع بالخصم» ملغاة في الإعدادات)." : "الربط اختياري والبيع مستمر بخصمه المعتاد."}</p>
+            {shownCardQr ? <img src={shownCardQr} alt={whatsAppOn ? memberQrLabel : "رمز ربط العضوية"} width={220} height={220} /> : <p>جاري إظهار رمز الربط…</p>}
+            <p>{whatsAppOn ? `الرمز ظاهر الآن على شاشة الزبون. يمسحه ${saleCustomer?.name ?? "الزبون"} بهاتفه ويضغط إرسال في واتساب، فيُربط رقمه به.` : null}</p>
+            <p hidden={whatsAppOn}>الرمز ظاهر الآن على شاشة الزبون. يمسحه {saleCustomer?.name ?? "الزبون"} بهاتفه ويفعّل بطاقته بالبصمة، فتُربط برقمه تلقائياً. {membershipRestrict ? "خصمه يُفعَّل فور الربط («متابعة البيع بالخصم» ملغاة في الإعدادات)." : "الربط اختياري والبيع مستمر بخصمه المعتاد."}</p>
             <div>
               <button type="button" onClick={() => { setLinkOffer(""); setLinkDialog(false); }}>إخفاء الرمز</button>
               <button type="button" onClick={() => setLinkDialog(false)}>متابعة البيع</button>
@@ -2283,9 +2309,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
           <div className="membership-dialog" role="dialog" aria-modal="true" aria-label="رمز التحقق">
-            <h2>رمز بطاقة العضوية</h2>
-            {counterQr ? <img src={counterQr} alt="رمز بطاقة العضوية" width={220} height={220} /> : <p>جاري إظهار رمز البطاقة…</p>}
-            <p>الزبون يمسح الرمز بهاتفه ويبصم، فيدخل الفاتورة تلقائياً. أول مرة يفعّل بطاقته بالبصمة. الرمز يتجدد كل دقيقة.</p>
+            <h2>{whatsAppOn ? "رمز التحقق بالواتساب" : "رمز بطاقة العضوية"}</h2>
+            {shownCounterQr ? <img src={shownCounterQr} alt={memberQrLabel} width={220} height={220} /> : <p>جاري إظهار الرمز…</p>}
+            <p>{whatsAppOn
+              ? "الزبون يمسح الرمز بكاميرا هاتفه ويضغط إرسال في واتساب، فيدخل الفاتورة تلقائياً. الرقم غير المسجل يُربط بزبون أو يُسجَّل به زبون جديد."
+              : "الزبون يمسح الرمز بهاتفه ويبصم، فيدخل الفاتورة تلقائياً. أول مرة يفعّل بطاقته بالبصمة. الرمز يتجدد كل دقيقة."}</p>
             <div>
               {/* لاحقاً: طباعة الرمز الثابت على طابعة الوصولات. */}
               <button type="button" disabled title="قريباً">طباعة رمز التحقق</button>
@@ -2458,7 +2486,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 setLinkDialog(true);
               }}
             ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
-            <button {...quickSlot("إدخال OTP")} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
+            <button {...quickSlot("إدخال OTP")} hidden={whatsAppOn} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button {...quickSlot("إنترنت")} type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button {...quickSlot("حفظ")} type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button {...quickSlot("طباعة ومشاركة")} type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
@@ -2706,14 +2734,16 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
           customerId={editCustomerId}
           permissions={user.permissions}
           title={editCustomerId ? "تعديل زبون" : "إضافة زبون جديد"}
-          scannedAccount={!editCustomerId && pendingLinkRef.current === "new" ? unlinkedAccount ?? "" : ""}
+          scannedAccount={!editCustomerId && pendingLinkRef.current === "new" && !whatsAppUnknown ? unlinkedAccount ?? "" : ""}
+          whatsAppVerified={!editCustomerId && pendingLinkRef.current === "new" ? whatsAppUnknown ?? undefined : undefined}
           onBack={() => { setRegisterOpen(false); setEditCustomerId(undefined); if (pendingLinkRef.current === "new") endAccountLink(); }}
           onSaved={(customerId) => {
             const linking = pendingLinkRef.current === "new";
             setRegisterOpen(false);
             setEditCustomerId(undefined);
             void (async () => {
-              const linked = linking ? await linkAccount(customerId) : false;
+              // رقم الواتساب حُفظ مع الزبون الجديد محققاً، فلا ربط بعده.
+              const linked = linking ? Boolean(whatsAppUnknownRef.current) || await linkAccount(customerId) : false;
               const customer = await customers.get(customerId);
               if (linking && linked) endAccountLink();
               if (customer) chooseCustomer(customer, linked);
@@ -2725,7 +2755,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         <section className={desktopKeyboard && keyboardOpen ? "new-customer full-keyboard-screen has-keyboard" : "new-customer"} dir="rtl" aria-label="بحث عن زبون">
           <header className="new-customer-bar">
             <strong className="new-customer-brand">VellPOS</strong>
-            <h2>{linkSearch ? "ربط البطاقة بزبون" : "بحث عن زبون"}</h2>
+            <h2>{linkSearch ? (whatsAppUnknown ? "ربط رقم الواتساب بزبون" : "ربط البطاقة بزبون") : "بحث عن زبون"}</h2>
             <button type="button" className="new-customer-back" onClick={() => setCustomerOpen(false)}><ArrowLeft aria-hidden="true" />رجوع</button>
           </header>
           <form className={linkSearch ? "customer-search-content is-link" : "customer-search-content"} onSubmit={(event) => { event.preventDefault(); void searchCustomers(1); }}>

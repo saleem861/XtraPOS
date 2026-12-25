@@ -26,6 +26,9 @@ public static class CustomerEndpoints
         group.MapGet("/whatsapp-verification", WhatsAppAvailableAsync);
         group.MapPost("/whatsapp-verification", StartWhatsAppAsync);
         group.MapGet("/whatsapp-verification/{id:guid}", ReadWhatsAppAsync);
+        app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
+        app.MapGet("/api/pos/whatsapp-entry/{id:guid}", ReadWhatsAppEntryAsync);
+        app.MapPost("/api/pos/whatsapp-entry/{id:guid}/link", LinkWhatsAppEntryAsync);
         group.MapPost("/{id:guid}/phone-verification/send", SendVerificationAsync);
         group.MapPost("/{id:guid}/phone-verification/verify", VerifyPhoneAsync);
         group.MapGet("/{id:guid}/special-prices", ListSpecialPricesAsync);
@@ -365,6 +368,60 @@ public static class CustomerEndpoints
         try
         {
             return Results.Ok(await verification.ReadAsync(id, cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static readonly string[] WhatsAppEntryPermissions = [PermissionCodes.PosSell, PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage];
+
+    /// <summary>شاشة البيع (قرار المالك 25 ديسمبر 2026): رمز واتساب يظهر للزبون بدل رمز البطاقة.</summary>
+    private static async Task<IResult> StartWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.StartAsync(cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    /// <summary>
+    /// Customer: الرقم لزبون مسجل فيدخل البيع. Unknown: غير مسجل، ومعه الرقم وطلب تحقق محفوظ للربط أو التسجيل.
+    /// غير ذلك كحالات التحقق (Pending، Offline، Expired، NoNumber).
+    /// </summary>
+    private static async Task<IResult> ReadWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, Guid id, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            var state = await verification.ReadAsync(id, cancellationToken, save: false);
+            if (state.Status != "Verified" || state.PhoneE164 is not string phone) return Results.Ok(new { status = state.Status });
+            if (await customers.FindByWhatsAppAsync(phone, cancellationToken) is Guid customerId) return Results.Ok(new { status = "Customer", customerId, phoneE164 = phone });
+            await verification.ReadAsync(id, cancellationToken);
+            return Results.Ok(new { status = "Unknown", phoneE164 = phone, verificationId = id });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> LinkWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, WhatsAppLinkBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (request is null || request.CustomerId == Guid.Empty) return Results.BadRequest(new { message = "اختر الزبون." });
+        try
+        {
+            return Results.Ok(await customers.LinkVerifiedPhoneAsync(caller.UserId, request.CustomerId, id, cancellationToken));
         }
         catch (CustomerMasterException exception)
         {
