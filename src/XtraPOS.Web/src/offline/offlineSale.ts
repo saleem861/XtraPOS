@@ -241,7 +241,7 @@ async function stepDownScaleDiscount(customer: OfflineCustomer): Promise<number>
 }
 
 /** الزبون المحفوظ وهل يُسعَّر بالمستوى الأدنى. قرار المالك: من يُطلب منه التحقق عادةً يُسعَّر دون اتصال بالمستوى الأدنى. */
-async function savedCustomer(customerId: string | null, stepDown?: boolean): Promise<{ customer: OfflineCustomer | null; down: boolean }> {
+async function savedCustomer(customerId: string | null, stepDown?: boolean | number): Promise<{ customer: OfflineCustomer | null; down: boolean }> {
   if (!customerId) return { customer: null, down: Boolean(stepDown) };
   const customer = await offlineCustomer(customerId);
   if (!customer) {
@@ -280,8 +280,8 @@ export function offlineItemClient(session: DeviceSession, base: ItemCatalogClien
 }
 
 type PricingClient = {
-  resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity?: string, applySpecial?: boolean, stepDown?: boolean): Promise<FixedQuote>;
-  resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean): Promise<VariableQuote>;
+  resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity?: string, applySpecial?: boolean, stepDown?: boolean | number): Promise<FixedQuote>;
+  resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean | number): Promise<VariableQuote>;
 };
 
 /** عميل التسعير: من المركز، ومن المحفوظ دون اتصال (الأصناف ثابتة السعر وأصناف الميزان). */
@@ -289,7 +289,7 @@ export function offlinePricingClient<T extends PricingClient>(session: DeviceSes
   if (!session.follower) return base;
   return {
     ...base,
-    async resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity?: string, applySpecial?: boolean, stepDown?: boolean) {
+    async resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity?: string, applySpecial?: boolean, stepDown?: boolean | number) {
       if (!workingOffline(session)) {
         try {
           return await base.resolveFixed(itemId, customerId, itemNumber, itemName, quantity, applySpecial, stepDown);
@@ -302,7 +302,7 @@ export function offlinePricingClient<T extends PricingClient>(session: DeviceSes
       const { customer, down } = await savedCustomer(customerId, stepDown);
       return offlineQuote(items.find((item) => item.itemId === itemId), customer, { quantity, applySpecial, stepDown: down });
     },
-    async resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean) {
+    async resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown?: boolean | number) {
       if (!workingOffline(session)) {
         try {
           return await base.resolveVariable(enteredScaleValue, customerId, referenceItemName, stepDown);

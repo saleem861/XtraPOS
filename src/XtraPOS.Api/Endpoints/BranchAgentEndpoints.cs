@@ -276,10 +276,11 @@ public static class BranchAgentEndpoints
             : Results.StatusCode(StatusCodes.Status429TooManyRequests);
     }
 
-    private static IResult ReadWhatsAppCode(Guid id, Guid business, HttpContext http, BranchAgentRegistry registry, WhatsAppCodeStore codes)
+    private static async Task<IResult> ReadWhatsAppCode(Guid id, Guid business, int? wait, HttpContext http, BranchAgentRegistry registry, WhatsAppCodeStore codes)
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
-        return codes.Read(id, business, DateTime.UtcNow) is { } view ? Results.Ok(view) : Results.NotFound();
+        var seconds = Math.Clamp(wait ?? 0, 0, WhatsAppCodeStore.MaxWaitSeconds);
+        return await codes.WaitAsync(id, business, TimeSpan.FromSeconds(seconds), http.RequestAborted) is { } view ? Results.Ok(view) : Results.NotFound();
     }
 
     private static async Task<IResult> ReadWhatsAppInbox(int? take, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, CancellationToken cancellationToken)

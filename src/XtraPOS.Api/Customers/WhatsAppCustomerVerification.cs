@@ -30,15 +30,25 @@ public sealed class WhatsAppCustomerVerification(SqlConnectionFactory connection
     }
 
     /// <param name="save">false: لا يُحفظ التحقق (دخول زبون مسجل في البيع لا يحتاج سجلاً).</param>
-    public async Task<WhatsAppVerificationState> ReadAsync(Guid id, CancellationToken cancellationToken, bool save = true)
+    /// <param name="waitSeconds">انتظار وصول الرسالة على الموقع قبل الجواب (تسريع المسح). لا اتصال بالقاعدة مفتوح أثناءه.</param>
+    public async Task<WhatsAppVerificationState> ReadAsync(Guid id, CancellationToken cancellationToken, bool save = true, int waitSeconds = 0)
     {
-        await using var connection = await OpenAsync(cancellationToken);
-        var business = await BusinessIdAsync(connection, cancellationToken);
-        var (reached, view) = await agent.ReadWhatsAppCodeAsync(id, business, cancellationToken);
+        Guid business;
+        await using (var lookup = await OpenAsync(cancellationToken))
+        {
+            business = await BusinessIdAsync(lookup, cancellationToken);
+        }
+
+        var (reached, view) = await agent.ReadWhatsAppCodeAsync(id, business, cancellationToken, waitSeconds);
         if (!reached) return new WhatsAppVerificationState("Offline");
         if (view is null) return new WhatsAppVerificationState("Expired");
         if (view.Status != "Verified" || view.PhoneE164 is not string phone) return new WhatsAppVerificationState(view.Status);
-        if (save) await SaveAsync(connection, id, business, phone, cancellationToken);
+        if (save)
+        {
+            await using var connection = await OpenAsync(cancellationToken);
+            await SaveAsync(connection, id, business, phone, cancellationToken);
+        }
+
         return new WhatsAppVerificationState("Verified", phone, id);
     }
 

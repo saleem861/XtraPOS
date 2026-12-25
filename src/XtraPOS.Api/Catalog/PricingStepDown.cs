@@ -30,6 +30,9 @@ public static class PricingStepDown
         [PricingResolver.DefaultPriceCode] = 0m,
     };
 
+    /// <summary>عدد درجات النزول: واحدة عند رفض التحقق، واثنتان عند «متابعة البيع» برقم واتساب غير مسجل.</summary>
+    public static int Levels(int requested) => Math.Clamp(requested, 1, 2);
+
     /// <summary>«DealerPrice» و«MajorCustomerPrice» و«SpecialCustomerPrice» هي نفس المستوى.</summary>
     public static string Normalize(string? code)
     {

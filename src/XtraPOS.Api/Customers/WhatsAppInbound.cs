@@ -207,6 +207,28 @@ public sealed partial class WhatsAppCodeStore
         }
     }
 
+    /// <summary>أطول انتظار يقبله الموقع لسؤال واحد عن الكود.</summary>
+    public const int MaxWaitSeconds = 8;
+
+    /// <summary>
+    /// تسريع الاستجابة للمسح (المالك 25 ديسمبر 2026): السؤال عن كود لم تصل رسالته ينتظر على الموقع حتى تصل (أو تنتهي المهلة)،
+    /// فيعرف برنامج المحل بالرسالة لحظة وصولها بدل انتظار السؤال التالي.
+    /// </summary>
+    public async Task<WhatsAppCodeView?> WaitAsync(Guid id, Guid businessId, TimeSpan wait, CancellationToken cancellationToken)
+    {
+        Task arrived;
+        lock (_gate)
+        {
+            var view = Read(id, businessId, DateTime.UtcNow);
+            if (view is null || view.Status != "Pending" || wait <= TimeSpan.Zero) return view;
+            arrived = _entries[id].Arrived.Task;
+        }
+
+        await Task.WhenAny(arrived, Task.Delay(wait, cancellationToken));
+        cancellationToken.ThrowIfCancellationRequested();
+        return Read(id, businessId, DateTime.UtcNow);
+    }
+
     public bool Receive(WhatsAppInboundMessage message, DateTime utcNow)
     {
         if (CodeIn(message.Text) is not string code) return false;
@@ -217,10 +239,12 @@ public sealed partial class WhatsAppCodeStore
             if (message.From is null)
             {
                 entry.NoNumber = true;
+                entry.Arrived.TrySetResult();
                 return false;
             }
 
             entry.PhoneE164 = message.From;
+            entry.Arrived.TrySetResult();
             return true;
         }
     }
@@ -244,6 +268,7 @@ public sealed partial class WhatsAppCodeStore
         public DateTime ExpiresAtUtc { get; } = expiresAtUtc;
         public string? PhoneE164 { get; set; }
         public bool NoNumber { get; set; }
+        public TaskCompletionSource Arrived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }
 

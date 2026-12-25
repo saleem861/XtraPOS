@@ -92,5 +92,23 @@ public class WhatsAppVerifiedCustomerTests
         // رقم محفوظ كواتساب لزبون يتقدم على زبون آخر رقمه مطابق.
         await central.AsFollowerAsync(() => service.CreateAsync(FollowerCentralDatabase.User, new CustomerWriteRequest { CustomerNumber = "0595555555", Name = "رقم مكرر", PriceTypeId = price, WithoutElectronicId = true }, CancellationToken.None));
         Assert.Equal(plain.CustomerId, await FindAsync("+970595555555"));
+
+        // «أرقام واتساب المربوطة»: الرقم المربوط برسالة يظهر، ويُضاف غيره يدوياً بلا حد، ويُحذف.
+        Task<IReadOnlyList<CustomerWhatsAppNumber>> NumbersAsync() => central.AsFollowerAsync(() => service.ListWhatsAppNumbersAsync(plain.CustomerId, CancellationToken.None));
+        Assert.Equal(["+970595555555"], (await NumbersAsync()).Select(row => row.PhoneE164));
+        var added = await central.AsFollowerAsync(() => service.AddWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, "0597777777", null, CancellationToken.None));
+        Assert.Equal(["+970595555555", "+970597777777"], added.Select(row => row.PhoneE164));
+        Assert.Equal("Manual", added[1].Source);
+        Assert.Equal(plain.CustomerId, await FindAsync("+972597777777"));
+        // الرقم نفسه بالمقدمة الأخرى مرفوض للزبون نفسه، ورقم زبون آخر مرفوض.
+        await Assert.ThrowsAsync<CustomerMasterException>(() => central.AsFollowerAsync(() => service.AddWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, "+972597777777", null, CancellationToken.None)));
+        await Assert.ThrowsAsync<CustomerMasterException>(() => central.AsFollowerAsync(() => service.AddWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, "+970593333333", null, CancellationToken.None)));
+        // حذف الرقم المحقق في البطاقة: يحل مكانه الرقم الباقي، ثم حذف الأخير يترك البطاقة بلا واتساب.
+        var left = await central.AsFollowerAsync(() => service.RemoveWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, added[0].NumberId, CancellationToken.None));
+        Assert.Equal(["+970597777777"], left.Select(row => row.PhoneE164));
+        Assert.Equal("+970597777777|Verified", (string)(await central.ScalarAsync($"SELECT WhatsAppPhoneE164 + N'|' + PhoneVerificationStatus FROM dbo.Customers WHERE CustomerID = '{plain.CustomerId}';"))!);
+        Assert.Empty(await central.AsFollowerAsync(() => service.RemoveWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, left[0].NumberId, CancellationToken.None)));
+        Assert.Equal("Unverified", (string)(await central.ScalarAsync($"SELECT PhoneVerificationStatus FROM dbo.Customers WHERE CustomerID = '{plain.CustomerId}' AND WhatsAppPhoneE164 IS NULL;"))!);
+        Assert.Null(await FindAsync("+970597777777"));
     }
 }

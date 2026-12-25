@@ -9,6 +9,7 @@ import type { DeviceSession } from "../types/setup";
 import { formatDateTime } from "../dateFormat";
 import { isCustomerDisplayOpen } from "../customerDisplay/customerDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
+import { smartMembership } from "../membership/smartMembership";
 
 /** رمز التسجيل على شاشة الزبون (م3، 8 ديسمبر): Pending يعرضه، وVerified/Closed يخفيه. */
 function postToDisplay(status: "Pending" | "Verified" | "Closed", url = "") {
@@ -153,7 +154,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
   }, [qrToken, session]);
 
   useEffect(() => {
-    if (!customerId) return;
+    if (!customerId || !smartMembership.enabled) return;
     let stop = false;
     void fetch(`/api/customers/${customerId}/membership`, { credentials: "same-origin", headers: deviceHeaders(session) }).then(async (response) => {
       if (stop) return;
@@ -220,6 +221,19 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
       </div>
     </div>
   ) : null;
+
+  // العضوية الذكية ملغاة (المالك 25 ديسمبر 2026): لا بطاقة ولا حسابات هنا. يبقى استثناء المدير وحده، لأنه طريق الحفظ دون تحقق.
+  if (!smartMembership.enabled) {
+    if (!canExcept && !exceptionPending) return null;
+    return (
+      <section className="membership-compact" aria-label="استثناء التحقق">
+        {canExcept ? <label className="membership-exception"><input type="checkbox" disabled={exceptionLocked} checked={withoutMembership} onChange={(event) => { const next = event.target.checked; if (next && !window.confirm("سيتم تسجيل الزبون بدون تحقق من رقمه. هل تؤكد هذا الاستثناء؟")) return; setWithoutMembership(next); onException?.(next); }} /><span>تسجيل الزبون بدون تحقق واتساب</span></label> : null}
+        {exceptionPending ? <p>مسجّل باستثناء بانتظار موافقة المدير العام.</p> : null}
+        {exceptionPending && canApproveException ? <button type="button" onClick={() => void fetch(`/api/customers/${customerId}/membership/exception/approve`, { method: "POST", credentials: "same-origin", headers: deviceHeaders(session) }).then((response) => { if (response.ok) setExceptionPending(false); })}>موافقة المدير العام</button> : null}
+        {notice ? <p role="status">{notice}</p> : null}
+      </section>
+    );
+  }
 
   if (!customerId) {
     return (

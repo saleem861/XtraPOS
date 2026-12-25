@@ -12,6 +12,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { clearNewCustomerDraft, pendingEnrollmentKey, writeNewCustomerDraft } from "../membership/newCustomerDraft";
 import { CustomerWhatsAppVerify } from "./CustomerWhatsAppVerify";
 import { CustomerMembershipSection } from "./CustomerMembershipSection";
+import { CustomerWhatsAppNumbers } from "./CustomerWhatsAppNumbers";
 import { walletAccountParts } from "../membership/walletCard";
 import { FullKeyboard } from "./FullKeyboard";
 import {
@@ -827,6 +828,7 @@ export function NewCustomerScreen({ session, onBack, onSaved, title = "إضاف�
         {verifiedDestination && verifiedDestination === destination && (phoneOtp || verificationId) ? <p className="new-customer-success" role="status">تم التحقق من رقم الهاتف بنجاح</p> : null}
         {readOnly ? null : <CustomerWhatsAppVerify session={session} onVerified={applyWhatsAppVerified} onAvailable={() => setWhatsAppReady(true)} />}
         </fieldset>
+      {customerId ? <CustomerWhatsAppNumbers session={session} customerId={customerId} canEdit={!readOnly && (permissions.includes("Customers.Manage") || permissions.includes("System.Administer"))} /> : null}
       {!readOnly || customerId ? <CustomerMembershipSection key={pendingEnrollment || customerId || "new"} session={session} identityKey={membershipDisplay} customerId={customerId || savedCustomerId || ""} canUnlink={!readOnly && (permissions.includes("Customers.Manage") || permissions.includes("System.Administer"))} canExcept={permissions.includes("Customers.Manage") || permissions.includes("System.Administer")} exceptionLocked={readOnly} canApproveException={permissions.includes("System.Administer")} pendingEnrollment={Boolean(pendingEnrollment)} hideCard={whatsAppReady} onException={setSkipMembership} onBeforeEnroll={() => writeNewCustomerDraft({ customerNumber, name, whatsAppLocal, countryCode, classificationId, priceTypeId, discount, notes })} onPending={(attemptId, display) => { if (!attemptId) { sessionStorage.removeItem(pendingEnrollmentKey); setPendingEnrollment(""); setMembershipDisplay(""); setMessage("مفتاح التعريف مستخدم بالفعل."); return; } sessionStorage.setItem(pendingEnrollmentKey, attemptId); setPendingEnrollment(attemptId); setMembershipDisplay(display); setMessage("تم التحقق بنجاح"); }} /> : null}
       {readOnly ? null : (
       <div className={phoneOtp ? "new-customer-actions" : "new-customer-actions is-save-only"}>

@@ -110,7 +110,8 @@ public sealed class CheckoutService(
         CancellationToken cancellationToken,
         bool pricingStepDown = false,
         OfflineSale? offline = null,
-        IReadOnlyList<XtraPOS.Api.Offers.CheckoutOfferInput>? offers = null)
+        IReadOnlyList<XtraPOS.Api.Offers.CheckoutOfferInput>? offers = null,
+        int pricingStepDownLevels = 1)
     {
         // البيع دون اتصال يُقبل من الحاسوب التابع وحده.
         offline = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null ? null : offline;
@@ -153,7 +154,7 @@ public sealed class CheckoutService(
         var changes = new List<CheckoutPriceChange>();
         foreach (var line in lines)
         {
-            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken, pricingStepDown, offline is not null));
+            prepared.Add(await PrepareLineAsync(connection, actor, customerId, line, changes, cancellationToken, pricingStepDown, offline is not null, pricingStepDownLevels));
         }
 
         if (changes.Count > 0)
@@ -297,7 +298,8 @@ public sealed class CheckoutService(
         List<CheckoutPriceChange> changes,
         CancellationToken cancellationToken,
         bool pricingStepDown = false,
-        bool acceptExpectedPrice = false)
+        bool acceptExpectedPrice = false,
+        int pricingStepDownLevels = 1)
     {
         if (line.CartLineId == Guid.Empty)
         {
@@ -313,7 +315,7 @@ public sealed class CheckoutService(
             }
 
             await RejectAssortmentParentAsync(connection, itemId, cancellationToken);
-            var price = await fixedPricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, line.Quantity, stepDown: pricingStepDown);
+            var price = await fixedPricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, line.Quantity, stepDown: pricingStepDown, stepDownLevels: pricingStepDownLevels);
             var item = await ReadItemAsync(connection, itemId, cancellationToken);
             var owner = StockOwnership.Resolve(itemId, await ReadLinksAsync(connection, cancellationToken));
             var ownerQuantity = line.Quantity * owner.BaseQuantityFactor;
@@ -389,7 +391,7 @@ public sealed class CheckoutService(
 
         // بيع دون اتصال: يُسجَّل بسعر الكيلو والسعر النهائي اللذين بيع بهما، ولو تغيّرا على المركز بعدها (كالأصناف ثابتة السعر).
         var resolved = await variablePricing.ResolveAsync(
-            entered, customerId, cancellationToken, pricingStepDown, acceptExpectedPrice ? line.ExpectedReferenceBasePrice : null);
+            entered, customerId, cancellationToken, pricingStepDown, acceptExpectedPrice ? line.ExpectedReferenceBasePrice : null, pricingStepDownLevels);
         await RejectAssortmentParentAsync(connection, resolved.ReferenceItemId, cancellationToken);
         var weighedOffline = acceptExpectedPrice && OfflineSale.KeepsSoldPrice(line.PriceOverrideMode, line.ExpectedFinalSellingPrice, resolved.FinalSellingPrice);
         if (!PriceOverrideModes.IsManual(line.PriceOverrideMode) && !weighedOffline)

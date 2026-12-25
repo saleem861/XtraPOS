@@ -549,9 +549,16 @@ public sealed class BranchAgentWorker(
     }
 
     /// <summary>Reached=false: الموقع لا يُطال الآن فيُعاد السؤال. Reached=true و View=null: الكود انتهى.</summary>
-    public async Task<(bool Reached, WhatsAppCodeView? View)> ReadWhatsAppCodeAsync(Guid id, Guid businessId, CancellationToken cancellationToken)
+    /// <param name="waitSeconds">الموقع ينتظر وصول الرسالة هذه المدة قبل أن يجيب «لم تصل»؛ موقع أقدم يتجاهلها ويجيب فوراً.</param>
+    public async Task<(bool Reached, WhatsAppCodeView? View)> ReadWhatsAppCodeAsync(Guid id, Guid businessId, CancellationToken cancellationToken, int waitSeconds = 0)
     {
-        using var response = await SendMembershipAsync(HttpMethod.Get, $"api/branch-agent/membership/whatsapp/{id:D}?business={businessId:D}", null, cancellationToken);
+        waitSeconds = Math.Clamp(waitSeconds, 0, WhatsAppCodeStore.MaxWaitSeconds);
+        using var response = await SendMembershipAsync(
+            HttpMethod.Get,
+            $"api/branch-agent/membership/whatsapp/{id:D}?business={businessId:D}" + (waitSeconds > 0 ? $"&wait={waitSeconds}" : ""),
+            null,
+            cancellationToken,
+            MembershipCallTimeout + TimeSpan.FromSeconds(waitSeconds));
         if (response is null) return (false, null);
         if (response.StatusCode == HttpStatusCode.NotFound) return (true, null);
         if (!response.IsSuccessStatusCode) return (false, null);
@@ -646,7 +653,7 @@ public sealed class BranchAgentWorker(
     private void MarkMembershipServerDown(DateTime utcNow) =>
         Interlocked.Exchange(ref _membershipDownUntil, utcNow.Add(MembershipBackoff).Ticks);
 
-    private async Task<HttpResponseMessage?> SendMembershipAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage?> SendMembershipAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         var http = _client;
         var bearer = _bearer;
@@ -663,7 +670,7 @@ public sealed class BranchAgentWorker(
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(MembershipCallTimeout);
+        limit.CancelAfter(timeout ?? MembershipCallTimeout);
         try
         {
             return await http.SendAsync(request, limit.Token);

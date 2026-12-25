@@ -79,7 +79,8 @@ public static class CheckoutEndpoints
                 cancellationToken,
                 request.PricingStepDown,
                 offline,
-                request.Offers);
+                request.Offers,
+                request.PricingStepDownLevels ?? 1);
             return result switch
             {
                 CheckoutSucceeded succeeded => Results.Ok(succeeded.Sale),
@@ -119,6 +120,8 @@ public static class CheckoutEndpoints
         public List<CheckoutLine>? Lines { get; set; }
         public List<CheckoutPaymentInput>? Payments { get; set; }
         public bool PricingStepDown { get; set; }
+        /// <summary>درجات النزول حين PricingStepDown: 1 (رفض التحقق) أو 2 («متابعة البيع» برقم واتساب غير مسجل).</summary>
+        public int? PricingStepDownLevels { get; set; }
         public OfflineBody? Offline { get; set; }
         public List<XtraPOS.Api.Offers.CheckoutOfferInput>? Offers { get; set; }
     }

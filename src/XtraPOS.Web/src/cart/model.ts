@@ -126,6 +126,8 @@ export interface CartDraft {
   heldRowVersion?: string | null;
   /** «توجيه التحقق»: الزبون رفض التحقق الإجباري، فيُسعَّر بالمستوى الأدنى درجة. */
   pricingStepDown?: boolean;
+  /** درجات النزول حين pricingStepDown: 2 عند «متابعة البيع» برقم واتساب غير مسجل، وإلا درجة واحدة. */
+  pricingStepLevels?: number;
   /** «العروض والحزم»: محسوبة من الأسطر (cart/offers.ts) عند كل تغيير. */
   offers?: AppliedOffer[];
 }
@@ -528,4 +530,10 @@ function parseFails(value: string): boolean {
 
 function replaceLine(cart: CartDraft, line: CartLine): CartDraft {
   return { ...cart, lines: cart.lines.map((item) => (item.cartLineId === line.cartLineId ? line : item)) };
+}
+
+/** درجات نزول التسعير لهذه السلة: 0 (لا نزول)، 1 (رفض التحقق)، 2 («متابعة البيع» برقم واتساب غير مسجل). */
+export function stepDownLevels(cart: { pricingStepDown?: boolean; pricingStepLevels?: number } | null | undefined): number {
+  if (!cart?.pricingStepDown) return 0;
+  return cart.pricingStepLevels === 2 ? 2 : 1;
 }
