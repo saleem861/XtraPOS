@@ -9,7 +9,7 @@ import "./membershipCard.css";
  * بداية تطبيق VELLPOS على هاتف غير مربوط: مسح رمز «إضافة موبايل جديد» مرة واحدة، فيُربط الهاتف بالشركة والفرع،
  * ثم يدخل كل موظف برقمه وكلمة سره.
  */
-export function AndroidStartPage({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
+export function AndroidStartPage({ navigate = (url: string) => window.location.assign(url), onBack }: { navigate?: (url: string) => void; onBack?: () => void }) {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState("");
 
@@ -32,6 +32,7 @@ export function AndroidStartPage({ navigate = (url: string) => window.location.a
       {error ? <p className="mcp-error" role="alert">{error}</p> : null}
       <div className="mp-actions">
         <button type="button" className="mp-button" onClick={scan}>مسح الرمز</button>
+        {onBack ? <button type="button" className="mp-button is-quiet" onClick={onBack}>رجوع</button> : null}
       </div>
       {scanning ? <CodeScannerOverlay onClose={() => setScanning(false)} onScan={scanned} /> : null}
     </MembershipPhoneShell>

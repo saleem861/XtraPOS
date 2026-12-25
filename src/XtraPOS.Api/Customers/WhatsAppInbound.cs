@@ -249,6 +249,16 @@ public sealed partial class WhatsAppCodeStore
         }
     }
 
+    /// <summary>الشركة التي أكّدت هذه الرسالة كودها (بعد Receive). null إن لم تؤكد كوداً لهذا الرقم.</summary>
+    public Guid? ConfirmedBusiness(WhatsAppInboundMessage message)
+    {
+        if (message.From is null || CodeIn(message.Text) is not string code) return null;
+        lock (_gate)
+        {
+            return _codes.TryGetValue(code, out var id) && _entries.TryGetValue(id, out var entry) && entry.PhoneE164 == message.From ? entry.BusinessId : null;
+        }
+    }
+
     public static string? CodeIn(string text)
     {
         var match = CodePattern().Match(text);

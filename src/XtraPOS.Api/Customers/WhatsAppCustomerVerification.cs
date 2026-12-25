@@ -71,6 +71,12 @@ public sealed class WhatsAppCustomerVerification(SqlConnectionFactory connection
         await insert.ExecuteNonQueryAsync(cancellationToken);
     }
 
+    public async Task<Guid> BusinessAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        return await BusinessIdAsync(connection, cancellationToken);
+    }
+
     private async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
         var connection = new SqlConnection(connections.CreateBranchConnectionString());

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -251,6 +252,19 @@ public class WhatsAppInboundTests
         Assert.Equal("Pending", store.Read(started.Id, business, DateTime.UtcNow)!.Status);
         Assert.Equal(HttpStatusCode.OK, await PostAsync(http, body, Sign(body, "secret")));
         Assert.Equal("Verified", store.Read(started.Id, business, DateTime.UtcNow)!.Status);
+
+        // تطبيق VELLPOS: بصمته في الرسالة نفسها، فيستلم مفتاح رقم المرسل، ومن ليس معه السر لا يستلم شيئاً.
+        var secret = string.Concat(Enumerable.Repeat("ab", 32));
+        var next = store.Start(business, Number, DateTime.UtcNow)!;
+        Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(WhatsAppWebhookEndpoints.AppLinkPath, new { secret })).StatusCode);
+        var withApp = Payload($"{next.Code}\n{WhatsAppAppLinks.CodeOf(secret)}");
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(http, withApp, Sign(withApp, "secret")));
+        var linked = await (await http.PostAsJsonAsync(WhatsAppWebhookEndpoints.AppLinkPath, new { secret })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("0591111111", linked.GetProperty("phone").GetString());
+        var key = WhatsAppAppOtp.PhoneKey(app.Services.GetRequiredService<XtraPOS.Api.Membership.MembershipCodeSecrets>().Find(business), "0591111111")!;
+        Assert.Equal(Convert.ToBase64String(key), linked.GetProperty("key").GetString());
+        Assert.Equal(HttpStatusCode.NoContent, (await http.PostAsJsonAsync(WhatsAppWebhookEndpoints.AppLinkPath, new { secret = new string('a', 64) })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsJsonAsync(WhatsAppWebhookEndpoints.AppLinkPath, new { secret = "x" })).StatusCode);
     }
 
     [Fact]
@@ -288,6 +302,10 @@ public class WhatsAppInboundTests
         }
         if (platform is not null) builder.Configuration.AddInMemoryCollection(platform);
         builder.Services.AddSingleton<WhatsAppCodeStore>();
+        builder.Services.AddSingleton<WhatsAppAppLinks>();
+        var data = Directory.CreateTempSubdirectory().FullName;
+        builder.Services.AddSingleton(new XtraPOS.Api.Membership.MembershipCodeSecrets(data));
+        builder.Services.AddSingleton(new XtraPOS.Api.Membership.MembershipRelay(data));
         builder.Services.Configure<XtraPOS.Api.Platform.PlatformOptions>(builder.Configuration.GetSection(XtraPOS.Api.Platform.PlatformOptions.Section));
         builder.Services.AddSingleton<XtraPOS.Api.Platform.PlatformDatabase>();
         builder.Services.AddScoped<XtraPOS.Api.Platform.WhatsAppInbox>();

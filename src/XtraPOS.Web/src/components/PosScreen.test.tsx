@@ -1321,6 +1321,9 @@ describe("دخول الزبون برسالة واتساب", () => {
       }
       if (init?.method === "POST" && path.includes("/api/pos/whatsapp-entry/")) {
         linkCalls.push(`${path} ${String(init.body)}`);
+        if (path.endsWith("/otp")) {
+          return String(init.body).includes("931454") ? json({ status: "Customer", customerId: customer.customerId }) : new Response(JSON.stringify({ message: "الرمز غير صحيح" }), { status: 404 });
+        }
         return json({ customer });
       }
       if (path.includes("/api/pos/whatsapp-entry/")) {
@@ -1347,6 +1350,21 @@ describe("دخول الزبون برسالة واتساب", () => {
     expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
     await waitFor(() => expect(server.codes()).toBe(2));
     expect(server.linkCalls).toEqual([]);
+  });
+
+  it("enters the customer by the OTP of the VELLPOS app", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Pending" }, customer);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.click(await screen.findByRole("button", { name: "إدخال OTP" }));
+    expect(screen.getByLabelText("الخانات الست في تطبيق الزبون")).toBeTruthy();
+    await cashier.keyboard("111111{Enter}");
+    expect(await screen.findByText("الرمز غير صحيح")).toBeTruthy();
+    await cashier.keyboard("{Delete}931454{Enter}");
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("رانيا");
+    expect(server.linkCalls).toEqual(['/api/pos/whatsapp-entry/otp {"code":"111111"}', '/api/pos/whatsapp-entry/otp {"code":"931454"}']);
   });
 
   it("offers linking or registering for a number that is not registered, and links it to the chosen customer", async () => {

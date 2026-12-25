@@ -324,6 +324,38 @@ public sealed class CustomerMasterService(
         return await MutationAsync(customerId, cancellationToken);
     }
 
+    /// <summary>أرقام الزبائن النشطين بصورة واحدة (WhatsAppAppOtp.LocalPhone)، لمعرفة صاحب رمز OTP من التطبيق.</summary>
+    public async Task<IReadOnlyCollection<string>> MemberPhonesAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        var businessId = await BusinessIdAsync(connection, null, cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT c.WhatsAppPhoneE164, c.NormalizedPhone, c.SecondaryNormalizedPhone,
+                   CASE WHEN c.CustomerNumber LIKE N'05%' AND LEN(c.CustomerNumber) = 10 THEN c.CustomerNumber END
+            FROM dbo.Customers AS c WHERE c.BusinessID = @business AND c.IsActive = 1
+            UNION ALL
+            SELECT n.PhoneE164, NULL, NULL, NULL
+            FROM dbo.CustomerWhatsAppNumbers AS n
+            INNER JOIN dbo.Customers AS c ON c.CustomerID = n.CustomerID AND c.IsActive = 1
+            WHERE n.BusinessID = @business;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@business", businessId);
+        var phones = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            for (var column = 0; column < 4; column++)
+            {
+                if (!reader.IsDBNull(column) && WhatsAppAppOtp.LocalPhone(reader.GetString(column)) is string phone) phones.Add(phone);
+            }
+        }
+
+        return phones;
+    }
+
     /// <summary>
     /// الزبون النشط صاحب هذا الرقم (كما وصل من واتسابه): برقم واتسابه المحفوظ أولاً، ثم بهاتفه أو رقم الزبون.
     /// null إن لم يوجد، أو وُجد أكثر من زبون بالدرجة نفسها (فيختار البائع).
