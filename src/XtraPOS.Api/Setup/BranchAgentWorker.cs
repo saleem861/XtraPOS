@@ -527,6 +527,20 @@ public sealed class BranchAgentWorker(
         return response is { IsSuccessStatusCode: true };
     }
 
+    /// <summary>رسائل واتساب الواردة لرقم VellPOS من الموقع العام. null إن لم يُطَل الموقع أو لم يُضبط الصندوق.</summary>
+    public async Task<XtraPOS.Api.Platform.WhatsAppInboxPage?> WhatsAppInboxAsync(int take, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, $"api/branch-agent/membership/whatsapp/inbox?take={take}", null, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<XtraPOS.Api.Platform.WhatsAppInboxPage>(Json, cancellationToken);
+    }
+
+    public async Task<bool> MarkWhatsAppInboxReadAsync(long upTo, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp/inbox/read", new XtraPOS.Api.Platform.WhatsAppInboxReadRequest(upTo), cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
     public async Task<WhatsAppCodeStarted?> StartWhatsAppCodeAsync(Guid businessId, CancellationToken cancellationToken)
     {
         using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp", new SharedWhatsAppStart { BusinessId = businessId }, cancellationToken);

@@ -1,4 +1,5 @@
 using XtraPOS.Api.Customers;
+using XtraPOS.Api.Platform;
 
 namespace XtraPOS.Api.Endpoints;
 
@@ -26,7 +27,7 @@ public static class WhatsAppWebhookEndpoints
             : Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 
-    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
+    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, WhatsAppInbox inbox, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
     {
         var options = WhatsAppInboundOptions.Read(configuration);
         if (!options.Available) return Results.NotFound();
@@ -51,6 +52,23 @@ public static class WhatsAppWebhookEndpoints
         var messages = WhatsAppWebhook.TextMessages(body, options.PhoneNumberId);
         var matched = messages.Count(message => codes.Receive(message, DateTime.UtcNow));
         logger.LogInformation("WhatsApp webhook: {Messages} text messages, {Matched} codes confirmed.", messages.Count, matched);
+
+        // ما ليس كود تحقق يذهب لصندوق الرسائل ليقرأه البائع. تعذر الحفظ لا يُفشل الرد على ميتا.
+        if (inbox.IsConfigured)
+        {
+            var keep = WhatsAppWebhook.InboxMessages(body, options.PhoneNumberId)
+                .Where(message => message.Text is null || WhatsAppCodeStore.CodeIn(message.Text) is null)
+                .ToList();
+            try
+            {
+                await inbox.SaveAsync(keep, cancellationToken);
+            }
+            catch (Exception exception) when (exception is PlatformException or Microsoft.Data.SqlClient.SqlException)
+            {
+                logger.LogWarning("WhatsApp inbox could not be saved: {Reason}", exception.GetType().Name);
+            }
+        }
+
         return Results.Ok();
     }
 }

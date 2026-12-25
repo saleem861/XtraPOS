@@ -253,6 +253,7 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
 builder.Services.Configure<PlatformOptions>(builder.Configuration.GetSection(PlatformOptions.Section));
 builder.Services.AddSingleton<PlatformDatabase>();
 builder.Services.AddScoped<VendorService>();
+builder.Services.AddScoped<WhatsAppInbox>();
 builder.Services.AddScoped<LicenseService>();
 // حاسوب الشركة: «ترخيص XtraPOS» يتصل دائماً بـ app.vellpos.com (لا بموقع تثبيت برنامج الفرع).
 builder.Services.AddSingleton(LicenseSite.Resolve(builder.Configuration["Platform:SiteOrigin"]));

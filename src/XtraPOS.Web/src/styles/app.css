@@ -9495,3 +9495,13 @@ td .cash-transfer-split { display: block; font-size: 12px; font-weight: 600; }
 .customer-whatsapp-status { color: #0b3f6b; font-weight: 700; }
 .customer-whatsapp-dialog .purchase-dialog-actions { align-self: stretch; }
 html.is-phone .customer-whatsapp-button { width: 100%; height: 48px; }
+
+/* «رسائل واتساب»: قائمة رسائل تلتف على الهاتف والشاشة العريضة. */
+.whatsapp-inbox-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.whatsapp-inbox-bar > span { flex: 1 1 140px; font-weight: 700; }
+.whatsapp-inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.whatsapp-inbox-list li { border: 1px solid #d9dee5; border-radius: 10px; padding: 10px 12px; background: #fff; min-width: 0; }
+.whatsapp-inbox-list li.is-new { border-color: #16a34a; background: #f0fdf4; }
+.whatsapp-inbox-who { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.whatsapp-inbox-who time { margin-inline-start: auto; color: #64748b; font-size: 0.85em; }
+.whatsapp-inbox-list p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

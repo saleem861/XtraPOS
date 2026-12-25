@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
+import { MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -33,6 +33,7 @@ import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { DeviceRenameScreen } from "./DeviceRenameScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
+import { WhatsAppInboxScreen } from "./WhatsAppInboxScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
 import { StaffAuditScreen } from "./StaffAuditScreen";
 import { CashDrawerMovementsScreen } from "./CashDrawerMovementsScreen";
@@ -112,6 +113,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
   const attendance = useMyAttendance(session, user.userId);
   const [showTargets, setShowTargets] = useState(false);
@@ -204,6 +206,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => openPurchases("menu") }] : []),
     ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => openTransfers("menu") }] : []),
     ...(canOpenCustomers ? [{ id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") }] : []),
+    ...(canManageCustomers ? [{ id: "home.whatsapp", group: HOME_GROUP, title: "رسائل واتساب", description: "ما يصل رقم واتساب من رسائل", icon: MessageCircle, open: () => setShowWhatsApp(true) }] : []),
     ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: "الذكاء الاصطناعي", description: "اسأل عن بياناتك أو اطلب تعديلاً", icon: Sparkles, open: () => setShowAi(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
@@ -326,6 +329,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowPurchases(false);
       setShowTransfers(false);
       setShowAi(false);
+      setShowWhatsApp(false);
       setAttendanceView(null);
       setShowTargets(false);
       setShowOffers(false);
@@ -437,6 +441,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     if (attendanceView === "manage" && managesAttendance) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
     if (attendanceView === "settings" && isLead) return <AttendanceSettingsScreen session={session} onBack={back} />;
     return <AttendanceLogScreen session={session} user={user} onBack={back} />;
+  }
+
+  if (showWhatsApp && canManageCustomers) {
+    return <WhatsAppInboxScreen session={session} onBack={() => setShowWhatsApp(false)} />;
   }
 
   if (showAi && isManager) {
@@ -1010,6 +1018,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>شكاوى الزبائن</strong>
               <small>ملاحظات الجودة والسعر والإجراء</small>
+            </span>
+          </button>
+        ) : null}
+        {canManageCustomers ? (
+          <button className="home-nav-card" type="button" data-screen="home.whatsapp" onClick={() => setShowWhatsApp(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><MessageCircle /></span>
+            <span>
+              <strong>رسائل واتساب</strong>
+              <small>ما يصل رقم واتساب من رسائل</small>
             </span>
           </button>
         ) : null}

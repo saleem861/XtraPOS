@@ -27,6 +27,8 @@ public static class BranchAgentEndpoints
         app.MapGet("/api/branch-agent/membership/whatsapp", ReadWhatsAppAvailability);
         app.MapPost("/api/branch-agent/membership/whatsapp", StartWhatsAppCode);
         app.MapGet("/api/branch-agent/membership/whatsapp/{id:guid}", ReadWhatsAppCode);
+        app.MapGet("/api/branch-agent/membership/whatsapp/inbox", ReadWhatsAppInbox);
+        app.MapPost("/api/branch-agent/membership/whatsapp/inbox/read", MarkWhatsAppInboxRead);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -278,6 +280,36 @@ public static class BranchAgentEndpoints
     {
         if (!Authorize(http, registry, out var failure)) return failure!;
         return codes.Read(id, business, DateTime.UtcNow) is { } view ? Results.Ok(view) : Results.NotFound();
+    }
+
+    private static async Task<IResult> ReadWhatsAppInbox(int? take, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        try
+        {
+            return Results.Ok(await inbox.ListAsync(take ?? 200, cancellationToken));
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<IResult> MarkWhatsAppInboxRead(XtraPOS.Api.Platform.WhatsAppInboxReadRequest? request, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        if (request?.UpTo is not > 0) return Results.BadRequest();
+        try
+        {
+            await inbox.MarkReadAsync(request.UpTo.Value, cancellationToken);
+            return Results.NoContent();
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static bool Authorize(HttpContext http, BranchAgentRegistry registry, out IResult? failure)

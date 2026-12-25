@@ -91,6 +91,97 @@ public class WhatsAppInboundTests
     }
 
     [Fact]
+    public void Inbox_keeps_every_message_type_with_sender_name_and_time()
+    {
+        var body = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            entry = new[]
+            {
+                new
+                {
+                    changes = new[]
+                    {
+                        new
+                        {
+                            field = "messages",
+                            value = new
+                            {
+                                metadata = new { phone_number_id = "PNID" },
+                                contacts = new[] { new { wa_id = "970591111111", profile = new { name = "أحمد" } } },
+                                messages = new object[]
+                                {
+                                    new { id = "wamid.A", from = "970591111111", timestamp = "1798228800", type = "text", text = new { body = "مرحبا" } },
+                                    new { id = "wamid.B", from = "970591111111", timestamp = "x", type = "image", image = new { id = "9" } },
+                                    new { from = "970591111111", type = "text", text = new { body = "بلا معرف" } },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        var found = WhatsAppWebhook.InboxMessages(body, "PNID");
+        Assert.Equal(2, found.Count);
+        Assert.Equal(new WhatsAppInboxMessage("wamid.A", "+970591111111", "أحمد", "text", "مرحبا", DateTimeOffset.FromUnixTimeSeconds(1798228800).UtcDateTime), found[0]);
+        Assert.Equal(new WhatsAppInboxMessage("wamid.B", "+970591111111", "أحمد", "image", null, null), found[1]);
+        Assert.Empty(WhatsAppWebhook.InboxMessages(body, "OTHER"));
+        Assert.Empty(WhatsAppWebhook.InboxMessages(Encoding.UTF8.GetBytes("{\"entry\":5}"), null));
+    }
+
+    [Fact]
+    public async Task Messages_that_are_not_codes_land_in_the_inbox_once()
+    {
+        var password = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD");
+        if (string.IsNullOrWhiteSpace(password)) return;
+        var server = Environment.GetEnvironmentVariable("SqlServer__Server")?.Trim() is { Length: > 0 } named ? named : "localhost";
+        var database = "XtraPOS_Platform_Test_Inbox";
+        var master = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder { DataSource = server, InitialCatalog = "master", UserID = "sa", Password = password, TrustServerCertificate = true }.ConnectionString;
+        async Task DropAsync()
+        {
+            await using var connection = new Microsoft.Data.SqlClient.SqlConnection(master);
+            await connection.OpenAsync();
+            await using var drop = new Microsoft.Data.SqlClient.SqlCommand($"IF DB_ID(N'{database}') IS NOT NULL BEGIN ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]; END", connection);
+            await drop.ExecuteNonQueryAsync();
+        }
+
+        await DropAsync();
+        try
+        {
+            await using var app = await StartAsync(configured: true, new Dictionary<string, string?>
+            {
+                ["Platform:Server"] = server, ["Platform:Database"] = database, ["Platform:User"] = "sa", ["Platform:Password"] = password,
+            });
+            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            async Task SendAsync(byte[] body)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, WhatsAppWebhookEndpoints.Path) { Content = new ByteArrayContent(body) };
+                request.Headers.Add(WhatsAppWebhook.SignatureHeader, Sign(body, "secret"));
+                Assert.Equal(HttpStatusCode.OK, (await http.SendAsync(request)).StatusCode);
+            }
+
+            await SendAsync(Payload("مرحبا، متى تفتحون؟"));
+            await SendAsync(Payload("مرحبا، متى تفتحون؟"));
+            await SendAsync(Payload("كود التحقق VP-ABCD2345"));
+
+            await using var scope = app.Services.CreateAsyncScope();
+            var inbox = scope.ServiceProvider.GetRequiredService<XtraPOS.Api.Platform.WhatsAppInbox>();
+            var page = await inbox.ListAsync(50, CancellationToken.None);
+            var only = Assert.Single(page.Messages);
+            Assert.Equal(("+970591111111", "text", "مرحبا، متى تفتحون؟", false), (only.FromE164, only.MessageType, only.Body, only.IsRead));
+            Assert.Equal(1, page.Unread);
+            await inbox.MarkReadAsync(only.InboxId, CancellationToken.None);
+            page = await inbox.ListAsync(50, CancellationToken.None);
+            Assert.True(page.Messages[0].IsRead);
+            Assert.Equal(0, page.Unread);
+        }
+        finally
+        {
+            Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
+            await DropAsync();
+        }
+    }
+
+    [Fact]
     public async Task Webhook_answers_meta_and_accepts_only_signed_messages()
     {
         await using var app = await StartAsync(configured: true);
@@ -126,7 +217,7 @@ public class WhatsAppInboundTests
         return (await http.SendAsync(request)).StatusCode;
     }
 
-    private static async Task<WebApplication> StartAsync(bool configured)
+    private static async Task<WebApplication> StartAsync(bool configured, Dictionary<string, string?>? platform = null)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -142,7 +233,11 @@ public class WhatsAppInboundTests
                 ["WhatsApp:PhoneNumberId"] = "PNID",
             });
         }
+        if (platform is not null) builder.Configuration.AddInMemoryCollection(platform);
         builder.Services.AddSingleton<WhatsAppCodeStore>();
+        builder.Services.Configure<XtraPOS.Api.Platform.PlatformOptions>(builder.Configuration.GetSection(XtraPOS.Api.Platform.PlatformOptions.Section));
+        builder.Services.AddSingleton<XtraPOS.Api.Platform.PlatformDatabase>();
+        builder.Services.AddScoped<XtraPOS.Api.Platform.WhatsAppInbox>();
         var app = builder.Build();
         app.MapWhatsAppWebhookEndpoints();
         app.Urls.Clear();
