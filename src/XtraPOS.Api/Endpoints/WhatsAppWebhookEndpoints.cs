@@ -1,4 +1,5 @@
 using XtraPOS.Api.Customers;
+using XtraPOS.Api.Membership;
 using XtraPOS.Api.Platform;
 
 namespace XtraPOS.Api.Endpoints;
@@ -11,10 +12,14 @@ public static class WhatsAppWebhookEndpoints
 {
     public const string Path = "/api/membership/whatsapp/webhook";
 
+    /// <summary>تطبيق VELLPOS يستلم مفتاح رقم صاحبه بعد وصول رسالته.</summary>
+    public const string AppLinkPath = "/api/membership/whatsapp/app-link";
+
     public static void MapWhatsAppWebhookEndpoints(this WebApplication app)
     {
         app.MapGet(Path, Confirm);
         app.MapPost(Path, ReceiveAsync);
+        app.MapPost(AppLinkPath, ReadAppLink);
     }
 
     private static IResult Confirm(HttpContext http, IConfiguration configuration)
@@ -27,7 +32,24 @@ public static class WhatsAppWebhookEndpoints
             : Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 
-    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, WhatsAppInbox inbox, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
+    /// <summary>204: لم تصل الرسالة بعد. المفتاح لا يُعطى إلا لمن معه السر الذي وصلت بصمته في رسالة واتساب.</summary>
+    private static IResult ReadAppLink(WhatsAppAppLinkBody? request, HttpContext http, IConfiguration configuration, WhatsAppAppLinks links, MembershipCodeSecrets secrets, MembershipRelay relay)
+    {
+        if (!WhatsAppInboundOptions.Read(configuration).Available) return Results.NotFound();
+        if (WhatsAppAppLinks.CodeOf(request?.Secret) is null) return Results.BadRequest();
+        http.Response.Headers.CacheControl = "no-store";
+        if (links.Find(request!.Secret, DateTime.UtcNow) is not { } link) return Results.NoContent();
+        var phone = WhatsAppPhoneForms.For(link.PhoneE164).Local;
+        return Results.Ok(new
+        {
+            business = link.BusinessId,
+            shop = relay.ReadDesign(link.BusinessId)?.ShopName,
+            phone,
+            key = Convert.ToBase64String(WhatsAppAppOtp.PhoneKey(secrets.GetOrCreate(link.BusinessId), phone)!),
+        });
+    }
+
+    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, WhatsAppAppLinks links, WhatsAppInbox inbox, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
     {
         var options = WhatsAppInboundOptions.Read(configuration);
         if (!options.Available) return Results.NotFound();
@@ -51,6 +73,14 @@ public static class WhatsAppWebhookEndpoints
         // لا يُسجَّل رقم المرسل ولا نص رسالته.
         var messages = WhatsAppWebhook.TextMessages(body, options.PhoneNumberId);
         var matched = messages.Count(message => codes.Receive(message, DateTime.UtcNow));
+        // رسالة من تطبيق VELLPOS: معها بصمة التطبيق، فيُربط برقم المرسل عند الشركة صاحبة الكود.
+        foreach (var message in messages)
+        {
+            if (WhatsAppAppLinks.CodeIn(message.Text) is string app && codes.ConfirmedBusiness(message) is Guid business)
+            {
+                links.Remember(app, new WhatsAppAppLink(business, message.From!), DateTime.UtcNow);
+            }
+        }
         logger.LogInformation("WhatsApp webhook: {Messages} text messages, {Matched} codes confirmed.", messages.Count, matched);
 
         // ما ليس كود تحقق يذهب لصندوق الرسائل ليقرأه البائع. تعذر الحفظ لا يُفشل الرد على ميتا.

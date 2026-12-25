@@ -35,6 +35,7 @@ public static class CustomerEndpoints
         app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
         app.MapGet("/api/pos/whatsapp-entry/{id:guid}", ReadWhatsAppEntryAsync);
         app.MapPost("/api/pos/whatsapp-entry/{id:guid}/link", LinkWhatsAppEntryAsync);
+        app.MapPost("/api/pos/whatsapp-entry/otp", EnterWhatsAppOtpAsync);
         group.MapPost("/{id:guid}/phone-verification/send", SendVerificationAsync);
         group.MapPost("/{id:guid}/phone-verification/verify", VerifyPhoneAsync);
         group.MapGet("/{id:guid}/special-prices", ListSpecialPricesAsync);
@@ -506,6 +507,48 @@ public static class CustomerEndpoints
 
     /// <summary>مهلة انتظار الرسالة التي تطلبها الشاشة: أقصر من مهلة الموقع، كي يجيب البرنامج قبل أن يملّ المتصفح.</summary>
     private static int WhatsAppWait(int? wait) => Math.Clamp(wait ?? 0, 0, 6);
+
+    /// <summary>
+    /// رمز OTP من تطبيق VELLPOS على هاتف زبون بلا إنترنت (المالك 25 ديسمبر 2026): يُعرف به رقمه، فيدخل البيع كأنه أرسل رسالة واتساب.
+    /// التحقق على هذا الجهاز وحده، فيعمل والمحل بلا إنترنت أيضاً.
+    /// </summary>
+    private static async Task<IResult> EnterWhatsAppOtpAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, XtraPOS.Api.Membership.MembershipCodeSecrets secrets, WhatsAppOtpGuard guard, WhatsAppOtpBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (WhatsAppAppOtp.Normalize(request?.Code) is not string code) return Results.BadRequest(new { message = "اكتب الخانات الست الظاهرة في تطبيق الزبون." });
+        var now = DateTime.UtcNow;
+        if (guard.Blocked(caller.UserId, now)) return Results.Json(new { message = "محاولات كثيرة خاطئة. انتظر خمس دقائق، أو ابحث عن الزبون برقمه." }, statusCode: StatusCodes.Status429TooManyRequests);
+        try
+        {
+            var business = await verification.BusinessAsync(cancellationToken);
+            if (secrets.Find(business) is not { } secret)
+            {
+                return Results.Json(new { message = "هذا الجهاز لم يستلم مفتاح الشركة بعد. افتح شاشة البيع مرة والإنترنت متاح، ثم حاول." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var matches = WhatsAppAppOtp.Match(secret, code, await customers.MemberPhonesAsync(cancellationToken), now);
+            if (matches.Count == 0)
+            {
+                guard.Wrong(caller.UserId, now);
+                return Results.NotFound(new { message = "الرمز غير صحيح أو انتهت دقيقته، أو أن رقم الزبون غير مسجل عندنا." });
+            }
+
+            if (matches.Count > 1) return Results.Conflict(new { message = "انتظر حتى يتغير الرمز في هاتف الزبون، ثم اكتب الرمز الجديد." });
+            var (phone, step) = matches[0];
+            if (await customers.FindByWhatsAppAsync(WhatsAppAppOtp.E164(phone), cancellationToken) is not Guid customerId)
+            {
+                return Results.Conflict(new { message = "رقم هذا الهاتف مسجل لأكثر من زبون. ابحث عن الزبون برقمه أو اسمه." });
+            }
+
+            if (!guard.Use(business, phone, step, now)) return Results.Conflict(new { message = "هذا الرمز استُعمل. انتظر الرمز التالي في هاتف الزبون." });
+            return Results.Ok(new { status = "Customer", customerId });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
 
     private static async Task<IResult> LinkWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, WhatsAppLinkBody? request, CancellationToken cancellationToken)
     {

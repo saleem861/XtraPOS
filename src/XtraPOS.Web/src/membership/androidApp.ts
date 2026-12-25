@@ -1,8 +1,8 @@
 /**
  * تطبيق أندرويد «VELLPOS» (طلب المالك 22 ديسمبر 2026): غلاف يفتح هذا الموقع في متصفح الهاتف نفسه (Trusted Web Activity)،
  * فتعمل البصمة والكاميرا والعمل بلا اتصال كما هي، وتصله تعديلاتنا من الموقع مباشرة. مشروعه في android/.
- * للموظفين فقط، لكل الشركات (قرار المالك 25 ديسمبر 2026): الزبون يتحقق برسالة واتساب ولا يمر عبر التطبيق.
- * الموظف يمسح QR «إضافة موبايل جديد» مرة واحدة فيُربط الهاتف بشركته وفرعه، ثم يدخل برقمه.
+ * تطبيق واحد للزبون وللموظف، لكل الشركات (المالك 25 ديسمبر 2026): يفتح على عضوية الزبون (رسالة واتساب، أو رمز OTP بلا إنترنت)،
+ * و«دخول الموظفين» زر صغير تحتها. الموظف يمسح QR «إضافة موبايل جديد» مرة واحدة فيُربط الهاتف بشركته وفرعه، ثم يدخل برقمه.
  */
 import { phoneIsSaleDevice } from "./customerApp";
 
@@ -25,11 +25,11 @@ export function inAndroidApp() {
   }
 }
 
-/** ما يفتحه «/» داخل التطبيق: برنامج المحل لهاتف مربوط (أو رابط ربط)، وإلا «دخول الموظفين». */
-export function androidStart(pathname: string): "app" | "staff" | null {
+/** ما يفتحه «/» داخل التطبيق: برنامج المحل لهاتف مربوط (أو رابط ربط)، وإلا عضوية الزبون وفيها «دخول الموظفين». */
+export function androidStart(pathname: string): "app" | "member" | null {
   if (pathname !== "/" || !inAndroidApp()) return null;
   const query = params();
-  return phoneIsSaleDevice() || ["link", "join", "app-install", "setup"].some((name) => query.has(name)) ? "app" : "staff";
+  return phoneIsSaleDevice() || ["link", "join", "app-install", "setup"].some((name) => query.has(name)) ? "app" : "member";
 }
 
 /** QR «إضافة موبايل جديد» الذي مسحه التطبيق. يؤخذ الرمز وحده، فيبقى التنقل داخل موقعنا. */

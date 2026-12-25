@@ -19,13 +19,13 @@ describe("VELLPOS android app start", () => {
     expect(open("/")).toBeNull();
   });
 
-  it("opens the staff sign-in, also on a phone that holds an old membership card", () => {
-    expect(open("/?apk=1")).toBe("staff");
-    expect(open("/")).toBe("staff");
+  it("opens the membership page, also on a phone that holds an old membership card", () => {
+    expect(open("/?apk=1")).toBe("member");
+    expect(open("/")).toBe("member");
     expect(open("/membership/card")).toBeNull();
     localStorage.setItem("vellpos-wallet-card", "ticket");
     localStorage.setItem("vellpos-customer-app", "1");
-    expect(open("/?apk=1")).toBe("staff");
+    expect(open("/?apk=1")).toBe("member");
   });
 
   it("opens the shop program on a linked phone or a link QR", () => {

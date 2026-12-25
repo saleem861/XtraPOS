@@ -13,7 +13,7 @@ import { PasskeyPhonePage } from "./components/PasskeyPhonePage";
 import { isSetupPreviewEnabled } from "./setup/setupPreview";
 import { opensCustomerCard } from "./membership/customerApp";
 import { androidStart } from "./membership/androidApp";
-import { AndroidStartPage } from "./components/AndroidStartPage";
+import { AndroidMemberPage } from "./components/AndroidMemberPage";
 
 const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
 
@@ -52,7 +52,7 @@ export function ApplicationRoot({
   }
 
   // أيقونة مثبتة في هاتف زبون تبدأ من «/»: تفتح بطاقته لا شاشة إعداد الجهاز.
-  if (android === "staff") return <AndroidStartPage />;
+  if (android === "member") return <AndroidMemberPage />;
   if (android === null && opensCustomerCard(pathname, window.location.search)) {
     window.history.replaceState(null, "", "/membership/card");
     return <MembershipCardPage pathname="/membership/card" />;

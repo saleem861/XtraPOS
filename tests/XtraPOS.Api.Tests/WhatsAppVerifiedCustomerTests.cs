@@ -103,6 +103,9 @@ public class WhatsAppVerifiedCustomerTests
         // الرقم نفسه بالمقدمة الأخرى مرفوض للزبون نفسه، ورقم زبون آخر مرفوض.
         await Assert.ThrowsAsync<CustomerMasterException>(() => central.AsFollowerAsync(() => service.AddWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, "+972597777777", null, CancellationToken.None)));
         await Assert.ThrowsAsync<CustomerMasterException>(() => central.AsFollowerAsync(() => service.AddWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, "+970593333333", null, CancellationToken.None)));
+        // رمز OTP من تطبيق الزبون: الأرقام كلها بصورة واحدة (هاتف، واتساب، رقم زبون، ورقم مضاف).
+        var phones = await central.AsFollowerAsync(() => service.MemberPhonesAsync(CancellationToken.None));
+        foreach (var expected in new[] { "0593333333", "0596666666", "0594444444", "0595555555", "0597777777" }) Assert.Contains(expected, phones);
         // حذف الرقم المحقق في البطاقة: يحل مكانه الرقم الباقي، ثم حذف الأخير يترك البطاقة بلا واتساب.
         var left = await central.AsFollowerAsync(() => service.RemoveWhatsAppNumberAsync(FollowerCentralDatabase.User, plain.CustomerId, added[0].NumberId, CancellationToken.None));
         Assert.Equal(["+970597777777"], left.Select(row => row.PhoneE164));

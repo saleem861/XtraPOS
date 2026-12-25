@@ -362,7 +362,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [counterQr, setCounterQr] = useState("");
   // «بطاقة المحفظة»: رمز ثانٍ على شاشة الزبون لمن ليس له عضوية (صفحة إنشاء البطاقة لهذه النقطة).
   const [cardQr, setCardQr] = useState("");
-  // «إدخال OTP»: الخانات الأربع الظاهرة تحت رمز بطاقة الزبون، لنقطة بلا قارئ يقرأ من الشاشة.
+  // «إدخال OTP»: رمز من 6 خانات في تطبيق VELLPOS على هاتف زبون بلا إنترنت (المالك 25 ديسمبر 2026).
   const [otpOpen, setOtpOpen] = useState(false);
   const [otpError, setOtpError] = useState("");
   // «إضافة حساب آخر» لزبون له عضوية (ابنه، زوجته…): البائع يضغطها فيعمل رمز البطاقة لهذا الزبون مرة واحدة.
@@ -396,16 +396,20 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const unknownContinueRef = useRef("");
   const whatsAppUnknownRef = useRef(whatsAppUnknown);
   whatsAppUnknownRef.current = whatsAppUnknown;
-  const whatsAppEntry = useWhatsAppEntry(session, (result) => {
-    // ترحيب كبير وسريع على شاشة الزبون لحظة وصول رسالته، ثم يُكمَّل باسمه حين يُقرأ.
+  // ترحيب كبير وسريع على شاشة الزبون لحظة وصول رسالته أو قبول رمزه، ثم يُكمَّل باسمه حين يُقرأ، ويدخل البيع.
+  function welcomeCustomer(customerId: string) {
     displayChannelRef.current?.postMessage({ type: "welcome", name: "" });
+    void customers.get(customerId)
+      .then((customer) => { if (customer) displayChannelRef.current?.postMessage({ type: "welcome", name: customer.name }); })
+      .catch(() => undefined);
+    applyCounterResultRef.current("Verified", customerId);
+  }
+  const whatsAppEntry = useWhatsAppEntry(session, (result) => {
     if (result.kind === "customer") {
-      void customers.get(result.customerId)
-        .then((customer) => { if (customer) displayChannelRef.current?.postMessage({ type: "welcome", name: customer.name }); })
-        .catch(() => undefined);
-      applyCounterResultRef.current("Verified", result.customerId);
+      welcomeCustomer(result.customerId);
       return;
     }
+    displayChannelRef.current?.postMessage({ type: "welcome", name: "" });
     setMembershipOpen(false);
     setLinkError("");
     setWhatsAppUnknown({ phoneE164: result.phoneE164, verificationId: result.verificationId });
@@ -1030,6 +1034,24 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     } finally {
       lookupBusy.current = false;
       if (!suppressEntryFocus.current) focusEntry();
+    }
+  }
+
+  /** رمز OTP من تطبيق VELLPOS على هاتف زبون بلا إنترنت: يدخل البيع باسمه كأنه أرسل رسالة واتساب. "" عند النجاح. */
+  async function enterAppOtp(code: string): Promise<string> {
+    try {
+      const response = await fetch("/api/pos/whatsapp-entry/otp", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      const body = await response.json().catch(() => ({})) as { customerId?: string; message?: string };
+      if (!response.ok || !body.customerId) return body.message || "تعذر التحقق من الرمز الآن.";
+      welcomeCustomer(body.customerId);
+      return "";
+    } catch {
+      return "تعذر التحقق من الرمز الآن.";
     }
   }
 
@@ -2521,7 +2543,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 setLinkDialog(true);
               }}
             ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
-            <button {...quickSlot("إدخال OTP")} hidden={whatsAppOn || !smartMembership.enabled} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
+            <button {...quickSlot("إدخال OTP")} type="button" className={smartMembership.enabled && !whatsAppOn && otpLive ? "pos-otp-live" : undefined} title="رمز من 6 خانات يظهر في تطبيق VELLPOS على هاتف زبون بلا إنترنت" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button {...quickSlot("إنترنت")} type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button {...quickSlot("حفظ")} type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button {...quickSlot("طباعة ومشاركة")} type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>
@@ -2954,18 +2976,20 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {otpOpen ? (
         <NumericEditModal
           title="إدخال OTP"
-          ariaLabel="إدخال رقم بطاقة العضوية"
-          inputLabel="الخانات الأربع تحت رمز الزبون"
+          ariaLabel="إدخال رمز OTP من تطبيق الزبون"
+          inputLabel="الخانات الست في تطبيق الزبون"
           initialValue=""
           allowDecimal={false}
           error={otpError}
           onConfirm={(value) => {
             const digits = value.trim();
-            if (!/^\d{4}$/.test(digits)) {
-              setOtpError("اكتب الخانات الأربع الظاهرة تحت رمز الزبون.");
+            // أربع خانات: رمز بطاقة العضوية الذكية القديمة، وهي ملغاة ما لم تُعَد من smartMembership.
+            const oldCard = smartMembership.enabled && /^\d{4}$/.test(digits);
+            if (!oldCard && !/^\d{6}$/.test(digits)) {
+              setOtpError("اكتب الخانات الست الظاهرة في تطبيق الزبون.");
               return;
             }
-            void scanWalletCard(digits, true).then((failure) => {
+            void (oldCard ? scanWalletCard(digits, true) : enterAppOtp(digits)).then((failure) => {
               if (failure) setOtpError(failure);
               else setOtpOpen(false);
             });
