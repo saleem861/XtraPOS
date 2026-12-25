@@ -1276,6 +1276,30 @@ html.pos-pro-shell .topbar {
   }
 }
 
+/* شاشات البطاقات داخل الإعدادات (الإعدادات، التدقيق، المواقع، القيم الأولية): على الشاشات العريضة تملأ العرض
+   بأعمدة حسب المساحة بدل لوحة ضيقة بعمودين (.card أعلاه يحدّها بـ640px). الهاتف يبقى على phone.css. */
+html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav) {
+  width: 100%;
+}
+
+@media (min-width: 900px) {
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav {
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  }
+
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav > .home-nav-card {
+    height: auto;
+    max-height: none;
+    min-height: 140px;
+    padding: 20px;
+  }
+
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav strong {
+    font-size: 24px;
+    line-height: 1.35;
+  }
+}
+
 .app:has(.customers-menu) .topbar,
 .app:has(.home-menu) .topbar {
   position: relative;
