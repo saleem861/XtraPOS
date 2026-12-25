@@ -397,7 +397,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const whatsAppUnknownRef = useRef(whatsAppUnknown);
   whatsAppUnknownRef.current = whatsAppUnknown;
   const whatsAppEntry = useWhatsAppEntry(session, (result) => {
+    // ترحيب كبير وسريع على شاشة الزبون لحظة وصول رسالته، ثم يُكمَّل باسمه حين يُقرأ.
+    displayChannelRef.current?.postMessage({ type: "welcome", name: "" });
     if (result.kind === "customer") {
+      void customers.get(result.customerId)
+        .then((customer) => { if (customer) displayChannelRef.current?.postMessage({ type: "welcome", name: customer.name }); })
+        .catch(() => undefined);
       applyCounterResultRef.current("Verified", result.customerId);
       return;
     }

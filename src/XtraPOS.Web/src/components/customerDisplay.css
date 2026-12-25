@@ -131,3 +131,11 @@
 @keyframes cd-discount-shine { from { background-position: 0% 50%; } to { background-position: 300% 50%; } }
 @keyframes cd-discount-pop { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
 @media (prefers-reduced-motion: reduce) { .cd-facts .cd-discount-row { animation: none; } }
+
+/* ترحيب الزبون لحظة مسحه رمز الواتساب: يملأ الشاشة فوق كل شيء لحظات ثم يختفي. */
+.cd-welcome { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3vh; padding: 4vh 4vw; background: #0f7a4d; color: #fff; text-align: center; animation: cd-welcome-in 0.25s ease-out; }
+.cd-welcome h2 { margin: 0; font-size: 13vh; font-weight: 800; line-height: 1.2; }
+.cd-welcome strong { max-width: 92vw; font-size: 11vh; font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; }
+.cd-welcome-mark { display: flex; align-items: center; justify-content: center; width: 18vh; height: 18vh; border-radius: 50%; background: #fff; color: #0f7a4d; font-size: 12vh; font-weight: 800; line-height: 1; }
+@keyframes cd-welcome-in { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .cd-welcome { animation: none; } }

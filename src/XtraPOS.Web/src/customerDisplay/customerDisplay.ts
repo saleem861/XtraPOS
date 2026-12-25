@@ -9,6 +9,8 @@ import { addDecimals, compareDecimals, formatPosMoney, isPositiveDecimal, subtra
 export const customerDisplayChannel = "xtrapos-customer-display";
 export const customerDisplayPath = "/customer-display";
 export const THANKS_SECONDS = 20;
+// ترحيب الزبون لحظة مسحه رمز الواتساب: يملأ الشاشة ثم يختفي وحده.
+export const WELCOME_MS = 2500;
 
 export interface DisplayLine {
   id: string;
