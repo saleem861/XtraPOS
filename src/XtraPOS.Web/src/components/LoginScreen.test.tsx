@@ -1,5 +1,6 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { customerDisplayChannel } from "../customerDisplay/customerDisplay";
 import type { DeviceSession } from "../types/setup";
 import { LoginScreen, updateStageText } from "./LoginScreen";
 
@@ -28,6 +29,17 @@ describe("login update button", () => {
   it("names each updater stage", () => {
     expect(updateStageText("Downloading", "20261121-000042")).toBe("جاري تنزيل النسخة 20261121-000042");
     expect(updateStageText("RollingBack", "")).toBe("فشل التحديث، جاري إرجاع النسخة السابقة");
+  });
+
+  it("closes the customer display as soon as the update is requested", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    const heard = vi.fn();
+    const display = new BroadcastChannel(customerDisplayChannel);
+    display.onmessage = (event) => heard(event.data);
+    render(<LoginScreen session={session} pending={false} error="" onSubmit={() => undefined} />);
+    fireEvent.click(screen.getByRole("button", { name: "تحديث التطبيق" }));
+    await waitFor(() => expect(heard).toHaveBeenCalledWith({ type: "close", reload: false }));
+    display.close();
   });
 
   it("shows the updater failure reason instead of waiting", async () => {

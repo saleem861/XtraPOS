@@ -176,6 +176,17 @@ export function isCustomerDisplayOpen(timeoutMs = 800): Promise<boolean> {
   });
 }
 
+/**
+ * «تحديث التطبيق» يغلق شاشة الزبون كي لا تبقى على النسخة القديمة، وشاشة البيع تفتحها من جديد عند فتحها.
+ * reload: النسخة الجديدة جاهزة، فالنافذة التي لا يسمح المتصفح بإغلاقها تعيد تحميل نفسها.
+ */
+export function closeCustomerDisplay(reload = false) {
+  if (typeof BroadcastChannel !== "function") return;
+  const channel = new BroadcastChannel(customerDisplayChannel);
+  channel.postMessage({ type: "close", reload });
+  channel.close();
+}
+
 interface ScreenArea {
   availLeft: number;
   availTop: number;

@@ -1,6 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { customerDisplayChannel } from "../customerDisplay/customerDisplay";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { closeCustomerDisplay, customerDisplayChannel } from "../customerDisplay/customerDisplay";
 import { CustomerDisplayPage } from "./CustomerDisplayPage";
 
 describe("customer display page", () => {
@@ -23,6 +23,14 @@ describe("customer display page", () => {
     expect(await screen.findByText("الباقي لك")).toBeTruthy();
     expect(screen.getByText("8.00")).toBeTruthy();
     pos.close();
+  });
+
+  it("closes itself when the login screen starts an app update", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    render(<CustomerDisplayPage />);
+    closeCustomerDisplay();
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+    close.mockRestore();
   });
 
   it("shows the link code with a moving pointer and keeps the internet code", async () => {
