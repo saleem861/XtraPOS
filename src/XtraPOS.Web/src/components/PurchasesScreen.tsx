@@ -307,6 +307,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const entryRef = useRef<HTMLInputElement>(null);
+  const phone = isPhoneUi();
   // التركيز المطلوب بعد رسم السطر: الإضافة من خانة رقم الصنف تتم بعد ردّ الخادم، فقد لا يكون السطر مرسوماً بعد.
   const pendingFocus = useRef<{ key: string; field: "quantity" | "cost" } | null>(null);
   const itemClient = useMemo(() => createItemClient(session), [session]);
@@ -873,8 +874,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
 
             {!approved ? (
               <div className="pos-toolbar purchase-toolbar">
-                <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
-                  <label htmlFor="purchase-entry">رقم الصنف</label>
+                <form className="pos-fast purchase-entry-form" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
+                  {/* على الهاتف لا تسمية خارج الخانة: اسمها بخط فاهي داخلها فتأخذ عرض الشاشة كاملاً. */}
+                  {phone ? null : <label htmlFor="purchase-entry">رقم الصنف</label>}
                   <ScanWrap onScan={(code) => { setEntry(code); setChoices(null); }} then="submit">
                     <input
                       id="purchase-entry"
@@ -884,7 +886,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                       autoComplete="off"
                       aria-label="رقم الصنف"
                       value={entry}
-                      placeholder="أدخل رقم الصنف..."
+                      placeholder={phone ? "رقم الصنف" : "أدخل رقم الصنف..."}
                       onKeyDown={onEnterKey}
                       onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
                     />
