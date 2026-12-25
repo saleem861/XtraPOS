@@ -197,12 +197,41 @@ public class WhatsAppInboundTests
             page = await inbox.ListAsync(50, CancellationToken.None);
             Assert.True(page.Messages[0].IsRead);
             Assert.Equal(0, page.Unread);
+
+            // الرد: بلا رمز إرسال على الموقع لا يُرسل شيء. الهدف رقم مرسل الرسالة ونافذة 24 ساعة مفتوحة، والرد المحفوظ يظهر صادراً مقروءاً.
+            var sender = scope.ServiceProvider.GetRequiredService<XtraPOS.Api.Platform.WhatsAppReplySender>();
+            Assert.False(sender.IsConfigured);
+            Assert.Equal("NotConfigured", (await sender.SendAsync(only.InboxId, "أهلاً", "طارق", CancellationToken.None)).Code);
+            Assert.Equal("Empty", (await sender.SendAsync(only.InboxId, "  ", "طارق", CancellationToken.None)).Code);
+            Assert.Equal(("+970591111111", true), (await inbox.ReplyTargetAsync(only.InboxId, CancellationToken.None))!.Value);
+            await inbox.SaveReplyAsync("wamid.reply-1", "+970591111111", "نفتح 9 صباحاً", "طارق", CancellationToken.None);
+            await inbox.SaveReplyAsync("wamid.reply-1", "+970591111111", "نفتح 9 صباحاً", "طارق", CancellationToken.None);
+            page = await inbox.ListAsync(50, CancellationToken.None);
+            Assert.Equal(2, page.Messages.Count);
+            var reply = page.Messages[0];
+            Assert.Equal(("Out", "+970591111111", "طارق", "نفتح 9 صباحاً", true), (reply.Direction, reply.ToE164, reply.SentBy, reply.Body, reply.IsRead));
+            Assert.Equal("In", page.Messages[1].Direction);
+            Assert.Equal(0, page.Unread);
+            Assert.Null(await inbox.ReplyTargetAsync(reply.InboxId, CancellationToken.None));
         }
         finally
         {
             Microsoft.Data.SqlClient.SqlConnection.ClearAllPools();
             await DropAsync();
         }
+    }
+
+    [Fact]
+    public void Reply_reads_metas_answer_and_explains_a_refusal()
+    {
+        Assert.Equal("wamid.X1", XtraPOS.Api.Platform.WhatsAppReplySender.MetaMessageId("""{"messaging_product":"whatsapp","messages":[{"id":"wamid.X1"}]}"""));
+        Assert.Null(XtraPOS.Api.Platform.WhatsAppReplySender.MetaMessageId("not json"));
+        Assert.Equal(131047, XtraPOS.Api.Platform.WhatsAppReplySender.MetaErrorCode("""{"error":{"message":"Re-engagement message","code":131047}}"""));
+        Assert.Null(XtraPOS.Api.Platform.WhatsAppReplySender.MetaErrorCode("{}"));
+        Assert.Contains("24 ساعة", XtraPOS.Api.Platform.WhatsAppReplySender.RejectedMessage(131047));
+        Assert.Contains("وسيلة الدفع", XtraPOS.Api.Platform.WhatsAppReplySender.RejectedMessage(131042));
+        Assert.Contains("رمز الدخول", XtraPOS.Api.Platform.WhatsAppReplySender.RejectedMessage(190));
+        Assert.Contains("999", XtraPOS.Api.Platform.WhatsAppReplySender.RejectedMessage(999));
     }
 
     [Fact]
@@ -262,6 +291,8 @@ public class WhatsAppInboundTests
         builder.Services.Configure<XtraPOS.Api.Platform.PlatformOptions>(builder.Configuration.GetSection(XtraPOS.Api.Platform.PlatformOptions.Section));
         builder.Services.AddSingleton<XtraPOS.Api.Platform.PlatformDatabase>();
         builder.Services.AddScoped<XtraPOS.Api.Platform.WhatsAppInbox>();
+        builder.Services.AddHttpClient("WhatsApp");
+        builder.Services.AddScoped<XtraPOS.Api.Platform.WhatsAppReplySender>();
         var app = builder.Build();
         app.MapWhatsAppWebhookEndpoints();
         app.Urls.Clear();

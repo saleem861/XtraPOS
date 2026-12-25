@@ -535,6 +535,19 @@ public sealed class BranchAgentWorker(
         return await response.Content.ReadFromJsonAsync<XtraPOS.Api.Platform.WhatsAppInboxPage>(Json, cancellationToken);
     }
 
+    /// <summary>null: الموقع لا يُطال الآن (أو موقع أقدم بلا رد).</summary>
+    public async Task<XtraPOS.Api.Platform.WhatsAppInboxReplyResult?> ReplyWhatsAppInboxAsync(long inboxId, string text, string? sentBy, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(
+            HttpMethod.Post,
+            "api/branch-agent/membership/whatsapp/inbox/reply",
+            new XtraPOS.Api.Platform.WhatsAppInboxReplyRequest(inboxId, text, sentBy),
+            cancellationToken,
+            TimeSpan.FromSeconds(15));
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<XtraPOS.Api.Platform.WhatsAppInboxReplyResult>(Json, cancellationToken);
+    }
+
     public async Task<bool> MarkWhatsAppInboxReadAsync(long upTo, CancellationToken cancellationToken)
     {
         using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp/inbox/read", new XtraPOS.Api.Platform.WhatsAppInboxReadRequest(upTo), cancellationToken);

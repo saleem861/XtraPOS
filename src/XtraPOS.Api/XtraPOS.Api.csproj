@@ -510,6 +510,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\006_WhatsAppInboxReplies.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.006_WhatsAppInboxReplies.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\005_WhatsAppInbox.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.005_WhatsAppInbox.sql</LogicalName>
     </EmbeddedResource>
