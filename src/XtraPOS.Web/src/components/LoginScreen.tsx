@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { closeCustomerDisplay } from "../customerDisplay/customerDisplay";
 import { fetchLoginEmployees } from "../api/client";
 import { exactEmployee, suggestEmployees, type LoginEmployee } from "../login/employeeSuggestions";
 import type { DeviceSession } from "../types/setup";
@@ -109,6 +110,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
             done = true;
             setUpdateStep(UPDATE_STAGES.length);
             setUpdateStage("تم التحديث، جاري فتح النسخة الجديدة");
+            closeCustomerDisplay(true);
             window.location.reload();
             return;
           }
@@ -135,6 +137,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
     if (updating) return;
     // الجهاز التابع يعمل من الموقع مباشرة: التحديث = إعادة تحميل أحدث نسخة من الموقع.
     if (session.follower) {
+      closeCustomerDisplay(true);
       window.location.reload();
       return;
     }
@@ -143,6 +146,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
     setUpdateStep(0);
     setUpdateRequest(null);
     setUpdating(true);
+    closeCustomerDisplay();
     setUpdateStage("جاري طلب التحديث");
     try {
       const response = await fetch("/api/local-update", { method: "POST" });

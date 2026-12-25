@@ -28,7 +28,13 @@ export function CustomerDisplayPage() {
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean; name?: string }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean; name?: string; reload?: boolean }>) => {
+      if (event.data?.type === "close") {
+        window.close();
+        // ما زلنا هنا بعد لحظة: المتصفح رفض الإغلاق (نافذة فتحها المستخدم بنفسه).
+        if (event.data.reload) window.setTimeout(() => window.location.reload(), 500);
+        return;
+      }
       if (event.data?.type === "member") {
         setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified), whatsApp: Boolean(event.data.whatsApp) } : null);
         setCardQr(event.data.card ?? "");
