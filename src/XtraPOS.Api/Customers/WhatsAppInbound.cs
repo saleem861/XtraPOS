@@ -85,6 +85,52 @@ public static class WhatsAppWebhook
         return found;
     }
 
+    /// <summary>كل رسالة واردة لرقمنا بأي نوع، لصندوق الرسائل. غير النص يُحفظ بنوعه دون محتواه.</summary>
+    public static IReadOnlyList<WhatsAppInboxMessage> InboxMessages(ReadOnlyMemory<byte> body, string? phoneNumberId)
+    {
+        var found = new List<WhatsAppInboxMessage>();
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            foreach (var entry in Items(document.RootElement, "entry"))
+            foreach (var change in Items(entry, "changes"))
+            {
+                if (Text(change, "field") != "messages" || !Child(change, "value", out var value)) continue;
+                if (phoneNumberId is not null && (!Child(value, "metadata", out var metadata) || Text(metadata, "phone_number_id") != phoneNumberId)) continue;
+                var names = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var contact in Items(value, "contacts"))
+                {
+                    if (Text(contact, "wa_id") is string wa && Child(contact, "profile", out var profile) && Text(profile, "name") is string name) names[wa] = name;
+                }
+
+                foreach (var message in Items(value, "messages"))
+                {
+                    if (Text(message, "id") is not { Length: > 0 and <= 200 } id || Text(message, "type") is not { Length: > 0 } type) continue;
+                    var from = Text(message, "from")?.TrimStart('+');
+                    var valid = from is { Length: >= 8 and <= 15 } && from.All(char.IsAsciiDigit);
+                    var text = type == "text" && Child(message, "text", out var content) ? Text(content, "body") : null;
+                    DateTime? sent = long.TryParse(Text(message, "timestamp"), out var seconds) && seconds is > 0 and < 99_999_999_999
+                        ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
+                        : null;
+                    found.Add(new WhatsAppInboxMessage(
+                        id,
+                        valid ? "+" + from : null,
+                        from is not null && names.TryGetValue(from, out var sender) ? Cut(sender, 120) : null,
+                        Cut(type, 30)!,
+                        Cut(text, 4000),
+                        sent));
+                }
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return found;
+    }
+
+    private static string? Cut(string? value, int max) => value is null || value.Length <= max ? value : value[..max];
+
     private static IEnumerable<JsonElement> Items(JsonElement parent, string name) =>
         Child(parent, name, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray() : [];
 
@@ -97,6 +143,9 @@ public static class WhatsAppWebhook
     private static string? Text(JsonElement parent, string name) =>
         Child(parent, name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
+
+/// <summary>رسالة واردة كما تُحفظ في صندوق الرسائل.</summary>
+public sealed record WhatsAppInboxMessage(string MetaId, string? FromE164, string? SenderName, string Type, string? Text, DateTime? SentAtUtc);
 
 public sealed record WhatsAppCodeStarted(Guid Id, string Code, string Link, DateTime ExpiresAtUtc);
 

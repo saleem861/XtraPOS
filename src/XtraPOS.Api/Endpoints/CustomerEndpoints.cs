@@ -26,6 +26,8 @@ public static class CustomerEndpoints
         group.MapGet("/whatsapp-verification", WhatsAppAvailableAsync);
         group.MapPost("/whatsapp-verification", StartWhatsAppAsync);
         group.MapGet("/whatsapp-verification/{id:guid}", ReadWhatsAppAsync);
+        group.MapGet("/whatsapp-inbox", WhatsAppInboxAsync);
+        group.MapPost("/whatsapp-inbox/read", WhatsAppInboxReadAsync);
         app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
         app.MapGet("/api/pos/whatsapp-entry/{id:guid}", ReadWhatsAppEntryAsync);
         app.MapPost("/api/pos/whatsapp-entry/{id:guid}/link", LinkWhatsAppEntryAsync);
@@ -345,6 +347,24 @@ public static class CustomerEndpoints
     {
         var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
         return caller.Result ?? Results.Ok(new { available = await verification.AvailableAsync(cancellationToken) });
+    }
+
+    // رسائل واتساب الواردة لرقم VellPOS: للمدير (إدارة الزبائن أو إدارة النظام).
+    private static async Task<IResult> WhatsAppInboxAsync(HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        return await agent.WhatsAppInboxAsync(200, cancellationToken) is { } page
+            ? Results.Ok(page)
+            : Results.Json(new { message = "تعذر قراءة رسائل واتساب. تأكد من الإنترنت وحاول مرة أخرى." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static async Task<IResult> WhatsAppInboxReadAsync(XtraPOS.Api.Platform.WhatsAppInboxReadRequest request, HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (request.UpTo is not > 0) return Results.BadRequest();
+        return await agent.MarkWhatsAppInboxReadAsync(request.UpTo.Value, cancellationToken) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
 
     private static async Task<IResult> StartWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
