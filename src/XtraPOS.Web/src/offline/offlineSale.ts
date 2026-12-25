@@ -406,7 +406,8 @@ export function offlineCheckoutClient(session: DeviceSession, userId: string, ba
         if (!stillWaiting) {
           try {
             const completed = await base.checkout(cart, payments);
-            if (completed.saleNumber) await rememberNextSaleNumber(session.deviceId, completed.saleNumber + 1);
+            // البيع تم على المركز: تعذر حفظ الرقم التالي على الجهاز لا يجعله فاشلاً.
+            if (completed.saleNumber) await rememberNextSaleNumber(session.deviceId, completed.saleNumber + 1).catch(() => undefined);
             return completed;
           } catch (error) {
             // رد من المركز (رفض واضح): يبقى كما هو. انقطاع: تُحفظ الفاتورة؛ إن كانت وصلت فعلاً فإعادة الإرسال لا تكررها.

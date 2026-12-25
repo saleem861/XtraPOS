@@ -502,6 +502,54 @@ describe("POS cashier screen", () => {
     expect(bodies[0]).toMatch(/"method":"Cash","amount":-10,"tenderedAmount":-10/);
   });
 
+  it("closes payment after an exchange is sold even when the browser cannot save the draft", async () => {
+    installFakeIndexedDb();
+    localStorage.clear();
+    const cashier = userEvent.setup();
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/pricing/items/")) {
+        const id = path.includes("id-301") ? "id-301" : "id-224";
+        return json({ itemId: id, priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض"), item("301", "صنف 301")], totalCount: 2, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        bodies.push(String(init?.body ?? ""));
+        // من هنا تتعطل ذاكرة المتصفح، كما حدث على كاونتر الفرع.
+        vi.stubGlobal("indexedDB", { open: () => { throw new Error("storage down"); } });
+        return json({ saleId: "sale-x", saleNumber: 9, total: 0, payments: [], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    const view = render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const field = await screen.findByLabelText("رقم الصنف");
+    await cashier.type(field, "#224{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    await cashier.pointer({ keys: "[TouchA]", target: screen.getByRole("button", { name: "إنقاص صنف منخفض" }) });
+    await waitFor(() => expect(screen.getByRole("button", { name: "كمية صنف منخفض" }).textContent).toBe("-1"));
+    await cashier.type(field, "#301{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف 301" });
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await screen.findByText("الإجمالي صفر: تبديل أصناف بلا دفع.");
+    const stored = indexedDB;
+    await cashier.click(screen.getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "إتمام البيع" })).toBeNull());
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('"payments":[]');
+    expect(screen.queryByText(/تعذر إتمام البيع/)).toBeNull();
+
+    // المسودة القديمة بقيت في المتصفح: السلة المباعة لا تعود بعد إعادة فتح الشاشة.
+    view.unmount();
+    vi.stubGlobal("indexedDB", stored);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await screen.findByLabelText("رقم الصنف");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("button", { name: "كمية صنف 301" })).toBeNull();
+  });
+
   it("applies «three for ten» by itself, hints what is missing, and refreshes offers the server refused", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
