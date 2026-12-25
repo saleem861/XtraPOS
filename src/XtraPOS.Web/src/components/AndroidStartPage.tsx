@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cameraAvailable } from "../scan/codeScanner";
+import { staffEntryUrl } from "../api/staffEntry";
 import { androidLinkTarget } from "../membership/androidApp";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { CodeScannerOverlay } from "./ScanButton";
@@ -7,7 +8,7 @@ import "./membershipCard.css";
 
 /**
  * بداية تطبيق VELLPOS على هاتف غير مربوط: مسح رمز «إضافة موبايل جديد» مرة واحدة، فيُربط الهاتف بالشركة والفرع،
- * ثم يدخل كل موظف برقمه وكلمة سره.
+ * ثم يدخل كل موظف برقمه وكلمة سره. أو بلا رمز: يكتب رقم موبايله ويرسل رسالة واتساب (المالك 26 ديسمبر 2026).
  */
 export function AndroidStartPage({ navigate = (url: string) => window.location.assign(url), onBack }: { navigate?: (url: string) => void; onBack?: () => void }) {
   const [scanning, setScanning] = useState(false);
@@ -28,10 +29,11 @@ export function AndroidStartPage({ navigate = (url: string) => window.location.a
 
   return (
     <MembershipPhoneShell tone="welcome" title="دخول الموظفين" foot="VellPOS">
-      <p className="mp-text">امسح الرمز من شاشة «إضافة موبايل جديد» عند المدير. مرة واحدة فقط، وبعدها تدخل برقمك وكلمة السر.</p>
+      <p className="mp-text">امسح الرمز من شاشة «إضافة موبايل جديد» عند المدير. أو ادخل برقم موبايلك المسجل عند المدير.</p>
       {error ? <p className="mcp-error" role="alert">{error}</p> : null}
       <div className="mp-actions">
         <button type="button" className="mp-button" onClick={scan}>مسح الرمز</button>
+        <button type="button" className="mp-button is-outline" onClick={() => navigate(staffEntryUrl)}>الدخول برقم الموبايل</button>
         {onBack ? <button type="button" className="mp-button is-quiet" onClick={onBack}>رجوع</button> : null}
       </div>
       {scanning ? <CodeScannerOverlay onClose={() => setScanning(false)} onScan={scanned} /> : null}

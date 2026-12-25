@@ -1,4 +1,4 @@
-import { Network, Store } from "lucide-react";
+import { MessageCircle, Network, Store } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { normalizeAddress } from "../centralHost/mobile";
 import { ScreenHeader } from "./ScreenHeader";
@@ -15,6 +15,7 @@ export function FollowerStartScreen({
   onSameCentral,
   onNavigate,
   onCentralSettings,
+  onStaffPhone,
 }: {
   /** عنوان المركز المعروف (حين تكون الصفحة نفسها على خادم المركز). */
   centralOrigin?: string | null;
@@ -23,6 +24,8 @@ export function FollowerStartScreen({
   onNavigate: (url: string) => void;
   /** على موقع المركز: معلومات الموقع وتغيير إعداد قاعدة المركز (للمدير). */
   onCentralSettings?: () => void;
+  /** موبايل على الموقع: موظف يدخل برقم موبايله ورسالة واتساب، بلا رمز شركة ولا مدير. */
+  onStaffPhone?: () => void;
 }) {
   const [step, setStep] = useState<Step>("ask");
   const [address, setAddress] = useState("");
@@ -57,6 +60,15 @@ export function FollowerStartScreen({
         <header className="card-header">
           <p>سيُعدّ هذا الجهاز جهازاً تابعاً يأخذ رقم نقطة جديداً واسماً جديداً، دون نسخ أي بيانات إليه.</p>
         </header>
+        {onStaffPhone ? (
+          <div className="setup-choice-grid">
+            <button className="setup-choice-card" type="button" onClick={onStaffPhone}>
+              <MessageCircle aria-hidden="true" />
+              <strong>أنا موظف: الدخول برقم الموبايل</strong>
+              <span>ترسل رسالة واتساب جاهزة، بلا رقم ترخيص ولا رمز شركة.</span>
+            </button>
+          </div>
+        ) : null}
         <p className="follower-question">هل يتبع إدارة مركزية؟</p>
         <div className="setup-choice-grid">
           <button className="setup-choice-card" type="button" onClick={() => choose("central")}>

@@ -53,7 +53,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
     public const string Unavailable = "تعذر الاتصال بقاعدة المنصّة. حاول بعد قليل.";
 
     private static readonly SemaphoreSlim MigrationGate = new(1, 1);
-    private static volatile bool migrated;
+    private volatile bool migrated;
 
     public bool IsConfigured => options.Value.IsConfigured;
 

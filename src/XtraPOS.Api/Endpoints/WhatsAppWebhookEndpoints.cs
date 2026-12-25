@@ -1,3 +1,4 @@
+using XtraPOS.Api.CentralHost;
 using XtraPOS.Api.Customers;
 using XtraPOS.Api.Membership;
 using XtraPOS.Api.Platform;
@@ -49,7 +50,7 @@ public static class WhatsAppWebhookEndpoints
         });
     }
 
-    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, WhatsAppAppLinks links, WhatsAppInbox inbox, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
+    private static async Task<IResult> ReceiveAsync(HttpContext http, IConfiguration configuration, WhatsAppCodeStore codes, WhatsAppAppLinks links, StaffPhoneEntries staff, WhatsAppInbox inbox, ILogger<WhatsAppCodeStore> logger, CancellationToken cancellationToken)
     {
         var options = WhatsAppInboundOptions.Read(configuration);
         if (!options.Available) return Results.NotFound();
@@ -72,7 +73,7 @@ public static class WhatsAppWebhookEndpoints
 
         // لا يُسجَّل رقم المرسل ولا نص رسالته.
         var messages = WhatsAppWebhook.TextMessages(body, options.PhoneNumberId);
-        var matched = messages.Count(message => codes.Receive(message, DateTime.UtcNow));
+        var matched = messages.Count(message => codes.Receive(message, DateTime.UtcNow) || staff.Receive(message, DateTime.UtcNow));
         // رسالة من تطبيق VELLPOS: معها بصمة التطبيق، فيُربط برقم المرسل عند الشركة صاحبة الكود.
         foreach (var message in messages)
         {
@@ -87,7 +88,7 @@ public static class WhatsAppWebhookEndpoints
         if (inbox.IsConfigured)
         {
             var keep = WhatsAppWebhook.InboxMessages(body, options.PhoneNumberId)
-                .Where(message => message.Text is null || WhatsAppCodeStore.CodeIn(message.Text) is null)
+                .Where(message => message.Text is null || (WhatsAppCodeStore.CodeIn(message.Text) ?? StaffPhoneEntries.CodeIn(message.Text)) is null)
                 .ToList();
             try
             {

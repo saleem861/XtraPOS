@@ -28,6 +28,8 @@ export interface CentralHostStatus {
   setupTokenPending: boolean;
   /** الموقع العام: الموبايل الجديد يُربط برمز شركته (مركز كل شركة من ترخيصها). */
   companyJoin?: boolean;
+  /** الموقع العام: دخول الموظف برقم موبايله ورسالة واتساب متاح. */
+  staffEntry?: boolean;
 }
 
 export interface CentralHostSetupInput {

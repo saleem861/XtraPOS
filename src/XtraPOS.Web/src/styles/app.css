@@ -7822,6 +7822,8 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 }
 /* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
 .follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+/* رابط بشكل زر («فتح واتساب» في دخول الموظف). */
+a.primary-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* الموبايل (الجهاز التابع وشاشة الدخول): شريط علوي واحد مضغوط، بلا رقم النسخة ولا التفاف. */
 @media (max-width: 600px) {

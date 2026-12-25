@@ -170,6 +170,7 @@ builder.Services.AddSingleton<MembershipCardIconStore>();
 builder.Services.AddSingleton<MembershipUpgrades>();
 builder.Services.AddSingleton<WhatsAppCodeStore>();
 builder.Services.AddSingleton<WhatsAppAppLinks>();
+builder.Services.AddSingleton<StaffPhoneEntries>();
 builder.Services.AddSingleton<WhatsAppOtpGuard>();
 builder.Services.AddScoped<MembershipService>();
 builder.Services.AddScoped<MembershipCodeExchange>();

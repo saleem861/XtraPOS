@@ -27,6 +27,7 @@ function emptyDraft(catalog: UserAdminCatalog | null): UserDraft {
     fullName: "",
     employeeNumber: "",
     username: "",
+    mobilePhone: "",
     roleCode: "User",
     branchIds: catalog?.branches.map((branch) => branch.branchId) ?? [],
     isActive: true,
@@ -179,6 +180,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
       fullName: user.fullName,
       employeeNumber: user.employeeNumber ?? "",
       username: user.username,
+      mobilePhone: user.mobilePhone ?? "",
       roleCode: user.roleCode ?? "User",
       branchIds: user.branches.map((branch) => branch.branchId),
       isActive: user.isActive,
@@ -216,7 +218,11 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
     setPending(true);
     setMessage("");
     try {
-      await client.update(selected.userId, draft);
+      await client.update(selected.userId, {
+        ...draft,
+        // غير المعدّل لا يُرسل: القائمة بلا إنترنت من نسخة الفرع، وليس فيها أرقام الموبايل.
+        mobilePhone: (draft.mobilePhone ?? "") === (selected.mobilePhone ?? "") ? undefined : draft.mobilePhone,
+      });
       setPanel(null);
       await load();
     } catch (error) {
@@ -588,6 +594,7 @@ function UserPanel({
             <div><dt>الاسم</dt><dd>{selected.fullName}</dd></div>
             <div><dt>رقم الموظف</dt><dd>{selected.employeeNumber || "—"}</dd></div>
             <div><dt>اسم المستخدم</dt><dd>{selected.username}</dd></div>
+            <div><dt>رقم الموبايل</dt><dd dir="ltr">{selected.mobilePhone || "—"}</dd></div>
             <div><dt>الدور</dt><dd>{selected.roleName || "—"}</dd></div>
             <div><dt>الحالة</dt><dd>{selected.isActive ? "فعال" : "غير فعال"}</dd></div>
             <div><dt>الفروع المسموحة</dt><dd>{selected.branches.map((branch) => branch.branchName).join("، ") || "—"}</dd></div>
@@ -600,6 +607,9 @@ function UserPanel({
             <label>الاسم الكامل<input value={draft.fullName} onChange={(event) => onDraft({ ...draft, fullName: event.target.value })} /></label>
             <label>رقم الموظف<input value={draft.employeeNumber} onChange={(event) => onDraft({ ...draft, employeeNumber: event.target.value })} /></label>
             <label>اسم المستخدم<input value={draft.username} onChange={(event) => onDraft({ ...draft, username: event.target.value })} /></label>
+            {catalog?.authority === "Central" ? (
+              <label>رقم الموبايل (للدخول برسالة واتساب)<input dir="ltr" inputMode="tel" value={draft.mobilePhone ?? ""} placeholder="0591234567" onChange={(event) => onDraft({ ...draft, mobilePhone: event.target.value })} /></label>
+            ) : null}
             {panel === "create" ? (
               <>
                 <label>الدور

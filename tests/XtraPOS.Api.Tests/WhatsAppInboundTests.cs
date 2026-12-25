@@ -303,6 +303,7 @@ public class WhatsAppInboundTests
         if (platform is not null) builder.Configuration.AddInMemoryCollection(platform);
         builder.Services.AddSingleton<WhatsAppCodeStore>();
         builder.Services.AddSingleton<WhatsAppAppLinks>();
+        builder.Services.AddSingleton<XtraPOS.Api.CentralHost.StaffPhoneEntries>();
         var data = Directory.CreateTempSubdirectory().FullName;
         builder.Services.AddSingleton(new XtraPOS.Api.Membership.MembershipCodeSecrets(data));
         builder.Services.AddSingleton(new XtraPOS.Api.Membership.MembershipRelay(data));
