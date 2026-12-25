@@ -75,6 +75,16 @@ async function openNew(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("PurchasesScreen", () => {
+  it("على الهاتف: رقم الصنف مكتوب داخل الخانة بلا تسمية خارجها", async () => {
+    resetPhoneUi(true);
+    stub([]);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await openNew(user);
+    expect(screen.getByLabelText("رقم الصنف").getAttribute("placeholder")).toBe("رقم الصنف");
+    expect(document.querySelector('label[for="purchase-entry"]')).toBeNull();
+  });
+
   it("reserves the invoice number, enters an invoice for a supplier from the record, then saves and approves it", async () => {
     const calls: { url: string; method: string; body: unknown }[] = [];
     stub(calls);

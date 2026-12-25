@@ -1508,3 +1508,23 @@ html.is-phone .new-customer-actions.is-save-only .save-button { width: 100%; }
 .follower-strip.is-connected { background: #d8f3df; color: #166534; }
 .follower-strip.is-disconnected { background: #fdecc8; color: #7a4100; }
 .follower-strip.is-rejected { background: #f3c7c7; color: #6e2222; }
+
+/* فاتورة الشراء على الهاتف: خانة رقم الصنف بعرض الشاشة وبخط كبير، واسمها بخط فاهي داخلها بلا تسمية خارجها. */
+html.is-phone .purchase-entry-form > .scan-wrap,
+html.is-phone .purchase-entry-form > input { grid-column: 1 / -1; }
+html.is-phone .purchase-screen .purchase-entry-form input {
+  height: 60px;
+  min-height: 60px;
+  max-height: 60px;
+  padding-inline: 52px;
+  font-size: 26px;
+  font-weight: 700;
+  text-align: center;
+}
+html.is-phone .purchase-screen .purchase-entry-form input::placeholder { color: #9fb0c1; font-weight: 500; opacity: 1; }
+html.is-phone .purchase-entry-form .scan-wrap-button { left: 6px; }
+@media (orientation: landscape) {
+  html.is-phone .purchase-entry-form > .scan-wrap,
+  html.is-phone .purchase-entry-form > input { grid-column: auto; }
+  html.is-phone .purchase-screen .purchase-entry-form input { height: 44px; min-height: 44px; max-height: 44px; font-size: 22px; }
+}
