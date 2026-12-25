@@ -358,6 +358,26 @@ public sealed class CustomerMasterService(
         return found.Count == 1 || found[0].Rank < found[1].Rank ? found[0].Id : null;
     }
 
+    /// <summary>
+    /// زبون مسجل من قبل أرسل من رقمه المعروف عندنا ولم يُحفظ له واتساب محقق بعد (قرار المالك 25 ديسمبر 2026:
+    /// المسجلون يُعتمدون تلقائياً من أول رسالة، دون «ربط بزبون»).
+    /// </summary>
+    public async Task<bool> NeedsWhatsAppConfirmAsync(Guid customerId, string phoneE164, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT COUNT(*) FROM dbo.Customers
+            WHERE CustomerID = @id AND PhoneVerificationStatus = N'Verified'
+              AND WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164));
+            """,
+            connection);
+        command.Parameters.AddWithValue("@id", customerId);
+        command.Parameters.AddWithValue("@e164", System.Text.Json.JsonSerializer.Serialize(WhatsAppPhoneForms.For(phoneE164).E164));
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 0;
+    }
+
     /// <summary>«ربط بزبون موجود»: رقم الواتساب الذي أرسل منه الزبون يُحفظ له رقماً محققاً. الطلب يُستعمل مرة واحدة.</summary>
     public async Task<CustomerMutationResult> LinkVerifiedPhoneAsync(Guid actorUserId, Guid customerId, Guid verificationId, CancellationToken cancellationToken)
     {
