@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using XtraPOS.Api.Diagnostics;
+using XtraPOS.Api.Customers;
 using XtraPOS.Api.Membership;
 
 namespace XtraPOS.Api.Setup;
@@ -517,6 +518,30 @@ public sealed class BranchAgentWorker(
     public async Task PublishMemberAsync(MembershipMemberFace face, CancellationToken cancellationToken)
     {
         using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/member", face, cancellationToken);
+    }
+
+    /// <summary>هل ضُبط استقبال رسائل واتساب على الموقع العام. false أيضاً إن لم يُطَل الموقع.</summary>
+    public async Task<bool> WhatsAppAvailableAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, "api/branch-agent/membership/whatsapp", null, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<WhatsAppCodeStarted?> StartWhatsAppCodeAsync(Guid businessId, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp", new SharedWhatsAppStart { BusinessId = businessId }, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<WhatsAppCodeStarted>(Json, cancellationToken);
+    }
+
+    /// <summary>Reached=false: الموقع لا يُطال الآن فيُعاد السؤال. Reached=true و View=null: الكود انتهى.</summary>
+    public async Task<(bool Reached, WhatsAppCodeView? View)> ReadWhatsAppCodeAsync(Guid id, Guid businessId, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, $"api/branch-agent/membership/whatsapp/{id:D}?business={businessId:D}", null, cancellationToken);
+        if (response is null) return (false, null);
+        if (response.StatusCode == HttpStatusCode.NotFound) return (true, null);
+        if (!response.IsSuccessStatusCode) return (false, null);
+        return (true, await response.Content.ReadFromJsonAsync<WhatsAppCodeView>(Json, cancellationToken));
     }
 
     public async Task<bool> PublishCardIconAsync(Guid businessId, MembershipCardIcon icon, CancellationToken cancellationToken)

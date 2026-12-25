@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Customers;
 using XtraPOS.Api.Membership;
 using XtraPOS.Api.Setup;
 
@@ -23,6 +24,9 @@ public static class BranchAgentEndpoints
         app.MapPost("/api/branch-agent/membership/card-code/{code}", RedeemWalletCode);
         app.MapPost("/api/branch-agent/membership/card-icon", PublishCardIcon);
         app.MapPost("/api/branch-agent/membership/member", PublishMember);
+        app.MapGet("/api/branch-agent/membership/whatsapp", ReadWhatsAppAvailability);
+        app.MapPost("/api/branch-agent/membership/whatsapp", StartWhatsAppCode);
+        app.MapGet("/api/branch-agent/membership/whatsapp/{id:guid}", ReadWhatsAppCode);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -251,6 +255,29 @@ public static class BranchAgentEndpoints
         if (!Authorize(http, registry, out var failure)) return failure!;
         relay.ClearCounterResult(token, DateTime.UtcNow);
         return Results.NoContent();
+    }
+
+    private static IResult ReadWhatsAppAvailability(HttpContext http, BranchAgentRegistry registry, IConfiguration configuration)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        return WhatsAppInboundOptions.Read(configuration).Available ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static IResult StartWhatsAppCode(HttpContext http, SharedWhatsAppStart? request, BranchAgentRegistry registry, IConfiguration configuration, WhatsAppCodeStore codes)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (request is null || request.BusinessId == Guid.Empty) return Results.BadRequest();
+        var options = WhatsAppInboundOptions.Read(configuration);
+        if (!options.Available) return Results.NotFound();
+        return codes.Start(request.BusinessId, options.BusinessNumber!, DateTime.UtcNow) is { } started
+            ? Results.Ok(started)
+            : Results.StatusCode(StatusCodes.Status429TooManyRequests);
+    }
+
+    private static IResult ReadWhatsAppCode(Guid id, Guid business, HttpContext http, BranchAgentRegistry registry, WhatsAppCodeStore codes)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        return codes.Read(id, business, DateTime.UtcNow) is { } view ? Results.Ok(view) : Results.NotFound();
     }
 
     private static bool Authorize(HttpContext http, BranchAgentRegistry registry, out IResult? failure)

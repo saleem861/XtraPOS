@@ -11,6 +11,7 @@
 #   sudo bash app-site.sh platform         # the vendor platform database (licenses): XtraPOS_Platform
 #   sudo bash app-site.sh vendor <name>    # create the vendor account (or reset its password)
 #   sudo bash app-site.sh license-key      # license signing key (created once), prints the public key
+#   sudo bash app-site.sh whatsapp         # receive WhatsApp messages: Meta App Secret (hidden), prints the webhook URL and verify token
 #   sudo bash app-site.sh status
 #
 # It asks for the SQL server, the account, and the database names. Passwords are typed by the owner,
@@ -111,6 +112,36 @@ EOF
   chmod 600 "$ENV_FILE"
   umask 022
   password=""
+}
+
+# Receiving WhatsApp messages (customer verification, 25 December 2026). The App Secret is typed by the owner and not
+# shown; the verify token is created here and shown once, to paste in Meta with the callback URL.
+write_whatsapp() {
+  local number phone_id secret verify next origin
+  number="$(ask "WhatsApp number with country code, digits only" "972593676848")"
+  [[ "$number" =~ ^[0-9]{8,15}$ ]] || die "number must be digits only"
+  phone_id="$(ask "Phone Number ID" "1600253223165097")"
+  [[ "$phone_id" =~ ^[0-9]{5,30}$ ]] || die "Phone Number ID must be digits only"
+  secret="$(ask_secret "Meta App Secret (not shown)")"
+  [[ "$secret" =~ ^[0-9a-fA-F]{32}$ ]] || die "the App Secret must be 32 letters and digits, copied from Meta: App settings, Basic"
+  verify="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+  next="$(mktemp "$ENV_FILE.XXXXXX")"
+  chmod 600 "$next"
+  { grep -vE '^WhatsApp__(BusinessNumber|PhoneNumberId|AppSecret|WebhookVerifyToken)=' "$ENV_FILE" || true; } >"$next"
+  cat >>"$next" <<EOF
+WhatsApp__BusinessNumber='$number'
+WhatsApp__PhoneNumberId='$phone_id'
+WhatsApp__AppSecret='$secret'
+WhatsApp__WebhookVerifyToken='$verify'
+EOF
+  mv -f "$next" "$ENV_FILE"
+  secret=""
+  origin="$(sed -n "s/^Membership__PublicOrigin='\(.*\)'$/\1/p" "$ENV_FILE" | tail -n 1)"
+  echo
+  echo "Paste these two in Meta (WhatsApp > Configuration > Webhook), then subscribe to: messages"
+  echo "Callback URL: ${origin:-https://app.vellpos.com}/api/membership/whatsapp/webhook"
+  echo "Verify token: $verify"
+  echo
 }
 
 write_central() {
@@ -413,6 +444,12 @@ case "${1:-}" in
     systemctl restart "$SERVICE"
     health || true
     ;;
+  whatsapp)
+    [[ -f "$UNIT" ]] || die "not installed yet; run install first"
+    write_whatsapp
+    systemctl restart "$SERVICE"
+    health || true
+    ;;
   platform)
     [[ -f "$UNIT" ]] || die "not installed yet; run install first"
     write_platform
@@ -434,9 +471,10 @@ case "${1:-}" in
     readlink -f "$ROOT/current" || true
     [[ -f "$APP_DATA/central-connection.json" ]] && echo "central: saved" || echo "central: not saved"
     grep -q '^Platform__Server=' "$ENV_FILE" 2>/dev/null && echo "platform: configured" || echo "platform: not configured"
+    grep -q '^WhatsApp__AppSecret=' "$ENV_FILE" 2>/dev/null && echo "whatsapp: configured" || echo "whatsapp: not configured"
     grep -q '^Platform__LicenseSigningKeyPath=' "$ENV_FILE" 2>/dev/null && echo "license key: configured" || echo "license key: not configured"
     ;;
   *)
-    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | license-key | status"
+    die "usage: install <release.tar.gz> vellpos.com [email] | update <release.tar.gz> | central | platform | vendor <name> | license-key | whatsapp | status"
     ;;
 esac

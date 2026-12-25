@@ -348,6 +348,7 @@ public sealed class CustomerMasterService(
                 var businessId = existing.BusinessId;
                 await EnsurePriceTypeAsync(connection, transaction, draft.PriceTypeId, cancellationToken);
                 await EnsureClassificationAsync(connection, transaction, businessId, draft.ClassificationId, cancellationToken);
+                var verifiedPhone = await UnusedVerificationAsync(connection, transaction, request, businessId, draft.WhatsAppPhoneE164, cancellationToken);
                 await using var command = Command(
                     connection,
                     transaction,
@@ -367,18 +368,24 @@ public sealed class CustomerMasterService(
                         IsActive = @active,
                         Notes = @notes,
                         WhatsAppPhoneE164 = @whatsApp,
-                        PhoneVerificationStatus = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN N'Unverified' ELSE PhoneVerificationStatus END,
-                        PhoneVerifiedAt = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedAt END,
-                        PhoneVerifiedE164 = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedE164 END,
+                        PhoneVerificationStatus = CASE WHEN @verifiedPhone IS NOT NULL THEN N'Verified' WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN N'Unverified' ELSE PhoneVerificationStatus END,
+                        PhoneVerifiedAt = CASE WHEN @verifiedPhone IS NOT NULL THEN SYSUTCDATETIME() WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedAt END,
+                        PhoneVerifiedE164 = CASE WHEN @verifiedPhone IS NOT NULL THEN @verifiedPhone WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedE164 END,
                         WhatsAppOptInAt = CASE WHEN WhatsAppOptInAt IS NULL AND @consent = 1 THEN SYSUTCDATETIME() ELSE WhatsAppOptInAt END,
                         UpdatedAt = SYSUTCDATETIME()
                     WHERE CustomerID = @id AND RowVersion = @version;
                     """);
                 AddCustomer(command, customerId, businessId, draft);
                 command.Parameters.Add("@version", SqlDbType.Timestamp).Value = draft.RowVersion;
+                command.Parameters.Add("@verifiedPhone", SqlDbType.NVarChar, 20).Value = (object?)verifiedPhone ?? DBNull.Value;
                 if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
                 {
                     throw await MissingOrConflictAsync(connection, transaction, customerId, cancellationToken);
+                }
+
+                if (verifiedPhone is not null)
+                {
+                    await LinkRegistrationAsync(connection, transaction, request!.VerificationId!.Value, customerId, cancellationToken);
                 }
 
                 await AuditAsync(connection, transaction, actorUserId, customerId, CustomerActions.Updated, cancellationToken);
@@ -1594,6 +1601,34 @@ public sealed class CustomerMasterService(
         }
 
         return destination;
+    }
+
+    /// <summary>
+    /// تعديل زبون بعد التحقق من رقمه برسالة واتساب منه: الرقم المحقق إن طابق المحفوظ ولم يُستعمل الطلب.
+    /// غير ذلك null ويُحفظ التعديل كالمعتاد (التعديل لا يشترط التحقق).
+    /// </summary>
+    private static async Task<string?> UnusedVerificationAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        CustomerWriteRequest? request,
+        Guid businessId,
+        string? submittedPhone,
+        CancellationToken cancellationToken)
+    {
+        if (request?.VerificationId is not Guid verificationId || verificationId == Guid.Empty || submittedPhone is null) return null;
+        await using var read = Command(
+            connection,
+            transaction,
+            """
+            SELECT DestinationE164
+            FROM dbo.CustomerPhoneVerificationChallenges WITH (UPDLOCK, ROWLOCK)
+            WHERE VerificationID = @id AND BusinessID = @business AND DestinationE164 = @phone AND CustomerID IS NULL
+              AND Status = N'Verified' AND VerifiedAt >= DATEADD(MINUTE, -30, SYSUTCDATETIME());
+            """);
+        read.Parameters.AddWithValue("@id", verificationId);
+        read.Parameters.AddWithValue("@business", businessId);
+        read.Parameters.AddWithValue("@phone", submittedPhone);
+        return await read.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     private static async Task LinkRegistrationAsync(
