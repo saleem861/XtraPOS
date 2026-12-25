@@ -126,6 +126,14 @@ describe("SupplierPaymentsScreen", () => {
     expect(allocField("b")?.value).toBe("20");
   });
 
+  it("lists the invoices newest first", async () => {
+    stub([]);
+    renderScreen();
+    await pickSupplier();
+    const boxes = screen.getAllByRole("checkbox", { name: /^تحديد الفاتورة/ });
+    expect(boxes.map((box) => box.getAttribute("aria-label"))).toEqual(["تحديد الفاتورة 6", "تحديد الفاتورة 5"]);
+  });
+
   it("asks for confirmation of the part that goes on account and sends the flag", async () => {
     const calls: Call[] = [];
     stub(calls);
