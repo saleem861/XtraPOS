@@ -52,8 +52,8 @@ export function ApplicationRoot({
   }
 
   // أيقونة مثبتة في هاتف زبون تبدأ من «/»: تفتح بطاقته لا شاشة إعداد الجهاز.
-  if (android === "start" || android === "staff") return <AndroidStartPage staff={android === "staff"} />;
-  if (android === "card" || (android === null && opensCustomerCard(pathname, window.location.search))) {
+  if (android === "staff") return <AndroidStartPage />;
+  if (android === null && opensCustomerCard(pathname, window.location.search)) {
     window.history.replaceState(null, "", "/membership/card");
     return <MembershipCardPage pathname="/membership/card" />;
   }
