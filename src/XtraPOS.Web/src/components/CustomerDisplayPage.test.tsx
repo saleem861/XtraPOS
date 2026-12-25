@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { customerDisplayChannel } from "../customerDisplay/customerDisplay";
 import { CustomerDisplayPage } from "./CustomerDisplayPage";
@@ -50,6 +50,18 @@ describe("customer display page", () => {
     expect(screen.getByRole("img", { name: "رمز الاتصال بالإنترنت" })).toBeTruthy();
     pos.postMessage({ type: "member", qr: "data:image/png;base64,member", card: "data:image/png;base64,card", link: false, verified: true });
     expect(await screen.findByText("تم التحقق ✓")).toBeTruthy();
+    pos.close();
+  });
+
+  it("shows a big short welcome when the customer's WhatsApp message arrives, then hides it", async () => {
+    render(<CustomerDisplayPage />);
+    const pos = new BroadcastChannel(customerDisplayChannel);
+    pos.postMessage({ type: "welcome", name: "" });
+    const welcome = await screen.findByRole("status", { name: "ترحيب بالزبون" });
+    expect(welcome.textContent).toContain("أهلًا وسهلًا");
+    pos.postMessage({ type: "welcome", name: "أحمد" });
+    expect(await screen.findByText("أحمد")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("status", { name: "ترحيب بالزبون" })).toBeNull(), { timeout: 4000 });
     pos.close();
   });
 });

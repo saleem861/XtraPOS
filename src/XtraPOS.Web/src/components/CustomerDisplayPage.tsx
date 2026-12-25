@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { customerDisplayChannel, THANKS_SECONDS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
+import { customerDisplayChannel, THANKS_SECONDS, WELCOME_MS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { fillCustomerScreen } from "../customerDisplay/posWindowPlacement";
 import { membershipDisplayUpdate } from "../membership/membershipDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
@@ -22,15 +22,22 @@ export function CustomerDisplayPage() {
   const [cardQr, setCardQr] = useState("");
   // «ربط الحساب»: البائع ضغط الزر لزبون بلا عضوية، فيظهر رمز الربط كبيراً مع عبارة تشجيع حتى يربط أو يخفيه البائع.
   const [linkOffer, setLinkOffer] = useState(false);
+  // ترحيب كبير لحظة وصول رسالة الزبون (قرار المالك 25 ديسمبر 2026): يظهر لحظات ويختفي وحده.
+  const [welcome, setWelcome] = useState<{ name: string; at: number } | null>(null);
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean; name?: string }>) => {
       if (event.data?.type === "member") {
         setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified), whatsApp: Boolean(event.data.whatsApp) } : null);
         setCardQr(event.data.card ?? "");
         setLinkOffer(Boolean(event.data.link));
+      }
+      if (event.data?.type === "welcome") {
+        const name = (event.data.name ?? "").trim();
+        // الاسم يصل بعد الترحيب بلحظة: يُكمَّل على الترحيب الظاهر ولا تبدأ مدته من جديد.
+        setWelcome((current) => current && Date.now() - current.at < WELCOME_MS ? { name: name || current.name, at: current.at } : { name, at: Date.now() });
       }
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
       if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
@@ -118,6 +125,12 @@ export function CustomerDisplayPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!welcome) return;
+    const timer = window.setTimeout(() => setWelcome(null), Math.max(0, welcome.at + WELCOME_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [welcome]);
+
   const shown: CustomerDisplayState = state.phase === "thanks" && now - state.at > THANKS_SECONDS * 1000
     ? { phase: "idle", business: state.business, branch: state.branch, memberQr: "" }
     : state;
@@ -132,6 +145,13 @@ export function CustomerDisplayPage() {
       {shown.phase === "payment" ? <Payment state={shown} codes={codes} /> : null}
       {shown.phase === "deferred" ? <Deferred state={shown} codes={codes} /> : null}
       {shown.phase === "thanks" ? <Thanks state={shown} /> : null}
+      {welcome ? (
+        <div className="cd-welcome" role="status" aria-label="ترحيب بالزبون">
+          <span className="cd-welcome-mark" aria-hidden="true">✓</span>
+          <h2>أهلًا وسهلًا</h2>
+          {welcome.name ? <strong>{welcome.name}</strong> : null}
+        </div>
+      ) : null}
       {membership ? (
         <div className="cd-member" role="dialog" aria-label="رمز العضوية">
           {membership.status === "Verified"
