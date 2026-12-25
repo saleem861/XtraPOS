@@ -276,6 +276,9 @@ public sealed class CentralMigrationRunner
     // «العروض والحزم» وما بيع منها، ومقياس «عدد العروض المبيوعة». Same SQL file as branch 093.
     public const string BundleOffersMigrationId = "096_CentralBundleOffers";
     public const string BundleOffersMigrationName = "Bundle offers, offers sold per sale, and the offer-count seller target";
+    // أرقام واتساب المربوطة بالزبون. Same SQL file as branch 094. New table.
+    public const string CustomerWhatsAppNumbersMigrationId = "097_CentralCustomerWhatsAppNumbers";
+    public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -376,6 +379,7 @@ public sealed class CentralMigrationRunner
         (AttendanceChecksMigrationId, AttendanceChecksMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
         (StaffPayMigrationId, StaffPayMigrationName, "XtraPOS.Api.Data.Shared.StaffPay.sql"),
         (BundleOffersMigrationId, BundleOffersMigrationName, "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
+        (CustomerWhatsAppNumbersMigrationId, CustomerWhatsAppNumbersMigrationName, "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
     ];
 
     private static readonly string ApplicationVersion =

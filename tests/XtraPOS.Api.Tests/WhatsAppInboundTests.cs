@@ -53,6 +53,30 @@ public class WhatsAppInboundTests
     }
 
     [Fact]
+    public async Task Waiting_read_answers_the_moment_the_message_arrives()
+    {
+        var store = new WhatsAppCodeStore();
+        var business = Guid.NewGuid();
+        var started = store.Start(business, "972593676848", DateTime.UtcNow)!;
+
+        // لا رسالة: ينتظر المهلة ثم يجيب «لم تصل».
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal("Pending", (await store.WaitAsync(started.Id, business, TimeSpan.FromMilliseconds(150), CancellationToken.None))!.Status);
+        Assert.True(clock.ElapsedMilliseconds >= 100);
+
+        // الرسالة تصل أثناء الانتظار: الجواب فوري، لا بعد انتهاء المهلة.
+        var waiting = store.WaitAsync(started.Id, business, TimeSpan.FromSeconds(30), CancellationToken.None);
+        Assert.False(waiting.IsCompleted);
+        Assert.True(store.Receive(new WhatsAppInboundMessage("+970591111111", started.Code), DateTime.UtcNow));
+        var view = await waiting.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(("Verified", "+970591111111"), (view!.Status, view.PhoneE164));
+
+        // كود وصلت رسالته أو كود مجهول: لا انتظار.
+        Assert.Equal("Verified", (await store.WaitAsync(started.Id, business, TimeSpan.FromSeconds(30), CancellationToken.None))!.Status);
+        Assert.Null(await store.WaitAsync(Guid.NewGuid(), business, TimeSpan.FromSeconds(30), CancellationToken.None));
+    }
+
+    [Fact]
     public void Expired_unknown_or_numberless_messages_do_not_verify()
     {
         var store = new WhatsAppCodeStore();

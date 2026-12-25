@@ -3,6 +3,7 @@ import { MessageCircle } from "lucide-react";
 import QRCode from "qrcode";
 import { deviceHeaders } from "../api/client";
 import type { DeviceSession } from "../types/setup";
+import { nextWhatsAppPollMs, whatsAppWaitQuery } from "../membership/whatsAppEntry";
 import "./purchases.css";
 
 interface StartedCode {
@@ -13,7 +14,7 @@ interface StartedCode {
 
 type Phase = "starting" | "waiting" | "offline" | "expired" | "noNumber" | "error";
 
-const pollMs = 2000;
+const pollMs = 1000;
 
 const phaseText: Record<Phase, string> = {
   starting: "جاري تجهيز الرمز…",
@@ -86,8 +87,9 @@ function VerifyDialog({ session, onClose, onVerified }: {
 
     async function poll(id: string) {
       let next: Phase = "offline";
+      const asked = Date.now();
       try {
-        const response = await fetch(`/api/customers/whatsapp-verification/${encodeURIComponent(id)}`, request);
+        const response = await fetch(`/api/customers/whatsapp-verification/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request);
         if (response.ok) {
           const body = await response.json() as { status: string; phoneE164?: string | null; verificationId?: string | null };
           if (stop) return;
@@ -104,7 +106,8 @@ function VerifyDialog({ session, onClose, onVerified }: {
       }
       if (stop) return;
       setPhase(next);
-      if (next !== "expired") timer = window.setTimeout(() => void poll(id), pollMs);
+      // لا اتصال: لا يُلحّ على الخادم. وإلا فالسؤال التالي فوري تقريباً لأن الموقع نفسه ينتظر الرسالة.
+      if (next !== "expired") timer = window.setTimeout(() => void poll(id), next === "offline" ? 2000 : nextWhatsAppPollMs(Date.now() - asked, document.hidden));
     }
 
     void (async () => {

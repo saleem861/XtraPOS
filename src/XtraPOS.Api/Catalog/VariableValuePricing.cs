@@ -62,7 +62,8 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
         Guid? customerId,
         CancellationToken cancellationToken,
         bool stepDown = false,
-        decimal? soldBasePrice = null)
+        decimal? soldBasePrice = null,
+        int stepDownLevels = 1)
     {
         if (enteredScaleValue <= 0m)
         {
@@ -115,7 +116,12 @@ public sealed class VariableValuePricingResolver(SqlConnectionFactory connection
             if (stepDown)
             {
                 // «توجيه التحقق»: الزبون رفض التحقق الإجباري، فتنزل نسبة خصم الوزن إلى نسبة المستوى الأدنى.
-                discountPercent = await PricingStepDown.LowerDiscountAsync(connection, loaded.Value.PriceCode, discountPercent, cancellationToken);
+                var code = loaded.Value.PriceCode;
+                for (var level = 0; level < PricingStepDown.Levels(stepDownLevels); level++)
+                {
+                    discountPercent = await PricingStepDown.LowerDiscountAsync(connection, code, discountPercent, cancellationToken);
+                    code = PricingStepDown.LowerCode(code);
+                }
             }
         }
 

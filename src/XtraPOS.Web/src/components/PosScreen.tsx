@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactNode } from "react";
+import { stepDownLevels } from "../cart/model";
+import { smartMembership } from "../membership/smartMembership";
 import { ScanButton, ScanWrap } from "./ScanButton";
 import QRCode from "qrcode";
 import {
@@ -390,6 +392,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [unlinkedAccount, setUnlinkedAccount] = useState<string | null>(null);
   // رقم واتساب أرسل منه الزبون وليس مسجلاً لأحد: يُربط بزبون موجود أو يُسجَّل به زبون جديد (بدل البطاقة غير المربوطة).
   const [whatsAppUnknown, setWhatsAppUnknown] = useState<{ phoneE164: string; verificationId: string } | null>(null);
+  // فاتورة اختار بائعها «متابعة البيع» برقم واتساب غير مسجل: زبونها يُسعَّر أقل بدرجتين حتى يتحقق.
+  const unknownContinueRef = useRef("");
   const whatsAppUnknownRef = useRef(whatsAppUnknown);
   whatsAppUnknownRef.current = whatsAppUnknown;
   const whatsAppEntry = useWhatsAppEntry(session, (result) => {
@@ -404,8 +408,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   });
   const whatsAppOn = whatsAppEntry !== null;
   // واتساب مضبوط: رمزه يحل محل رمز البطاقة في كل مكان. غير ذلك تبقى البطاقة كما هي.
-  const shownCounterQr = whatsAppEntry?.qr ?? counterQr;
-  const shownCardQr = whatsAppEntry?.largeQr ?? cardQr;
+  // العضوية الذكية ملغاة (25 ديسمبر 2026): لا رمز بطاقة على الشاشة، ورمز واتساب وحده إن كان مضبوطاً.
+  const shownCounterQr = whatsAppEntry?.qr ?? (smartMembership.enabled ? counterQr : "");
+  const shownCardQr = whatsAppEntry?.largeQr ?? (smartMembership.enabled ? cardQr : "");
   const memberQrLabel = whatsAppOn ? "رمز التحقق بالواتساب" : "رمز بطاقة العضوية";
   const [replaceAsk, setReplaceAsk] = useState<CustomerListItem | null>(null);
   const [linkError, setLinkError] = useState("");
@@ -937,7 +942,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       if (!item) { setMessage("الصنف الناقص للعرض غير موجود."); return; }
       const before = cart.lines.find((line) => line.lineType === "Fixed" && line.itemId === item.itemId && line.priceOverrideMode === "None");
       const total = before && !isReturnLine(before) ? addDecimals(before.quantity, String(quantity)) : String(quantity);
-      const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, total, true, Boolean(cart.pricingStepDown));
+      const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, total, true, stepDownLevels(cart));
       const added = addFixedLine(cart, quote, String(quantity));
       await persist(added);
       setMessage("");
@@ -963,7 +968,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   async function addItem(item: ItemListItem) {
     if (!cart) return false;
-    const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, "1", true, Boolean(cart.pricingStepDown));
+    const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, "1", true, stepDownLevels(cart));
     const added = addFixedLine(cart, quote);
     await persist(added);
     setConnected(true);
@@ -973,7 +978,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   async function addScale(value: string) {
     if (!cart) return false;
-    const quote = await pricing.resolveVariable(value, cart.customerId, "", Boolean(cart.pricingStepDown));
+    const quote = await pricing.resolveVariable(value, cart.customerId, "", stepDownLevels(cart));
     let named = quote;
     try {
       const page = await items.loadItems({ search: quote.referenceItemNumber, activity: "active", page: 1, pageSize: 25, sort: "number" });
@@ -1255,6 +1260,23 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     }
   }
 
+  /**
+   * «متابعة البيع» (المالك 25 ديسمبر 2026): الزبون أرسل من رقم واتساب غير مسجل ولا يُربط الآن.
+   * البيع يكمل، وزبون هذه الفاتورة (الموجود أو الذي يُدخل بعدها) يُسعَّر أقل بدرجتين حتى يتحقق برسالة من رقم مسجل.
+   */
+  async function continueUnknownWhatsApp() {
+    const current = cart;
+    endAccountLink();
+    if (!current) return;
+    unknownContinueRef.current = current.cartId;
+    if (current.customerId) {
+      await changeCustomer(current.customerId, true, 2);
+      setMessage("متابعة البيع برقم واتساب غير مسجل: التسعير أقل بدرجتين.");
+    } else {
+      setMessage("متابعة البيع برقم واتساب غير مسجل: أي زبون يُدخل في هذه الفاتورة يُسعَّر أقل بدرجتين.");
+    }
+  }
+
   function endAccountLink() {
     pendingLinkRef.current = null;
     setUnlinkedAccount(null);
@@ -1299,7 +1321,10 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       void changeCustomer(null);
       return;
     }
-    void changeCustomer(pricingId);
+    // «متابعة البيع» برقم واتساب غير مسجل في هذه الفاتورة: الزبون غير المتحقق يُسعَّر أقل بدرجتين، والتحقق يلغيها.
+    if (verified) unknownContinueRef.current = "";
+    const unknownContinue = !verified && Boolean(cart) && unknownContinueRef.current === cart?.cartId;
+    void changeCustomer(pricingId, unknownContinue, unknownContinue ? 2 : 1);
   }
 
   function setWalkInCustomer() {
@@ -1599,11 +1624,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     return {
       resolveFixed: (itemId, nextCustomer, quantity) => {
         const line = current.lines.find((item): item is FixedCartLine => item.lineType === "Fixed" && item.itemId === itemId);
-        return pricing.resolveFixed(itemId, nextCustomer, line?.itemNumber ?? "", line?.itemName ?? "", quantity ?? line?.quantity ?? "1", true, Boolean(current.pricingStepDown));
+        return pricing.resolveFixed(itemId, nextCustomer, line?.itemNumber ?? "", line?.itemName ?? "", quantity ?? line?.quantity ?? "1", true, stepDownLevels(current));
       },
       resolveVariable: (entered, nextCustomer) => {
         const line = current.lines.find((item): item is VariableCartLine => item.lineType === "VariableValueByWeight" && item.enteredScaleValue === entered);
-        return pricing.resolveVariable(entered, nextCustomer, line?.referenceItemName ?? "", Boolean(current.pricingStepDown));
+        return pricing.resolveVariable(entered, nextCustomer, line?.referenceItemName ?? "", stepDownLevels(current));
       },
     };
   }
@@ -1624,10 +1649,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     await changeCustomer(cart.customerId);
   }
 
-  async function changeCustomer(customerId: string | null, stepDown = false) {
+  async function changeCustomer(customerId: string | null, stepDown = false, levels = 1) {
     if (!cart) return;
-    // تغيير الزبون أو التحقق منه يعيد التسعير الكامل؛ «الزبون رفض» وحده يُنزله درجة.
-    const base: CartDraft = { ...cart, pricingStepDown: stepDown && Boolean(customerId) };
+    // تغيير الزبون أو التحقق منه يعيد التسعير الكامل؛ «الزبون رفض» يُنزله درجة، و«متابعة البيع» برقم واتساب غير مسجل درجتين.
+    const down = stepDown && Boolean(customerId);
+    const base: CartDraft = { ...cart, pricingStepDown: down, pricingStepLevels: down && levels === 2 ? 2 : undefined };
     const next = await repriceCart(base, customerId, pricingGateway(base));
     await persist(next);
     setMessage(next.status === "NeedsReprice" ? "تعذر إعادة تسعير بعض الأسطر. السلة محفوظة." : "");
@@ -1653,6 +1679,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   applyCounterResultRef.current = (status, recognizedCustomerId, account) => {
     const recognized = recognizedCustomerId && recognizedCustomerId !== "00000000-0000-0000-0000-000000000000" ? recognizedCustomerId : "";
     if (status === "Verified") {
+      unknownContinueRef.current = "";
       membershipSettled.current = true;
       setMembershipOpen(false);
       const current = saleCustomerRef.current;
@@ -2080,6 +2107,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       actions: [
         { label: "ربط", primary: true, disabled: linkBusy, run: () => void linkToCustomer(saleCustomer, true) },
         { label: "زبون آخر", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
+        ...(whatsAppUnknown ? [{ label: "متابعة البيع", disabled: linkBusy, title: "يكمل البيع لهذا الزبون دون ربط الرقم، بتسعير أقل بدرجتين.", run: () => void continueUnknownWhatsApp() }] : []),
         { label: "إلغاء", run: endAccountLink },
       ],
     } : unlinkedAccount && !registerOpen ? {
@@ -2090,6 +2118,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       actions: [
         { label: whatsAppUnknown ? "ربط بزبون موجود" : "ربط بزبون", primary: true, disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: openLinkSearch },
         { label: whatsAppUnknown ? "تسجيل زبون جديد" : "زبون جديد", disabled: !canLinkAccounts || linkBusy, title: linkDenied, run: () => { pendingLinkRef.current = "new"; setEditCustomerId(undefined); setRegisterOpen(true); } },
+        ...(whatsAppUnknown ? [{ label: "متابعة البيع", disabled: linkBusy, title: "يكمل البيع دون ربط الرقم. الزبون الذي يُدخل بعدها يُسعَّر أقل بدرجتين.", run: () => void continueUnknownWhatsApp() }] : []),
         { label: "إلغاء", run: endAccountLink },
       ],
     } : routingPending && !routing.open ? {
@@ -2257,11 +2286,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       {cart.status === "NeedsReprice" ? <p className="status-error">السلة تحتاج إعادة تسعير.</p> : null}
       <div className="pos-info pos-pro" aria-label="بيانات الزبون والتسعير">
         <div className="pos-original-total"><span><Coins className="pos-pro-icon" aria-hidden="true" />المجموع قبل الخصم</span><strong>{formatPosMoney(originalCartTotal(cart))}</strong></div>
-        <div className="pos-customer-cell"><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title="رفض التحقق: تسعير أدنى بدرجة">↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}{membershipMark === "ok" && saleCustomer ? <small className="pos-member-ok-text">نجح التحقق</small> : null}</strong>{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</button><button type="button" className="pos-customer-history" aria-label="مشتريات الزبون السابقة" title="مشتريات الزبون السابقة في كل الفروع" disabled={!saleCustomer || saleCustomer.customerNumber === "1" || saleCustomer.customerNumber === "*"} onClick={() => setPurchasesOpen(true)}><ShoppingBasket aria-hidden="true" /></button><button type="button" className="pos-customer-clear" aria-label="حذف الزبون" title={phone ? "حذف الزبون" : "حذف الزبون (F4)"} aria-keyshortcuts={phone ? undefined : "F4"} disabled={!saleCustomer && !cart.customerId} onClick={setWalkInCustomer}><UserRoundX aria-hidden="true" />{phone ? null : <kbd className="pos-key-hint pos-key-hint-f4" aria-hidden="true">F4</kbd>}</button></div>
+        <div className="pos-customer-cell"><button type="button" className="pos-customer-number" aria-keyshortcuts={phone ? undefined : "F3"} onClick={openCustomerSearch}><span><UserRound className="pos-pro-icon" aria-hidden="true" />رقم الزبون</span><strong title={saleCustomer?.customerNumber ?? ""}>{membershipMark === "ok" ? <i className="pos-member-mark is-ok" aria-label="تم التحقق">✓</i> : null}{membershipMark === "bad" ? <i className="pos-member-mark is-bad" aria-label="فشل التحقق">✕</i> : null}{cart.pricingStepDown && cart.customerId ? <i className="pos-member-mark is-down" aria-label="رفض التحقق: تسعير أدنى" title={stepDownLevels(cart) === 2 ? "رقم واتساب غير مسجل: تسعير أدنى بدرجتين" : "رفض التحقق: تسعير أدنى بدرجة"}>↓</i> : null}{saleCustomer ? (saleCustomer.customerNumber ?? "—") : "—"}{membershipMark === "ok" && saleCustomer ? <small className="pos-member-ok-text">نجح التحقق</small> : null}</strong>{phone ? null : <kbd className="pos-key-hint pos-key-hint-f3" aria-hidden="true">F3</kbd>}</button><button type="button" className="pos-customer-history" aria-label="مشتريات الزبون السابقة" title="مشتريات الزبون السابقة في كل الفروع" disabled={!saleCustomer || saleCustomer.customerNumber === "1" || saleCustomer.customerNumber === "*"} onClick={() => setPurchasesOpen(true)}><ShoppingBasket aria-hidden="true" /></button><button type="button" className="pos-customer-clear" aria-label="حذف الزبون" title={phone ? "حذف الزبون" : "حذف الزبون (F4)"} aria-keyshortcuts={phone ? undefined : "F4"} disabled={!saleCustomer && !cart.customerId} onClick={setWalkInCustomer}><UserRoundX aria-hidden="true" />{phone ? null : <kbd className="pos-key-hint pos-key-hint-f4" aria-hidden="true">F4</kbd>}</button></div>
         <div className="pos-name-cell"><button type="button" onClick={openCustomerSearch} title={saleCustomer?.name ?? "زبون عادي"}><span className="pos-name-label">اسم الزبون:</span> <strong>{saleCustomer?.name ?? (cart.customerId ? "—" : "زبون عادي")}</strong></button></div>
         <div><span>نوع الزبون</span><strong>{regularPricing ? "عادي" : saleCustomer ? (saleCustomer.classificationName || "—") : cart.customerId ? "—" : "عادي"}</strong></div>
         <div><span><Tag className="pos-pro-icon" aria-hidden="true" />التسعيرة</span><strong dir="ltr">{regularPricing ? "Price0" : cart.pricingStepDown && cart.customerId ? (priceTier || "—") : saleCustomer?.priceCode || (cart.customerId ? (priceTier || "—") : "Price0")}</strong></div>
-        <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : cart.pricingStepDown && cart.customerId ? "أقل بدرجة" : saleCustomer.variableValueDiscountPercent}</strong></div>
+        <div><span><Percent className="pos-pro-icon" aria-hidden="true" />الخصم</span><strong>{regularPricing || !saleCustomer ? "0" : cart.pricingStepDown && cart.customerId ? (stepDownLevels(cart) === 2 ? "أقل بدرجتين" : "أقل بدرجة") : saleCustomer.variableValueDiscountPercent}</strong></div>
       </div>
       {routingPending && routing.open && !membershipOpen ? (
         <div className="membership-dialog-backdrop" role="presentation">
@@ -2475,6 +2504,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             <button {...quickSlot("التحقق")} type="button" title="التحقق" onClick={() => setMembershipOpen(true)}><QrCode aria-hidden="true" /><span>التحقق</span></button>
             <button
               {...quickSlot("ربط الحساب")}
+              hidden={!whatsAppOn && !smartMembership.enabled}
               type="button"
               className={linkable ? `pos-link-offer${linkOffer ? " is-on" : ""}` : undefined}
               disabled={!linkable}
@@ -2486,7 +2516,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 setLinkDialog(true);
               }}
             ><Link2 aria-hidden="true" /><span>ربط الحساب</span></button>
-            <button {...quickSlot("إدخال OTP")} hidden={whatsAppOn} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
+            <button {...quickSlot("إدخال OTP")} hidden={whatsAppOn || !smartMembership.enabled} type="button" className={otpLive ? "pos-otp-live" : undefined} title="إدخال الرقم الظاهر تحت رمز بطاقة الزبون (4 خانات)" onClick={() => { setOtpError(""); setOtpOpen(true); }}><KeyRound aria-hidden="true" /><span>إدخال OTP</span></button>
             <button {...quickSlot("إنترنت")} type="button" disabled={!wifi?.canManage} title={wifi?.canManage ? "الإنترنت للزبائن" : "للمدير والمشرف فقط."} onClick={() => setWifiOpen(true)}><Wifi aria-hidden="true" /><span>إنترنت</span></button>
             <button {...quickSlot("حفظ")} type="button" title="حفظ الطلب الحالي" onClick={() => void saveHeldInvoice()}><Save aria-hidden="true" /><span>حفظ</span></button>
             <button {...quickSlot("طباعة ومشاركة")} type="button" title="طباعة ومشاركة" onClick={openInvoicePreview}><Printer aria-hidden="true" /><span>طباعة ومشاركة</span></button>

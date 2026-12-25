@@ -26,6 +26,9 @@ public static class CustomerEndpoints
         group.MapGet("/whatsapp-verification", WhatsAppAvailableAsync);
         group.MapPost("/whatsapp-verification", StartWhatsAppAsync);
         group.MapGet("/whatsapp-verification/{id:guid}", ReadWhatsAppAsync);
+        group.MapGet("/{id:guid}/whatsapp-numbers", WhatsAppNumbersAsync);
+        group.MapPost("/{id:guid}/whatsapp-numbers", AddWhatsAppNumberAsync);
+        group.MapDelete("/{id:guid}/whatsapp-numbers/{numberId:long}", RemoveWhatsAppNumberAsync);
         group.MapGet("/whatsapp-inbox", WhatsAppInboxAsync);
         group.MapPost("/whatsapp-inbox/read", WhatsAppInboxReadAsync);
         app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
@@ -381,13 +384,13 @@ public static class CustomerEndpoints
         }
     }
 
-    private static async Task<IResult> ReadWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, Guid id, CancellationToken cancellationToken)
+    private static async Task<IResult> ReadWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, Guid id, int? wait, CancellationToken cancellationToken)
     {
         var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
         if (caller.Result is not null) return caller.Result;
         try
         {
-            return Results.Ok(await verification.ReadAsync(id, cancellationToken));
+            return Results.Ok(await verification.ReadAsync(id, cancellationToken, waitSeconds: WhatsAppWait(wait)));
         }
         catch (CustomerMasterException exception)
         {
@@ -416,13 +419,13 @@ public static class CustomerEndpoints
     /// Customer: الرقم لزبون مسجل فيدخل البيع. Unknown: غير مسجل، ومعه الرقم وطلب تحقق محفوظ للربط أو التسجيل.
     /// غير ذلك كحالات التحقق (Pending، Offline، Expired، NoNumber).
     /// </summary>
-    private static async Task<IResult> ReadWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, Guid id, CancellationToken cancellationToken)
+    private static async Task<IResult> ReadWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, Guid id, int? wait, CancellationToken cancellationToken)
     {
         var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
         if (caller.Result is not null) return caller.Result;
         try
         {
-            var state = await verification.ReadAsync(id, cancellationToken, save: false);
+            var state = await verification.ReadAsync(id, cancellationToken, save: false, waitSeconds: WhatsAppWait(wait));
             if (state.Status != "Verified" || state.PhoneE164 is not string phone) return Results.Ok(new { status = state.Status });
             if (await customers.FindByWhatsAppAsync(phone, cancellationToken) is Guid customerId)
             {
@@ -451,6 +454,44 @@ public static class CustomerEndpoints
             return Fail(exception);
         }
     }
+
+    private static async Task<IResult> WhatsAppNumbersAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersView, PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        return Results.Ok(await customers.ListWhatsAppNumbersAsync(id, cancellationToken));
+    }
+
+    private static async Task<IResult> AddWhatsAppNumberAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, CustomerWhatsAppNumberBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.CustomersManage, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await customers.AddWhatsAppNumberAsync(caller.UserId, id, request?.Phone, request?.CountryCode, cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> RemoveWhatsAppNumberAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, long numberId, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.CustomersManage, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await customers.RemoveWhatsAppNumberAsync(caller.UserId, id, numberId, cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    /// <summary>مهلة انتظار الرسالة التي تطلبها الشاشة: أقصر من مهلة الموقع، كي يجيب البرنامج قبل أن يملّ المتصفح.</summary>
+    private static int WhatsAppWait(int? wait) => Math.Clamp(wait ?? 0, 0, 6);
 
     private static async Task<IResult> LinkWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, WhatsAppLinkBody? request, CancellationToken cancellationToken)
     {

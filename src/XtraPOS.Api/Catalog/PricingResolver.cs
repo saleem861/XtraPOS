@@ -54,7 +54,8 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
         CancellationToken cancellationToken,
         decimal quantity = 1m,
         bool applySpecial = true,
-        bool stepDown = false)
+        bool stepDown = false,
+        int stepDownLevels = 1)
     {
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
         await connection.OpenAsync(cancellationToken);
@@ -104,9 +105,14 @@ public sealed class PricingResolver(SqlConnectionFactory connections, SyncEndpoi
         if (stepDown && customerId is not null)
         {
             // «توجيه التحقق»: الزبون رفض التحقق الإجباري، فيُسعَّر بالمستوى الأدنى بلا أسعار استثنائية.
-            priceType = await PricingStepDown.LowerTypeAsync(connection, priceType.Value.PriceCode, cancellationToken)
-                ?? await ReadPriceTypeByCodeAsync(connection, DefaultPriceCode, cancellationToken)
-                ?? priceType;
+            // «متابعة البيع» برقم واتساب غير مسجل (المالك 25 ديسمبر 2026) تنزل درجتين.
+            for (var level = 0; level < PricingStepDown.Levels(stepDownLevels); level++)
+            {
+                priceType = await PricingStepDown.LowerTypeAsync(connection, priceType.Value.PriceCode, cancellationToken)
+                    ?? await ReadPriceTypeByCodeAsync(connection, DefaultPriceCode, cancellationToken)
+                    ?? priceType;
+            }
+
             applySpecial = false;
         }
 

@@ -225,6 +225,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «العروض والحزم» وما بيع منها. Same SQL file as central 096. New tables.
     public const string BundleOffersMigrationId = "093_BundleOffers";
     public const string BundleOffersMigrationName = "Bundle offers and offers sold per sale";
+    // أرقام واتساب المربوطة بالزبون. Same SQL file as central 097. New table.
+    public const string CustomerWhatsAppNumbersMigrationId = "094_CustomerWhatsAppNumbers";
+    public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -607,6 +610,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             BundleOffersMigrationId,
             BundleOffersMigrationName,
             "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
+        new(
+            CustomerWhatsAppNumbersMigrationId,
+            CustomerWhatsAppNumbersMigrationName,
+            "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

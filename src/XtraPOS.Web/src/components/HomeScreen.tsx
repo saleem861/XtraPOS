@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { smartMembership } from "../membership/smartMembership";
 import { createPortal } from "react-dom";
 import { MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
@@ -273,7 +274,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canManageStars ? [
       { id: "settings.stars", group: SETTINGS, title: "نجوم الزبائن", icon: Star, open: () => setShowStars(true) },
       { id: "settings.routing", group: SETTINGS, title: "توجيه التحقق", icon: UserCheck, open: () => setShowRouting(true) },
-      { id: "settings.cardDesign", group: SETTINGS, title: "تصميم بطاقة العضوية", icon: WalletCards, open: () => setShowCardDesign(true) },
+      ...(smartMembership.enabled ? [{ id: "settings.cardDesign", group: SETTINGS, title: "تصميم بطاقة العضوية", icon: WalletCards, open: () => setShowCardDesign(true) }] : []),
     ] : []),
     ...(isAdmin ? [{ id: "settings.operationLog", group: SETTINGS, title: "سجل الترحيل", icon: ScrollText, open: () => setShowOperationLog(true) }] : []),
     ...(isAdmin && !session.follower ? [{ id: "settings.central", group: SETTINGS, title: "الربط المركزي", icon: Link2, open: () => setShowCentral(true) }] : []),
@@ -853,7 +854,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 <span><strong>توجيه التحقق</strong></span>
               </button>
             ) : null}
-            {canManageStars ? (
+            {canManageStars && smartMembership.enabled ? (
               <button className="home-nav-card" type="button" data-screen="settings.cardDesign" disabled={pending} onClick={() => setShowCardDesign(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><WalletCards /></span>
                 <span><strong>تصميم بطاقة العضوية</strong></span>
@@ -958,7 +959,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           </button>
         ) : null}
         {/* الموبايل: بطاقة عضوية الموظف نفسه (التي أنشأها بمسح رمز المحل) تفتح من داخل التطبيق ببصمته. */}
-        {onInventory ? (
+        {onInventory && smartMembership.enabled ? (
           <button className="home-nav-card" type="button" onClick={() => window.location.assign(membershipCardFromApp)}>
             <span className="home-nav-icon" aria-hidden="true"><IdCard /></span>
             <span>

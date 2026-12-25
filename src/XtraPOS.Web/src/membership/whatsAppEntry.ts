@@ -15,7 +15,24 @@ export interface WhatsAppEntryCode {
   largeQr: string;
 }
 
-export const WHATSAPP_ENTRY_POLL_MS = 2000;
+/** أول سؤال بعد ظهور الرمز: لا أحد يمسح ويرسل في أقل من ذلك. */
+export const WHATSAPP_ENTRY_POLL_MS = 1000;
+/**
+ * تسريع الاستجابة للمسح (المالك 25 ديسمبر 2026): السؤال ينتظر على الموقع حتى تصل رسالة الزبون (هذه الثواني على الأكثر)،
+ * فيعرف البرنامج بها لحظة وصولها بدل انتظار السؤال التالي.
+ */
+export const WHATSAPP_WAIT_SECONDS = 5;
+
+/** متى السؤال التالي: فوراً تقريباً إن انتظر الموقع فعلاً، وبعد ثانية إن أجاب فوراً (موقع أقدم لا ينتظر، أو لا اتصال). */
+export function nextWhatsAppPollMs(elapsedMs: number, hidden: boolean): number {
+  if (hidden) return WHATSAPP_ENTRY_HIDDEN_POLL_MS;
+  return Math.max(250, 1000 - elapsedMs);
+}
+
+/** ذيل عنوان السؤال: ينتظر الموقع ما دامت الشاشة ظاهرة. */
+export function whatsAppWaitQuery(hidden: boolean): string {
+  return hidden ? "" : `?wait=${WHATSAPP_WAIT_SECONDS}`;
+}
 export const WHATSAPP_ENTRY_HIDDEN_POLL_MS = 5000;
 export const WHATSAPP_ENTRY_RETRY_MS = 30_000;
 
@@ -58,8 +75,9 @@ export function useWhatsAppEntry(session: DeviceSession, onResult: (result: What
 
     async function poll(id: string) {
       let renew = false;
+      const asked = Date.now();
       try {
-        const response = await fetch(`/api/pos/whatsapp-entry/${encodeURIComponent(id)}`, request);
+        const response = await fetch(`/api/pos/whatsapp-entry/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request);
         if (response.ok) {
           const body = await response.json() as { status?: string; customerId?: string; phoneE164?: string; verificationId?: string };
           if (stop) return;
@@ -78,7 +96,7 @@ export function useWhatsAppEntry(session: DeviceSession, onResult: (result: What
       }
       if (stop) return;
       if (renew) void start();
-      else later(() => void poll(id), document.hidden ? WHATSAPP_ENTRY_HIDDEN_POLL_MS : WHATSAPP_ENTRY_POLL_MS);
+      else later(() => void poll(id), nextWhatsAppPollMs(Date.now() - asked, document.hidden));
     }
 
     void start();

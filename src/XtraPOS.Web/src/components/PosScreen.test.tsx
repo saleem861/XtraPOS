@@ -1324,7 +1324,7 @@ describe("دخول الزبون برسالة واتساب", () => {
         return json({ customer });
       }
       if (path.includes("/api/pos/whatsapp-entry/")) {
-        if (answered || !path.endsWith("code-1")) return json({ status: "Pending" });
+        if (answered || !path.includes("code-1")) return json({ status: "Pending" });
         answered = true;
         return json(result);
       }
@@ -1365,6 +1365,17 @@ describe("دخول الزبون برسالة واتساب", () => {
     expect(await screen.findByText("نجح التحقق", {}, { timeout: 4000 })).toBeTruthy();
     expect(server.linkCalls).toEqual(['/api/pos/whatsapp-entry/code-1/link {"customerId":"c9","routing":false}']);
     expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
+  });
+
+  it("lets the cashier continue the sale for a number that is not registered, without linking it", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Unknown", phoneE164: "+970561111111", verificationId: "code-1" }, customer);
+    render(<PosScreen session={session} user={{ ...user, permissions: [...user.permissions, "Customers.Create"] }} onBack={() => undefined} />);
+    await cashier.click(await screen.findByRole("button", { name: "متابعة البيع" }, { timeout: 5000 }));
+    expect(screen.queryByText("رقم واتساب غير مسجل")).toBeNull();
+    expect(screen.getByText(/أي زبون يُدخل في هذه الفاتورة يُسعَّر أقل بدرجتين/)).toBeTruthy();
+    expect(server.linkCalls).toEqual([]);
   });
 });
 

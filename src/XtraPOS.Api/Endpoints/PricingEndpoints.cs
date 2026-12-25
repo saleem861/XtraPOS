@@ -17,6 +17,7 @@ public static class PricingEndpoints
         decimal? quantity,
         bool? applySpecial,
         bool? stepDown,
+        int? stepDownLevels,
         HttpContext http,
         AuthService auth,
         PricingResolver pricing,
@@ -35,7 +36,7 @@ public static class PricingEndpoints
 
         try
         {
-            return Results.Ok(await pricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, quantity ?? 1m, applySpecial ?? true, stepDown ?? false));
+            return Results.Ok(await pricing.ResolveFixedPriceAsync(itemId, customerId, cancellationToken, quantity ?? 1m, applySpecial ?? true, stepDown ?? false, stepDownLevels ?? 1));
         }
         catch (PricingException exception)
         {
@@ -66,7 +67,7 @@ public static class PricingEndpoints
 
         try
         {
-            return Results.Ok(await pricing.ResolveAsync(request?.EnteredScaleValue ?? 0m, request?.CustomerId, cancellationToken, request?.StepDown ?? false));
+            return Results.Ok(await pricing.ResolveAsync(request?.EnteredScaleValue ?? 0m, request?.CustomerId, cancellationToken, request?.StepDown ?? false, stepDownLevels: request?.StepDownLevels ?? 1));
         }
         catch (PricingException exception)
         {
@@ -86,4 +87,5 @@ public sealed class VariableValueRequest
     public decimal? EnteredScaleValue { get; set; }
     public Guid? CustomerId { get; set; }
     public bool? StepDown { get; set; }
+    public int? StepDownLevels { get; set; }
 }
