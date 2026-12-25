@@ -502,6 +502,55 @@ describe("POS cashier screen", () => {
     expect(bodies[0]).toMatch(/"method":"Cash","amount":-10,"tenderedAmount":-10/);
   });
 
+  it("applies «three for ten» by itself, hints what is missing, and refreshes offers the server refused", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const bodies: string[] = [];
+    let price = 10;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/offers/current")) {
+        return json({ now: new Date().toISOString(), offers: [{ offerId: "o1", name: "الثلاثة بعشرة", price, components: [{ quantity: 3, items: [{ itemId: "id-224", itemNumber: "224", itemName: "صنف منخفض" }] }], maxPerSale: null, startDate: "2020-01-01", endDate: "2099-01-01" }] });
+      }
+      if (path.includes("/api/pricing/items/")) {
+        return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 4, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        bodies.push(String(init?.body ?? ""));
+        if (bodies.length === 1) {
+          price = 11;
+          return new Response(JSON.stringify({ code: "OFFERS_CHANGED", message: "تغيّر العرض" }), { status: 409 });
+        }
+        return json({ saleId: "sale-o", saleNumber: 8, total: 11, payments: [{ method: "Cash", amount: 11, tenderedAmount: 11, changeAmount: 0 }], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    // السلة فارغة: عروض اليوم ظاهرة للبائع.
+    expect((await screen.findByLabelText("عروض اليوم")).textContent).toContain("الثلاثة بعشرة");
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    // بقي اثنان: تنبيه وزر يضيفهما.
+    expect((await screen.findByText(/ينقص:/)).textContent).toContain("2");
+    await cashier.click(screen.getByRole("button", { name: "أضف" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "كمية صنف منخفض" }).textContent).toBe("3"));
+    const applied = await screen.findByText("الثلاثة بعشرة");
+    expect(applied.closest(".pos-offer-row")!.textContent).toMatch(/-2/);
+    expect(screen.queryByText(/ينقص:/)).toBeNull();
+
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await cashier.clear(await screen.findByLabelText("المبلغ المستلم"));
+    await cashier.type(screen.getByLabelText("المبلغ المستلم"), "10");
+    await cashier.click(screen.getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0]).toContain('"offers":[{"offerId":"o1","count":1,"discount":2}]');
+    expect(bodies[0]).toMatch(/"method":"Cash","amount":10,/);
+    // تغيّر العرض: السلة بالسعر الجديد، والبائع يعيد التأكيد.
+    await waitFor(() => expect(document.querySelector(".pos-offer-row")!.textContent).toMatch(/-1/));
+  });
+
   it("enables selling even when the cash session cannot be read", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();

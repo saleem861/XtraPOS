@@ -1,5 +1,6 @@
 import { deviceHeaders } from "./client";
 import type { CartDraft } from "../cart/model";
+import { offersJson } from "../cart/offers";
 import type { DeviceSession } from "../types/setup";
 
 /** لم يصل طلب البيع للخادم (لا رد). */
@@ -47,7 +48,7 @@ export function checkoutBody(
   const offlineJson = offline
     ? `,"offline":{"soldAt":${JSON.stringify(offline.soldAt)},"saleNumber":${offline.saleNumber ?? "null"},"cashierUserId":${JSON.stringify(offline.cashierUserId)}}`
     : "";
-  return `{"cartId":"${cart.cartId}","customerId":${cart.customerId ? `"${cart.customerId}"` : "null"},"lines":[${lines.join(",")}],"payments":[${paymentJson.join(",")}]${cart.customerId && cart.pricingStepDown ? `,"pricingStepDown":true` : ""}${offlineJson}}`;
+  return `{"cartId":"${cart.cartId}","customerId":${cart.customerId ? `"${cart.customerId}"` : "null"},"lines":[${lines.join(",")}],"payments":[${paymentJson.join(",")}]${cart.customerId && cart.pricingStepDown ? `,"pricingStepDown":true` : ""}${offersJson(cart)}${offlineJson}}`;
 }
 
 export function createCheckoutClient(session: DeviceSession) {

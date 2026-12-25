@@ -261,6 +261,9 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
           <dl className="cd-facts">
             <div><dt>عدد القطع</dt><dd>{state.pieces}</dd></div>
             {hasDiscount ? <div className="cd-discount-row"><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
+            {(state.offers ?? []).map((offer) => (
+              <div key={offer.name} className="cd-offer-row"><dt>عرض</dt><dd>{offer.name}{offer.count > 1 ? ` × ${offer.count}` : ""}</dd></div>
+            ))}
           </dl>
           <div className="cd-due">
             <span>المطلوب</span>

@@ -134,6 +134,7 @@ public static class SaleCentralRelay
         await EnsureSessionAsync(branch, central, transaction, saleId, cancellationToken);
         await InsertSaleAsync(branch, central, transaction, saleId, cancellationToken);
         await InsertItemsAsync(branch, central, transaction, saleId, cancellationToken);
+        await InsertOffersAsync(branch, central, transaction, saleId, cancellationToken);
         await InsertPaymentsAsync(branch, central, transaction, saleId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -409,6 +410,21 @@ public static class SaleCentralRelay
         }
 
         await insert.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>عروض البيعة (SaleOffers): لأهداف البائعين وتقرير العروض على المركز.</summary>
+    private static async Task InsertOffersAsync(SqlConnection branch, SqlConnection central, SqlTransaction transaction, Guid saleId, CancellationToken cancellationToken)
+    {
+        if (!await XtraPOS.Api.Offers.BundleOfferStore.ReadyAsync(branch, cancellationToken)) return;
+        var offers = await XtraPOS.Api.Offers.BundleOfferStore.ReadSaleOffersAsync(branch, saleId, cancellationToken);
+        if (offers.Count == 0) return;
+        if (!await XtraPOS.Api.Offers.BundleOfferStore.ReadyAsync(central, cancellationToken, transaction))
+        {
+            // البيعة لا تُرسل ناقصة: تنتظر في الطابور حتى يُحدَّث المركز.
+            throw new InvalidOperationException("قاعدة المركز لم تُحدَّث بعد للعروض (الترحيل 096).");
+        }
+
+        await XtraPOS.Api.Offers.BundleOfferStore.InsertSaleOffersAsync(central, transaction, saleId, offers, cancellationToken);
     }
 
     private static async Task InsertItemsAsync(SqlConnection branch, SqlConnection central, SqlTransaction transaction, Guid saleId, CancellationToken cancellationToken)

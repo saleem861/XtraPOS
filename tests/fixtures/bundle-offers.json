@@ -1,0 +1,1290 @@
+[
+ {
+  "name": "three for ten",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "3",
+    "value": "12",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "2",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "2"
+  ]
+ },
+ {
+  "name": "three for ten twice, one left at regular price",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "a "
+    ],
+    "units": "7",
+    "value": "28",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 2,
+    "discount": "4",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "4"
+  ]
+ },
+ {
+  "name": "two of three is not enough",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "2",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0"
+  ]
+ },
+ {
+  "name": "never raises the price",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "3",
+    "value": "9",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0"
+  ]
+ },
+ {
+  "name": "same price is not an offer",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "3",
+    "value": "10",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0"
+  ]
+ },
+ {
+  "name": "two lines of the same item",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "1",
+    "value": "4",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "2",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "2",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "0.6667",
+   "1.3333"
+  ]
+ },
+ {
+  "name": "bundle by barcode ounce",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1360"
+    ],
+    "units": "1",
+    "value": "40",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "8",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "6.6667",
+   "1.3333"
+  ]
+ },
+ {
+  "name": "bundle by scale, exact ounce",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "1",
+    "value": "45",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "527"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "13",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "11.0377",
+   "1.9623"
+  ]
+ },
+ {
+  "name": "scale 4 percent short is accepted",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.96",
+    "value": "43",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "11",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "9.2745",
+   "1.7255"
+  ]
+ },
+ {
+  "name": "scale 6 percent short is refused",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.94",
+    "value": "42",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0",
+   "0"
+  ]
+ },
+ {
+  "name": "extra weight is charged in whole shekels",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "1.5",
+    "value": "67",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "13",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "11.0377",
+   "1.9623"
+  ]
+ },
+ {
+  "name": "scale portions added together",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.5",
+    "value": "22",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.5",
+    "value": "22",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "12",
+    "lines": [
+     0,
+     1,
+     2
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "5.0769",
+   "5.0769",
+   "1.8462"
+  ]
+ },
+ {
+  "name": "dearest item of a group first",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1360"
+    ],
+    "units": "1",
+    "value": "40",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "7",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "527"
+    ],
+    "units": "1",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "8",
+    "lines": [
+     0,
+     2
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "6.6667",
+   "0",
+   "1.3333"
+  ]
+ },
+ {
+  "name": "best saving wins, then the rest",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   },
+   {
+    "offerId": "00000000-0000-0000-0000-000000000003",
+    "name": "O3",
+    "price": 7,
+    "components": [
+     {
+      "quantity": 2,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "5",
+    "value": "20",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "2",
+    "lines": [
+     0
+    ]
+   },
+   {
+    "offerId": "00000000-0000-0000-0000-000000000003",
+    "count": 1,
+    "discount": "1",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "3"
+  ]
+ },
+ {
+  "name": "max per sale",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": 1,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "6",
+    "value": "24",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "2",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "2"
+  ]
+ },
+ {
+  "name": "return of an offer",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "-3",
+    "value": "-12",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": -1,
+    "discount": "-2",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "-2"
+  ]
+ },
+ {
+  "name": "sale and return are separate",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "3",
+    "value": "12",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "-1",
+    "value": "-4",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "2",
+    "lines": [
+     0
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "2",
+   "0"
+  ]
+ },
+ {
+  "name": "manual price line is left out",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "name": "O1",
+    "price": 10,
+    "components": [
+     {
+      "quantity": 3,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [],
+    "units": "0",
+    "value": "0",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "2",
+    "value": "8",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0",
+   "0"
+  ]
+ },
+ {
+  "name": "three items in one bundle",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000004",
+    "name": "O4",
+    "price": 20,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "A",
+        "itemName": "A"
+       }
+      ]
+     },
+     {
+      "quantity": 2,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "B",
+        "itemName": "B"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "D",
+        "itemName": "D"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "B"
+    ],
+    "units": "2",
+    "value": "10",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "A"
+    ],
+    "units": "1",
+    "value": "9",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "D"
+    ],
+    "units": "1",
+    "value": "5.5",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000004",
+    "count": 1,
+    "discount": "4.5",
+    "lines": [
+     0,
+     1,
+     2
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "1.8367",
+   "1.6531",
+   "1.0102"
+  ]
+ },
+ {
+  "name": "fractional ounce offer",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000005",
+    "name": "O5",
+    "price": 12,
+    "components": [
+     {
+      "quantity": 0.25,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "E",
+        "itemName": "E"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.2222",
+    "value": "10",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "E"
+    ],
+    "units": "1",
+    "value": "5",
+    "weighed": false
+   }
+  ],
+  "expected": [],
+  "lineDiscounts": [
+   "0",
+   "0"
+  ]
+ },
+ {
+  "name": "fractional ounce offer, enough weight",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000005",
+    "name": "O5",
+    "price": 12,
+    "components": [
+     {
+      "quantity": 0.25,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "E",
+        "itemName": "E"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1300",
+     "1360"
+    ],
+    "units": "0.2444",
+    "value": "11",
+    "weighed": true
+   },
+   {
+    "numbers": [
+     "E"
+    ],
+    "units": "1",
+    "value": "5",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000005",
+    "count": 1,
+    "discount": "4",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "2.75",
+   "1.25"
+  ]
+ }
+]

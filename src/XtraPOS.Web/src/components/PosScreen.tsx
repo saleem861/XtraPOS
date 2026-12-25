@@ -94,6 +94,9 @@ import { SalesTargetsGauge } from "./SalesTargets";
 import { InventoryScreen } from "./InventoryScreen";
 import { canOpenInventory } from "../inventory/inventoryRules";
 import { QuickItemsStrip } from "./QuickItemsStrip";
+import { ActiveOffersNote, OfferRows } from "./PosOffers";
+import { loadOffers, NO_OFFERS, savedOffers, type SavedOffers } from "../api/offers";
+import { applyOffers, offerHint, runningOffers } from "../cart/offers";
 import { createDeviceSettingsClient, CUSTOMER_DISPLAY_ENABLED, settingValue } from "../api/deviceSettings";
 import { createPricingClient, PricingClientError } from "../api/pricing";
 import { offlineCheckoutClient, offlineItemClient, offlinePricingClient, OFFLINE_SAVED_MESSAGE } from "../offline/offlineSale";
@@ -278,6 +281,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const entryValueRef = useRef("");
   const entryCaretPin = useRef(false);
   const [cart, setCart] = useState<CartDraft | null>(null);
+  // «العروض والحزم»: تُطبَّق على السلة تلقائياً عند كل تغيير (withOffers).
+  const [offers, setOffers] = useState<SavedOffers>(NO_OFFERS);
+  const offersRef = useRef<SavedOffers>(NO_OFFERS);
   const [cartRestore, setCartRestore] = useState<"loading" | "ready" | "unavailable">("loading");
   const [entry, setEntry] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -545,7 +551,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       else if (next.lines.length === 0) note("empty-cart-created");
       else note("restored-cart-applied");
       note("cart-state-set");
-      setCart(next);
+      setCart(withOffers(next));
       note(unavailable ? "cartRestore-set-unavailable" : "cartRestore-set-ready");
       setCartRestore(unavailable ? "unavailable" : "ready");
       if (unavailable) {
@@ -867,8 +873,42 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   }, []);
 
   async function persist(next: CartDraft) {
-    setCart(next);
-    await saveDraft(database, next);
+    const priced = withOffers(next);
+    setCart(priced);
+    await saveDraft(database, priced);
+  }
+
+  function offersNow() {
+    return new Date(Date.now() + offersRef.current.skewMs);
+  }
+
+  function withOffers(next: CartDraft): CartDraft {
+    return applyOffers(next, offersRef.current.offers, offersNow());
+  }
+
+  async function reloadOffers() {
+    const loaded = await loadOffers(session);
+    if (!loaded) return;
+    offersRef.current = loaded;
+    setOffers(loaded);
+  }
+
+  /** زر «أضف» في تنبيه العرض: يضيف الصنف الناقص بكميته. */
+  async function addOfferItem(itemNumber: string, quantity: number) {
+    if (!cart) return;
+    try {
+      const item = await findExactItem(itemNumber);
+      if (!item) { setMessage("الصنف الناقص للعرض غير موجود."); return; }
+      const before = cart.lines.find((line) => line.lineType === "Fixed" && line.itemId === item.itemId && line.priceOverrideMode === "None");
+      const total = before && !isReturnLine(before) ? addDecimals(before.quantity, String(quantity)) : String(quantity);
+      const quote = await pricing.resolveFixed(item.itemId, cart.customerId, item.itemNumber, item.itemName, total, true, Boolean(cart.pricingStepDown));
+      const added = addFixedLine(cart, quote, String(quantity));
+      await persist(added);
+      setMessage("");
+    } catch (error) {
+      setMessage(error instanceof PricingClientError ? error.message : "تعذرت إضافة الصنف.");
+    }
+    focusEntry();
   }
 
   async function refreshConnection() {
@@ -1396,6 +1436,14 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       focusEntry();
     } catch (error) {
       setMessage(error instanceof CheckoutClientError ? error.message : "تعذر إتمام البيع. السلة محفوظة.");
+      if (error instanceof CheckoutClientError && error.code === "OFFERS_CHANGED") {
+        // المجموع تغيّر: يُغلق الدفع ليراجعه البائع، وتُحسب السلة بالعروض الجديدة.
+        setPaying(false);
+        setTendered("");
+        setCashPart("");
+        await reloadOffers();
+        setCart((current) => current && withOffers(current));
+      }
     } finally {
       setCheckoutPending(false);
     }
@@ -1664,6 +1712,26 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       if (armed) window.removeEventListener("pointerdown", armed, true);
     };
   }, [displayEnabled]);
+
+  // العروض: المحفوظ على الجهاز فوراً (تعمل دون اتصال)، ومن الخادم عند الفتح وكل 5 دقائق.
+  useEffect(() => {
+    let stop = false;
+    void savedOffers(session).then((saved) => {
+      if (stop || offersRef.current !== NO_OFFERS || saved.offers.length === 0) return;
+      offersRef.current = saved;
+      setOffers(saved);
+    });
+    void reloadOffers();
+    const timer = window.setInterval(() => void reloadOffers(), 5 * 60_000);
+    return () => { stop = true; window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+  // عرض بدأ أو تغيّر والسلة مفتوحة: يُحسب من جديد، إلا أثناء الدفع فلا يتغيّر المجموع أمام الزبون.
+  const pricingFrozen = paying || creditOpen || checkoutPending;
+  useEffect(() => {
+    if (!pricingFrozen) setCart((current) => current && withOffers(current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offers, pricingFrozen]);
 
   // Customer display on the second screen: same computer, BroadcastChannel, customer-facing fields only.
   const displayState = useMemo(() => buildDisplayState({
@@ -2000,6 +2068,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   if (cartRestore === "loading" || !cart) return <section className="card"><Waiting label="جاري استعادة السلة…" /></section>;
   const totals = cartTotals(cart);
+  const lineOffer = (lineId: string) => (cart.offers ?? []).some((offer) => offer.lineIds.includes(lineId));
   const orderedResults = searchSort ? sortSearchResults(results, searchSort.column, searchSort.direction, (item) => item.resolvedPrice ?? null) : results;
   const shownResults = orderedResults.slice(0, visibleResults);
   const orderedCustomers = customerSort ? sortCustomers(customerResults, customerSort.column, customerSort.direction) : customerResults;
@@ -2249,11 +2318,12 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         </div>
         <div className="pos-cart-rows" ref={cartRegionRef} onScroll={onCartScroll}>
         {cart.lines.length === 0 ? <p className="pos-empty pos-pro">لا توجد أصناف في السلة<small>أدخل رقم الصنف أو امسح الباركود للبدء</small></p> : null}
+        {cart.lines.length === 0 ? <ActiveOffersNote offers={runningOffers(offers.offers, offersNow())} /> : null}
         {cart.lines.map((line) => (
           <div key={line.cartLineId} className={`pos-line${cart.failedLineIds.includes(line.cartLineId) ? " failed" : ""}${isReturnLine(line) ? " is-return" : ""}`} role="row">
             {line.lineType === "Fixed" ? (
               <>
-                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}{isSpecialPriceLine(line) ? <span className="pos-special-badge" role="status">سعر استثنائي</span> : null}</div>
+                <div className="pos-item-name pos-col-item" role="cell"><strong className="pos-item-title">{line.itemName}</strong><span className="pos-item-number">{line.itemNumber}</span><span className="pos-inline-type">عادي</span>{isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}{isSpecialPriceLine(line) ? <span className="pos-special-badge" role="status">سعر استثنائي</span> : null}{lineOffer(line.cartLineId) ? <span className="pos-offer-badge">عرض</span> : null}</div>
                 <div className="pos-col-type" role="cell">عادي</div>
                 <div className="pos-col-qty" role="cell"><QuantityStepper
                   label={line.itemName}
@@ -2275,6 +2345,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                   <span className="pos-item-number">{line.referenceItemNumber}</span>
                   <span className="pos-inline-type">وزن</span>
                   {isReturnLine(line) ? <span className="pos-return-badge">مرتجع</span> : null}
+                  {lineOffer(line.cartLineId) ? <span className="pos-offer-badge">عرض</span> : null}
                   <p className="pos-weight">{roundDecimal(line.weightGrams, 2)} غ للوحدة</p>
                   {line.quantity !== "1" ? <p className="pos-weight">إجمالي الوزن: {roundDecimal(multiplyDecimals(line.weightGrams, line.quantity), 2)} غ</p> : null}
                 </div>
@@ -2296,6 +2367,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
             <div className="pos-col-action" role="cell"><button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void persist(removeLine(cart, line.cartLineId)).then(() => { focusEntry(); window.setTimeout(() => focusEntry(), 0); })}>حذف</button></div>
           </div>
         ))}
+        <OfferRows applied={cart.offers ?? []} hint={offerHint(cart, offers.offers, offersNow())} onAdd={(itemNumber, quantity) => void addOfferItem(itemNumber, quantity)} />
         </div>
       </div>
       {receipt ? (
@@ -2521,6 +2593,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
           canCreate={user.permissions.includes("Credit.Create") || user.permissions.includes("System.Administer")}
           operationId={creditOperationId}
           onDeferredChange={setCreditDeferred}
+          onRefused={() => void reloadOffers().then(() => setCart((current) => current && withOffers(current)))}
           onBack={(posted) => { setCreditOpen(false); setCreditDeferred(""); if (posted) setInvoicePrompt(true); }}
         />
       ) : null}

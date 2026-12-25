@@ -109,7 +109,8 @@ public sealed class CheckoutService(
         CheckoutFault fault,
         CancellationToken cancellationToken,
         bool pricingStepDown = false,
-        OfflineSale? offline = null)
+        OfflineSale? offline = null,
+        IReadOnlyList<XtraPOS.Api.Offers.CheckoutOfferInput>? offers = null)
     {
         // البيع دون اتصال يُقبل من الحاسوب التابع وحده.
         offline = XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null ? null : offline;
@@ -160,6 +161,8 @@ public sealed class CheckoutService(
             return new CheckoutPriceRejected(changes);
         }
 
+        var priced = await XtraPOS.Api.Offers.CheckoutOffers.ApplyAsync(connection, actor, prepared, offers, offline, cancellationToken);
+        prepared = priced.Lines;
         var total = decimal.Round(prepared.Sum(line => line.LineTotal), 4, MidpointRounding.AwayFromZero);
         var normalizedPayments = NormalizePayments(payments, total);
 
@@ -180,6 +183,7 @@ public sealed class CheckoutService(
                     lineNumber++;
                 }
 
+                await XtraPOS.Api.Offers.BundleOfferStore.InsertSaleOffersAsync(session.Connection, session.Transaction, saleId, priced.Offers, token);
                 await FailAsync(fault, CheckoutFault.AfterItems);
                 await FailAsync(fault, CheckoutFault.DuringPayment);
                 foreach (var payment in normalizedPayments)
@@ -665,7 +669,8 @@ public sealed class CheckoutService(
         Guid claimedSessionId,
         IReadOnlyList<CheckoutLine> lines,
         bool requireOpenSession,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<XtraPOS.Api.Offers.CheckoutOfferInput>? offers = null)
     {
         if (lines.Count == 0)
         {
@@ -716,8 +721,9 @@ public sealed class CheckoutService(
                 StatusCodes.Status409Conflict);
         }
 
-        var total = decimal.Round(prepared.Sum(line => line.LineTotal), 4, MidpointRounding.AwayFromZero);
-        return new CreditPreparedSale(sessionId ?? Guid.Empty, total, prepared);
+        var priced = await XtraPOS.Api.Offers.CheckoutOffers.ApplyAsync(connection, actor, prepared, offers, null, cancellationToken);
+        var total = decimal.Round(priced.Lines.Sum(line => line.LineTotal), 4, MidpointRounding.AwayFromZero);
+        return new CreditPreparedSale(sessionId ?? Guid.Empty, total, priced.Lines, priced.Offers);
     }
 
     public async Task PersistCreditAsync(
@@ -745,6 +751,7 @@ public sealed class CheckoutService(
             }
         }
 
+        await XtraPOS.Api.Offers.BundleOfferStore.InsertSaleOffersAsync(connection, transaction, saleId, prepared.Offers ?? [], cancellationToken);
         if (follower is not null)
         {
             // مثل البيع النقدي من الحاسوب التابع: الخصم من رصيد المركز فوراً.
@@ -997,7 +1004,11 @@ public sealed class CheckoutService(
     private static void AddNullableWide(SqlCommand command, string name, decimal? value) =>
         command.Parameters.AddWithValue(name, (object?)value?.ToString("G29", CultureInfo.InvariantCulture) ?? DBNull.Value);
 
-    public sealed record CreditPreparedSale(Guid CashSessionId, decimal Total, IReadOnlyList<PreparedLine> Lines);
+    public sealed record CreditPreparedSale(
+        Guid CashSessionId,
+        decimal Total,
+        IReadOnlyList<PreparedLine> Lines,
+        IReadOnlyList<XtraPOS.Api.Offers.BundleOfferStore.SaleOffer>? Offers = null);
 
     public sealed record PreparedLine(
         Guid SaleItemId,

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Trophy, MessageSquareWarning } from "lucide-react";
+import { CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -40,6 +40,7 @@ import { SalesInquiryScreen } from "./SalesInquiryScreen";
 import { ProfitLossScreen } from "./ProfitLossScreen";
 import { FixedCostsScreen } from "./FixedCostsScreen";
 import { BranchLocationsScreen } from "./BranchLocationsScreen";
+import { OffersScreen } from "./OffersScreen";
 import { SalesTargetsReportScreen, SalesTargetsSettingsScreen } from "./SalesTargets";
 import { ComplaintsBadge, CustomerComplaintsScreen, OPEN_COMPLAINTS } from "./CustomerFeedback";
 import { SecretItemsAlarm } from "./SecretItems";
@@ -114,6 +115,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
   const attendance = useMyAttendance(session, user.userId);
   const [showTargets, setShowTargets] = useState(false);
+  const [showOffers, setShowOffers] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
   const [showComplaints, setShowComplaints] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -207,6 +209,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
     ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
     ...(canViewItems && canManageQuickItems ? [{ id: "items.quick", group: ITEMS, title: "الأصناف السريعة", description: "أزرار الأصناف في شاشة البيع", icon: Zap, open: () => { setShowItems(true); setShowQuickItems(true); } }] : []),
+    ...(canViewItems && isLead ? [{ id: "items.offers", group: ITEMS, title: "العروض والحزم", description: "حزمة أصناف أو كمية بسعر خاص", icon: Gift, open: () => { setShowItems(true); setShowOffers(true); } }] : []),
     ...(canViewItems ? [
       { id: "pos.drawer", group: POS, title: "الجرار", description: "بطاقات الجرار: العد والإرسال والاستقبال", icon: Banknote, open: () => openPos("drawer") },
       { id: "pos.sales", group: POS, title: "المبيعات", description: "مبيعات هذه النقطة", icon: ReceiptText, open: () => openPos("sales") },
@@ -250,6 +253,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       ...(managesAttendance ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
       ...(attendance.mine ? [{ id: "settings.attendance", group: SETTINGS, title: "إعدادات الدوام", icon: CalendarCog, open: () => setAttendanceView("settings") }] : []),
       { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
+      { id: "settings.offers", group: SETTINGS, title: "العروض والحزم", description: "حزمة أصناف أو كمية بسعر خاص", icon: Gift, open: () => setShowOffers(true) },
     ] : []),
     ...(canReviewDrawer && canSeeProfit ? [
       { id: "audit.profit", group: AUDIT, title: "تقرير الربح والخسارة", description: "النتيجة وسببها والتوصية", icon: TrendingUp, open: () => setShowProfitLoss(true) },
@@ -324,6 +328,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowAi(false);
       setAttendanceView(null);
       setShowTargets(false);
+      setShowOffers(false);
       setShowTargetsReport(false);
       setShowComplaints(false);
       setResetOpen(false);
@@ -446,6 +451,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <TransfersScreen key={`${transfersStart}-${openStamp}`} session={session} userName={user.displayName} start={transfersStart} onBack={() => setShowTransfers(false)} />;
   }
 
+  if (showItems && showOffers && isLead) {
+    return <OffersScreen session={session} onBack={() => setShowOffers(false)} />;
+  }
+
   if (showItems && showQuickItems && canManageQuickItems) {
     return <QuickItemsSettingsScreen session={session} onBack={() => setShowQuickItems(false)} />;
   }
@@ -465,6 +474,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
         onBrowse={() => setShowCatalog(true)}
         onAddItem={canCreateItems ? () => setShowAddItem(true) : undefined}
         onQuickItems={canManageQuickItems ? () => setShowQuickItems(true) : undefined}
+        onOffers={isLead ? () => setShowOffers(true) : undefined}
       />
     );
   }
@@ -686,6 +696,10 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <BranchLocationsScreen session={session} context={settingsContext} onBack={() => setShowLocations(false)} />;
   }
 
+  if (showOffers && isLead) {
+    return <OffersScreen session={session} context={settingsContext} onBack={() => setShowOffers(false)} />;
+  }
+
   if (showTargets && isLead) {
     return <SalesTargetsSettingsScreen session={session} context={settingsContext} onBack={() => setShowTargets(false)} />;
   }
@@ -798,6 +812,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 <span>
                   <strong>أهداف البائعين</strong>
                   <small>أهداف الشيفت والموظفين وفترتها</small>
+                </span>
+              </button>
+            ) : null}
+            {isLead ? (
+              <button className="home-nav-card" type="button" data-screen="settings.offers" disabled={pending} onClick={() => setShowOffers(true)}>
+                <span className="home-nav-icon" aria-hidden="true"><Gift /></span>
+                <span>
+                  <strong>العروض والحزم</strong>
+                  <small>حزمة أصناف أو كمية بسعر خاص، وأداء كل عرض</small>
                 </span>
               </button>
             ) : null}

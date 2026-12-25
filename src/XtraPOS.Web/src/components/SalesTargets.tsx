@@ -35,13 +35,15 @@ interface FormState {
   userId: string;
   metric: TargetMetric;
   item: ItemHit | null;
+  /** فارغ = كل العروض. */
+  offerId: string;
   value: string;
   startDate: string;
   endDate: string;
 }
 
 function emptyForm(today: string): FormState {
-  return { scopeType: "Shift", shiftKind: "All", userId: "", metric: "SalesTotal", item: null, value: "", startDate: today, endDate: addDays(today, 7) };
+  return { scopeType: "Shift", shiftKind: "All", userId: "", metric: "SalesTotal", item: null, offerId: "", value: "", startDate: today, endDate: addDays(today, 7) };
 }
 
 /** قيمة الهدف من نص المستخدم: أرقام عربية أو إنجليزية، أكبر من صفر. */
@@ -119,7 +121,8 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
       shiftKind: target.shiftKind ?? "All",
       userId: target.userId ?? "",
       metric: target.metric,
-      item: target.itemId ? { itemId: target.itemId, itemNumber: target.itemNumber ?? "", itemName: target.itemName } : null,
+      offerId: target.metric === "OfferCount" ? target.itemId ?? "" : "",
+      item: target.metric === "ItemQty" && target.itemId ? { itemId: target.itemId, itemNumber: target.itemNumber ?? "", itemName: target.itemName } : null,
       value: String(target.targetValue),
       startDate: target.startDate,
       endDate: target.endDate,
@@ -140,6 +143,7 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
       userId: form.scopeType === "Employee" && form.userId ? form.userId : null,
       metric: form.metric,
       itemId: form.metric === "ItemQty" ? form.item?.itemId ?? null : null,
+      offerId: form.metric === "OfferCount" ? form.offerId || null : null,
       targetValue: value,
       startDate: form.startDate,
       endDate: form.endDate,
@@ -277,6 +281,18 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
             </div>
           ) : null}
 
+          {form.metric === "OfferCount" ? (
+            <label className="st-field">
+              <span>العرض</span>
+              <select value={form.offerId} onChange={(event) => setForm((value) => ({ ...value, offerId: event.target.value }))} aria-label="العرض">
+                <option value="">كل العروض</option>
+                {(config?.offers ?? []).map((offer) => <option key={offer.offerId} value={offer.offerId}>{offer.name}</option>)}
+                {form.offerId && !config?.offers?.some((offer) => offer.offerId === form.offerId) ? <option value={form.offerId}>عرض منتهٍ أو موقوف</option> : null}
+              </select>
+              {config && !config.offers?.length ? <small>لا توجد عروض عاملة. أضف عرضاً من بطاقة «العروض والحزم».</small> : null}
+            </label>
+          ) : null}
+
           <label className="st-field">
             <span>{form.metric === "SalesTotal" ? "المجموع الهدف" : form.metric === "ItemQty" ? "الكمية الهدف" : "العدد الهدف"}</span>
             <input id="st-value" inputMode="decimal" autoComplete="off" value={form.value} onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))} placeholder="0" aria-label="قيمة الهدف" />
@@ -334,7 +350,7 @@ function TargetCard({ target, today, onEdit, onRemove }: { target: SalesTarget; 
   return (
     <article className={`st-card${upcoming ? " is-upcoming" : ""}`}>
       <div className="st-card-main">
-        <strong>{target.metricLabel}{target.metric === "ItemQty" ? `: ${target.itemNumber ?? ""} ${target.itemName ?? ""}` : ""}</strong>
+        <strong>{target.metricLabel}{target.metric === "ItemQty" ? `: ${target.itemNumber ?? ""} ${target.itemName ?? ""}` : target.metric === "OfferCount" ? `: ${target.itemName ?? "كل العروض"}` : ""}</strong>
         <span>{targetWho(target)} · الهدف {formatTargetValue(target.metric, target.targetValue)}</span>
         <small>{target.startDate} ← {target.endDate}{upcoming ? " · لم يبدأ" : ""}</small>
       </div>
@@ -507,7 +523,10 @@ function ReportLine({ row }: { row: ReportRow }) {
       <span role="cell" data-label="الهدف" className="st-row-label">{row.label}</span>
       <span role="cell" data-label="الشيفت / الموظف">{row.scopeType === "Shift" ? `${row.shift ?? ""} · ${row.branchName ?? "—"}` : row.userName ?? "—"}</span>
       <span role="cell" data-label="المطلوب">{formatTargetValue(row.metric, row.target)}</span>
-      <span role="cell" data-label="المنجز">{formatTargetValue(row.metric, row.actual)}</span>
+      <span role="cell" data-label="المنجز">
+        {formatTargetValue(row.metric, row.actual)}
+        {row.offerSales != null && row.actual !== 0 ? <small className="st-row-money"><span>مبيعات {formatTargetValue("SalesTotal", row.offerSales)}</span>{row.offerProfit != null ? <span>ربح {formatTargetValue("SalesTotal", row.offerProfit)}</span> : null}</small> : null}
+      </span>
       <span role="cell" data-label="النسبة" className="st-row-percent">
         <span className="st-gauge-bar"><i style={{ transform: `scaleX(${Math.min(100, row.percent) / 100})` }} /></span>
         <b>{row.achieved ? "✓ " : ""}{row.percent}%</b>

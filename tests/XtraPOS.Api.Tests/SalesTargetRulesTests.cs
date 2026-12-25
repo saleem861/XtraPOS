@@ -42,6 +42,31 @@ public sealed class SalesTargetRulesTests
     }
 
     [Fact]
+    public void Offer_target_counts_one_offer_or_all_and_a_return_comes_off()
+    {
+        var duo = Guid.NewGuid();
+        var three = Guid.NewGuid();
+        var one = Make(ScopeEmployee, "OfferCount", 4m, user: Ali) with { ItemId = duo };
+        var all = Make(ScopeEmployee, "OfferCount", 4m, user: Ali);
+        var events = new List<TargetEvent>
+        {
+            new("OfferCount", BranchA, Ali, At(10), 3m, OfferId: duo, Sales: 120m, Profit: 45m),
+            new("OfferCount", BranchA, Ali, At(11), -1m, OfferId: duo, Sales: -40m, Profit: -15m),
+            new("OfferCount", BranchA, Ali, At(12), 2m, OfferId: three, Sales: 20m),
+            new("OfferCount", BranchA, Sami, At(12), 5m, OfferId: duo, Sales: 200m, Profit: 75m),
+        };
+        var rows = Evaluate([one, all], events, Day, Day, At(20), Evening, []);
+        var single = rows.Single(row => row.TargetId == one.TargetId);
+        Assert.Equal((2m, 80m, 30m), (single.Actual, single.Sales, single.Profit));
+        var total = rows.Single(row => row.TargetId == all.TargetId);
+        Assert.True(total.Achieved);
+        Assert.Equal((4m, 100m), (total.Actual, total.Sales));
+        // تكلفة مجهولة في عرض: لا يُعرض ربح ناقص.
+        Assert.Null(total.Profit);
+        Assert.Equal("عدد العروض المبيوعة", MetricLabel("OfferCount"));
+    }
+
+    [Fact]
     public void Evening_row_waits_for_the_evening_today_and_future_days_are_skipped()
     {
         var target = Make(ScopeShift, "SalesTotal", 100m, ShiftAll);

@@ -27,7 +27,7 @@ export function isSpecialPriceLine(line: CartDraft["lines"][number]) {
 
 export type CustomerDisplayState =
   | { phase: "idle"; business: string; branch: string; memberQr: string }
-  | { phase: "sale"; business: string; branch: string; customerName: string | null; lines: DisplayLine[]; lastLineId: string; pieces: string; beforeDiscount: string; discount: string; total: string }
+  | { phase: "sale"; business: string; branch: string; customerName: string | null; lines: DisplayLine[]; lastLineId: string; pieces: string; beforeDiscount: string; discount: string; total: string; offers?: { name: string; count: number }[] }
   | { phase: "payment"; business: string; branch: string; customerName: string | null; total: string; paid: string; change: string; method: "Cash" | "Card" | "Split" }
   | { phase: "deferred"; business: string; branch: string; customerName: string | null; total: string; deferred: string; paidNow: string }
   | { phase: "thanks"; business: string; branch: string; saleNumber: number; change: string; qr: string; qrLabel: string; at: number };
@@ -107,6 +107,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       beforeDiscount: money(compareDecimals(before, total) > 0 ? before : total),
       discount: money(discount),
       total: money(total),
+      offers: (cart.offers ?? []).filter((offer) => offer.count > 0).map((offer) => ({ name: offer.name, count: offer.count })),
     };
   }
   if (input.receipt && Date.now() - input.receiptAt < THANKS_SECONDS * 1000) {

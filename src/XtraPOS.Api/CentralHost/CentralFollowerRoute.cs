@@ -153,6 +153,8 @@ public sealed record CentralFollowerRoute(
             "/api/attendance",
             // «أهداف البائعين» و«ملاحظات الزبائن»: على المركز أصلاً (الترحيل 088).
             "/api/seller-targets",
+            // «العروض والحزم»: على المركز (الترحيل 096).
+            "/api/offers",
             "/api/customer-feedback",
             // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
             "/api/pos/credit-sales",
