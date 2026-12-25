@@ -279,6 +279,9 @@ public sealed class CentralMigrationRunner
     // أرقام واتساب المربوطة بالزبون. Same SQL file as branch 094. New table.
     public const string CustomerWhatsAppNumbersMigrationId = "097_CentralCustomerWhatsAppNumbers";
     public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
+    // موبايل الموظف لدخوله برسالة واتساب. على المركز وحده.
+    public const string UserMobilePhonesMigrationId = "098_CentralUserMobilePhones";
+    public const string UserMobilePhonesMigrationName = "Employee mobile numbers for WhatsApp sign-in";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -380,6 +383,7 @@ public sealed class CentralMigrationRunner
         (StaffPayMigrationId, StaffPayMigrationName, "XtraPOS.Api.Data.Shared.StaffPay.sql"),
         (BundleOffersMigrationId, BundleOffersMigrationName, "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
         (CustomerWhatsAppNumbersMigrationId, CustomerWhatsAppNumbersMigrationName, "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
+        (UserMobilePhonesMigrationId, UserMobilePhonesMigrationName, "XtraPOS.Api.Data.Shared.UserMobilePhones.sql"),
     ];
 
     private static readonly string ApplicationVersion =

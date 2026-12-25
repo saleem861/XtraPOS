@@ -129,3 +129,30 @@ describe("employee permissions dialog", () => {
     expect(granted).toBe(true);
   });
 });
+
+describe("employee mobile", () => {
+  it("is edited on the central only, and sent only when changed", async () => {
+    const saved: Array<Record<string, unknown>> = [];
+    const employee = { userId: "u1", fullName: "يزن", employeeNumber: "555", username: "555", roleCode: "User", roleName: "مستخدم", isActive: true, mustChangePassword: false, lastLoginAt: null, branches: [], mobilePhone: "0591111111" };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/users/catalog") return new Response(JSON.stringify({ authority: "Central", canManage: true, canReset: true, roles: [{ roleCode: "User", roleName: "مستخدم" }], branches: [] }));
+      if (url === "/api/users/u1") saved.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      if (url.startsWith("/api/users")) return new Response(JSON.stringify({ authority: "Central", count: 1, users: [employee] }));
+      return new Response("{}", { status: 403 });
+    }));
+    render(<UserManagementScreen session={{ deviceId: "d", deviceToken: "t" } as DeviceSession} onHome={() => undefined} onBack={() => undefined} />);
+    const edit = async () => userEvent.click((await screen.findAllByRole("button", { name: /تعديل/ }))[0]);
+    await edit();
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).not.toHaveProperty("mobilePhone");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await edit();
+    const field = screen.getByLabelText(/رقم الموبايل/);
+    await userEvent.clear(field);
+    await userEvent.type(field, "0592222222");
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await vi.waitFor(() => expect(saved).toHaveLength(2));
+    expect(saved[1].mobilePhone).toBe("0592222222");
+  });
+});

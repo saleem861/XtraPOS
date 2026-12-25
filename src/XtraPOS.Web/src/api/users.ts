@@ -22,6 +22,8 @@ export interface ManagedUser {
   isActive: boolean;
   mustChangePassword: boolean;
   lastLoginAt: string | null;
+  /** موبايل الدخول برسالة واتساب؛ على الإدارة المركزية فقط. */
+  mobilePhone?: string | null;
   branches: ManagedBranch[];
 }
 
@@ -65,6 +67,7 @@ export interface UserDraft {
   fullName: string;
   employeeNumber: string;
   username: string;
+  mobilePhone?: string;
   roleCode: string;
   branchIds: string[];
   isActive: boolean;
@@ -131,7 +134,7 @@ export function createUserClient(session: DeviceSession) {
       });
       return readJson<{ user: ManagedUser | null; temporaryPassword: string }>(response, "تعذر إضافة المستخدم.");
     },
-    async update(userId: string, draft: Pick<UserDraft, "fullName" | "employeeNumber" | "username">) {
+    async update(userId: string, draft: Pick<UserDraft, "fullName" | "employeeNumber" | "username" | "mobilePhone">) {
       const response = await fetch(`/api/users/${userId}`, {
         method: "PUT",
         headers: { ...headers, "Content-Type": "application/json" },

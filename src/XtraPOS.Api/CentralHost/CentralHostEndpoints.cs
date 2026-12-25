@@ -16,7 +16,7 @@ namespace XtraPOS.Api.CentralHost;
 /// - ربط الموبايل: دخول مدير ← الفرع الأصيل ← رقم نقطة جديد واسم جديد. بلا نسخ.
 /// - دخول الموظف على الموبايل، ثم الجرد والنواقص على المركز مباشرة عبر نفس نقاط /api/inventory و/api/shortages.
 /// </summary>
-public static class CentralHostEndpoints
+public static partial class CentralHostEndpoints
 {
     /// <param name="centralHostOnly">
     /// true: خادم مركز مستقل (بلا قاعدة فرع، وله شاشة إعداد القاعدة).
@@ -45,6 +45,7 @@ public static class CentralHostEndpoints
         group.MapPost("/install/{code}", RedeemInstallTicket);
         group.MapGet("/install/{code}/app.webmanifest", InstallManifest);
         group.MapPost("/auth/login", LoginAsync);
+        MapStaffPhoneEntry(group);
         group.MapGet("/auth/me", MeAsync);
         group.MapPost("/auth/logout", LogoutAsync);
         group.MapPost("/passkey/register/options", PasskeyRegisterOptionsAsync);
@@ -72,6 +73,7 @@ public static class CentralHostEndpoints
             // الموقع العام مع منصّة: المركز من شركة الجهاز، فالموقع جاهز لربط الموبايل برمز الشركة.
             configured = central is not null || identity.RequiresJoinCode,
             companyJoin = identity.RequiresJoinCode,
+            staffEntry = StaffEntryAvailable(http),
             publicOrigin = settings is null
                 ? CentralHostRules.NormalizeOrigin($"{http.Request.Scheme}://{http.Request.Host}")
                 : await settings.ReadPublicOriginAsync(cancellationToken),
@@ -436,6 +438,7 @@ public static class CentralHostEndpoints
                 .FirstOrDefault(item => item.BranchId == body.BranchId);
             if (branch is null) return Problem("الفرع غير متاح لهذا المدير.", StatusCodes.Status403Forbidden);
             var platform = CentralHostRules.NormalizePlatform(body.Platform);
+            if (grant.Value.PhoneOnly && platform is not ("Android" or "iOS")) return Problem("الربط برسالة واتساب للموبايل فقط.", StatusCodes.Status403Forbidden);
             var (device, token) = await CentralHostIdentity.RegisterAsync(
                 central, branch, body.DeviceName, platform, grant.Value.UserId, cancellationToken, body.PosNumber);
             pairings.Consume(body.PairingToken);
@@ -516,6 +519,8 @@ public static class CentralHostEndpoints
     {
         var grant = pairings.Peek(body?.PairingToken)
             ?? throw new CentralHostException("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
+        // قاعدة خاصة تأخذ بيانات اتصال المركز: للمدير وحده، لا لموظف دخل برقم موبايله.
+        if (grant.PhoneOnly) throw new CentralHostException("إنشاء قاعدة خاصة يحتاج دخول المدير.", StatusCodes.Status403Forbidden);
         if (body!.BranchId == Guid.Empty) throw new CentralHostException("يرجى اختيار الفرع.");
         if (!Guid.TryParse(body.BranchAgentId, out var agentId) || agentId == Guid.Empty)
         {
