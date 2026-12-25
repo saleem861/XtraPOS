@@ -4,7 +4,11 @@
 .cd-brand { display: flex; align-items: baseline; gap: 1vw; }
 .cd-brand strong { font-size: 4.2vh; font-weight: 800; }
 .cd-brand span { font-size: 2.5vh; opacity: 0.85; }
-.cd-hello { display: flex; align-items: center; gap: 0.8vw; padding: 0.8vh 1.4vw; border-radius: 999px; background: rgb(255 255 255 / 14%); font-size: 2.8vh; font-weight: 700; }
+/* اسم الزبون في الشريط: كبير وذهبي ليراه الزبون من بعيد (طلب المالك 26 ديسمبر 2026). */
+.cd-hello { display: flex; align-items: center; gap: 1vw; max-width: 60vw; padding: 1vh 2.2vw; border-radius: 999px; background: linear-gradient(135deg, #ffd768, #f5a623); color: #17324d; font-size: 4.6vh; font-weight: 800; line-height: 1.2; box-shadow: 0 0 0 0.4vh rgb(255 255 255 / 35%), 0 0.6vh 2vh rgb(245 166 35 / 55%); animation: cd-hello-in 0.5s ease-out; }
+.cd-hello svg { flex: none; width: 4.6vh; height: 4.6vh; }
+@keyframes cd-hello-in { from { opacity: 0; transform: scale(0.8); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .cd-hello { animation: none; } }
 
 .cd-idle { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.5vh; background: linear-gradient(160deg, #0b3f6b, #0e4f86); color: #fff; text-align: center; }
 .cd-logo { font-size: 16vh; font-weight: 800; line-height: 1; }
