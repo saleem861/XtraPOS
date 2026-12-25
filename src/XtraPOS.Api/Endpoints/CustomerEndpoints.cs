@@ -424,7 +424,25 @@ public static class CustomerEndpoints
         {
             var state = await verification.ReadAsync(id, cancellationToken, save: false);
             if (state.Status != "Verified" || state.PhoneE164 is not string phone) return Results.Ok(new { status = state.Status });
-            if (await customers.FindByWhatsAppAsync(phone, cancellationToken) is Guid customerId) return Results.Ok(new { status = "Customer", customerId, phoneE164 = phone });
+            if (await customers.FindByWhatsAppAsync(phone, cancellationToken) is Guid customerId)
+            {
+                // زبون مسجل عُرف بهاتفه أو رقمه: رسالته هذه تحقق رقمه، فيُحفظ له واتساب محققاً دون سؤال الكاشير.
+                // تعذر الحفظ لا يمنع دخوله البيع.
+                try
+                {
+                    if (await customers.NeedsWhatsAppConfirmAsync(customerId, phone, cancellationToken))
+                    {
+                        await verification.ReadAsync(id, cancellationToken);
+                        await customers.LinkVerifiedPhoneAsync(caller.UserId, customerId, id, cancellationToken);
+                    }
+                }
+                catch (CustomerMasterException)
+                {
+                }
+
+                return Results.Ok(new { status = "Customer", customerId, phoneE164 = phone });
+            }
+
             await verification.ReadAsync(id, cancellationToken);
             return Results.Ok(new { status = "Unknown", phoneE164 = phone, verificationId = id });
         }
