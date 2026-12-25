@@ -23,6 +23,9 @@ public static class CustomerEndpoints
         group.MapPost("/{id:guid}/activation", ActivationAsync);
         group.MapPost("/phone-verification/send", SendRegistrationAsync);
         group.MapPost("/phone-verification/verify", VerifyRegistrationAsync);
+        group.MapGet("/whatsapp-verification", WhatsAppAvailableAsync);
+        group.MapPost("/whatsapp-verification", StartWhatsAppAsync);
+        group.MapGet("/whatsapp-verification/{id:guid}", ReadWhatsAppAsync);
         group.MapPost("/{id:guid}/phone-verification/send", SendVerificationAsync);
         group.MapPost("/{id:guid}/phone-verification/verify", VerifyPhoneAsync);
         group.MapGet("/{id:guid}/special-prices", ListSpecialPricesAsync);
@@ -328,6 +331,40 @@ public static class CustomerEndpoints
         {
             await verification.VerifyRegistrationAsync(verificationId, request.DestinationE164, request.Otp, cancellationToken);
             return Results.Ok(new { status = "Verified", verificationId });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> WhatsAppAvailableAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        return caller.Result ?? Results.Ok(new { available = await verification.AvailableAsync(cancellationToken) });
+    }
+
+    private static async Task<IResult> StartWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.StartAsync(cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> ReadWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, Guid id, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.ReadAsync(id, cancellationToken));
         }
         catch (CustomerMasterException exception)
         {
