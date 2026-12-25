@@ -17,18 +17,10 @@ const link = "https://app.vellpos.com/?link=XQ-abcdefghijklmnop";
 const card = "https://app.vellpos.com/membership/card/abcdefgh12?s=0a1b";
 
 describe("AndroidStartPage", () => {
-  it("customer: shop code opens the card, staff entry is a separate small button", async () => {
+  it("accepts only the add-phone code", async () => {
     const navigate = vi.fn();
     render(<AndroidStartPage navigate={navigate} />);
-    await scan(card);
-    expect(navigate).toHaveBeenCalledWith("/membership/card/abcdefgh12?s=0a1b");
-    fireEvent.click(screen.getByRole("button", { name: "دخول الموظفين" }));
-    expect(navigate).toHaveBeenLastCalledWith("/?apk=1&staff=1");
-  });
-
-  it("staff: accepts only the add-phone code", async () => {
-    const navigate = vi.fn();
-    render(<AndroidStartPage staff navigate={navigate} />);
+    expect(screen.queryByText("عندي بطاقة من قبل")).toBeNull();
     await scan(card);
     expect(navigate).not.toHaveBeenCalled();
     expect((await screen.findByRole("alert")).textContent).toContain("إضافة موبايل جديد");
