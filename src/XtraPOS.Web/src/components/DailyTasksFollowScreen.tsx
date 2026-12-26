@@ -1,4 +1,4 @@
-import { ChevronDown, Plus, RefreshCw } from "lucide-react";
+import { BarChart3, ChevronDown, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createDailyTasksClient, type DailyTask, type DailyTasksClient, type FollowedDay, type TaskEvent } from "../api/dailyTasks";
 import { clock12, stampIn } from "../attendance/attendanceRules";
@@ -7,6 +7,7 @@ import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { AbsentTools, DecisionButtons, ShiftSummary, UrgentDialog } from "./DailyTaskDecisions";
 import { TaskAnswers, TaskState } from "./DailyTasks";
+import { DailyTasksReportScreen } from "./DailyTasksReportScreen";
 import { DateInput } from "./DateInput";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
@@ -40,6 +41,7 @@ export function DailyTasksFollowScreen({ session, onBack }: { session: DeviceSes
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [urgent, setUrgent] = useState(false);
+  const [report, setReport] = useState(false);
   const [toast, setToast] = useState<SuccessNotice | null>(null);
   const changed = (next: FollowedDay, title: string) => { setData(next); setToast({ id: Date.now(), title }); };
 
@@ -68,6 +70,7 @@ export function DailyTasksFollowScreen({ session, onBack }: { session: DeviceSes
     <button type="button" className={`${tone && value ? tone : ""}${show === key ? " is-on" : ""}`} aria-pressed={show === key} onClick={() => setShow(show === key ? "all" : key)}><small>{label}</small><b>{value}</b></button>
   );
 
+  if (report) return <DailyTasksReportScreen session={session} onBack={() => setReport(false)} />;
   return (
     <section className="card settings-screen daily-screen daily-follow" dir="rtl">
       <ScreenHeader title="متابعة المهمات" onBack={onBack} />
@@ -104,7 +107,10 @@ export function DailyTasksFollowScreen({ session, onBack }: { session: DeviceSes
             {tile("issue", "خلل أو رفض", counts.issues, "is-unable")}
           </div>
           <p className="daily-rate">نسبة الإنجاز: <b>{rate === null ? "لا ينطبق" : `${rate}%`}</b>{rate === null ? "" : ` (${counts.accepted} من ${counts.total} حسب الأوزان)`}{counts.exempt ? ` · معفاة: ${counts.exempt}` : ""}{data.absent.length ? " · من لم يسجل حضوره لا تُحسب مهامه" : ""}</p>
-          {data.enabled && data.day === data.today ? <div className="daily-setup-new"><button type="button" className="ghost-button" onClick={() => setUrgent(true)}><Plus aria-hidden="true" />مهمة طارئة</button></div> : null}
+          <div className="daily-setup-new">
+            {data.enabled && data.day === data.today ? <button type="button" className="ghost-button" onClick={() => setUrgent(true)}><Plus aria-hidden="true" />مهمة طارئة</button> : null}
+            <button type="button" className="ghost-button" onClick={() => setReport(true)}><BarChart3 aria-hidden="true" />تقارير المهمات</button>
+          </div>
           {!rows.length ? <p className="daily-empty">{show === "all" ? `لا توجد مهام يوم ${shortDate(data.day)}.` : "لا شيء هنا."}</p> : null}
           <div className="daily-people">
             {rows.map((row) => <PersonRow key={`${row.key}|${show}`} row={row} data={data} client={client} filter={SHOW[show]} open={show !== "all" || !!person} onChanged={changed} />)}

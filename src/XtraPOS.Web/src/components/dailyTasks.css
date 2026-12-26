@@ -292,3 +292,48 @@ html.is-phone .daily-shift.daily-shift { flex-direction: column; align-items: st
 html.is-phone .daily-shift .daily-shift-actions button, html.is-phone .daily-person-tools.daily-person-tools button { flex: 1 1 140px; }
 html.is-phone .daily-person-tools.daily-person-tools { margin-inline: 8px; }
 html.is-phone .daily-settings .daily-settings-save { justify-self: stretch; }
+
+/* «تقارير المهمات» */
+.daily-tiles.daily-report-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.daily-report-tiles > div { display: grid; align-content: space-between; gap: 2px; padding: 10px 8px; border-radius: 12px; background: #f1f5fa; color: #344054; text-align: center; }
+.daily-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.daily-rate-card { display: grid; gap: 4px; min-width: 0; padding: 14px; border: 1px solid #d9e2ec; border-radius: 14px; background: #fff; }
+.daily-rate-card small { color: #14365c; font-size: 15px; font-weight: 800; }
+.daily-rate-card b { color: var(--ink); font-size: 30px; line-height: 1.2; }
+.daily-rate-card b.is-none { color: #667085; font-size: 22px; }
+.daily-rate-card > span:last-child { color: #475467; font-size: 14px; font-weight: 600; }
+.daily-rate-line { display: block; height: 8px; overflow: hidden; border-radius: 999px; background: #e4e9f0; }
+.daily-rate-line i { display: block; height: 100%; border-radius: 999px; background: var(--xp-primary); }
+.daily-report-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.daily-report-by { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.daily-report-by button { min-height: 44px; padding: 0 16px; border: 1px solid #c7d2e0; border-radius: 999px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer; }
+.daily-report-by button.is-on { border-color: var(--xp-primary); background: var(--xp-primary); color: #fff; }
+.daily-report-bar .daily-refresh { padding: 0 16px; }
+.daily-report-table { display: grid; gap: 6px; }
+.daily-report-row { display: grid; grid-template-columns: minmax(150px, 2.2fr) repeat(7, minmax(0, 1fr)); align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid #e4e9f0; border-radius: 12px; background: #fff; text-align: center; }
+.daily-report-row.is-head { border: 0; background: #f1f5fa; color: #14365c; font-size: 14px; font-weight: 800; }
+.daily-report-row > span { min-width: 0; }
+.daily-report-row > span > small { display: none; }
+.daily-report-row b { font-size: 17px; }
+.daily-report-row .is-late b { color: #b42318; }
+.daily-report-row .is-unable b { color: #93370d; }
+.daily-report-name, .daily-report-row.is-head > span:first-child { text-align: start; }
+.daily-report-name { display: grid; gap: 2px; }
+.daily-report-name strong { overflow-wrap: anywhere; font-size: 16px; }
+.daily-report-name small { color: #667085; font-size: 13px; }
+.daily-report-row > .daily-report-name > small { display: block; }
+@media (max-width: 760px) {
+  .daily-tiles.daily-report-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .daily-rates { grid-template-columns: minmax(0, 1fr); }
+  .daily-report-row.is-head { display: none; }
+  .daily-report-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; }
+  .daily-report-row > .daily-report-name { grid-column: 1 / -1; }
+  .daily-report-row > span > small { display: block; color: #667085; font-size: 12px; font-weight: 700; }
+  .daily-report-bar > * { flex: 1 1 100%; }
+  .daily-report-by { display: flex; flex-wrap: nowrap; }
+  .daily-report-by button { flex: 1 1 0; min-width: 0; padding: 0 4px; font-size: 14px; white-space: nowrap; }
+}
+.daily-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 18px; }
+.daily-link svg { width: 18px; height: 18px; }
+.daily-audit-line { margin: 0; padding: 10px 14px; border: 1px solid #d9e2ec; border-radius: 12px; background: #f6f9fc; color: #344054; font-size: 15px; line-height: 1.7; }
+.daily-audit-line small { display: block; color: #667085; font-size: 13px; }

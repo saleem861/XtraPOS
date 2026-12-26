@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { createDailyTasksClient, type DailyTask, type MyTasks, type TaskSetup } from "../api/dailyTasks";
+import { createDailyTasksClient, type DailyTask, type MyTasks, type TaskRates, type TaskReport, type TaskSetup } from "../api/dailyTasks";
 import { createTaskOutbox, memoryStores, type TaskStores } from "../dailyTasks/taskOutbox";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { LeadAlertBar, TaskReminderBar } from "./DailyTaskAlerts";
 import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
+import { DailyTasksReportScreen, StaffTaskRates } from "./DailyTasksReportScreen";
 import { MyTasksScreen } from "./DailyTasks";
 import { DailyTasksSetupScreen } from "./DailyTasksSetupScreen";
 import { HomeScreen } from "./HomeScreen";
@@ -258,6 +259,80 @@ describe("alerts, absence and the shift summary", () => {
     await waitFor(() => expect(calls.at(-1)!.method).toBe("PUT"));
     // بديل لم يُختر لا يُرسل.
     expect(calls.at(-1)!.body).toMatchObject({ remindMinutes: 15, enabled: false, substitutes: {} });
+  });
+});
+
+describe("reports and links", () => {
+  const rates = (patch: Partial<TaskRates>): TaskRates => ({ due: 10, done: 8, onTime: 7, late: 2, missed: 2, waiting: 0, returned: 0, unable: 1, exempt: 1, issues: 0, delivered: 8, reviewed: 0, completion: 80, commitment: 70, quality: null, coverage: 0, ...patch });
+  const report = (patch: Partial<TaskReport> = {}): TaskReport => ({
+    enabled: true, from: "2026-12-20", to: "2026-12-26", today: "2026-12-26", timeZone: "Asia/Hebron", maxDays: 92, attendance: true, branches: [{ id: "b1", name: "الفرع الاول" }], staff: [{ id: "e1", name: "سامي" }], templates: [{ id: "m1", name: "يومي" }],
+    totals: rates({}), away: 3, people: [{ key: "e1", name: "سامي", branch: "الفرع الاول", rates: rates({}) }], tasks: [{ key: "تنظيف الرصيف", name: "تنظيف الرصيف", branch: null, rates: rates({ due: 4, completion: null }) }],
+    days: [{ key: "2026-12-26", name: "2026-12-26", branch: null, rates: rates({}) }], rows: null, ...patch,
+  });
+
+  it("shows the three rates apart, says not applicable instead of zero, and filters by employee", async () => {
+    const calls = api(() => ({ body: report() }));
+    render(<DailyTasksReportScreen session={session} onBack={() => undefined} />);
+    const cards = within(await screen.findByRole("group", { name: "المؤشرات" }));
+    expect(cards.getByText("80%")).toBeTruthy();
+    expect(cards.getByText("7 من 10 أُنجزت في موعدها")).toBeTruthy();
+    expect(cards.getByText("لا ينطبق")).toBeTruthy();
+    expect(screen.getByText(/المعفاة خارج الحساب: 1\..*من لم يسجل حضوره خارج الحساب: 3/)).toBeTruthy();
+    expect(within(screen.getByRole("table")).getByText("سامي", { selector: "strong" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "حسب المهمة" }));
+    expect(within(screen.getByRole("table")).getByText("تنظيف الرصيف")).toBeTruthy();
+    await userEvent.selectOptions(screen.getByLabelText("الموظف"), "e1");
+    await waitFor(() => expect(calls.at(-1)!.path).toContain("employee=e1"));
+  });
+
+  it("exports one line per task, and writes a formula as text", async () => {
+    const { reportCsv } = await import("../dailyTasks/taskRules");
+    const row = { day: "2026-12-26", branch: "الفرع الاول", employee: "سامي", title: "=1+1", template: "يومي", priority: 1, weight: 1, status: "Done" as const, review: "Approved" as const, late: true, issue: false, away: false,
+      dueAt: null, finishedAt: "2026-12-26T08:00:00Z", doneBy: "سامي", reason: null, reviewedBy: "المدير", reviewNote: "جيد، شكراً" };
+    const lines = reportCsv([row, { ...row, title: "جرد", employee: null, status: "Pending", review: null, away: true }], "Asia/Hebron").split("\r\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0].startsWith("\uFEFFالتاريخ,الفرع,الموظف")).toBe(true);
+    expect(lines[1]).toContain("سامي,'=1+1,يومي,عالية,1,معتمدة,نعم,,نعم");
+    expect(lines[1]).toContain('"جيد، شكراً"'.replace(/"/g, "") );
+    expect(lines[2]).toContain("مهام جماعية,جرد,يومي,عالية,1,لم يداوم,نعم,,لا");
+    const calls = api((call) => ({ body: report({ rows: call.path.includes("detail=true") ? [row] : null }) }));
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() }));
+    render(<DailyTasksReportScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "تصدير إلى Excel" }));
+    await waitFor(() => expect(calls.some((call) => call.path.includes("detail=true"))).toBe(true));
+  });
+
+  it("opens the report from the follow-up screen", async () => {
+    api((call) => ({ body: call.path.includes("/report") ? report() : { enabled: true, now: "2026-12-26T08:00:00Z", today: "2026-12-26", day: "2026-12-26", timeZone: "Asia/Hebron", canDecideOwn: true, branches: [], staff: [], absent: [], left: [], attendance: true, ended: false, substitutes: {}, shifts: [], tasks: [task({})] } }));
+    render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "تقارير المهمات" }));
+    expect(await screen.findByRole("group", { name: "المؤشرات" })).toBeTruthy();
+  });
+
+  it("opens the stocktake from a task linked to it", async () => {
+    api(() => ({ body: mine([task({ title: "جرد النواقص", link: "inventory" })]) }));
+    const open = vi.fn();
+    const Linked = () => {
+      const [client] = useState(() => createDailyTasksClient(session));
+      const [outbox] = useState(() => createTaskOutbox(client, "e1", memoryStores()));
+      return <MyTasksScreen client={client} outbox={outbox} owner="e1" initial={null} onBack={() => undefined} onInventory={open} />;
+    };
+    render(<Linked />);
+    await userEvent.click(await screen.findByText("جرد النواقص"));
+    await userEvent.click(await screen.findByRole("button", { name: "فتح الجرد" }));
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("shows the month's task rates on the audit card for information only, and nothing when there are no tasks", async () => {
+    const calls = api(() => ({ body: report() }));
+    const view = render(<StaffTaskRates session={session} employeeId="e1" month="2026-12" />);
+    expect(await screen.findByText(/للعلم فقط، ولا تدخل في العلامة/)).toBeTruthy();
+    expect(calls[0].path).toContain("from=2026-12-01&to=2026-12-31&employee=e1");
+    view.unmount();
+    api(() => ({ body: report({ totals: rates({ due: 0 }) }) }));
+    const empty = render(<StaffTaskRates session={session} employeeId="e1" month="2026-12" />);
+    await waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled());
+    expect(empty.container.textContent).toBe("");
   });
 });
 

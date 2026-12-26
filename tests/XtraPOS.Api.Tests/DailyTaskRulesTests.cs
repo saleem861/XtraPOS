@@ -201,4 +201,26 @@ public sealed class DailyTaskRulesTests
         Assert.All(DailyTaskPlanner.Plan(Day(), templates, [away with { Off = false }, other], Branches, substitutes).Tasks, task => Assert.Equal(task.OwnerId, task.EmployeeId));
         Assert.Empty(DailyTaskPlanner.Plan(Day(), templates, [away, other with { Off = true }], Branches, substitutes).Tasks);
     }
+
+    private static DailyTaskReport.Row Row(string status, string? review = null, bool late = false, decimal weight = 1, string key = "a") => new(Saturday, key, key, "الأول", "تنظيف", 2, weight, status, review, late, false);
+
+    [Fact]
+    public void The_three_rates_stay_apart_and_say_not_applicable_instead_of_zero()
+    {
+        // مثال المواصفات: عشر مهام متساوية، أُتمت ثمان، سبع منها في وقتها.
+        var ten = Enumerable.Repeat(Row("Done"), 7).Append(Row("Done", late: true)).Append(Row("Pending", late: true)).Append(Row("Unable")).ToList();
+        var rates = DailyTaskReport.Of(ten);
+        Assert.Equal((80m, 70m, null, 0m), (rates.Completion, rates.Commitment, rates.Quality, rates.Coverage));
+        Assert.Equal((10, 8, 2, 2, 1), (rates.Due, rates.Done, rates.Missed, rates.Late, rates.Unable));
+
+        // المعفاة خارج المقام. بانتظار الاعتماد والمرفوضة والمعادة ليست إنجازاً. والجودة مما رُوجع وحده، مع نسبة التغطية.
+        var mixed = DailyTaskReport.Of([Row("Done", "Approved", weight: 3), Row("Done", "Rejected"), Row("Pending", "Returned"), Row("Done", "Waiting"), Row("Done"), Row("Exempt")]);
+        Assert.Equal((5, 2, 1, 1, 1, 2), (mixed.Due, mixed.Done, mixed.Waiting, mixed.Returned, mixed.Exempt, mixed.Missed));
+        Assert.Equal((57.1m, 60m, 60m), (mixed.Completion, mixed.Quality, mixed.Coverage));
+
+        var none = DailyTaskReport.Of([Row("Exempt")]);
+        Assert.Equal((null, null, null, null), (none.Completion, none.Commitment, none.Quality, none.Coverage));
+        // الأقل إنجازاً أولاً.
+        Assert.Equal(["b", "a"], DailyTaskReport.By([Row("Done"), Row("Pending", key: "b")], row => (row.Key, row.Name, null)).Select(group => group.Key));
+    }
 }

@@ -1,4 +1,4 @@
-import type { DailyTask, FieldKind, FieldValue, FieldValues, FollowedDay, MyTasks, TaskDefinition, TaskField, TaskLine, TaskRepeat, TaskTiming, TimingKind } from "../api/dailyTasks";
+import type { DailyTask, ReportRow, FieldKind, FieldValue, FieldValues, FollowedDay, MyTasks, TaskDefinition, TaskField, TaskLine, TaskRepeat, TaskTiming, TimingKind } from "../api/dailyTasks";
 import { clock12, dayIn } from "../attendance/attendanceRules";
 import { normalizeDigits } from "../inventory/inventoryRules";
 
@@ -246,4 +246,36 @@ export function exampleDefinition(): TaskDefinition {
       task("weekly", "تشغيل المولد وفحصه", { priority: 1, repeat: { kind: "week", days: [5] }, fields: [field("match", "عمل المولد", { askReason: true })] }),
     ],
   };
+}
+
+/** نسبة في التقارير: بلا مهام مستحقة أو مراجعة «لا ينطبق»، لا صفر. */
+export const rateText = (value: number | null) => (value === null ? "لا ينطبق" : `${value}%`);
+
+/** حالة المهمة في ملف التصدير بكلمة واحدة، كما يراها المسؤول في المتابعة. */
+export function rowState(row: Pick<ReportRow, "status" | "review" | "away">): string {
+  if (row.status === "Exempt") return "معفاة";
+  if (row.review === "Rejected") return "مرفوضة";
+  if (row.review === "Returned") return "أُعيدت للتصحيح";
+  if (row.review === "Waiting") return "بانتظار الاعتماد";
+  if (row.status === "Done") return row.review === "Approved" ? "معتمدة" : "منجزة";
+  if (row.status === "Unable") return "تعذر التنفيذ";
+  return row.away ? "لم يداوم" : "لم تُنفذ";
+}
+
+const cell = (value: string | number | null | undefined) => {
+  const text = String(value ?? "");
+  // خانة تبدأ بعلامة معادلة تُكتب نصاً، فلا ينفذها برنامج الجداول.
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
+
+/** ملف يفتحه Excel مباشرة بالعربية: سطر لكل مهمة في المدة. */
+export function reportCsv(rows: ReportRow[], timeZone: string): string {
+  const header = ["التاريخ", "الفرع", "الموظف", "المهمة", "النموذج", "الأهمية", "الوزن", "الحالة", "متأخرة", "فيها خلل", "تُحسب", "الموعد", "وقت التنفيذ", "نفذها", "السبب", "المراجع", "ملاحظة المراجع"];
+  const time = (value: string | null) => (value ? clock12(value, timeZone) : "");
+  const lines = rows.map((row) => [
+    row.day, row.branch, row.employee ?? "مهام جماعية", row.title, row.template ?? "", PRIORITY_TEXT[row.priority] ?? row.priority, row.weight, rowState(row), row.late ? "نعم" : "", row.issue ? "نعم" : "",
+    row.away || row.status === "Exempt" ? "لا" : "نعم", time(row.dueAt), time(row.finishedAt), row.doneBy, row.reason, row.reviewedBy, row.reviewNote,
+  ].map(cell).join(","));
+  return "\uFEFF" + [header.join(","), ...lines].join("\r\n");
 }

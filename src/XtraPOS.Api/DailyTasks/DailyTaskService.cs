@@ -105,7 +105,7 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
         var line = definition.Tasks!.FirstOrDefault(task => task.Key == item.TaskKey);
         return new
         {
-            id = (Guid?)item.Id, title = item.Title, details = line?.Details, section = SectionOf(definition, line), priority = item.Priority, weight = item.Weight, status = item.Status, dueKind = item.DueKind,
+            id = (Guid?)item.Id, title = item.Title, details = line?.Details, link = line?.Link, section = SectionOf(definition, line), priority = item.Priority, weight = item.Weight, status = item.Status, dueKind = item.DueKind,
             opensAt = item.OpensAt, dueAt = item.DueAt, late = IsLate(item, day, now), issue = item.Issue, locked = Locked(item, day, now), shared = item.EmployeeId is null,
             employeeId = item.EmployeeId, employeeName = item.EmployeeName,
             // نُقلت إليه أو ينوب فيها عن غيره.
