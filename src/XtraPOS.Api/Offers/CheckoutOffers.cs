@@ -64,8 +64,12 @@ public static class CheckoutOffers
     }
 
     public static bool Same(BundleOfferRules.Result result, IReadOnlyList<CheckoutOfferInput> claimed) =>
-        result.Offers.Count == claimed.Count
-        && result.Offers.All(offer => claimed.Any(entry => entry.OfferId == offer.Offer.OfferId && entry.Count == offer.Count && entry.Discount == offer.Discount));
+        claimed.All(entry => result.Offers.Any(offer => Matches(offer, entry)))
+        // عرض بخصم صفر لا يغيّر المبلغ: شاشة لم تُحدَّث بعد لا تذكره، فلا يُرفض بيعها.
+        && result.Offers.All(offer => offer.Discount == 0m || claimed.Any(entry => Matches(offer, entry)));
+
+    private static bool Matches(BundleOfferRules.Applied offer, CheckoutOfferInput entry) =>
+        entry.OfferId == offer.Offer.OfferId && entry.Count == offer.Count && entry.Discount == offer.Discount;
 
     private static Outcome Priced(List<CheckoutService.PreparedLine> lines, List<BundleOfferRules.Line> engine, BundleOfferRules.Result result)
     {

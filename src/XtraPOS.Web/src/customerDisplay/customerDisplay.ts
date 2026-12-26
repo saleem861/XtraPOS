@@ -111,7 +111,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       beforeDiscount: money(compareDecimals(before, total) > 0 ? before : total),
       discount: money(discount),
       total: money(total),
-      offers: (cart.offers ?? []).filter((offer) => offer.count > 0).map((offer) => ({ name: offer.name, count: offer.count })),
+      offers: (cart.offers ?? []).filter((offer) => offer.count > 0 && offer.discount !== "0").map((offer) => ({ name: offer.name, count: offer.count })),
     };
   }
   if (input.receipt && Date.now() - input.receiptAt < THANKS_SECONDS * 1000) {
