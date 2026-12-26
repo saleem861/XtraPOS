@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DailyTask, TaskField } from "../api/dailyTasks";
-import { answerText, blankTask, completion, copyDefinition, exampleDefinition, missingAnswer, moveTask, orderedTasks, peopleOf, repeatText, sortTasks } from "./taskRules";
+import { answerText, blankTask, completion, copyDefinition, exampleDefinition, missingAnswer, moveTask, pasteTask, peopleOf, repeatText, sortTasks, withSection } from "./taskRules";
 
 const task = (patch: Partial<DailyTask>): DailyTask => ({
   id: "t", title: "مهمة", details: null, section: null, priority: 2, weight: 1, status: "Pending", dueKind: "day", opensAt: null, dueAt: null, late: false, issue: false, locked: false, shared: false,
@@ -34,11 +34,20 @@ describe("daily task rules", () => {
     expect(missingAnswer([field({ kind: "match" })], { f: { text: "bad" } })).toBe("");
   });
 
-  it("moves a task into the section it is dropped on", () => {
+  it("moves a task and keeps its own section, and names sections on the task", () => {
     const [a, b, c] = [{ ...blankTask("one"), key: "a" }, { ...blankTask("one"), key: "b" }, { ...blankTask("two"), key: "c" }];
-    expect(moveTask([a, b, c], "a", "c").map((entry) => [entry.key, entry.section])).toEqual([["b", "one"], ["c", "two"], ["a", "two"]]);
-    const definition = { ...exampleDefinition(), sections: [{ key: "two", name: "" }, { key: "one", name: "" }], tasks: [a, b, c, { ...a, key: "d", section: null }] };
-    expect(orderedTasks(definition).map((entry) => entry.key)).toEqual(["d", "c", "a", "b"]);
+    expect(moveTask([a, b, c], "a", "c").map((entry) => [entry.key, entry.section])).toEqual([["b", "one"], ["c", "two"], ["a", "one"]]);
+    const definition = { ...exampleDefinition(), sections: [{ key: "one", name: "التنظيف" }, { key: "two", name: "الفحص" }], tasks: [a, b, c] };
+    // اسم موجود: يُستعمل قسمه. والقسم الذي لم تبق فيه مهمة يُحذف.
+    const moved = withSection(definition, definition.tasks, "c", " التنظيف ");
+    expect([moved.tasks[2].section, moved.sections.map((section) => section.key)]).toEqual(["one", ["one"]]);
+    const named = withSection(definition, definition.tasks, "a", "النواقص");
+    expect(named.sections.map((section) => section.name)).toEqual(["التنظيف", "الفحص", "النواقص"]);
+    expect(withSection(definition, definition.tasks, "c", null).tasks[2].section).toBeNull();
+    // اللصق في نموذج آخر: يأخذ القسم بالاسم، بمفتاح جديد للمهمة.
+    const pasted = pasteTask({ ...definition, sections: [], tasks: [{ ...a, section: null }] }, { task: c, section: "الفحص" }, "a");
+    expect(pasted.tasks.map((entry) => entry.key === "c")).toEqual([false, false]);
+    expect(pasted.sections.find((section) => section.key === pasted.tasks[1].section)?.name).toBe("الفحص");
   });
 
   it("copies a template with its own task keys", () => {

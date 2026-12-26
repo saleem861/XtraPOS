@@ -1,8 +1,8 @@
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSettings, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
-import { blankDefinition, blankTask, cleanNumber, copiedTask, copyDefinition, copyTask, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, orderedTasks, passedMiddle, pasteTask, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
+import { blankDefinition, blankTask, cleanNumber, copiedTask, copyDefinition, copyTask, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, passedMiddle, pasteTask, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, sectionName, timingText, WEEK, withSection, type CopiedTask } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { Dialog } from "./AttendanceDialogs";
@@ -190,17 +190,24 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
   const [lifted, setLifted] = useState<string | null>(null);
-  const [copied, setCopied] = useState<TaskLine | null>(copiedTask);
+  const [copied, setCopied] = useState<CopiedTask | null>(copiedTask);
   const [note, setNote] = useState("");
+  // زر النسخ يصير علامة صح لثوانٍ: إشارة في مكان الضغطة نفسها أن النسخ تم.
+  const [marked, setMarked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!marked) return;
+    const timer = window.setTimeout(() => setMarked(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [marked]);
   // سحبٌ انتهى للتو: النقرة التي تليه ليست طلب فتح المهمة.
   const moved = useRef(false);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
-  const draft: TemplateDraft = { id: initial.id, name: name.trim(), version: initial.version, definition: { ...definition, tasks: orderedTasks(definition) } };
+  const draft: TemplateDraft = { id: initial.id, name: name.trim(), version: initial.version, definition };
   const dirty = !initial.id || name !== initial.name || JSON.stringify(definition) !== JSON.stringify(initial.definition);
-  const { audience, sections } = definition;
+  const { audience } = definition;
   const setAudience = (patch: Partial<TaskAudience>) => setDefinition((current) => ({ ...current, audience: { ...current.audience, ...patch } }));
-  const setTasks = (change: (tasks: TaskLine[]) => TaskLine[]) => setDefinition((current) => ({ ...current, tasks: change(orderedTasks(current)) }));
+  const setTasks = (change: (tasks: TaskLine[]) => TaskLine[]) => setDefinition((current) => ({ ...current, tasks: change(current.tasks) }));
   const shift = (key: string, by: number) => setTasks((tasks) => { const target = tasks[tasks.findIndex((task) => task.key === key) + by]; return target ? moveTask(tasks, key, target.key) : tasks; });
 
   /**
@@ -249,14 +256,17 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
     shift(key, by);
   }
   function copy(task: TaskLine) {
-    copyTask(task);
-    setCopied(task);
-    setNote(`نُسخت «${task.title}». الصقها هنا أو في نموذج آخر.`);
+    const next = { task, section: sectionName(definition, task.section) };
+    copyTask(next);
+    setCopied(next);
+    // المالك 26 ديسمبر: بلا رسالة، الإشارة على زر النسخ نفسه.
+    setNote("");
+    setMarked(task.key);
   }
-  function paste(section: string | null, after?: string) {
+  function paste(after?: string) {
     if (!copied) return;
-    setDefinition((current) => ({ ...current, tasks: pasteTask(current, copied, section, after) }));
-    setNote(`أُلصقت «${copied.title}».`);
+    setDefinition((current) => pasteTask(current, copied, after));
+    setNote(`أُلصقت «${copied.task.title}».`);
   }
 
   async function save(tomorrow: boolean) {
@@ -264,7 +274,7 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
     setError(await onSave(draft, tomorrow));
   }
 
-  const order = orderedTasks(definition);
+  const order = definition.tasks;
   const row = (task: TaskLine) => {
     const at = order.findIndex((entry) => entry.key === task.key);
     return (
@@ -272,22 +282,19 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
         <button type="button" className="daily-grip" aria-label={`ترتيب ${task.title}: اسحب أو استعمل الأسهم`} onPointerDown={(event) => grab(event, task.key, true)} onKeyDown={(event) => step(event, task.key)}><GripVertical aria-hidden="true" /></button>
         <button type="button" className="daily-line-main" onClick={() => { if (!moved.current) setEditing(task); }}>
           <strong>{task.title}</strong>
-          <small>{[repeatText(task.repeat), timingText(task.timing), proofText(task.fields), task.priority === 1 ? "أهمية عالية" : "", task.hidden ? "مخفية" : ""].filter(Boolean).join(" · ")}</small>
+          <small>{[sectionName(definition, task.section), repeatText(task.repeat), timingText(task.timing), proofText(task.fields), task.priority === 1 ? "أهمية عالية" : "", task.hidden ? "مخفية" : ""].filter(Boolean).join(" · ")}</small>
         </button>
         <span className="daily-line-tools">
           <button type="button" className="daily-tool" aria-label={`رفع ${task.title}`} disabled={at <= 0} onClick={() => shift(task.key, -1)}><ArrowUp aria-hidden="true" /></button>
           <button type="button" className="daily-tool" aria-label={`إنزال ${task.title}`} disabled={at < 0 || at >= order.length - 1} onClick={() => shift(task.key, 1)}><ArrowDown aria-hidden="true" /></button>
-          <button type="button" className="daily-tool" aria-label={`نسخ ${task.title}`} onClick={() => copy(task)}><Copy aria-hidden="true" /></button>
-          {copied ? <button type="button" className="daily-tool" aria-label={`لصق بعد ${task.title}`} onClick={() => paste(task.section, task.key)}><ClipboardPaste aria-hidden="true" /></button> : null}
+          <button type="button" className={`daily-tool${marked === task.key ? " is-copied" : ""}`} aria-label={marked === task.key ? `تم نسخ ${task.title}` : `نسخ ${task.title}`} onClick={() => copy(task)}>{marked === task.key ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}</button>
+          {copied ? <button type="button" className="daily-tool" aria-label={`لصق بعد ${task.title}`} onClick={() => paste(task.key)}><ClipboardPaste aria-hidden="true" /></button> : null}
           <button type="button" className="daily-tool" aria-label={task.hidden ? `إظهار ${task.title}` : `إخفاء ${task.title}`} onClick={() => setTasks((tasks) => tasks.map((entry) => (entry.key === task.key ? { ...entry, hidden: !entry.hidden } : entry)))}>{task.hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}</button>
           <button type="button" className="daily-tool is-danger" aria-label={`حذف ${task.title}`} onClick={() => setTasks((tasks) => tasks.filter((entry) => entry.key !== task.key))}><Trash2 aria-hidden="true" /></button>
         </span>
       </li>
     );
   };
-  const known = new Set(sections.map((section) => section.key));
-  const loose = definition.tasks.filter((task) => !task.section || !known.has(task.section));
-
   return (
     <section className="card settings-screen daily-screen daily-editor" dir="rtl">
       <ScreenHeader title={initial.id ? "تعديل النموذج" : "نموذج جديد"} onBack={() => (dirty ? setLeaving(true) : onCancel())} />
@@ -314,22 +321,10 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
 
         <div className="daily-panel">
           <h3>المهام ({definition.tasks.length})</h3>
-          {loose.length ? <ul className="daily-lines-list">{orderedTasks(definition).filter((task) => loose.includes(task)).map(row)}</ul> : null}
-          {sections.map((section) => (
-            <div key={section.key} className="daily-section">
-              <div className="daily-section-head">
-                <input aria-label="اسم القسم" maxLength={80} value={section.name} placeholder="اسم القسم" onChange={(event) => { const text = event.target.value; setDefinition((current) => ({ ...current, sections: current.sections.map((entry) => (entry.key === section.key ? { ...entry, name: text } : entry)) })); }} />
-                <button type="button" className="daily-tool" aria-label={`إضافة مهمة إلى ${section.name}`} onClick={() => setEditing(blankTask(section.key))}><Plus aria-hidden="true" /></button>
-                {copied ? <button type="button" className="daily-tool" aria-label={`لصق المهمة المنسوخة في ${section.name}`} onClick={() => paste(section.key)}><ClipboardPaste aria-hidden="true" /></button> : null}
-                <button type="button" className="daily-tool is-danger" aria-label={`حذف قسم ${section.name} وإبقاء مهامه`} onClick={() => setDefinition((current) => ({ ...current, sections: current.sections.filter((entry) => entry.key !== section.key), tasks: current.tasks.map((task) => (task.section === section.key ? { ...task, section: null } : task)) }))}><Trash2 aria-hidden="true" /></button>
-              </div>
-              <ul className="daily-lines-list">{definition.tasks.filter((task) => task.section === section.key).map(row)}</ul>
-            </div>
-          ))}
+          <ul className="daily-lines-list">{definition.tasks.map(row)}</ul>
           <div className="daily-setup-new">
-            <button type="button" className="primary-button" onClick={() => setEditing(blankTask(sections.at(-1)?.key ?? null))}><Plus aria-hidden="true" />إضافة مهمة</button>
-            {copied ? <button type="button" className="ghost-button" onClick={() => paste(sections.at(-1)?.key ?? null)}><ClipboardPaste aria-hidden="true" />لصق «{copied.title}»</button> : null}
-            <button type="button" className="ghost-button" onClick={() => setDefinition((current) => ({ ...current, sections: [...current.sections, { key: newFieldKey(), name: "" }] }))}>إضافة قسم</button>
+            <button type="button" className="primary-button" onClick={() => setEditing(blankTask(null))}><Plus aria-hidden="true" />إضافة مهمة</button>
+            {copied ? <button type="button" className="ghost-button" onClick={() => paste()}><ClipboardPaste aria-hidden="true" />لصق «{copied.task.title}»</button> : null}
           </div>
           {note ? <p className="daily-copy-note" role="status">{note}</p> : null}
         </div>
@@ -343,7 +338,7 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
       </div>
       {editing ? (
         <TaskEditor task={editing} setup={setup} definition={definition} onCancel={() => setEditing(null)}
-          onSave={(task) => { setTasks((tasks) => (tasks.some((entry) => entry.key === task.key) ? tasks.map((entry) => (entry.key === task.key ? task : entry)) : [...tasks, task])); setEditing(null); }} />
+          onSave={(task, section) => { setDefinition((current) => withSection(current, current.tasks.some((entry) => entry.key === task.key) ? current.tasks.map((entry) => (entry.key === task.key ? task : entry)) : [...current.tasks, task], task.key, section)); setEditing(null); }} />
       ) : null}
       {previewing ? <PreviewDialog client={client} draft={draft} today={setup.today} onClose={() => setPreviewing(false)} /> : null}
       {leaving ? (
@@ -383,8 +378,9 @@ export function taskProblem(task: TaskLine): string {
   return field ? (field.label.trim() ? `أضف بنود «${field.label}».` : "اكتب اسم كل حقل.") : "";
 }
 
-function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { task: TaskLine; setup: TaskSetup; definition: TaskDefinition; onCancel: () => void; onSave: (task: TaskLine) => void }) {
+function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { task: TaskLine; setup: TaskSetup; definition: TaskDefinition; onCancel: () => void; onSave: (task: TaskLine, section: string | null) => void }) {
   const [task, setTask] = useState(initial);
+  const [section, setSection] = useState(() => sectionName(definition, initial.section) ?? "");
   const [error, setError] = useState("");
   const set = (patch: Partial<TaskLine>) => { setError(""); setTask((current) => ({ ...current, ...patch })); };
   const { repeat, timing } = task;
@@ -394,7 +390,7 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
   function save() {
     const clean: TaskLine = { ...task, title: task.title.trim(), details: task.details?.trim() || null, timing: { ...timing, times: timing.kind === "times" ? [...new Set(times.filter(Boolean))].sort() : null } };
     const problem = taskProblem(clean);
-    if (problem) setError(problem); else onSave(clean);
+    if (problem) setError(problem); else onSave(clean, section.trim() || null);
   }
 
   return (
@@ -436,7 +432,8 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
           <label className="daily-field"><span>الاعتماد</span><select value={task.review ?? "none"} onChange={(event) => set({ review: event.target.value as TaskLine["review"], sample: task.sample || 20 })}>{REVIEW_KINDS.map((entry) => <option key={entry.kind} value={entry.kind}>{entry.label}</option>)}</select></label>
           {task.review === "sample" ? <NumberInput label="نسبة العينة" unit="%" value={task.sample} onChange={(sample) => set({ sample: Math.round(sample ?? 0) })} /> : null}
           <label className="daily-field"><span>تُنفَّذ من شاشة</span><select value={task.link ?? ""} onChange={(event) => set({ link: event.target.value === "inventory" ? "inventory" : null })}><option value="">لا ربط</option><option value="inventory">الجرد (يظهر للموظف زر «فتح الجرد»)</option></select></label>
-          {definition.sections.length ? <label className="daily-field"><span>القسم</span><select value={task.section ?? ""} onChange={(event) => set({ section: event.target.value || null })}><option value="">بلا قسم</option>{definition.sections.map((section) => <option key={section.key} value={section.key}>{section.name || "قسم بلا اسم"}</option>)}</select></label> : null}
+          <label className="daily-field"><span>القسم (اختياري)</span><input list="daily-sections" maxLength={80} value={section} placeholder="مثل: التنظيف" onChange={(event) => setSection(event.target.value)} />
+            <datalist id="daily-sections">{definition.sections.map((entry) => <option key={entry.key} value={entry.name} />)}</datalist></label>
         </div>
 
         <h3>ماذا يعبّئ الموظف؟</h3>
