@@ -15,7 +15,7 @@ public sealed record TaskStaff(
 /// <param name="Start">بداية دوام الفرع ونهايته حسب «إعدادات الدوام» إن وُجد جدول.</param>
 public sealed record TaskBranch(Guid Id, string Name, DateTime? Start = null, DateTime? End = null);
 
-public sealed record TaskTemplate(Guid Id, string Name, Guid VersionId, TaskDefinition Definition);
+public sealed record TaskTemplate(Guid Id, string Name, Guid VersionId, TaskDefinition Definition, bool Urgent = false);
 
 /// <param name="NewDay">ساعة بداية يوم العمل: ما قبلها من فجر اليوم التالي تابع لهذا اليوم.</param>
 public sealed record TaskDay(DateOnly Date, int NewDay, TimeSpan EveningStart, TimeZoneInfo Zone)
@@ -91,7 +91,7 @@ public static class DailyTaskPlanner
                 continue;
             }
 
-            foreach (var person in staff.Where(person => !person.Off && Includes(audience, person)))
+            foreach (var person in staff.Where(person => (!person.Off || template.Urgent) && Includes(audience, person)))
             {
                 // فرعه اليوم إن شمله النموذج. ومن لم يُعرف فرعه بعد يأخذ أول فرع مصرح له في النموذج.
                 var place = person.Home is Guid home ? places.FirstOrDefault(branch => branch.Id == home) : places.FirstOrDefault(branch => person.Branches.Contains(branch.Id));
@@ -136,7 +136,8 @@ public static class DailyTaskPlanner
         var overridden = new List<(PlannedTask, PlannedTask)>();
         var repeated = new List<(PlannedTask, PlannedTask)>();
         var dropped = new HashSet<PlannedTask>(ReferenceEqualityComparer.Instance);
-        foreach (var group in plan.Where(task => task.EmployeeId is not null).GroupBy(task => (task.OwnerId, ArabicSearchNormalizer.NormalizeStrict(task.Line.Title))))
+        // الطارئة طلبها المشرف بنفسه: لا تلغي مهمة من نموذج ولا يلغيها نموذج.
+        foreach (var group in plan.Where(task => task.EmployeeId is not null && !task.Template.Urgent).GroupBy(task => (task.OwnerId, ArabicSearchNormalizer.NormalizeStrict(task.Line.Title))))
         {
             var best = group.OrderByDescending(task => task.Template.Definition.Audience!.Rank).First();
             foreach (var task in group.DistinctBy(task => (task.Template.Id, task.Line.Key)).Where(task => task.Template.Id != best.Template.Id))

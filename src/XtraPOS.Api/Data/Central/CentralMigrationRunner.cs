@@ -285,6 +285,9 @@ public sealed class CentralMigrationRunner
     // «سجل المهمات اليومية». Same SQL file as branch 095. New tables.
     public const string DailyTasksMigrationId = "099_CentralDailyTasks";
     public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
+    // المرحلة الثانية: الصور والاعتماد والمهمة الطارئة. Same SQL file as branch 096.
+    public const string DailyTaskProofMigrationId = "100_CentralDailyTaskProof";
+    public const string DailyTaskProofMigrationName = "Daily task photos, review and exceptions";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -388,6 +391,7 @@ public sealed class CentralMigrationRunner
         (CustomerWhatsAppNumbersMigrationId, CustomerWhatsAppNumbersMigrationName, "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
         (UserMobilePhonesMigrationId, UserMobilePhonesMigrationName, "XtraPOS.Api.Data.Shared.UserMobilePhones.sql"),
         (DailyTasksMigrationId, DailyTasksMigrationName, "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
+        (DailyTaskProofMigrationId, DailyTaskProofMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
     ];
 
     private static readonly string ApplicationVersion =

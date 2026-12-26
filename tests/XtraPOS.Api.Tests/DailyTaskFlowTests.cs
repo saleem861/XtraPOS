@@ -27,6 +27,8 @@ public sealed class DailyTaskFlowTests
 
     private sealed class Desk(FollowerCentralDatabase central, DailyTaskService service)
     {
+        public DailyTaskService Service => service;
+
         public Task<JsonElement> RunAsync(Func<DailyTaskService, Task<object>> action) => central.AsFollowerAsync(async () =>
             JsonDocument.Parse(JsonSerializer.Serialize(await action(service), new JsonSerializerOptions(JsonSerializerDefaults.Web))).RootElement.Clone());
 
@@ -206,6 +208,119 @@ public sealed class DailyTaskFlowTests
         var tomorrow = await desk.RunAsync(service => service.MineAsync(SellerActor, DateOnly.Parse(today).AddDays(1), CancellationToken.None));
         Assert.Equal("تنظيف", Assert.Single(tomorrow.GetProperty("tasks").EnumerateArray()).GetProperty("title").GetString());
         Assert.Equal(count, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskItems;"));
+    }
+
+    private static string Photo(byte seed) => Convert.ToBase64String([0xFF, 0xD8, 0xFF, .. Enumerable.Repeat(seed, 40)]);
+
+    private static Task<JsonElement> DecideAsync(Desk desk, PosDeviceContext actor, bool all, JsonElement task, string action, string? note = null, Guid? employee = null, string? time = null) =>
+        desk.RunAsync(service => service.ManageAsync(actor, all, task.GetProperty("id").GetGuid(), new(action, Guid.NewGuid(), task.GetProperty("version").GetInt32(), note, employee, time), CancellationToken.None));
+
+    [Fact]
+    public async Task A_required_photo_must_arrive_and_is_private_and_a_returned_attempt_is_kept()
+    {
+        if (await OpenAsync("TasksPhoto") is not var (central, desk)) return;
+        await using var _ = central;
+        TaskField photo = new("p", "photo", "صورة الواجهة", true, Min: 1, Max: 2);
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تصوير المحل", photo) with { Review = "all" }, Line("تصوير الخزائن", photo)));
+        var tasks = await desk.TasksAsync(SellerActor);
+        var (task, second) = (tasks.Single(entry => entry.GetProperty("title").GetString() == "تصوير المحل"), tasks.Single(entry => entry.GetProperty("title").GetString() == "تصوير الخزائن"));
+        var id = task.GetProperty("id").GetGuid();
+        Task<JsonElement> UploadAsync(PosDeviceContext actor, Guid item, Guid key, string data) => desk.RunAsync(service => service.UploadAsync(actor, item, new(key, "p", data), CancellationToken.None));
+        Dictionary<string, TaskFieldValue> With(Guid file) => new() { ["p"] = new(List: [file.ToString()]) };
+
+        Assert.Contains("الصورة مطلوبة", (await desk.FailsAsync(() => desk.ActAsync(SellerActor, task, "done"))).Message);
+        var first = Guid.NewGuid();
+        // صورة لم تصل بعد: التسليم مرفوض، فلا يُحتسب إرسال ناقص.
+        Assert.Equal(409, (await desk.FailsAsync(() => desk.ActAsync(SellerActor, task, "done", With(first)))).StatusCode);
+        Assert.Equal(400, (await desk.FailsAsync(() => UploadAsync(SellerActor, id, first, Convert.ToBase64String("<script>alert(1)</script>"u8.ToArray())))).StatusCode);
+        Assert.Equal(404, (await desk.FailsAsync(() => UploadAsync(OtherActor, id, first, Photo(1)))).StatusCode);
+        await UploadAsync(SellerActor, id, first, Photo(1));
+        await UploadAsync(SellerActor, id, first, Photo(1));
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskFiles;"));
+        await desk.ActAsync(SellerActor, task, "done", With(first));
+
+        Task<DailyTaskService.FileContent> FileAsync(PosDeviceContext actor, bool? all) => central.AsFollowerAsync(() => desk.Service.FileAsync(actor, all, first, false, CancellationToken.None));
+        Assert.Equal("image/jpeg", (await FileAsync(SellerActor, null)).Type);
+        await FileAsync(ManagerActor, true);
+        await Assert.ThrowsAsync<DailyTaskException>(() => FileAsync(OtherActor, null));
+        await Assert.ThrowsAsync<DailyTaskException>(() => FileAsync(OtherActor, false));
+        Assert.Equal(409, (await desk.FailsAsync(() => UploadAsync(SellerActor, id, Guid.NewGuid(), Photo(2)))).StatusCode);
+
+        JsonElement Followed(JsonElement day, Guid item) => day.GetProperty("tasks").EnumerateArray().Single(entry => entry.GetProperty("id").GetGuid() == item);
+        var waiting = Followed(await desk.DayAsync(ManagerActor, true), id);
+        Assert.Equal("Waiting", waiting.GetProperty("review").GetString());
+        Assert.Contains("السبب", (await desk.FailsAsync(() => DecideAsync(desk, ManagerActor, true, waiting, "return"))).Message);
+        await DecideAsync(desk, ManagerActor, true, waiting, "return", "الصورة غير واضحة");
+        var returned = (await desk.TasksAsync(SellerActor)).Single(entry => entry.GetProperty("id").GetGuid() == id);
+        Assert.Equal(("Draft", "Returned", "الصورة غير واضحة"), (returned.GetProperty("status").GetString(), returned.GetProperty("review").GetString(), returned.GetProperty("reviewNote").GetString()));
+        var better = Guid.NewGuid();
+        await UploadAsync(SellerActor, id, better, Photo(3));
+        await desk.ActAsync(SellerActor, returned, "done", With(better));
+        var approved = Followed(await DecideAsync(desk, ManagerActor, true, Followed(await desk.DayAsync(ManagerActor, true), id), "approve"), id);
+        Assert.Equal("Approved", approved.GetProperty("review").GetString());
+        Assert.False((await desk.TasksAsync(SellerActor)).Single(entry => entry.GetProperty("id").GetGuid() == id).GetProperty("canUndo").GetBoolean());
+        var events = (await desk.RunAsync(service => service.EventsAsync(ManagerActor, true, id, CancellationToken.None))).GetProperty("events").EnumerateArray().ToList();
+        Assert.Equal(["Done", "Return", "Done", "Approve"], events.Select(entry => entry.GetProperty("action").GetString()!));
+        Assert.Equal(first, Assert.Single(events[0].GetProperty("files").EnumerateArray()).GetGuid());
+
+        // الصورة نفسها لمهمة أخرى: تُقبل ويُنبَّه المراجع.
+        var again = Guid.NewGuid();
+        await UploadAsync(SellerActor, second.GetProperty("id").GetGuid(), again, Photo(1));
+        await desk.ActAsync(SellerActor, second, "done", With(again));
+        var reused = Followed(await desk.DayAsync(ManagerActor, true), second.GetProperty("id").GetGuid());
+        Assert.True(reused.GetProperty("issue").GetBoolean());
+        Assert.True(Assert.Single(reused.GetProperty("files").EnumerateArray()).GetProperty("repeated").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Exempting_postponing_and_reassigning_hold_against_the_template_and_the_supervisor_cannot_decide_his_own()
+    {
+        if (await OpenAsync("TasksDecide") is not var (central, desk)) return;
+        await using var _ = central;
+        await central.ExecuteAsync($"INSERT INTO dbo.UserBranchAccess (UserID, BranchID, IsActive, GrantedAt) VALUES ('{Other}', '{FollowerCentralDatabase.Branch}', 1, SYSUTCDATETIME());");
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("نقل"), Line("إعفاء")));
+        async Task<JsonElement> FindAsync(string title) => (await desk.DayAsync(ManagerActor, true)).GetProperty("tasks").EnumerateArray().Single(entry => entry.GetProperty("title").GetString() == title);
+        await desk.DayAsync(ManagerActor, true);
+
+        await DecideAsync(desk, OtherActor, false, await FindAsync("نقل"), "reassign", "سامي في إجازة", Other);
+        Assert.Equal("نقل", Assert.Single(await desk.TasksAsync(OtherActor)).GetProperty("title").GetString());
+        Assert.Equal("إعفاء", Assert.Single(await desk.TasksAsync(SellerActor)).GetProperty("title").GetString());
+        Assert.Equal(403, (await desk.FailsAsync(async () => await DecideAsync(desk, OtherActor, false, await FindAsync("نقل"), "exempt", "لنفسي"))).StatusCode);
+
+        await DecideAsync(desk, ManagerActor, true, await FindAsync("إعفاء"), "exempt", "انقطاع الماء");
+        Assert.Equal(409, (await desk.FailsAsync(async () => await desk.ActAsync(SellerActor, await FindAsync("إعفاء"), "done"))).StatusCode);
+        await DecideAsync(desk, ManagerActor, true, await FindAsync("إعفاء"), "unexempt");
+        await desk.ActAsync(SellerActor, await FindAsync("إعفاء"), "done");
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskItems;"));
+    }
+
+    [Fact]
+    public async Task An_urgent_task_is_created_once_and_never_listed_as_a_template()
+    {
+        if (await OpenAsync("TasksUrgent") is not var (central, desk)) return;
+        await using var _ = central;
+        DailyTaskService.UrgentRequest request = new(Guid.NewGuid(), "إصلاح التسريب", EmployeeId: Seller, Photo: true);
+        await desk.RunAsync(service => service.UrgentAsync(ManagerActor, true, request, CancellationToken.None));
+        await desk.RunAsync(service => service.UrgentAsync(ManagerActor, true, request, CancellationToken.None));
+        var task = Assert.Single(await desk.TasksAsync(SellerActor));
+        Assert.Equal("photo", Assert.Single(task.GetProperty("fields").EnumerateArray()).GetProperty("kind").GetString());
+        Assert.Empty((await desk.RunAsync(service => service.SetupAsync(ManagerActor, true, CancellationToken.None))).GetProperty("templates").EnumerateArray());
+        // ليث مشرف الفرع الآخر وحده: لا يكلّف موظفاً من غير فروعه.
+        await desk.FailsAsync(() => desk.RunAsync(service => service.UrgentAsync(OtherActor, false, request with { Key = Guid.NewGuid() }, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task Work_done_without_a_connection_keeps_the_device_time_and_the_arrival_time()
+    {
+        if (await OpenAsync("TasksOffline") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تنظيف")));
+        var task = Assert.Single(await desk.TasksAsync(SellerActor));
+        DailyTaskService.ActRequest request = new("done", Guid.NewGuid(), task.GetProperty("version").GetInt32(), AgoSeconds: 3600);
+        for (var times = 0; times < 2; times++) await desk.RunAsync(service => service.ActAsync(SellerActor, task.GetProperty("id").GetGuid(), request, CancellationToken.None));
+        var done = Assert.Single(await desk.TasksAsync(SellerActor));
+        Assert.InRange((done.GetProperty("sentAt").GetDateTime() - done.GetProperty("finishedAt").GetDateTime()).TotalSeconds, 3590, 3610);
+        Assert.Equal(1, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskEvents WHERE Action = N'Done';"));
     }
 
     [Fact]

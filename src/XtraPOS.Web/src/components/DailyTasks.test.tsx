@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { createDailyTasksClient, type DailyTask, type MyTasks, type TaskSetup } from "../api/dailyTasks";
+import { createTaskOutbox, memoryStores, type TaskStores } from "../dailyTasks/taskOutbox";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
 import { MyTasksScreen } from "./DailyTasks";
@@ -16,9 +18,15 @@ const task = (patch: Partial<DailyTask>): DailyTask => ({
 const glass = task({ id: "t2", title: "تفقد الزجاج", fields: [{ key: "g", kind: "match", label: "الزجاج نظيف", required: true, askReason: true }] });
 const mine = (tasks: DailyTask[], patch: Partial<MyTasks> = {}): MyTasks => ({ enabled: true, title: "مهامي اليومية", now: "2026-12-26T08:00:00Z", today: "2026-12-26", day: "2026-12-26", timeZone: "Asia/Hebron", undoMinutes: 10, tasks, ...patch });
 const setup = (patch: Partial<TaskSetup> = {}): TaskSetup => ({
-  settings: { enabled: false, title: "مهامي اليومية" }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
+  settings: { enabled: false, title: "مهامي اليومية", keepDays: 90 }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
   employees: [{ id: "e1", name: "سامي" }], roles: [{ id: "Cashier", name: "كاشير" }], groups: [], warnings: [], saved: null, ...patch,
 });
+
+const Mine = ({ stores = memoryStores() }: { stores?: TaskStores }) => {
+  const [client] = useState(() => createDailyTasksClient(session));
+  const [outbox] = useState(() => createTaskOutbox(client, "e1", stores));
+  return <MyTasksScreen client={client} outbox={outbox} owner="e1" initial={null} onBack={() => undefined} />;
+};
 
 type Call = { path: string; method: string; body: Record<string, any> };
 function api(answer: (call: Call) => { body: unknown; status?: number } | Error | undefined) {
@@ -35,21 +43,26 @@ function api(answer: (call: Call) => { body: unknown; status?: number } | Error 
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
 describe("my daily tasks", () => {
-  it("finishes a simple task with one tap, and a retry after a lost reply keeps the same key", async () => {
+  it("keeps a finished task on the device when the reply is lost, and resends it with the same key", async () => {
     let lost = true;
+    let now = mine([task({})]);
     const calls = api((call) => {
-      if (call.method === "GET") return { body: mine([task({})]) };
+      if (call.method === "GET") return { body: now };
       if (lost) { lost = false; return new TypeError("network"); }
-      return { body: mine([task({ status: "Done", canUndo: true, doneBy: "سامي", finishedAt: "2026-12-26T08:00:00Z", version: 4 })]) };
+      now = mine([task({ status: "Done", canUndo: true, doneBy: "سامي", finishedAt: "2026-12-26T08:00:00Z", version: 4 })]);
+      return { body: now };
     });
-    render(<MyTasksScreen client={createDailyTasksClient(session)} initial={null} onBack={() => undefined} />);
+    render(<Mine />);
     await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: تنظيف الرصيف" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("لم يُسجَّل شيء بعد");
-    await userEvent.click(screen.getByRole("button", { name: "تم التنفيذ: تنظيف الرصيف" }));
+    // لا يُعد منجزاً قبل أن يصل.
+    expect(await screen.findByText("بانتظار المزامنة")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "إلغاء إرسال تنظيف الرصيف" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "إرسال الآن" }));
     expect(await screen.findByRole("button", { name: "تراجع: تنظيف الرصيف" })).toBeTruthy();
     const posts = calls.filter((call) => call.method === "POST");
     expect(posts).toHaveLength(2);
@@ -59,7 +72,7 @@ describe("my daily tasks", () => {
 
   it("wants the reason of a mismatch before finishing", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([glass]) } : { body: mine([{ ...glass, status: "Done" }]) }));
-    render(<MyTasksScreen client={createDailyTasksClient(session)} initial={null} onBack={() => undefined} />);
+    render(<Mine />);
     await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "غير مطابق" }));
@@ -73,12 +86,37 @@ describe("my daily tasks", () => {
 
   it("keeps what was filled as a draft when the window is closed", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([glass]) } : { body: mine([{ ...glass, status: "Draft" }]) }));
-    render(<MyTasksScreen client={createDailyTasksClient(session)} initial={null} onBack={() => undefined} />);
+    render(<Mine />);
     await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
     await userEvent.click(screen.getByRole("button", { name: "مطابق" }));
     await userEvent.click(screen.getByRole("button", { name: "إغلاق" }));
     expect(await screen.findByRole("button", { name: "متابعة" })).toBeTruthy();
     expect(calls.at(-1)!.body).toMatchObject({ action: "draft", values: { g: { text: "ok" } } });
+  });
+});
+
+describe("photo proof", () => {
+  const photo = { key: "p", kind: "photo" as const, label: "صورة الرف", required: true, min: 1, max: 2 };
+  it("asks for the photo, and shows it only on a problem when set so", async () => {
+    const calls = api((call) => (call.method === "GET" ? { body: mine([task({ title: "الرف", fields: [glass.fields[0], { ...photo, onlyIssue: true }] })]) } : { body: mine([]) }));
+    render(<Mine />);
+    await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText(/صورة الرف/)).toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "غير مطابق" }));
+    expect(within(dialog).getByText(/صورة الرف/)).toBeTruthy();
+    await userEvent.type(within(dialog).getByLabelText("سبب الزجاج نظيف"), "مكسور");
+    await userEvent.click(within(dialog).getByRole("button", { name: "تم التنفيذ" }));
+    expect(within(dialog).getByRole("alert").textContent).toContain("صورة الرف");
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+  });
+
+  it("shows a returned task with the correction note first", async () => {
+    api(() => ({ body: mine([task({ title: "أولى" }), task({ id: "t3", title: "الرف", status: "Draft", review: "Returned", reviewNote: "الصورة غير واضحة", reviewedBy: "طارق" })]) }));
+    render(<Mine />);
+    expect(await screen.findByText("طارق: الصورة غير واضحة")).toBeTruthy();
+    expect(screen.getAllByRole("listitem")[0].textContent).toContain("الرف");
+    expect(screen.getByText("مطلوبة للتصحيح")).toBeTruthy();
   });
 });
 
@@ -112,6 +150,34 @@ describe("follow-up", () => {
     expect(await screen.findByRole("button", { name: /المستحقة\s*1/ })).toBeTruthy();
     expect(screen.getByText("لم يحضر بعد")).toBeTruthy();
     expect(screen.getByText("100%")).toBeTruthy();
+  });
+});
+
+describe("decisions", () => {
+  const day = (tasks: DailyTask[]) => ({ ...mine(tasks), canDecideOwn: true, branches: [{ id: "b1", name: "الفرع الاول" }], staff: [{ id: "e1", name: "سامي" }, { id: "e2", name: "ليلى" }], absent: [] });
+  it("does not count a waiting task as done until it is approved", async () => {
+    const calls = api((call) => ({ body: day([task({ status: "Done", review: call.method === "GET" ? "Waiting" : "Approved" })]) }));
+    render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /بانتظار الاعتماد\s*1/ }));
+    expect(screen.getByText("0%")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "اعتماد" }));
+    expect(await screen.findByText("100%")).toBeTruthy();
+    expect(calls.at(-1)).toMatchObject({ path: "/api/daily-tasks/manage/items/t1", body: { action: "approve", version: 3 } });
+  });
+
+  it("moves a task to another employee with a reason, and leaves an exempt one out of the figures", async () => {
+    const calls = api((call) => ({ body: day(call.method === "GET" ? [task({})] : [task({ status: "Exempt" })]) }));
+    render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: /المستحقة\s*1/ }));
+    if (!screen.queryByRole("button", { name: "إجراء تنظيف الرصيف" })) await userEvent.click(screen.getByText("سامي"));
+    await userEvent.click(screen.getByRole("button", { name: "إجراء تنظيف الرصيف" }));
+    await userEvent.click(screen.getByRole("button", { name: "نقل لموظف آخر" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.selectOptions(within(dialog).getByLabelText("إلى"), "e2");
+    await userEvent.type(within(dialog).getByLabelText("سبب النقل"), "مريض");
+    await userEvent.click(within(dialog).getByRole("button", { name: "نقل لموظف آخر" }));
+    expect(await screen.findByRole("button", { name: /المستحقة\s*0/ })).toBeTruthy();
+    expect(calls.at(-1)!.body).toMatchObject({ action: "reassign", employeeId: "e2", note: "مريض" });
   });
 });
 

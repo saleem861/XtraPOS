@@ -23,6 +23,12 @@ export const FIELD_KINDS: { kind: FieldKind; label: string }[] = [
   { kind: "list", label: "قائمة مفتوحة (مثل النواقص)" },
   { kind: "date", label: "تاريخ" },
   { kind: "time", label: "ساعة" },
+  { kind: "photo", label: "صورة" },
+  { kind: "video", label: "فيديو قصير" },
+];
+export const isFile = (kind: FieldKind) => kind === "photo" || kind === "video";
+export const REVIEW_KINDS: { kind: "none" | "issue" | "sample" | "all"; label: string }[] = [
+  { kind: "none", label: "لا يحتاج اعتماداً" }, { kind: "issue", label: "ما فيه خلل أو تأخير" }, { kind: "sample", label: "عينة عشوائية وما فيه خلل" }, { kind: "all", label: "كل مرة" },
 ];
 export const hasOptions = (kind: FieldKind) => ["choice", "multi", "checklist", "inspect"].includes(kind);
 
@@ -37,27 +43,38 @@ export function dueText(task: { dueKind: TimingKind; dueAt: string | null }, day
 export function proofText(fields: TaskField[]): string {
   if (!fields.length) return "تأكيد بضغطة";
   if (fields.length > 1) return `تعبئة ${fields.length} حقول`;
+  if (isFile(fields[0].kind)) return fields[0].onlyIssue ? "صورة عند الخلل" : fields[0].kind === "photo" ? "صورة" : "فيديو";
   return fields[0].kind === "checklist" || fields[0].kind === "inspect" ? "قائمة تحقق" : fields[0].kind === "number" || fields[0].kind === "percent" ? "قياس" : "تعبئة حقل";
 }
 
 export const isOpen = (task: DailyTask) => task.status === "Pending" || task.status === "Draft";
 
-export interface TaskCounts { total: number; done: number; left: number; late: number; unable: number; issues: number }
+/** done: ما سُلّم ولم يُرفض. accepted: منه ما لا ينتظر اعتماداً. */
+export interface TaskCounts { total: number; done: number; accepted: number; waiting: number; returned: number; left: number; late: number; unable: number; issues: number; exempt: number }
 
-export function countTasks(tasks: DailyTask[]): TaskCounts {
+const delivered = (task: DailyTask) => task.status === "Done" && task.review !== "Rejected";
+const accepted = (task: DailyTask) => delivered(task) && task.review !== "Waiting";
+
+/** المعفاة خارج العدد كله. */
+export function countTasks(all: DailyTask[]): TaskCounts {
+  const tasks = all.filter((task) => task.status !== "Exempt");
   return {
     total: tasks.length,
-    done: tasks.filter((task) => task.status === "Done").length,
+    done: tasks.filter(delivered).length,
+    accepted: tasks.filter(accepted).length,
+    waiting: tasks.filter((task) => task.review === "Waiting").length,
+    returned: tasks.filter((task) => task.review === "Returned" && isOpen(task)).length,
+    exempt: all.length - tasks.length,
     left: tasks.filter(isOpen).length,
     late: tasks.filter((task) => isOpen(task) && task.late).length,
     unable: tasks.filter((task) => task.status === "Unable").length,
-    issues: tasks.filter((task) => task.issue).length,
+    issues: tasks.filter((task) => task.issue || task.review === "Rejected").length,
   };
 }
 
-/** المتأخر أولاً، ثم الموعد، ثم الأهمية؛ والمنجز في الآخر. */
+/** المعاد للتصحيح والمتأخر أولاً، ثم الموعد، ثم الأهمية؛ والمنجز في الآخر. */
 export function sortTasks(tasks: DailyTask[]): DailyTask[] {
-  const rank = (task: DailyTask) => (isOpen(task) ? (task.late ? 0 : 1) : task.status === "Unable" ? 2 : 3);
+  const rank = (task: DailyTask) => (isOpen(task) ? (task.late || task.review === "Returned" ? 0 : 1) : task.status === "Unable" ? 2 : 3);
   const due = (task: DailyTask) => (task.dueAt ? Date.parse(task.dueAt) : Number.MAX_SAFE_INTEGER);
   return tasks.map((task, index) => ({ task, index }))
     .sort((left, right) => rank(left.task) - rank(right.task) || due(left.task) - due(right.task) || left.task.priority - right.task.priority || left.index - right.index)
@@ -77,10 +94,11 @@ export interface PersonDay {
   lastAt: string | null;
 }
 
-/** نسبة الإنجاز = أوزان المنجز ÷ أوزان المستحق. لا مهام: لا ينطبق، لا صفر. */
-export function completion(tasks: DailyTask[]): number | null {
+/** نسبة الإنجاز = أوزان المكتمل ÷ أوزان المستحق. ما ينتظر الاعتماد لم يكتمل بعد، والمعفى خارج المقام. لا مهام: لا ينطبق، لا صفر. */
+export function completion(all: DailyTask[]): number | null {
+  const tasks = all.filter((task) => task.status !== "Exempt");
   const total = tasks.reduce((sum, task) => sum + task.weight, 0);
-  return total > 0 ? Math.round((tasks.filter((task) => task.status === "Done").reduce((sum, task) => sum + task.weight, 0) / total) * 100) : null;
+  return total > 0 ? Math.round((tasks.filter(accepted).reduce((sum, task) => sum + task.weight, 0) / total) * 100) : null;
 }
 
 /** سطر لكل موظف، وسطر للمهام الجماعية في كل فرع. من يحتاج تدخلاً أولاً. */
@@ -97,7 +115,7 @@ export function peopleOf(data: Pick<FollowedDay, "absent">, tasks: DailyTask[]):
       lastAt: own.reduce<string | null>((last, task) => (task.finishedAt && (!last || task.finishedAt > last) ? task.finishedAt : last), null),
     };
   });
-  const needs = (row: PersonDay) => (row.absent ? -1 : row.counts.late + row.counts.unable + row.counts.issues);
+  const needs = (row: PersonDay) => (row.absent ? -1 : row.counts.late + row.counts.unable + row.counts.issues + row.counts.waiting);
   return rows.sort((left, right) => needs(right) - needs(left) || left.name.localeCompare(right.name, "ar"));
 }
 
@@ -112,12 +130,19 @@ export function hasProblem(field: TaskField, value: FieldValue | undefined): boo
 }
 export const needsReason = (field: TaskField, value: FieldValue | undefined) => hasProblem(field, value) && (!["confirm", "match"].includes(field.kind) || !!field.askReason);
 
+/** ملف «عند الخلل» لا يظهر ولا يلزم حتى يظهر خلل في بقية الإجابات. */
+export function shownFields(fields: TaskField[], values: FieldValues): TaskField[] {
+  const problem = fields.some((field) => hasProblem(field, values[field.key]));
+  return fields.filter((field) => !field.onlyIssue || problem || !!values[field.key]?.list?.length);
+}
+
 /** ما ينقص قبل «تم التنفيذ»، أو فارغ. */
-export function missingAnswer(fields: TaskField[], values: FieldValues): string {
-  for (const field of fields) {
+export function missingAnswer(all: TaskField[], values: FieldValues): string {
+  for (const field of shownFields(all, values)) {
     const value = values[field.key];
     const answered = field.kind === "checklist" ? field.options!.every((option) => value?.list?.includes(option))
       : field.kind === "inspect" ? field.options!.every((_, index) => !!value?.list?.[index])
+        : isFile(field.kind) ? (value?.list?.length ?? 0) >= (field.min ?? 1)
         : field.kind === "multi" || field.kind === "list" ? value?.list?.some((line) => line.trim()) ?? false
           : !!value?.text?.trim();
     if (field.required && !answered) return `أكمل «${field.label}».`;
@@ -137,6 +162,7 @@ export function answerText(field: TaskField, value: FieldValue | undefined): str
     const bad = (field.options ?? []).filter((_, index) => value.list?.[index] === "bad");
     return (bad.length ? `خلل: ${bad.join("، ")}` : "كل البنود سليمة") + reason;
   }
+  if (isFile(field.kind)) return `${value.list?.length ?? 0} ${field.kind === "photo" ? "صورة" : "فيديو"}`;
   if (field.kind === "checklist") return `${value.list?.length ?? 0} من ${field.options?.length ?? 0}`;
   if (value.list) return value.list.join("، ") || "—";
   if (field.kind === "percent") return `${value.text}%${reason}`;
@@ -164,7 +190,7 @@ const newKey = () => crypto.randomUUID();
 export const newFieldKey = () => newKey().slice(0, 8);
 
 export const blankTask = (section: string | null = null): TaskLine => ({
-  key: newKey(), section, title: "", details: null, priority: 2, weight: 1, hidden: false, repeat: { kind: "daily" }, timing: { kind: "day" }, grace: 0, fields: [],
+  key: newKey(), section, title: "", details: null, priority: 2, weight: 1, hidden: false, repeat: { kind: "daily" }, timing: { kind: "day" }, grace: 0, fields: [], review: "none", sample: 20,
 });
 
 export const blankDefinition = (): TaskDefinition => ({ audience: { mode: "Each", branches: [], employees: [], roles: [], groups: [], shift: "all" }, sections: [], tasks: [] });

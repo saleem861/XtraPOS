@@ -231,6 +231,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «سجل المهمات اليومية»: للجهاز الواحد بلا مركز. Same SQL file as central 099. New tables.
     public const string DailyTasksMigrationId = "095_DailyTasks";
     public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
+    // المرحلة الثانية: الصور والاعتماد والمهمة الطارئة. Same SQL file as central 100.
+    public const string DailyTaskProofMigrationId = "096_DailyTaskProof";
+    public const string DailyTaskProofMigrationName = "Daily task photos, review and exceptions";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -621,6 +624,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             DailyTasksMigrationId,
             DailyTasksMigrationName,
             "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
+        new(
+            DailyTaskProofMigrationId,
+            DailyTaskProofMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

@@ -30,17 +30,26 @@ public sealed record TaskRepeat(string? Kind, List<int>? Days = null, int? Every
 /// <param name="Minutes">times: تُفتح قبل الموعد بكم دقيقة (null: في أي وقت). start: المهلة بعد البداية. end: كم دقيقة قبل النهاية.</param>
 public sealed record TaskTiming(string? Kind, List<string>? Times = null, int? Minutes = null);
 
-/// <param name="Kind">confirm، match، choice، multi، checklist، inspect، number، percent، text، long، list، date، time.</param>
+/// <param name="Kind">confirm، match، choice، multi، checklist، inspect، number، percent، text، long، list، date، time، photo، video.</param>
+/// <param name="Min">الحد الأدنى للقيمة، أو أقل عدد من الصور في photo وvideo. وMax كذلك.</param>
+/// <param name="Gallery">photo وvideo: يُسمح بالاختيار من المعرض. وإلا تصوير مباشر.</param>
+/// <param name="OnlyIssue">photo وvideo: يُطلب فقط عند وجود خلل في إجابات المهمة.</param>
 /// <param name="AskReason">confirm وmatch: السبب إلزامي عند «لا» أو «غير مطابق».</param>
-public sealed record TaskField(string? Key, string? Kind, string? Label, bool Required = false, List<string>? Options = null, string? Unit = null, decimal? Min = null, decimal? Max = null, bool AskReason = false);
+public sealed record TaskField(string? Key, string? Kind, string? Label, bool Required = false, List<string>? Options = null, string? Unit = null, decimal? Min = null, decimal? Max = null, bool AskReason = false,
+    bool Gallery = false, bool OnlyIssue = false)
+{
+    public bool IsFile => Kind is "photo" or "video";
+}
 
+/// <param name="Review">none: لا اعتماد. all: كل تسليم. issue: ما فيه خلل أو تأخير. sample: نسبة Sample% عشوائية مع كل ما فيه خلل.</param>
 public sealed record TaskLine(
-    Guid Key, string? Section, string? Title, string? Details, int Priority, decimal Weight, bool Hidden, TaskRepeat? Repeat, TaskTiming? Timing, int Grace, List<TaskField>? Fields);
+    Guid Key, string? Section, string? Title, string? Details, int Priority, decimal Weight, bool Hidden, TaskRepeat? Repeat, TaskTiming? Timing, int Grace, List<TaskField>? Fields,
+    string? Review = null, int Sample = 0);
 
 /// <summary>ما يُحفظ في كل إصدار من النموذج. لا بند ثابت في البرنامج: كل شيء من هنا.</summary>
 public sealed record TaskDefinition(TaskAudience? Audience, List<TaskSection>? Sections, List<TaskLine>? Tasks)
 {
-    public static readonly string[] FieldKinds = ["confirm", "match", "choice", "multi", "checklist", "inspect", "number", "percent", "text", "long", "list", "date", "time"];
+    public static readonly string[] FieldKinds = ["confirm", "match", "choice", "multi", "checklist", "inspect", "number", "percent", "text", "long", "list", "date", "time", "photo", "video"];
     private static readonly string[] WithOptions = ["choice", "multi", "checklist", "inspect"];
 
     // العربية تُحفظ كما هي، فيبقى السجل مقروءاً في قاعدة البيانات.
@@ -104,8 +113,11 @@ public sealed record TaskDefinition(TaskAudience? Audience, List<TaskSection>? S
 
         var fields = (task.Fields ?? []).Select(field => Clean(field, Bad)).ToList();
         if (fields.Count > 30 || fields.DistinctBy(field => field.Key).Count() != fields.Count) throw Bad("حقول المهمة غير صالحة.");
+        if (task.Review is not (null or "none" or "all" or "issue" or "sample")) throw Bad("سياسة الاعتماد غير صالحة.");
+        if (task.Review == "sample" && task.Sample is < 1 or > 100) throw Bad("نسبة العينة من 1 إلى 100.");
         var section = sections.Any(entry => entry.Key == task.Section) ? task.Section : null;
-        return new(task.Key, section, title, Text(task.Details, 1000), task.Priority, decimal.Round(task.Weight, 2), task.Hidden, repeat, timing, task.Grace, fields);
+        return new(task.Key, section, title, Text(task.Details, 1000), task.Priority, decimal.Round(task.Weight, 2), task.Hidden, repeat, timing, task.Grace, fields,
+            task.Review ?? "none", task.Review == "sample" ? task.Sample : 0);
     }
 
     private static TaskField Clean(TaskField field, Func<string, DailyTaskException> bad)
@@ -117,6 +129,13 @@ public sealed record TaskDefinition(TaskAudience? Audience, List<TaskSection>? S
         {
             options = (field.Options ?? []).Select(option => Text(option, 150)).OfType<string>().Distinct().ToList();
             if (options.Count == 0 || options.Count > 60) throw bad($"أضف بنود «{label}».");
+        }
+
+        if (field.IsFile)
+        {
+            var most = field.Kind == "photo" ? 10 : 2;
+            var least = Math.Clamp((int)(field.Min ?? 1), 1, most);
+            return new(field.Key, field.Kind, label, field.Required, null, null, least, Math.Clamp((int)(field.Max ?? least), least, most), Gallery: field.Gallery, OnlyIssue: field.OnlyIssue);
         }
 
         var numeric = field.Kind is "number" or "percent";
@@ -149,11 +168,14 @@ public static class DailyTaskAnswers
     /// ينظف إجابات الموظف. finished: تسليم، فيلزم كل إلزامي وكل سبب. وإلا مسودة تُحفظ ناقصة.
     /// Issue: في الإجابات خلل يستحق نظر المسؤول.
     /// </summary>
-    public static (Dictionary<string, TaskFieldValue> Values, bool Issue) Check(IReadOnlyList<TaskField> fields, IReadOnlyDictionary<string, TaskFieldValue>? given, bool finished)
+    /// <param name="files">ما وصل إلى الخادم فعلاً من ملفات هذه المهمة: (الحقل، معرّف الملف).</param>
+    public static (Dictionary<string, TaskFieldValue> Values, bool Issue) Check(
+        IReadOnlyList<TaskField> fields, IReadOnlyDictionary<string, TaskFieldValue>? given, bool finished, IReadOnlySet<(string Field, Guid File)>? files = null)
     {
         var values = new Dictionary<string, TaskFieldValue>();
         var issue = false;
-        foreach (var field in fields)
+        // الملفات آخراً: بعضها لا يلزم إلا إن ظهر خلل في بقية الإجابات.
+        foreach (var field in fields.OrderBy(field => field.IsFile))
         {
             var answer = given?.GetValueOrDefault(field.Key!);
             var text = TaskDefinition.Text(answer?.Text, field.Kind == "long" ? 2000 : 300);
@@ -189,11 +211,24 @@ public static class DailyTaskAnswers
                     // قراءة خارج الحدود تُسجَّل كما هي مع سببها: رفضها يدفع إلى كتابة رقم غير حقيقي.
                     problem = number < field.Min || number > field.Max;
                     break;
+                case "photo" or "video":
+                    var wanted = (list ?? []).Select(entry => Guid.TryParse(entry, out var id) ? id : Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
+                    var arrived = wanted.Where(id => files?.Contains((field.Key!, id)) == true).ToList();
+                    if (finished && arrived.Count < wanted.Count) throw new DailyTaskException($"«{field.Label}»: لم تصل كل الملفات إلى الخادم بعد. انتظر اكتمال الرفع.", StatusCodes.Status409Conflict);
+                    if (arrived.Count > field.Max) throw Bad($"الحد {field.Max:0}");
+                    list = arrived.Select(id => id.ToString()).ToList();
+                    text = null;
+                    complete = arrived.Count >= field.Min;
+                    break;
                 case "date": if (text is not null && !DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Bad("التاريخ غير صالح"); break;
                 case "time": if (text is not null && !TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Bad("الوقت غير صالح"); break;
             }
 
-            if (finished && field.Required && !complete) throw Bad(field.Kind is "checklist" or "inspect" ? "أكمل كل البنود" : "هذا الحقل مطلوب");
+            if (finished && field.Required && !complete && (!field.OnlyIssue || issue))
+            {
+                throw Bad(field.Kind is "checklist" or "inspect" ? "أكمل كل البنود" : field.IsFile ? field.Min > 1 ? $"المطلوب {field.Min:0} على الأقل" : field.Kind == "photo" ? "الصورة مطلوبة" : "الفيديو مطلوب" : "هذا الحقل مطلوب");
+            }
+
             var needsReason = problem && (field.Kind is not ("confirm" or "match") || field.AskReason);
             if (finished && needsReason && reason is null) throw Bad("اكتب السبب");
             issue |= problem;

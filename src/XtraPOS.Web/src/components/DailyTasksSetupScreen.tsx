@@ -2,7 +2,7 @@ import { Archive, ArchiveRestore, Copy, Eye, EyeOff, GripVertical, Pencil, Plus,
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
-import { blankDefinition, blankTask, cleanNumber, copyDefinition, dueText, exampleDefinition, FIELD_KINDS, hasOptions, moveTask, newFieldKey, orderedTasks, PRIORITY_TEXT, proofText, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
+import { blankDefinition, blankTask, cleanNumber, copyDefinition, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, orderedTasks, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { Dialog } from "./AttendanceDialogs";
@@ -31,12 +31,13 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
   const client = useMemo(() => createDailyTasksClient(session), [session]);
   const [setup, setSetup] = useState<TaskSetup | null>(null);
   const [title, setTitle] = useState("");
+  const [keep, setKeep] = useState("90");
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<SuccessNotice | null>(null);
 
-  const apply = useCallback((next: TaskSetup) => { setSetup(next); setTitle(next.settings.title); }, []);
+  const apply = useCallback((next: TaskSetup) => { setSetup(next); setTitle(next.settings.title); setKeep(String(next.settings.keepDays)); }, []);
   useEffect(() => {
     let active = true;
     client.setup().then((next) => { if (active) apply(next); }, (failure) => { if (active) setError(messageOf(failure)); });
@@ -101,9 +102,10 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
               <p>{setup.settings.enabled ? "البطاقة ظاهرة لكل موظف له مهام اليوم." : "جهّز النماذج أولاً. لا يرى الموظفون شيئاً حتى تفعّله."}</p>
             </div>
             <button type="button" className={setup.settings.enabled ? "ghost-button" : "primary-button"} disabled={busy}
-              onClick={() => void change(() => client.saveSettings({ enabled: !setup.settings.enabled, title }), setup.settings.enabled ? "توقف سجل المهمات" : "بدأ سجل المهمات")}>{setup.settings.enabled ? "إيقاف" : "تفعيل"}</button>
+              onClick={() => void change(() => client.saveSettings({ ...setup.settings, enabled: !setup.settings.enabled }), setup.settings.enabled ? "توقف سجل المهمات" : "بدأ سجل المهمات")}>{setup.settings.enabled ? "إيقاف" : "تفعيل"}</button>
             <label className="daily-field"><span>اسم البطاقة عند الموظف</span><input maxLength={40} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-            {title.trim() !== setup.settings.title ? <button type="button" className="ghost-button" disabled={busy} onClick={() => void change(() => client.saveSettings({ enabled: setup.settings.enabled, title }), "حُفظ الاسم")}>حفظ الاسم</button> : null}
+            <label className="daily-field"><span>أيام حفظ الصور والفيديو</span><input inputMode="numeric" value={keep} onChange={(event) => setKeep(cleanNumber(event.target.value))} /></label>
+            {title.trim() !== setup.settings.title || Number(keep) !== setup.settings.keepDays ? <button type="button" className="ghost-button" disabled={busy} onClick={() => void change(() => client.saveSettings({ enabled: setup.settings.enabled, title, keepDays: Math.round(Number(keep)) || 90 }), "حُفظت الإعدادات")}>حفظ</button> : null}
           </section>
           {setup.warnings.map((warning) => <p key={warning} className="attendance-notice is-waiting">{warning}</p>)}
           <div className="daily-setup-new">
@@ -333,6 +335,8 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
         <div className="daily-two">
           <label className="daily-field"><span>الأهمية</span><select value={task.priority} onChange={(event) => set({ priority: Number(event.target.value) })}>{[1, 2, 3].map((value) => <option key={value} value={value}>{PRIORITY_TEXT[value]}</option>)}</select></label>
           <NumberInput label="الوزن في نسبة الإنجاز" value={task.weight} onChange={(weight) => set({ weight: weight ?? 0 })} />
+          <label className="daily-field"><span>الاعتماد</span><select value={task.review ?? "none"} onChange={(event) => set({ review: event.target.value as TaskLine["review"], sample: task.sample || 20 })}>{REVIEW_KINDS.map((entry) => <option key={entry.kind} value={entry.kind}>{entry.label}</option>)}</select></label>
+          {task.review === "sample" ? <NumberInput label="نسبة العينة" unit="%" value={task.sample} onChange={(sample) => set({ sample: Math.round(sample ?? 0) })} /> : null}
           {definition.sections.length ? <label className="daily-field"><span>القسم</span><select value={task.section ?? ""} onChange={(event) => set({ section: event.target.value || null })}><option value="">بلا قسم</option>{definition.sections.map((section) => <option key={section.key} value={section.key}>{section.name || "قسم بلا اسم"}</option>)}</select></label> : null}
         </div>
 
@@ -342,7 +346,7 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
           <fieldset key={field.key} className="daily-field-editor">
             <div className="daily-two">
               <label className="daily-field"><span>اسم الحقل</span><input maxLength={150} value={field.label} onChange={(event) => setField(field.key, { label: event.target.value })} /></label>
-              <label className="daily-field"><span>النوع</span><select value={field.kind} onChange={(event) => setField(field.key, { kind: event.target.value as FieldKind })}>{FIELD_KINDS.map((entry) => <option key={entry.kind} value={entry.kind}>{entry.label}</option>)}</select></label>
+              <label className="daily-field"><span>النوع</span><select value={field.kind} onChange={(event) => { const kind = event.target.value as FieldKind; setField(field.key, isFile(kind) !== isFile(field.kind) ? { kind, min: isFile(kind) ? 1 : null, max: isFile(kind) ? 1 : null } : { kind }); }}>{FIELD_KINDS.map((entry) => <option key={entry.kind} value={entry.kind}>{entry.label}</option>)}</select></label>
             </div>
             {hasOptions(field.kind) ? <LinesInput label={field.label || "البنود"} lines={field.options ?? []} placeholder="اسم البند" onChange={(options) => setField(field.key, { options })} /> : null}
             {field.kind === "number" || field.kind === "percent" ? (
@@ -352,7 +356,15 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
                 <NumberInput label="أعلى قيمة طبيعية" value={field.max} onChange={(max) => setField(field.key, { max })} />
               </div>
             ) : null}
+            {isFile(field.kind) ? (
+              <div className="daily-three">
+                <NumberInput key={`${field.kind}-min`} label="أقل عدد" value={field.min} onChange={(min) => setField(field.key, { min: min ?? 1 })} />
+                <NumberInput key={`${field.kind}-max`} label="أكثر عدد" value={field.max} onChange={(max) => setField(field.key, { max: max ?? 1 })} />
+              </div>
+            ) : null}
             <div className="daily-field-flags">
+              {field.kind === "photo" ? <label><input type="checkbox" checked={field.gallery ?? false} onChange={(event) => setField(field.key, { gallery: event.target.checked })} />السماح بالمعرض</label> : null}
+              {isFile(field.kind) ? <label><input type="checkbox" checked={field.onlyIssue ?? false} onChange={(event) => setField(field.key, { onlyIssue: event.target.checked })} />عند وجود خلل فقط</label> : null}
               <label><input type="checkbox" checked={field.required} onChange={(event) => setField(field.key, { required: event.target.checked })} />إلزامي</label>
               {field.kind === "confirm" || field.kind === "match" ? <label><input type="checkbox" checked={field.askReason ?? false} onChange={(event) => setField(field.key, { askReason: event.target.checked })} />السبب مطلوب عند «{field.kind === "confirm" ? "لا" : "غير مطابق"}»</label> : null}
               <button type="button" className="daily-tool is-danger" aria-label={`حذف الحقل ${field.label}`} onClick={() => set({ fields: task.fields.filter((entry) => entry.key !== field.key) })}><Trash2 aria-hidden="true" /></button>
