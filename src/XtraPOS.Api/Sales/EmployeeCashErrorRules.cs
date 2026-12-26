@@ -54,7 +54,8 @@ public sealed record CashErrorActionView(
     string? ActorName,
     DateTime CreatedAt,
     IReadOnlyList<Guid> Items,
-    decimal OffsetAmount = 0);
+    decimal OffsetAmount = 0,
+    IReadOnlyList<string>? Employees = null);
 
 public sealed record CashErrorActionRequest(
     string? Type,
@@ -220,7 +221,10 @@ public static class EmployeeCashErrorRules
             items.Add(item);
         }
 
-        if (request.EmployeeId == Guid.Empty || items.Any(item => item.EmployeeId != request.EmployeeId))
+        // المقاصة تجوز بين موظفين أو أكثر (المالك 26 ديسمبر 2026). باقي الإجراءات لموظف واحد.
+        if (type == Offset
+            ? items.All(item => item.EmployeeId != request.EmployeeId)
+            : request.EmployeeId == Guid.Empty || items.Any(item => item.EmployeeId != request.EmployeeId))
         {
             throw new CashErrorException("كل الأخطاء المختارة يجب أن تخص الموظف نفسه.", StatusCodes.Status400BadRequest);
         }

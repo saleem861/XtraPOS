@@ -129,6 +129,46 @@ describe("after an offset", () => {
   });
 });
 
+describe("EmployeeCashErrorsScreen time column", () => {
+  it("shows the date and time of each error, newest first, and the original time of a deferred one", async () => {
+    const at = (value: string, id: string) => ({ ...item(id, -5), occurredAt: value, effectiveAt: value });
+    const deferred = { ...item("d", -7, "Deferred"), occurredAt: "2026-11-09T14:20:00", effectiveAt: "2026-12-01T00:00:00", deferredTo: "2026-12-01T00:00:00" };
+    const body = list([deferred, at("2026-11-10T18:45:00", "late"), at("2026-11-10T09:05:00", "early")]);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() })));
+    render(<EmployeeCashErrorsScreen session={session} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
+    expect(await screen.findByRole("columnheader", { name: "الوقت" })).toBeTruthy();
+    const rows = screen.getAllByRole("row").slice(1).map((row) => [...row.querySelectorAll("td")].slice(1, 3).map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      ["01/12/2026الأصل 09/11/2026 14:20", "—"],
+      ["10/11/2026", "18:45"],
+      ["10/11/2026", "09:05"],
+    ]);
+  });
+});
+
+describe("offset between employees", () => {
+  it("offsets one employee's shortage with another's surplus and keeps settling to one employee", async () => {
+    const posted: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      const reply = (body: unknown) => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+      if (url.startsWith("/api/cash-errors/actions")) {
+        posted.push(JSON.parse(String(init?.body)));
+        return reply({ actionId: "x", type: "Offset", amount: -4, relayed: true, message: "تم الحفظ." });
+      }
+      return reply(list([item("e1", -684), { ...item("e2", 680), employeeId: "sami", employeeName: "سامي" }]));
+    }));
+    render(<EmployeeCashErrorsScreen session={session} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: "اختيار خطأ أحمد" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "اختيار خطأ سامي" }));
+    const bar = screen.getByRole("region", { name: "الأخطاء المختارة" });
+    expect(within(bar).getByText(/أحمد، سامي/)).toBeTruthy();
+    expect(within(bar).getByRole<HTMLButtonElement>("button", { name: "تسوية" }).disabled).toBe(true);
+    await userEvent.click(within(bar).getByRole("button", { name: "مقاصة" }));
+    await userEvent.click(screen.getByRole("button", { name: /تأكيد مقاصة/ }));
+    await waitFor(() => expect(posted[0]).toMatchObject({ type: "Offset", employeeId: "ahmad", itemIds: ["e1", "e2"] }));
+  });
+});
+
 describe("HomeScreen audit and review menu", () => {
   it("shows sales, errors and drawer review to a supervisor and nothing to a cashier", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}) })));

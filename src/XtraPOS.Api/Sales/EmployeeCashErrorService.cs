@@ -109,7 +109,8 @@ public sealed class EmployeeCashErrorService(
         }
 
         var draft = EmployeeCashErrorRules.Validate(request, known);
-        var employeeName = known.Values.First().EmployeeName;
+        var names = known.Values.Select(item => item.EmployeeName).Distinct().ToArray();
+        var employeeName = string.Join("، ", names.Take(3)) + (names.Length > 3 ? " وآخرون" : "");
         var actionId = Guid.NewGuid();
 
         await using var branch = await OpenLocalAsync(cancellationToken);
@@ -483,15 +484,16 @@ public sealed class EmployeeCashErrorService(
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
                 EmployeeCashErrorRules.Remaining(original, reader.GetDecimal(21)),
-                reader.GetDateTime(9),
-                reader.GetDateTime(10),
+                Utc(reader.GetDateTime(9)),
+                // المؤجل: يوم محلي بلا وقت، فلا يُعلَّم UTC. غيره: وقت الخطأ نفسه (UTC).
+                deferredTo is null ? Utc(reader.GetDateTime(10)) : reader.GetDateTime(10),
                 reader.IsDBNull(11) ? null : reader.GetString(11),
                 decision,
                 EmployeeCashErrorRules.StatusOf(decision, closedType, deferredTo),
                 reader.IsDBNull(13) ? null : reader.GetGuid(13),
                 closedType,
                 reader.IsDBNull(15) ? null : reader.GetString(15),
-                reader.IsDBNull(16) ? null : reader.GetDateTime(16),
+                reader.IsDBNull(16) ? null : Utc(reader.GetDateTime(16)),
                 reader.IsDBNull(17) ? null : reader.GetString(17),
                 deferredTo,
                 Convert.ToInt32(reader.GetValue(19), System.Globalization.CultureInfo.InvariantCulture),
@@ -501,6 +503,9 @@ public sealed class EmployeeCashErrorService(
 
         return result;
     }
+
+    /// <summary>الأوقات محفوظة UTC؛ بلا هذا التعليم تعرضها الشاشة متأخرة ساعتين أو ثلاثاً.</summary>
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static async Task<IReadOnlyList<CashErrorActionView>> ReadActionsAsync(
         SqlConnection connection,
@@ -516,13 +521,24 @@ public sealed class EmployeeCashErrorService(
 
         var items = new Dictionary<Guid, List<Guid>>();
         var offsets = new Dictionary<Guid, decimal>();
+        var people = new Dictionary<Guid, List<string>>();
         var rows = new List<(Guid Id, string Type, decimal Amount, string? Method, DateTime? DeferTo, string? Note, string? Actor, DateTime At)>();
         await using (var command = new SqlCommand(
             """
-            SELECT a.ActionID, a.ActionType, a.Amount, a.Method, a.DeferToDate, a.Note, a.ActorName, a.CreatedAt, x.ItemID, x.ItemAmount
+            SELECT a.ActionID, a.ActionType, a.Amount, a.Method, a.DeferToDate, a.Note, a.ActorName, a.CreatedAt, x.ItemID, x.ItemAmount, person.DisplayName
             FROM dbo.EmployeeCashErrorActions AS a
             LEFT JOIN dbo.EmployeeCashErrorActionItems AS x ON x.ActionID = a.ActionID
-            WHERE a.EmployeeUserID = @employee
+            LEFT JOIN dbo.EmployeeCashErrors AS e ON e.ErrorID = x.ItemID
+            LEFT JOIN dbo.EmployeeCashErrorActions AS residual ON residual.ActionID = x.ItemID
+            LEFT JOIN dbo.Users AS person ON person.UserID = COALESCE(e.UserID, residual.EmployeeUserID)
+            -- مقاصة بين أكثر من موظف تظهر في كشف كل منهم.
+            WHERE (a.EmployeeUserID = @employee
+                   OR EXISTS (SELECT 1 FROM dbo.EmployeeCashErrorActionItems AS mine
+                              INNER JOIN dbo.EmployeeCashErrors AS error ON error.ErrorID = mine.ItemID
+                              WHERE mine.ActionID = a.ActionID AND error.UserID = @employee)
+                   OR EXISTS (SELECT 1 FROM dbo.EmployeeCashErrorActionItems AS mine
+                              INNER JOIN dbo.EmployeeCashErrorActions AS balance ON balance.ActionID = mine.ItemID
+                              WHERE mine.ActionID = a.ActionID AND balance.EmployeeUserID = @employee))
               AND CAST(a.CreatedAt AS date) BETWEEN @from AND @to
             ORDER BY a.CreatedAt, a.ActionID;
             """,
@@ -547,19 +563,21 @@ public sealed class EmployeeCashErrorService(
                         reader.IsDBNull(4) ? null : reader.GetDateTime(4),
                         reader.IsDBNull(5) ? null : reader.GetString(5),
                         reader.IsDBNull(6) ? null : reader.GetString(6),
-                        reader.GetDateTime(7)));
+                        Utc(reader.GetDateTime(7))));
                 }
 
                 if (!reader.IsDBNull(8))
                 {
                     list.Add(reader.GetGuid(8));
                     offsets[id] = offsets.GetValueOrDefault(id) + Math.Max(0m, reader.GetDecimal(9));
+                    if (!people.TryGetValue(id, out var names)) people[id] = names = [];
+                    if (!reader.IsDBNull(10) && !names.Contains(reader.GetString(10))) names.Add(reader.GetString(10));
                 }
             }
         }
 
         return rows
-            .Select(row => new CashErrorActionView(row.Id, row.Type, employeeId, row.Amount, row.Method, row.DeferTo, row.Note, row.Actor, row.At, items[row.Id], row.Type == EmployeeCashErrorRules.Offset ? offsets.GetValueOrDefault(row.Id) : 0m))
+            .Select(row => new CashErrorActionView(row.Id, row.Type, employeeId, row.Amount, row.Method, row.DeferTo, row.Note, row.Actor, row.At, items[row.Id], row.Type == EmployeeCashErrorRules.Offset ? offsets.GetValueOrDefault(row.Id) : 0m, people.GetValueOrDefault(row.Id)))
             .ToArray();
     }
 

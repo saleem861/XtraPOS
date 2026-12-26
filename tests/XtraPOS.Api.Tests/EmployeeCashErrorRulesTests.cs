@@ -48,7 +48,7 @@ public sealed class EmployeeCashErrorRulesTests
     }
 
     [Fact]
-    public void Offset_needs_two_open_errors_of_one_employee_and_keeps_the_net()
+    public void Offset_needs_two_open_errors_and_keeps_the_net()
     {
         var shortage = Item(Ahmad, -10m);
         var surplus = Item(Ahmad, 4m);
@@ -61,7 +61,9 @@ public sealed class EmployeeCashErrorRulesTests
         Assert.Contains("خطأين", one.Message);
 
         Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
-            new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, other.ItemId], null, null, null), known));
+            new CashErrorActionRequest("Settle", Ahmad, [shortage.ItemId, other.ItemId], "Cash", null, null), known));
+        Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
+            new CashErrorActionRequest("Offset", Guid.NewGuid(), [shortage.ItemId, surplus.ItemId], null, null, null), known));
         Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
             new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, settled.ItemId], null, null, null), known));
 
@@ -70,6 +72,18 @@ public sealed class EmployeeCashErrorRulesTests
         Assert.Equal(-6m, draft.Net);
         Assert.Equal(0m, draft.Amount);
         Assert.Equal(2, draft.Items.Count);
+    }
+
+    [Fact]
+    public void Offset_may_pair_errors_of_different_employees()
+    {
+        var shortage = Item(Ahmad, -684m);
+        var surplus = Item(Sami, 680m);
+        var draft = EmployeeCashErrorRules.Validate(
+            new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, surplus.ItemId], null, null, null), Known(shortage, surplus));
+        Assert.Equal(-4m, draft.Net);
+        Assert.Contains((shortage.ItemId, -680m), draft.Items);
+        Assert.Contains((surplus.ItemId, 680m), draft.Items);
     }
 
     [Fact]
