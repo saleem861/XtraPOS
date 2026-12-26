@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, ClipboardList, Clock, CloudUpload, Plus, Undo2, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, ClipboardList, Clock, CloudUpload, PartyPopper, Plus, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createDailyTasksClient, DailyTaskError, type DailyTask, type DailyTasksClient, type FieldValue, type FieldValues, type MyTasks, type TaskAct, type TaskField } from "../api/dailyTasks";
 import { addDays, clock12, weekday } from "../attendance/attendanceRules";
@@ -86,6 +86,7 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
   const box = useSyncExternalStore(outbox.subscribe, outbox.state);
   const [toast, setToast] = useState<SuccessNotice | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const wanted = useRef<string | undefined>(undefined);
   // المعرّف يبقى حتى يصل رد: إعادة الضغط بعد انقطاع لا تُسجَّل مرتين.
@@ -125,6 +126,12 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
   }, [cut, load]);
   useEffect(() => { void load(); }, [load]);
 
+  /** علامة الصح تنط مرة واحدة عند الإنجاز، مع اهتزاز خفيف حيث يتوفر. */
+  const celebrate = (id: string) => {
+    setFresh(id);
+    try { navigator.vibrate?.(30); } catch { /* لا اهتزاز على هذا الجهاز */ }
+  };
+
   /** true: حُفظت. الخطأ يظهر حيث ضغط الموظف. */
   async function act(task: DailyTask, input: Omit<TaskAct, "key" | "version">): Promise<string> {
     if (running.current || !task.id) return "";
@@ -139,9 +146,10 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
       show(await client.act(task.id, { ...input, key: pending.current.key, version: task.version }));
       pending.current = null;
       await outbox.forget(task.id);
-      if (input.action !== "draft") {
-        setToast({ id: Date.now(), title: input.action === "done" ? "تم التنفيذ" : input.action === "undo" ? "أُلغي التسجيل" : "سُجّل التعذر", detail: task.title });
-      }
+      // الإنجاز والتراجع يظهران على الزر نفسه، بلا رسالة.
+      if (input.action === "done") celebrate(task.id);
+      else if (input.action === "undo") setFresh(null);
+      else if (input.action !== "draft") setToast({ id: Date.now(), title: "سُجّل التعذر", detail: task.title });
       return "";
     } catch (failure) {
       if (failure instanceof DailyTaskError && failure.status === 409) {
@@ -156,7 +164,8 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
         } catch { return "لا اتصال، وتعذر الحفظ على هذا الجهاز. أعد المحاولة."; }
         pending.current = null;
         setCut(true);
-        if (input.action !== "draft") setToast({ id: Date.now(), title: "حُفظت على الجهاز", detail: "تُرسل وحدها عند عودة الاتصال" });
+        if (input.action === "done") celebrate(task.id);
+        else if (input.action !== "draft") setToast({ id: Date.now(), title: "حُفظت على الجهاز", detail: "تُرسل وحدها عند عودة الاتصال" });
         return "";
       }
       return messageOf(failure);
@@ -169,6 +178,8 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
   // بالترتيب الذي ضبطه المدير في النموذج، كما يرسله الخادم.
   const tasks = data ? data.tasks : [];
   const counts = countTasks(tasks);
+  // الشريط يعد ما وصل فعلاً، مثل الأرقام فوقه.
+  const finished = counts.done;
   async function answer(day: string) {
     if (running.current) return;
     running.current = true;
@@ -209,6 +220,13 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
             <div className={counts.late ? "is-late" : undefined}><dt>المتأخر</dt><dd>{counts.late}</dd></div>
             <div className={counts.returned ? "is-unable" : undefined}><dt>للتصحيح</dt><dd>{counts.returned}</dd></div>
           </dl>
+          {counts.total ? (
+            <div className="daily-progress">
+              <span role="progressbar" aria-label="المنجز من المهام" aria-valuemin={0} aria-valuemax={counts.total} aria-valuenow={finished}><i style={{ width: `${Math.round((finished / counts.total) * 100)}%` }} /></span>
+              <small>{finished} من {counts.total}</small>
+            </div>
+          ) : null}
+          {today && counts.total > 0 && finished === counts.total ? <p className="daily-alldone"><PartyPopper aria-hidden="true" />خلصت كل مهام اليوم</p> : null}
         </>
       ) : null}
       {error ? <p className="form-error" role="alert">{error} <button type="button" className="cash-errors-link" onClick={() => void load(wanted.current)}>إعادة المحاولة</button></p> : null}
@@ -225,7 +243,7 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
       {data && !tasks.length ? <p className="daily-empty">{today ? "لا توجد مهام عليك اليوم." : "لا توجد مهام في هذا اليوم."}</p> : null}
       <ul className="daily-list">
         {tasks.map((task, index) => (
-          <TaskRow key={task.id ?? index} task={task} day={data!.day} timeZone={data!.timeZone} now={data!.now} busy={busy !== null} queued={box.acts.find((act) => act.item === task.id)}
+          <TaskRow key={task.id ?? index} task={task} day={data!.day} timeZone={data!.timeZone} now={data!.now} busy={busy !== null} queued={box.acts.find((act) => act.item === task.id)} fresh={!!task.id && fresh === task.id}
             onForget={() => { if (task.id) void outbox.forget(task.id); }}
             onOpen={() => setOpenId(task.id)}
             onAct={async (action) => setError(await act(task, { action }))} />
@@ -264,13 +282,15 @@ export function TaskState({ task }: { task: DailyTask }) {
   return null;
 }
 
-function TaskRow({ task, day, timeZone, now, busy, queued, onForget, onOpen, onAct }: {
-  task: DailyTask; day: string; timeZone: string; now: string; busy: boolean; queued?: QueuedAct; onForget: () => void; onOpen: () => void; onAct: (action: "done" | "undo") => void;
+function TaskRow({ task, day, timeZone, now, busy, queued, fresh, onForget, onOpen, onAct }: {
+  task: DailyTask; day: string; timeZone: string; now: string; busy: boolean; queued?: QueuedAct; fresh: boolean; onForget: () => void; onOpen: () => void; onAct: (action: "done" | "undo") => void;
 }) {
   const waiting = opensLater(task, now);
   const can = !!task.id && isOpen(task) && !task.locked && !waiting;
+  // أُنجزت على الجهاز وتنتظر الإرسال: تظهر منجزة من لحظتها.
+  const sent = can && !!queued && !queued.error && queued.action === "done";
   return (
-    <li className={`daily-task is-${task.status.toLowerCase()}${task.late && isOpen(task) ? " is-late" : ""}`}>
+    <li className={`daily-task is-${task.status.toLowerCase()}${task.late && isOpen(task) ? " is-late" : ""}${task.status === "Done" || sent ? " is-struck" : ""}`}>
       <button type="button" className="daily-task-main" disabled={!task.id} onClick={onOpen}>
         <strong>{task.priority === 1 ? <CircleAlert aria-label="أهمية عالية" /> : null}{task.title}</strong>
         <span className="daily-task-facts">
@@ -287,12 +307,19 @@ function TaskRow({ task, day, timeZone, now, busy, queued, onForget, onOpen, onA
         {waiting && isOpen(task) ? <small>تُفتح {clock12(task.opensAt!, timeZone)}</small> : null}
       </button>
       {can && queued && !queued.error ? (
-        <button type="button" className="daily-action is-undo" disabled={busy} aria-label={`إلغاء إرسال ${task.title}`} onClick={onForget}><Undo2 aria-hidden="true" />تراجع</button>
+        <>
+          <button type="button" className="daily-undo" disabled={busy} aria-label={`إلغاء إرسال ${task.title}`} onClick={onForget}>تراجع</button>
+          {sent ? <span className={`daily-check${fresh ? " is-fresh" : ""}`} aria-hidden="true"><Check /></span> : null}
+        </>
       ) : can ? (
-        task.fields.length
-          ? <button type="button" className="daily-action is-open" disabled={busy} onClick={onOpen}>{task.review === "Returned" ? "تصحيح" : task.status === "Draft" ? "متابعة" : "تنفيذ"}</button>
-          : <button type="button" className="daily-action" disabled={busy} aria-label={`تم التنفيذ: ${task.title}`} onClick={() => onAct("done")}><Check aria-hidden="true" />تم</button>
-      ) : task.canUndo ? <button type="button" className="daily-action is-undo" disabled={busy} aria-label={`تراجع: ${task.title}`} onClick={() => onAct("undo")}><Undo2 aria-hidden="true" />تراجع</button> : null}
+        // كل المهام زرها «تم». ما يحتاج إجابة أو صورة يفتح نافذته أولاً.
+        <button type="button" className="daily-done" disabled={busy} aria-label={`تم التنفيذ: ${task.title}`} onClick={task.fields.length ? onOpen : () => onAct("done")}>تم</button>
+      ) : (
+        <>
+          {task.canUndo ? <button type="button" className="daily-undo" disabled={busy} aria-label={`تراجع: ${task.title}`} onClick={() => onAct("undo")}>تراجع</button> : null}
+          {task.status === "Done" ? <span className={`daily-check${fresh ? " is-fresh" : ""}`} role="img" aria-label="منجزة"><Check aria-hidden="true" /></span> : null}
+        </>
+      )}
     </li>
   );
 }

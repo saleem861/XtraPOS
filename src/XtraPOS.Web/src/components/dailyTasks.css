@@ -353,3 +353,23 @@ html.is-phone .daily-line .daily-grip { touch-action: none; }
 .daily-tool.is-copied svg { animation: daily-copied 0.35s ease-out; }
 @keyframes daily-copied { from { transform: scale(0.4); opacity: 0; } 60% { transform: scale(1.25); } to { transform: scale(1); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .daily-tool.is-copied svg { animation: none; } }
+
+/* زر «تم» في مهامي اليومية: كبسولة خضراء تتحول إلى صح أخضر، والمهمة تُشطب في مكانها. */
+.daily-done { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 78px; height: 48px; padding: 0 16px; border: 2px solid #067647; border-radius: 999px; background: #fff; color: #067647; font: inherit; font-size: 17px; font-weight: 800; cursor: pointer; transition: transform 0.15s ease, background-color 0.2s ease; }
+.daily-done:enabled:active { transform: scale(0.92); background: #e7f6ee; }
+.daily-done:disabled { opacity: 0.6; cursor: default; }
+.daily-check { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 50%; background: #067647; color: #fff; }
+.daily-check svg { width: 26px; height: 26px; stroke-width: 3; }
+.daily-check.is-fresh { animation: daily-pop 0.45s cubic-bezier(0.3, 1.8, 0.5, 1); }
+@keyframes daily-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.daily-undo { flex: none; min-height: 44px; padding: 0 8px; border: 0; background: none; color: #175cd3; font: inherit; font-size: 15px; font-weight: 700; text-decoration: underline; cursor: pointer; }
+.daily-undo:disabled { opacity: 0.6; cursor: default; }
+.daily-task.is-struck .daily-task-main { opacity: 0.62; }
+.daily-task.is-struck .daily-task-main strong { color: #475467; text-decoration: line-through; }
+.daily-progress { display: flex; align-items: center; gap: 10px; }
+.daily-progress > span { flex: 1; height: 10px; overflow: hidden; border-radius: 999px; background: #e4e9f0; }
+.daily-progress i { display: block; height: 100%; border-radius: 999px; background: #067647; transition: width 0.45s ease; }
+.daily-progress small { flex: none; color: #475467; font-size: 15px; font-weight: 800; }
+.daily-alldone { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border-radius: 12px; background: #e7f6ee; color: #067647; font-size: 18px; font-weight: 800; }
+.daily-alldone svg { width: 22px; height: 22px; }
+@media (prefers-reduced-motion: reduce) { .daily-check.is-fresh { animation: none; } .daily-done, .daily-progress i { transition: none; } }
