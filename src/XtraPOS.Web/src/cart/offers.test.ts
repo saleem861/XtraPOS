@@ -57,6 +57,16 @@ describe("applyOffers", () => {
     expect(applyOffers(cart, [offer({})], new Date("2026-12-31T22:30:00Z")).offers ?? []).toHaveLength(0);
   });
 
+  it("زبون سعره الخاص يساوي سعر الحزمة: تُحسب للبائع بلا خصم ولا سطر على الفاتورة", () => {
+    const cart = applyOffers(addFixedLine(addFixedLine(createCart(scope, id("99")), quote("1360", "33")), quote("526", "7")), [duo], when);
+    expect(cartTotals(cart).total).toBe("40");
+    expect(JSON.parse(checkoutBody(cart, [])).offers).toEqual([{ offerId: duo.offerId, count: 1, discount: 0 }]);
+    expect(buildA4Document({ cart, businessName: "", branchName: "", cashierName: "", customerNumber: null, customerName: null })!.lines).toHaveLength(2);
+    // أرخص من العرض: يبقى بسعره وليس عرضاً.
+    const cheaper = applyOffers(addFixedLine(addFixedLine(createCart(scope), quote("1360", "30")), quote("526", "7")), [duo], when);
+    expect(cheaper.offers ?? []).toEqual([]);
+  });
+
   it("المعسل بالميزان مع الفحم يصير بسعر الحزمة", () => {
     const cart = applyOffers(addFixedLine(addVariableLine(createCart(scope), scaleQuote), quote("526", "8")), [duo], when);
     expect(cartTotals(cart).total).toBe("40");

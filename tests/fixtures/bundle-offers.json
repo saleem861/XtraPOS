@@ -174,7 +174,7 @@
   ]
  },
  {
-  "name": "same price is not an offer",
+  "name": "same price is counted without a discount",
   "offers": [
    {
     "offerId": "00000000-0000-0000-0000-000000000001",
@@ -207,7 +207,16 @@
     "weighed": false
    }
   ],
-  "expected": [],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000001",
+    "count": 1,
+    "discount": "0",
+    "lines": [
+     0
+    ]
+   }
+  ],
   "lineDiscounts": [
    "0"
   ]
@@ -341,6 +350,152 @@
   "lineDiscounts": [
    "6.6667",
    "1.3333"
+  ]
+ },
+ {
+  "name": "customer price equal to the bundle price is counted",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1360"
+    ],
+    "units": "1",
+    "value": "33",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "1",
+    "value": "7",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": 1,
+    "discount": "0",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "0",
+   "0"
+  ]
+ },
+ {
+  "name": "return of a bundle sold at the same price",
+  "offers": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "name": "O2",
+    "price": 40,
+    "components": [
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "1360",
+        "itemName": "1360"
+       }
+      ]
+     },
+     {
+      "quantity": 1,
+      "items": [
+       {
+        "itemId": null,
+        "itemNumber": "526",
+        "itemName": "526"
+       },
+       {
+        "itemId": null,
+        "itemNumber": "527",
+        "itemName": "527"
+       }
+      ]
+     }
+    ],
+    "maxPerSale": null,
+    "startDate": "2026-01-01",
+    "endDate": "2026-12-31"
+   }
+  ],
+  "lines": [
+   {
+    "numbers": [
+     "1360"
+    ],
+    "units": "-1",
+    "value": "-33",
+    "weighed": false
+   },
+   {
+    "numbers": [
+     "526"
+    ],
+    "units": "-1",
+    "value": "-7",
+    "weighed": false
+   }
+  ],
+  "expected": [
+   {
+    "offerId": "00000000-0000-0000-0000-000000000002",
+    "count": -1,
+    "discount": "0",
+    "lines": [
+     0,
+     1
+    ]
+   }
+  ],
+  "lineDiscounts": [
+   "0",
+   "0"
   ]
  },
  {

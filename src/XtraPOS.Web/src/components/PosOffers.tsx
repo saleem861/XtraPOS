@@ -17,7 +17,7 @@ export function OfferRows({ applied, hint, onAdd }: {
         <div key={`${offer.offerId}:${offer.count < 0 ? "return" : "sale"}`} className="pos-offer-row" role="status">
           <Gift aria-hidden="true" />
           <span className="pos-offer-name">{offer.name}{offer.count === 1 ? "" : <b dir="ltr"> ×{offer.count}</b>}</span>
-          <strong dir="ltr">{negated(offer.discount)} ₪</strong>
+          {offer.discount === "0" ? <strong>بنفس السعر</strong> : <strong dir="ltr">{negated(offer.discount)} ₪</strong>}
         </div>
       ))}
       {hint ? (

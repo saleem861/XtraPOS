@@ -308,7 +308,7 @@ function OffersEditor({ client }: { client: Client }) {
             {figures.profit !== null ? <div className={figures.profit > 0 ? "is-good" : "is-bad"}><small>ربح الحزمة</small><b dir="ltr">{money(figures.profit)} ₪</b></div> : null}
           </div>
         ) : null}
-        {figures.saving !== null && figures.saving <= 0 ? <p className="of-warning">سعر العرض ليس أقل من السعر العادي، فلن يُطبَّق في البيع (العرض لا يرفع السعر أبداً).</p> : null}
+        {figures.saving !== null && figures.saving <= 0 ? <p className="of-warning">{figures.saving === 0 ? "سعر العرض ليس أقل من السعر العادي: تُحسب الحزمة في الأهداف بلا خصم للزبون." : "سعر العرض ليس أقل من السعر العادي، فلن يُطبَّق في البيع (العرض لا يرفع السعر أبداً)."}</p> : null}
         {figures.profit !== null && figures.profit <= 0 ? <p className="of-warning">العرض بهذا السعر بلا ربح.</p> : null}
 
         <div className="st-dates">
