@@ -1,4 +1,4 @@
-import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, Banknote, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -71,12 +71,14 @@ import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ReturnSourcesDialog } from "./ReturnSourcesDialog";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
+import type { RegisterFilters } from "../api/paymentRegister";
+import { PaymentRegisterScreen } from "./PaymentRegisterScreen";
 import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { ChequeImageButton, PaymentImage } from "./ChequeImage";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View } | { kind: "register"; filters?: RegisterFilters };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -108,7 +110,7 @@ function message(error: unknown, fallback: string): string {
 
 /** «الفواتير والتجار»: إضافة فاتورة شراء، واستعراض الفواتير، ورصيد التاجر. */
 /** البطاقة الداخلية التي تُفتح مباشرة (من «اختصارات» الرئيسية). */
-export type PurchasesStart = "menu" | "new" | "browse" | "balance" | "payments";
+export type PurchasesStart = "menu" | "new" | "browse" | "balance" | "payments" | "register";
 
 function startView(start: PurchasesStart): View {
   switch (start) {
@@ -116,6 +118,7 @@ function startView(start: PurchasesStart): View {
     case "browse": return { kind: "browse" };
     case "balance": return { kind: "balance", supplier: "" };
     case "payments": return { kind: "payments" };
+    case "register": return { kind: "register" };
     default: return { kind: "menu" };
   }
 }
@@ -192,6 +195,18 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
     );
   }
 
+  if (view.kind === "register") {
+    return (
+      <PaymentRegisterScreen
+        session={session}
+        initialFilters={view.filters}
+        // الرجوع من كشف التاجر يعيد السجل بفلاتره.
+        onOpenSupplier={(supplier, filters) => setView({ kind: "payments", supplier, back: { kind: "register", filters } })}
+        onBack={() => setView({ kind: "menu" })}
+      />
+    );
+  }
+
   if (view.kind === "balance") {
     return (
       <SupplierBalanceView
@@ -233,6 +248,10 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         <button className="home-nav-card" type="button" data-screen="purchases.payments" onClick={() => setView({ kind: "payments" })}>
           <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
           <span><strong>دفع التجار</strong><small>دفعة بشيك وتوزيعها على فواتير التاجر</small></span>
+        </button>
+        <button className="home-nav-card" type="button" data-screen="purchases.register" onClick={() => setView({ kind: "register" })}>
+          <span className="home-nav-icon" aria-hidden="true"><Banknote /></span>
+          <span><strong>الدفعات</strong><small>كل ما دُفع للتجار وغيرهم، نقداً وشيكات</small></span>
         </button>
       </div>
     </section>

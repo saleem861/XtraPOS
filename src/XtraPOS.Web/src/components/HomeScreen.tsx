@@ -232,6 +232,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "purchases.browse", group: PURCHASES, title: "استعراض الفواتير", icon: FileSearch, open: () => openPurchases("browse") },
       { id: "purchases.balance", group: PURCHASES, title: "رصيد التاجر", icon: BookOpen, open: () => openPurchases("balance") },
       { id: "purchases.payments", group: PURCHASES, title: "دفع التجار", icon: CreditCard, open: () => openPurchases("payments") },
+      { id: "purchases.register", group: PURCHASES, title: "الدفعات", description: "كل ما دُفع للتجار وغيرهم، نقداً وشيكات", icon: Banknote, open: () => openPurchases("register") },
     ] : []),
     ...(canManageTransfers ? [
       { id: "transfers.new", group: TRANSFERS, title: "تحويل بضاعة جديد", description: "من فرع إلى فرع أو مستودع", icon: ArrowLeftRight, open: () => openTransfers("new") },
