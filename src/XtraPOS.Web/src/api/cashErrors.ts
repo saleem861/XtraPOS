@@ -15,7 +15,10 @@ export interface CashErrorItem {
   branchName: string | null;
   stationNumber: number | null;
   stationName: string | null;
+  /** الباقي بعد المقاصة. */
   amount: number;
+  /** مبلغ الخطأ الأصلي قبل أي مقاصة. */
+  originalAmount?: number | null;
   occurredAt: string;
   effectiveAt: string;
   justification: string | null;
@@ -78,6 +81,10 @@ export interface CashErrorAction {
   actorName: string | null;
   createdAt: string;
   items: string[];
+  /** ما قوصص من كل جهة. */
+  offsetAmount?: number;
+  /** أصحاب الأخطاء في الإجراء. */
+  employees?: string[] | null;
 }
 
 export interface CashErrorStatement {
@@ -213,7 +220,13 @@ export function signedMoney(value: number) {
 
 export function kindText(item: CashErrorItem) {
   if (item.kind === "Residual") return "متبقٍ من مقاصة";
-  return item.amount < 0 ? "نقص" : "زيادة";
+  return (item.originalAmount ?? item.amount) < 0 ? "نقص" : "زيادة";
+}
+
+/** المقاصة بين نقص وزيادة. "" = مسموحة. */
+export function offsetProblem(items: CashErrorItem[]) {
+  if (items.length < 2) return "المقاصة تحتاج خطأين على الأقل";
+  return items.some((item) => item.amount < 0) && items.some((item) => item.amount > 0) ? "" : "المقاصة تكون بين نقص وزيادة";
 }
 
 export function decisionText(code: string | null) {
@@ -223,12 +236,10 @@ export function decisionText(code: string | null) {
   return "—";
 }
 
-/** يضيف بنداً إلى الاختيار أو يزيله. الاختيار لموظف واحد ولبنود غير مسوّاة فقط. */
-export function toggleSelection(selected: string[], item: CashErrorItem, all: CashErrorItem[]): { selected: string[]; error: string } {
+/** يضيف بنداً إلى الاختيار أو يزيله. لبنود غير مسوّاة فقط. أكثر من موظف مسموح للمقاصة (المالك 26 ديسمبر 2026). */
+export function toggleSelection(selected: string[], item: CashErrorItem): { selected: string[]; error: string } {
   if (selected.includes(item.itemId)) return { selected: selected.filter((id) => id !== item.itemId), error: "" };
   if (!isOpen(item)) return { selected, error: "هذا الخطأ مسوّى أو معفى ولا يُختار." };
-  const first = all.find((row) => row.itemId === selected[0]);
-  if (first && first.employeeId !== item.employeeId) return { selected, error: "اختر أخطاء موظف واحد في كل مرة." };
   return { selected: [...selected, item.itemId], error: "" };
 }
 

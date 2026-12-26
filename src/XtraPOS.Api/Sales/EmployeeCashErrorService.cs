@@ -109,7 +109,8 @@ public sealed class EmployeeCashErrorService(
         }
 
         var draft = EmployeeCashErrorRules.Validate(request, known);
-        var employeeName = known.Values.First().EmployeeName;
+        var names = known.Values.Select(item => item.EmployeeName).Distinct().ToArray();
+        var employeeName = string.Join("، ", names.Take(3)) + (names.Length > 3 ? " وآخرون" : "");
         var actionId = Guid.NewGuid();
 
         await using var branch = await OpenLocalAsync(cancellationToken);
@@ -124,7 +125,7 @@ public sealed class EmployeeCashErrorService(
             await using var direct = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken);
             await InsertActionAsync(branch, direct, actionId, draft, actor, relayed: true, cancellationToken);
             await direct.CommitAsync(cancellationToken);
-            return new { actionId, type = draft.Type, amount = draft.Amount, relayed = true, message = "تم الحفظ على الإدارة المركزية مباشرة." };
+            return new { actionId, type = draft.Type, amount = draft.Net, relayed = true, message = "تم الحفظ على الإدارة المركزية مباشرة." };
         }
 
         await using (var transaction = (SqlTransaction)await branch.BeginTransactionAsync(cancellationToken))
@@ -164,7 +165,7 @@ public sealed class EmployeeCashErrorService(
         {
             actionId,
             type = draft.Type,
-            amount = draft.Amount,
+            amount = draft.Net,
             relayed,
             message = relayed
                 ? "تم الحفظ ووصل إلى الإدارة المركزية."
@@ -400,13 +401,20 @@ public sealed class EmployeeCashErrorService(
             ? """
               closing.ActionID AS ClosedBy, closing.ActionType AS ClosedType, closing.Method AS ClosedMethod,
               closing.CreatedAt AS ClosedAt, closing.ActorName AS ClosedByName, deferral.DeferToDate AS DeferredTo,
-              COALESCE(notes.NoteCount, 0) AS NoteCount
+              COALESCE(notes.NoteCount, 0) AS NoteCount, used.OffsetAmount
               FROM items AS i
+              OUTER APPLY (
+                  SELECT COALESCE(SUM(x.ItemAmount), 0) AS OffsetAmount
+                  FROM dbo.EmployeeCashErrorActionItems AS x
+                  INNER JOIN dbo.EmployeeCashErrorActions AS a ON a.ActionID = x.ActionID
+                  WHERE x.ItemID = i.ItemID AND a.ActionType = N'Offset') AS used
               OUTER APPLY (
                   SELECT TOP (1) a.ActionID, a.ActionType, a.Method, a.CreatedAt, a.ActorName
                   FROM dbo.EmployeeCashErrorActionItems AS x
                   INNER JOIN dbo.EmployeeCashErrorActions AS a ON a.ActionID = x.ActionID
-                  WHERE x.ItemID = i.ItemID AND a.ActionType IN (N'Offset', N'Settle')
+                  WHERE x.ItemID = i.ItemID
+                    -- مقاصة جزئية لا تغلق الخطأ: يبقى مفتوحاً بالفارق.
+                    AND (a.ActionType = N'Settle' OR (a.ActionType = N'Offset' AND ABS(used.OffsetAmount) >= ABS(i.Amount)))
                   ORDER BY a.CreatedAt, a.ActionID) AS closing
               OUTER APPLY (
                   SELECT TOP (1) a.DeferToDate
@@ -423,7 +431,7 @@ public sealed class EmployeeCashErrorService(
             : """
               CAST(NULL AS uniqueidentifier) AS ClosedBy, CAST(NULL AS nvarchar(20)) AS ClosedType, CAST(NULL AS nvarchar(20)) AS ClosedMethod,
               CAST(NULL AS datetime2(0)) AS ClosedAt, CAST(NULL AS nvarchar(200)) AS ClosedByName, CAST(NULL AS date) AS DeferredTo,
-              0 AS NoteCount
+              0 AS NoteCount, CAST(0 AS decimal(19, 4)) AS OffsetAmount
               FROM items AS i
               """;
 
@@ -449,7 +457,7 @@ public sealed class EmployeeCashErrorService(
                     s.ItemID, s.Kind, s.EmployeeID, COALESCE(u.DisplayName, N'موظف غير معروف'), s.BranchID, b.BranchName,
                     st.StationNumber, st.StationName, s.Amount, s.OccurredAt, s.EffectiveAt, s.Justification, s.DecisionCode,
                     s.ClosedBy, s.ClosedType, s.ClosedMethod, s.ClosedAt, s.ClosedByName, s.DeferredTo, s.NoteCount,
-                    {(hasEmployeeNumber ? "u.EmployeeNumber" : "CAST(NULL AS nvarchar(50))")} AS EmployeeNumber
+                    {(hasEmployeeNumber ? "u.EmployeeNumber" : "CAST(NULL AS nvarchar(50))")} AS EmployeeNumber, s.OffsetAmount
              FROM s
              LEFT JOIN dbo.Users AS u ON u.UserID = s.EmployeeID
              LEFT JOIN dbo.Branches AS b ON b.BranchID = s.BranchID
@@ -465,6 +473,7 @@ public sealed class EmployeeCashErrorService(
             var decision = reader.IsDBNull(12) ? null : reader.GetString(12);
             var closedType = reader.IsDBNull(14) ? null : reader.GetString(14);
             DateTime? deferredTo = reader.IsDBNull(18) ? null : reader.GetDateTime(18);
+            var original = reader.GetDecimal(8);
             result.Add(new CashErrorItem(
                 reader.GetGuid(0),
                 reader.GetString(1),
@@ -474,7 +483,7 @@ public sealed class EmployeeCashErrorService(
                 reader.IsDBNull(5) ? null : reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
-                reader.GetDecimal(8),
+                EmployeeCashErrorRules.Remaining(original, reader.GetDecimal(21)),
                 Utc(reader.GetDateTime(9)),
                 // المؤجل: يوم محلي بلا وقت، فلا يُعلَّم UTC. غيره: وقت الخطأ نفسه (UTC).
                 deferredTo is null ? Utc(reader.GetDateTime(10)) : reader.GetDateTime(10),
@@ -488,7 +497,8 @@ public sealed class EmployeeCashErrorService(
                 reader.IsDBNull(17) ? null : reader.GetString(17),
                 deferredTo,
                 Convert.ToInt32(reader.GetValue(19), System.Globalization.CultureInfo.InvariantCulture),
-                reader.IsDBNull(20) ? null : reader.GetString(20)));
+                reader.IsDBNull(20) ? null : reader.GetString(20),
+                original));
         }
 
         return result;
@@ -510,13 +520,25 @@ public sealed class EmployeeCashErrorService(
         }
 
         var items = new Dictionary<Guid, List<Guid>>();
+        var offsets = new Dictionary<Guid, decimal>();
+        var people = new Dictionary<Guid, List<string>>();
         var rows = new List<(Guid Id, string Type, decimal Amount, string? Method, DateTime? DeferTo, string? Note, string? Actor, DateTime At)>();
         await using (var command = new SqlCommand(
             """
-            SELECT a.ActionID, a.ActionType, a.Amount, a.Method, a.DeferToDate, a.Note, a.ActorName, a.CreatedAt, x.ItemID
+            SELECT a.ActionID, a.ActionType, a.Amount, a.Method, a.DeferToDate, a.Note, a.ActorName, a.CreatedAt, x.ItemID, x.ItemAmount, person.DisplayName
             FROM dbo.EmployeeCashErrorActions AS a
             LEFT JOIN dbo.EmployeeCashErrorActionItems AS x ON x.ActionID = a.ActionID
-            WHERE a.EmployeeUserID = @employee
+            LEFT JOIN dbo.EmployeeCashErrors AS e ON e.ErrorID = x.ItemID
+            LEFT JOIN dbo.EmployeeCashErrorActions AS residual ON residual.ActionID = x.ItemID
+            LEFT JOIN dbo.Users AS person ON person.UserID = COALESCE(e.UserID, residual.EmployeeUserID)
+            -- مقاصة بين أكثر من موظف تظهر في كشف كل منهم.
+            WHERE (a.EmployeeUserID = @employee
+                   OR EXISTS (SELECT 1 FROM dbo.EmployeeCashErrorActionItems AS mine
+                              INNER JOIN dbo.EmployeeCashErrors AS error ON error.ErrorID = mine.ItemID
+                              WHERE mine.ActionID = a.ActionID AND error.UserID = @employee)
+                   OR EXISTS (SELECT 1 FROM dbo.EmployeeCashErrorActionItems AS mine
+                              INNER JOIN dbo.EmployeeCashErrorActions AS balance ON balance.ActionID = mine.ItemID
+                              WHERE mine.ActionID = a.ActionID AND balance.EmployeeUserID = @employee))
               AND CAST(a.CreatedAt AS date) BETWEEN @from AND @to
             ORDER BY a.CreatedAt, a.ActionID;
             """,
@@ -547,12 +569,15 @@ public sealed class EmployeeCashErrorService(
                 if (!reader.IsDBNull(8))
                 {
                     list.Add(reader.GetGuid(8));
+                    offsets[id] = offsets.GetValueOrDefault(id) + Math.Max(0m, reader.GetDecimal(9));
+                    if (!people.TryGetValue(id, out var names)) people[id] = names = [];
+                    if (!reader.IsDBNull(10) && !names.Contains(reader.GetString(10))) names.Add(reader.GetString(10));
                 }
             }
         }
 
         return rows
-            .Select(row => new CashErrorActionView(row.Id, row.Type, employeeId, row.Amount, row.Method, row.DeferTo, row.Note, row.Actor, row.At, items[row.Id]))
+            .Select(row => new CashErrorActionView(row.Id, row.Type, employeeId, row.Amount, row.Method, row.DeferTo, row.Note, row.Actor, row.At, items[row.Id], row.Type == EmployeeCashErrorRules.Offset ? offsets.GetValueOrDefault(row.Id) : 0m, people.GetValueOrDefault(row.Id)))
             .ToArray();
     }
 

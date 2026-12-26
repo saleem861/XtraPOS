@@ -48,7 +48,7 @@ public sealed class EmployeeCashErrorRulesTests
     }
 
     [Fact]
-    public void Offset_needs_two_open_errors_of_one_employee_and_keeps_the_net()
+    public void Offset_needs_two_open_errors_and_keeps_the_net()
     {
         var shortage = Item(Ahmad, -10m);
         var surplus = Item(Ahmad, 4m);
@@ -61,14 +61,56 @@ public sealed class EmployeeCashErrorRulesTests
         Assert.Contains("خطأين", one.Message);
 
         Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
-            new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, other.ItemId], null, null, null), known));
+            new CashErrorActionRequest("Settle", Ahmad, [shortage.ItemId, other.ItemId], "Cash", null, null), known));
+        Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
+            new CashErrorActionRequest("Offset", Guid.NewGuid(), [shortage.ItemId, surplus.ItemId], null, null, null), known));
         Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
             new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, settled.ItemId], null, null, null), known));
 
         var draft = EmployeeCashErrorRules.Validate(
             new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, surplus.ItemId, shortage.ItemId], null, null, null), known);
-        Assert.Equal(-6m, draft.Amount);
+        Assert.Equal(-6m, draft.Net);
+        Assert.Equal(0m, draft.Amount);
         Assert.Equal(2, draft.Items.Count);
+    }
+
+    [Fact]
+    public void Offset_may_pair_errors_of_different_employees()
+    {
+        var shortage = Item(Ahmad, -684m);
+        var surplus = Item(Sami, 680m);
+        var draft = EmployeeCashErrorRules.Validate(
+            new CashErrorActionRequest("Offset", Ahmad, [shortage.ItemId, surplus.ItemId], null, null, null), Known(shortage, surplus));
+        Assert.Equal(-4m, draft.Net);
+        Assert.Contains((shortage.ItemId, -680m), draft.Items);
+        Assert.Contains((surplus.ItemId, 680m), draft.Items);
+    }
+
+    [Fact]
+    public void Offset_zeroes_the_smaller_error_and_leaves_the_difference_on_the_larger_one()
+    {
+        var shortage = Item(Ahmad, -684m);
+        var surplus = Item(Ahmad, 680m);
+        var used = EmployeeCashErrorRules.AllocateOffset([shortage, surplus]).ToDictionary(item => item.ItemId, item => item.Amount);
+        Assert.Equal(-4m, EmployeeCashErrorRules.Remaining(shortage.Amount, used[shortage.ItemId]));
+        Assert.Equal(0m, EmployeeCashErrorRules.Remaining(surplus.Amount, used[surplus.ItemId]));
+
+        var small = Item(Ahmad, -5m);
+        var large = Item(Ahmad, -10m);
+        var over = Item(Ahmad, 8m);
+        used = EmployeeCashErrorRules.AllocateOffset([large, over, small]).ToDictionary(item => item.ItemId, item => item.Amount);
+        Assert.Equal((-5m, -3m, 8m), (used[small.ItemId], used[large.ItemId], used[over.ItemId]));
+
+        Assert.Throws<CashErrorException>(() => EmployeeCashErrorRules.Validate(
+            new CashErrorActionRequest("Offset", Ahmad, [small.ItemId, large.ItemId], null, null, null), Known(small, large)));
+
+        // الأرقام الأصلية تبقى في النقص والزيادة، والصافي المستحق يأخذ الباقي فقط.
+        var summary = EmployeeCashErrorRules.Summarize(
+        [
+            shortage with { Amount = -4m, OriginalAmount = -684m },
+            surplus with { Amount = 0m, OriginalAmount = 680m, Status = EmployeeCashErrorRules.StatusOffset },
+        ]);
+        Assert.Equal((-684m, 680m, -4m, 1), (summary.Shortage, summary.Surplus, summary.OpenNet, summary.OpenCount));
     }
 
     [Fact]

@@ -77,7 +77,7 @@ public static class EmployeeCashErrorEndpoints
             item.BranchName ?? "",
             item.StationNumber is int number ? $"{number} {item.StationName}" : "",
             Money(item.Amount),
-            item.Kind == "Residual" ? "رصيد متبقٍ من مقاصة" : item.Amount < 0 ? "نقص" : "زيادة",
+            item.Kind == "Residual" ? "رصيد متبقٍ من مقاصة" : item.Original < 0 ? "نقص" : "زيادة",
             item.Justification ?? "",
             item.DecisionCode switch { "KeepShortage" => "إبقاء النقص", "KeepSurplus" => "إبقاء الزيادة", "Waive" => "إعفاء الموظف", _ => "" },
             StatusText(item.Status),
