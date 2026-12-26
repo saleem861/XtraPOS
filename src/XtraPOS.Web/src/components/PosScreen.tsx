@@ -285,6 +285,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const entryValueRef = useRef("");
   const entryCaretPin = useRef(false);
   const [cart, setCart] = useState<CartDraft | null>(null);
+  const cartRef = useRef<CartDraft | null>(null);
+  cartRef.current = cart;
+  // إعادة تسعير السلة الجارية الآن: الأحدث يلغي ما قبله، و«إتمام البيع» ينتظرها فلا يتغير سعر بعد فتح الدفع.
+  const repricingRef = useRef<Promise<void> | null>(null);
+  const repricingRun = useRef(0);
   // «العروض والحزم»: تُطبَّق على السلة تلقائياً عند كل تغيير (withOffers).
   const [offers, setOffers] = useState<SavedOffers>(NO_OFFERS);
   const offersRef = useRef<SavedOffers>(NO_OFFERS);
@@ -911,6 +916,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   /** المسودة نسخة احتياطية: تعذر حفظها (متصفح بطيء أو قرص ممتلئ) لا يوقف البيع، ويُعاد حفظها في الخلفية. */
   async function persist(next: CartDraft) {
     const priced = withOffers(next);
+    cartRef.current = priced;
     setCart(priced);
     draftSaveRef.current += 1;
     await storeDraft(priced, draftSaveRef.current, 3);
@@ -1676,14 +1682,30 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     await changeCustomer(cart.customerId);
   }
 
-  async function changeCustomer(customerId: string | null, stepDown = false, levels = 1) {
-    if (!cart) return;
+  function changeCustomer(customerId: string | null, stepDown = false, levels = 1): Promise<void> {
+    const started = cartRef.current;
+    if (!started) return Promise.resolve();
     // تغيير الزبون أو التحقق منه يعيد التسعير الكامل؛ «الزبون رفض» يُنزله درجة، و«متابعة البيع» برقم واتساب غير مسجل درجتين.
     const down = stepDown && Boolean(customerId);
-    const base: CartDraft = { ...cart, pricingStepDown: down, pricingStepLevels: down && levels === 2 ? 2 : undefined };
-    const next = await repriceCart(base, customerId, pricingGateway(base));
-    await persist(next);
-    setMessage(next.status === "NeedsReprice" ? "تعذر إعادة تسعير بعض الأسطر. السلة محفوظة." : "");
+    const run = (repricingRun.current += 1);
+    const work = (async () => {
+      let from = started;
+      for (;;) {
+        const base: CartDraft = { ...from, pricingStepDown: down, pricingStepLevels: down && levels === 2 ? 2 : undefined };
+        const next = await repriceCart(base, customerId, pricingGateway(base));
+        const latest = cartRef.current;
+        if (repricingRun.current !== run || !latest || latest.cartId !== started.cartId || latest.customerId !== started.customerId) return;
+        if (latest === from) {
+          await persist(next);
+          setMessage(next.status === "NeedsReprice" ? "تعذر إعادة تسعير بعض الأسطر. السلة محفوظة." : "");
+          return;
+        }
+        // عدّل البائع السلة (سعراً يدوياً أو كمية أو صنفاً) أثناء التسعير: يُعاد على السلة الحالية فلا يضيع تعديله.
+        from = latest;
+      }
+    })().finally(() => { if (repricingRun.current === run) repricingRef.current = null; });
+    repricingRef.current = work;
+    return work;
   }
 
   const renderMark = useRef("");
@@ -2044,16 +2066,19 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const memberNeedsScan = routing !== null && !softMember && !routingSettled && !routing.refused && routing.decision.action === "Verify"
     && routing.decision.required && routing.decision.hasMembership === true
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
-  useEffect(() => {
-    // قرار المالك 15 ديسمبر 2026: زبون له عضوية أُدخل رقمه يدوياً لا يأخذ خصمه إلا بعد مسح يثبت أنه صاحب العضوية.
-    // حتى ذلك يُسعَّر بصمت درجة أدنى، ويعود سعره عند التحقق (اختيار الزبون متحققاً يعيد التسعير الكامل).
-    if (!memberNeedsScan || !routing || cart?.customerId !== routing.customerId || cart?.pricingStepDown) return;
-    void changeCustomer(routing.customerId, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memberNeedsScan, cart?.customerId, cart?.pricingStepDown]);
   const routingPending = routing !== null && !routingSettled && !routing.skipped && routing.decision.action !== "None"
     && routing.customerId === routingCustomerId && routing.cartId === routingCartId;
   const routingBlocks = routingPending && routing.decision.required && !softMember;
+  // قرار المالك 26 ديسمبر 2026: «إتمام البيع» لا يغيّر الأسعار أبداً. التسعير الأدنى للتحقق الإجباري الذي لم يتم
+  // يُطبَّق فور ضغط «متابعة البيع»، فيراه البائع قبل أن يعدّل الأسعار يدوياً، لا عند F9.
+  const continuedUnverified = routingBlocks && !routing.open;
+  useEffect(() => {
+    // قرار المالك 15 ديسمبر 2026: زبون له عضوية أُدخل رقمه يدوياً لا يأخذ خصمه إلا بعد مسح يثبت أنه صاحب العضوية.
+    // حتى ذلك يُسعَّر بصمت درجة أدنى، ويعود سعره عند التحقق (اختيار الزبون متحققاً يعيد التسعير الكامل).
+    if ((!memberNeedsScan && !continuedUnverified) || pricingFrozen || !routing || cart?.customerId !== routing.customerId || cart?.pricingStepDown) return;
+    void changeCustomer(routing.customerId, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberNeedsScan, continuedUnverified, pricingFrozen, cart?.customerId, cart?.pricingStepDown]);
 
   // «ربط الحساب» يعمل لزبون مُدخل عُرف أنه بلا عضوية ولم يُربط في هذا البيع.
   // قبل أول صنف لا فاتورة ولا قرار توجيه، فتُسأل حالة العضوية وحدها حتى يعمل الزر فور إدخال الزبون.
@@ -2102,11 +2127,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   }
 
   async function startPay() {
+    // تسعير جارٍ (زبون أُدخل للتو): يُفتح الدفع بعد أن يثبت المجموع.
+    while (repricingRef.current) await repricingRef.current;
     if (routingBlocks) {
-      // قرار المالك 17 ديسمبر 2026: البائع ضغط «متابعة البيع» ولم يتم المسح، ثم «إتمام البيع»:
-      // لا يُمنع البيع؛ يُعتبر الزبون رافضاً (تسعير أقل بدرجة) ويُفتح الدفع بالإجمالي الجديد.
-      await refuseRouting();
-      setMessage("لم يتم التحقق، فاعتُبر الزبون رافضاً: التسعير أقل بدرجة.");
+      // قرار المالك 17 ديسمبر 2026: البائع ضغط «متابعة البيع» ولم يتم المسح، ثم «إتمام البيع»: لا يُمنع البيع
+      // ويُعتبر الزبون رافضاً. السعر الأدنى طُبّق عند «متابعة البيع»، فلا يُعاد التسعير هنا (قرار 26 ديسمبر 2026).
+      logRouting("Refused", routing);
+      setRouting((value) => value && { ...value, open: false, refused: true });
     }
     setPaying(true);
     setReceipt(null);
