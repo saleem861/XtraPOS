@@ -1,4 +1,4 @@
-import type { DailyTask, FieldKind, FieldValue, FieldValues, FollowedDay, TaskDefinition, TaskField, TaskLine, TaskRepeat, TaskTiming, TimingKind } from "../api/dailyTasks";
+import type { DailyTask, FieldKind, FieldValue, FieldValues, FollowedDay, MyTasks, TaskDefinition, TaskField, TaskLine, TaskRepeat, TaskTiming, TimingKind } from "../api/dailyTasks";
 import { clock12, dayIn } from "../attendance/attendanceRules";
 import { normalizeDigits } from "../inventory/inventoryRules";
 
@@ -69,6 +69,22 @@ export function countTasks(all: DailyTask[]): TaskCounts {
     late: tasks.filter((task) => isOpen(task) && task.late).length,
     unable: tasks.filter((task) => task.status === "Unable").length,
     issues: tasks.filter((task) => task.issue || task.review === "Rejected").length,
+  };
+}
+
+/** «مهمة»، «مهمتين»، «3 مهام»، «11 مهمة». */
+export const tasksWord = (count: number) => (count === 1 ? "مهمة" : count === 2 ? "مهمتين" : count <= 10 ? `${count} مهام` : `${count} مهمة`);
+
+/** ما يُذكَّر به الموظف الآن: المعاد للتصحيح، وما فات موعده، وما بقي على موعده أقل من مدة التذكير. الأهم أولاً. */
+export function remindersOf(mine: Pick<MyTasks, "tasks" | "remind">, now: number): { soon: DailyTask[]; late: DailyTask[]; returned: DailyTask[] } {
+  const open = sortTasks(mine.tasks.filter((task) => task.id && isOpen(task) && !task.locked)).sort((left, right) => left.priority - right.priority);
+  const returned = open.filter((task) => task.review === "Returned");
+  const rest = open.filter((task) => task.review !== "Returned");
+  const window = (mine.remind ?? 0) * 60_000;
+  return {
+    returned,
+    late: rest.filter((task) => task.late),
+    soon: rest.filter((task) => !task.late && task.dueAt && Date.parse(task.dueAt) - now > 0 && Date.parse(task.dueAt) - now <= window && (!task.opensAt || Date.parse(task.opensAt) <= now)),
   };
 }
 

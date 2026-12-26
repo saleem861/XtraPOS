@@ -5,7 +5,7 @@ import { clock12, stampIn } from "../attendance/attendanceRules";
 import { completion, countTasks, dueText, isOpen, peopleOf, PRIORITY_TEXT, type PersonDay } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
-import { DecisionButtons, UrgentDialog } from "./DailyTaskDecisions";
+import { AbsentTools, DecisionButtons, ShiftSummary, UrgentDialog } from "./DailyTaskDecisions";
 import { TaskAnswers, TaskState } from "./DailyTasks";
 import { DateInput } from "./DateInput";
 import { FloatingFilters } from "./FloatingFilters";
@@ -134,6 +134,7 @@ function PersonRow({ row, data, client, filter, open, onChanged }: { row: Person
         )}
         <ChevronDown aria-hidden="true" />
       </summary>
+      {row.shared ? null : row.absent ? (data.day === data.today ? <AbsentTools row={row} data={data} client={client} onChanged={onChanged} /> : null) : <ShiftSummary row={row} data={data} client={client} onChanged={onChanged} />}
       <ul className="daily-list">
         {row.tasks.filter(filter).map((task) => <FollowedTask key={task.id} task={task} data={data} client={client} onChanged={onChanged} />)}
       </ul>
@@ -159,7 +160,7 @@ function FollowedTask({ task, data, client, onChanged }: { task: DailyTask; data
     <li className={`daily-task is-followed is-${task.status.toLowerCase()}${task.late && isOpen(task) ? " is-late" : ""}`}>
       <div className="daily-task-main">
         <strong>{task.title}</strong>
-        <span className="daily-task-facts"><span>{dueText(task, data.day, data.timeZone)}</span><TaskState task={task} />{task.issue ? <span className="daily-state is-unable">فيها خلل</span> : null}</span>
+        <span className="daily-task-facts"><span>{dueText(task, data.day, data.timeZone)}</span><TaskState task={task} />{task.issue ? <span className="daily-state is-unable">فيها خلل</span> : null}{task.insteadOf ? <span>بدلاً من {task.insteadOf}</span> : null}</span>
         {task.finishedAt ? <small>{task.doneBy} · {clock12(task.finishedAt, data.timeZone)}{task.sentAt ? ` · بلا اتصال، وصلت ${clock12(task.sentAt, data.timeZone)}` : ""}</small> : null}
         {task.reviewedBy ? <small className={task.review === "Approved" ? undefined : "daily-note"}>{task.review === "Approved" ? "اعتمدها: " : ""}{task.reviewedBy}{task.reviewNote ? `: ${task.reviewNote}` : ""}</small> : null}
         {task.reason ? <p className="daily-details">السبب: {task.reason}</p> : null}

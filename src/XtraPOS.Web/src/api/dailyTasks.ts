@@ -64,9 +64,21 @@ export interface DailyTask {
   /** سُجلت بلا اتصال: وقت وصولها إلى الخادم. */
   sentAt?: string | null;
   files?: TaskFileInfo[];
+  /** نُقلت إليه أو ينوب فيها عن هذا الموظف. */
+  insteadOf?: string | null;
 }
 
-export interface MyTasks { enabled: boolean; title: string; now: string; today: string; day: string; timeZone: string; undoMinutes: number; tasks: DailyTask[] }
+export interface MyTasks { enabled: boolean; title: string; now: string; today: string; day: string; timeZone: string; undoMinutes: number; tasks: DailyTask[];
+  /** دقائق التذكير قبل الموعد، وتكرار التنبيه. 0: بلا. */
+  remind?: number;
+  again?: number;
+  /** طلب المسؤول تصحيح وردية كاملة ولم يُجب عنه بعد. */
+  shift?: { day: string; note: string | null; by: string } | null;
+}
+
+export interface LeadAlerts { enabled: boolean; again: number; waiting: number; late: { id: string; title: string; name: string }[]; absent: string[] }
+/** قرار المسؤول على ملخص وردية موظف. changed: تغيّرت الأرقام بعد الاعتماد. */
+export interface ShiftReview { id: string; state: "Approved" | "Returned" | "Answered"; note: string | null; by: string; at: string; version: number; changed: boolean }
 
 export interface TaskAct { action: "draft" | "done" | "unable" | "undo"; key: string; version: number; values?: FieldValues; reason?: string; agoSeconds?: number }
 export interface TaskFileInput { key: string; field: string; data: string; thumb: string | null; takenAt: string }
@@ -89,6 +101,13 @@ export interface FollowedDay {
   /** لم يسجلوا حضورهم ولم ينفذوا شيئاً: لا تُحسب مهامهم عليهم. */
   absent: string[];
   tasks: DailyTask[];
+  /** من أنهى دوامه ووقت خروجه. */
+  left?: { id: string; at: string }[];
+  /** «دوامي» مفعّل. بدونه لا يُعرف من خرج، فيُراجع الملخص متى شاء المسؤول. */
+  attendance?: boolean;
+  /** انتهى يوم العمل. */
+  ended?: boolean;
+  shifts?: ShiftReview[];
 }
 
 export interface TaskEvent { id: number; action: string; by: string; at: string; before: string | null; after: string | null; files?: string[] }
@@ -127,7 +146,7 @@ export interface TaskTemplate {
   updatedBy: string;
 }
 
-export interface TaskSettings { enabled: boolean; title: string; keepDays: number }
+export interface TaskSettings { enabled: boolean; title: string; keepDays: number; remindMinutes: number; againMinutes: number; escalateMinutes: number; /** الموظف ← من ينوب عنه يوم إجازته. */ substitutes: Record<string, string> }
 
 export interface TaskSetup {
   settings: TaskSettings;
@@ -194,6 +213,10 @@ export function createDailyTasksClient(session: DeviceSession) {
     upload: (id: string, file: TaskFileInput) => call<{ id: string }>(`/items/${id}/files`, "POST", file, true),
     file: async (id: string, thumb: boolean, manage = false) => (await send(`${manage ? "/manage" : ""}/files/${id}${thumb ? "?thumb=true" : ""}`, "GET", undefined, true)).blob(),
     decide: (id: string, decision: TaskDecision) => call<FollowedDay>(`/manage/items/${id}`, "POST", decision),
+    alerts: () => call<LeadAlerts>("/manage/alerts", "GET", undefined, true),
+    absent: (input: { key: string; fromId: string; toId?: string; note?: string }) => call<FollowedDay>("/manage/absent", "POST", input),
+    reviewShift: (input: { key: string; employeeId: string; day: string; action: "approve" | "return"; version: number; note?: string }) => call<FollowedDay>("/manage/shift", "POST", input),
+    answerShift: (input: { key: string; day: string }) => call<MyTasks>("/shift", "POST", input),
     urgent: (task: UrgentTask) => call<FollowedDay>("/manage/urgent", "POST", task),
     day: (day?: string) => call<FollowedDay>(`/manage/day${day ? `?day=${day}` : ""}`),
     events: (id: string) => call<{ events: TaskEvent[] }>(`/manage/items/${id}/events`),

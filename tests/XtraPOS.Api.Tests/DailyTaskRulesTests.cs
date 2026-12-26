@@ -185,4 +185,20 @@ public sealed class DailyTaskRulesTests
         Assert.Single(DailyTaskPlanner.Plan(Day(), [urgent], [person], Branches).Tasks);
         Assert.Equal(2, DailyTaskPlanner.Plan(Day(), [urgent, Template("عام", new("Each"), Line("تنظيف"))], [person with { Off = false }], Branches).Tasks.Count);
     }
+
+    [Fact]
+    public void A_substitute_takes_the_named_tasks_of_someone_on_leave_and_not_what_he_already_has()
+    {
+        var away = Person("سامي", Shop1, off: true);
+        var other = Person("ليث", Shop1);
+        var templates = new[] { Template("عام", new("Each"), Line("تنظيف")), Template("خاص", new("Each", Employees: [away.Id]), Line("عد الصندوق")) };
+        var substitutes = new Dictionary<Guid, Guid> { [away.Id] = other.Id };
+        var plan = DailyTaskPlanner.Plan(Day(), templates, [away, other], Branches, substitutes).Tasks;
+        Assert.Equal(2, plan.Count);
+        var moved = Assert.Single(plan, task => task.Line.Title == "عد الصندوق");
+        Assert.Equal((away.Id, other.Id), (moved.OwnerId, moved.EmployeeId));
+        // عاد من إجازته، أو البديل نفسه في إجازة: لا نقل.
+        Assert.All(DailyTaskPlanner.Plan(Day(), templates, [away with { Off = false }, other], Branches, substitutes).Tasks, task => Assert.Equal(task.OwnerId, task.EmployeeId));
+        Assert.Empty(DailyTaskPlanner.Plan(Day(), templates, [away, other with { Off = true }], Branches, substitutes).Tasks);
+    }
 }

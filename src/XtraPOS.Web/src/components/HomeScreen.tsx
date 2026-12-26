@@ -15,6 +15,7 @@ import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
 import { AttendanceManageScreen } from "./AttendanceManageScreen";
 import { AttendanceSettingsScreen } from "./AttendanceSettingsScreen";
+import { LeadAlertBar, TaskReminderBar, useLeadAlerts } from "./DailyTaskAlerts";
 import { DailyTasksCard, MyTasksScreen, useMyTasks } from "./DailyTasks";
 import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
 import { DailyTasksSetupScreen } from "./DailyTasksSetupScreen";
@@ -159,6 +160,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   // «الإعدادات» (ومعها «تنظيم الواجهة») كما كانت: لمن يملك إعداداً واحداً على الأقل، لا للكاشير.
   // «أهداف البائعين» و«شكاوى الزبائن»: مدير النظام والمدير والمشرف.
   const isLead = isManager || canReviewDrawer;
+  const leadAlerts = useLeadAlerts(dailyTasks.client, isLead && !!dailyTasks.mine && !tasksView);
   const managesAttendance = attendance.mine?.enabled === true && (isLead || attendance.mine.approver === true);
   const attendanceAlerts = useAttendanceAlerts(attendance.client, managesAttendance && alertsOn(attendance.mine?.settings), attendance.mine?.now)?.alerts.reduce((total, alert) => total + alert.count, 0) ?? 0;
   const canOpenSettings = isLead || isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
@@ -930,6 +932,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           <ComplaintsBadge session={session} />
         </div>
       ) : null}
+      {dailyTasks.mine ? <TaskReminderBar mine={dailyTasks.mine} owner={user.userId} onOpen={() => setTasksView("mine")} /> : null}
+      {leadAlerts ? <LeadAlertBar alerts={leadAlerts} owner={user.userId} onOpen={() => setTasksView("follow")} /> : null}
       <div className="home-hello">
         <span className="home-hello-avatar" aria-hidden="true"><UserRound /></span>
         <span>

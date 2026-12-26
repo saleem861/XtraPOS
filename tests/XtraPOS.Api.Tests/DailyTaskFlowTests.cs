@@ -310,6 +310,86 @@ public sealed class DailyTaskFlowTests
     }
 
     [Fact]
+    public async Task An_absent_employees_tasks_move_together_once_and_say_whose_they_were()
+    {
+        if (await OpenAsync("TasksAbsent") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تنظيف"), Line("ترتيب"), Line("جرد")));
+        await desk.ActAsync(SellerActor, (await desk.TasksAsync(SellerActor))[0], "done");
+        DailyTaskService.AbsentRequest request = new(Guid.NewGuid(), Seller, Other, "مريض");
+        for (var times = 0; times < 2; times++) await desk.RunAsync(service => service.AbsentAsync(ManagerActor, true, request, CancellationToken.None));
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskEvents WHERE Action = N'Reassign';"));
+        Assert.Single(await desk.TasksAsync(SellerActor));
+        var moved = await desk.TasksAsync(OtherActor);
+        Assert.Equal(2, moved.Length);
+        Assert.All(moved, task => Assert.Equal("سامي", task.GetProperty("insteadOf").GetString()));
+        // ليث لا يعفي نفسه، ومشرف فرع آخر لا يصل إلى مهام غير فرعه.
+        Assert.Equal(403, (await desk.FailsAsync(() => desk.RunAsync(service => service.AbsentAsync(OtherActor, false, new(Guid.NewGuid(), Other), CancellationToken.None)))).StatusCode);
+        await desk.RunAsync(service => service.AbsentAsync(ManagerActor, true, new(Guid.NewGuid(), Other), CancellationToken.None));
+        Assert.Equal(2, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskItems WHERE Status = N'Exempt';"));
+    }
+
+    [Fact]
+    public async Task A_shift_summary_is_returned_answered_approved_and_flags_a_later_change()
+    {
+        if (await OpenAsync("TasksReview") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تنظيف"), Line("ترتيب")));
+        await desk.ActAsync(SellerActor, (await desk.TasksAsync(SellerActor))[0], "done");
+        var day = DateOnly.Parse((await desk.DayAsync(ManagerActor, true)).GetProperty("day").GetString()!);
+        Task<JsonElement> ReviewAsync(string action, int version, string? note = null, PosDeviceContext? actor = null, bool all = true) =>
+            desk.RunAsync(service => service.ReviewShiftAsync(actor ?? ManagerActor, all, new(Guid.NewGuid(), Seller, day, action, version, note), CancellationToken.None));
+
+        // ما زال على رأس عمله: الملخص لا يُراجع قبل خروجه.
+        await central.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.StaffAttendance (AttendanceID, BusinessID, EmployeeID, EmployeeName, BranchID, BranchName, WorkDate, InAt, InSource, CreatedByID, CreatedByName)
+             VALUES (NEWID(), '{FollowerCentralDatabase.Business}', '{Seller}', N'سامي', '{FollowerCentralDatabase.Branch}', N'Shop1', '{day:yyyy-MM-dd}', DATEADD(HOUR, -2, SYSUTCDATETIME()), N'Punch', '{Seller}', N'سامي');
+             """);
+        Assert.Equal(409, (await desk.FailsAsync(() => ReviewAsync("approve", 0))).StatusCode);
+        await central.ExecuteAsync("UPDATE dbo.StaffAttendance SET OutAt = DATEADD(MINUTE, -1, SYSUTCDATETIME());");
+        Assert.Equal(Seller, Assert.Single((await desk.DayAsync(ManagerActor, true)).GetProperty("left").EnumerateArray()).GetProperty("id").GetGuid());
+
+        await desk.FailsAsync(() => ReviewAsync("return", 0));
+        Assert.Equal(403, (await desk.FailsAsync(() => ReviewAsync("approve", 0, actor: SellerActor, all: false))).StatusCode);
+        Assert.Equal(404, (await desk.FailsAsync(() => ReviewAsync("approve", 0, actor: OtherActor, all: false))).StatusCode);
+        await ReviewAsync("return", 0, "أكمل الترتيب");
+        Assert.Equal(409, (await desk.FailsAsync(() => ReviewAsync("approve", 0))).StatusCode);
+
+        async Task<JsonElement> MineAsync() => (await desk.RunAsync(service => service.MineAsync(SellerActor, null, CancellationToken.None))).GetProperty("shift");
+        Assert.Equal("أكمل الترتيب", (await MineAsync()).GetProperty("note").GetString());
+        await desk.RunAsync(service => service.AnswerShiftAsync(SellerActor, new(Guid.NewGuid(), day), CancellationToken.None));
+        Assert.Equal(JsonValueKind.Null, (await MineAsync()).ValueKind);
+
+        static JsonElement Shift(JsonElement view) => Assert.Single(view.GetProperty("shifts").EnumerateArray());
+        Assert.Equal("Answered", Shift(await desk.DayAsync(ManagerActor, true)).GetProperty("state").GetString());
+        Assert.False(Shift(await ReviewAsync("approve", 2)).GetProperty("changed").GetBoolean());
+        await desk.ActAsync(SellerActor, (await desk.TasksAsync(SellerActor)).Single(task => task.GetProperty("status").GetString() == "Pending"), "done");
+        Assert.True(Shift(await desk.DayAsync(ManagerActor, true)).GetProperty("changed").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_lead_is_alerted_about_overdue_and_waiting_tasks()
+    {
+        if (await OpenAsync("TasksAlerts") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تنظيف"), Line("ترتيب") with { Review = "all" }));
+        await desk.ActAsync(SellerActor, (await desk.TasksAsync(SellerActor)).Single(task => task.GetProperty("title").GetString() == "ترتيب"), "done");
+        Task<JsonElement> AlertsAsync(PosDeviceContext actor, bool all) => desk.RunAsync(service => service.AlertsAsync(actor, all, CancellationToken.None));
+        var alerts = await AlertsAsync(ManagerActor, true);
+        Assert.Equal((1, 0), (alerts.GetProperty("waiting").GetInt32(), alerts.GetProperty("late").GetArrayLength()));
+        await central.ExecuteAsync("UPDATE dbo.DailyTaskItems SET DueAt = DATEADD(MINUTE, -31, SYSUTCDATETIME()), Held = 1 WHERE Status = N'Pending';");
+        Assert.Equal("سامي", Assert.Single((await AlertsAsync(ManagerActor, true)).GetProperty("late").EnumerateArray()).GetProperty("name").GetString());
+        var elsewhere = await AlertsAsync(OtherActor, false);
+        Assert.Equal((0, 0), (elsewhere.GetProperty("waiting").GetInt32(), elsewhere.GetProperty("late").GetArrayLength()));
+        // بلا تصعيد: لا تصل المتأخرات. والبديل يُحفظ لمن هو على رأس عمله فقط.
+        await desk.RunAsync(service => service.SaveSettingsAsync(ManagerActor, true, new(true, EscalateMinutes: 0, Substitutes: new() { [Seller] = Other, [Other] = Guid.NewGuid() }), CancellationToken.None));
+        Assert.Equal(0, (await AlertsAsync(ManagerActor, true)).GetProperty("late").GetArrayLength());
+        var saved = (await desk.RunAsync(service => service.SetupAsync(ManagerActor, true, CancellationToken.None))).GetProperty("settings");
+        Assert.Equal(Other, Assert.Single(saved.GetProperty("substitutes").EnumerateObject()).Value.GetGuid());
+    }
+
+    [Fact]
     public async Task Work_done_without_a_connection_keeps_the_device_time_and_the_arrival_time()
     {
         if (await OpenAsync("TasksOffline") is not var (central, desk)) return;

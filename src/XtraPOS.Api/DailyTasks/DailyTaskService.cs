@@ -45,23 +45,25 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
         var context = await ContextAsync(connection, actor.BusinessId, now, null, cancellationToken);
         var business = context.Day.Date;
         // من بقي على رأس العمل بعد بداية اليوم الجديد يكمل مهام ورديته، لا مهام اليوم التالي.
-        var shift = await ListAsync(Command(connection, null,
+        var running = await ListAsync(Command(connection, null,
             "SELECT TOP (1) WorkDate FROM dbo.StaffAttendance WHERE BusinessID = @business AND EmployeeID = @employee AND OutAt IS NULL AND Voided = 0 AND NeedsReview = 0 AND InAt > DATEADD(HOUR, -18, @now) ORDER BY InAt DESC;",
             ("@business", actor.BusinessId), ("@employee", actor.UserId), ("@now", now)), reader => DateOnly.FromDateTime(reader.GetDateTime(0)), cancellationToken);
-        var today = context.Attendance && shift.Count > 0 ? shift[0] : business;
+        var today = context.Attendance && running.Count > 0 ? running[0] : business;
         var day = date ?? today;
         if (day < today.AddDays(-HistoryDays) || day > today.AddDays(FutureDays)) throw new DailyTaskException("التاريخ خارج ما يمكن عرضه.");
         if (day != business) context = await ContextAsync(connection, actor.BusinessId, now, day, cancellationToken);
 
+        var shift = (await ShiftsAsync(connection, actor.BusinessId, "EmployeeID = @me AND State = N'Returned' AND WorkDate >= DATEADD(DAY, -7, @day)", cancellationToken, ("@me", actor.UserId), ("@day", today)))
+            .Select(entry => new { day = entry.Day, note = entry.Note, by = entry.By }).FirstOrDefault();
         object View(IEnumerable<object> tasks) => new
         {
-            enabled = true, title = settings.Title ?? DailyTaskSettings.DefaultTitle, now, today, day, timeZone = Zone.Id, undoMinutes = UndoMinutes, tasks,
+            enabled = true, title = settings.Title ?? DailyTaskSettings.DefaultTitle, now, today, day, timeZone = Zone.Id, undoMinutes = UndoMinutes, remind = settings.Remind, again = settings.Again, tasks, shift,
         };
         var me = context.Staff.FirstOrDefault(person => person.Id == actor.UserId);
         if (day > today && day > business)
         {
             // القادمة عرض فقط: تُنشأ في يومها، وقد يتغير النموذج قبله.
-            var coming = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches).Tasks
+            var coming = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches, settings.Substitutes).Tasks
                 .Where(task => task.EmployeeId == actor.UserId || (task.EmployeeId is null && task.BranchId == actor.BranchId && me is not null && DailyTaskPlanner.Shares(task.Template.Definition.Audience!, me, task.BranchId)))
                 .OrderBy(task => task.DueAt ?? DateTime.MaxValue).ThenBy(task => task.Line.Priority).ThenBy(task => task.Order);
             return View(coming.Select(task => (object)new
@@ -71,7 +73,7 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
             }));
         }
 
-        if (day >= business) await SyncAsync(connection, actor.BusinessId, context, settings.Keep, now, cancellationToken);
+        if (day >= business) await SyncAsync(connection, actor.BusinessId, context, settings, now, cancellationToken);
         var items = await ItemsAsync(connection, null,
             // المعادة للتصحيح من يوم سابق تبقى أمام صاحبها حتى يسلمها.
             """
@@ -84,7 +86,7 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
         var files = await FilesAsync(connection, null, items.Select(item => item.Id), cancellationToken);
         return View(items
             .Where(item => item.EmployeeId is not null || item.DoneById == actor.UserId || (me is not null && DailyTaskPlanner.Shares(definitions[item.VersionId].Audience!, me, item.BranchId)))
-            .Select(item => ItemView(item, definitions, files, context.Day, now, actor.UserId)));
+            .Select(item => ItemView(item, definitions, files, context, now, actor.UserId)));
     }
 
     /// <summary>مهمة أمس تُكمَّل متأخرة خلال اليوم التالي، ثم تُقفل. والمعادة للتصحيح يُحسب لها موعدها الجديد.</summary>
@@ -96,16 +98,18 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
     internal static bool IsLate(TaskItem item, TaskDay day, DateTime now) =>
         item.Status is Done or Unable or Exempt ? item.Late : now > (item.DueAt ?? day.Ends).AddMinutes(item.Grace);
 
-    private static object ItemView(TaskItem item, Dictionary<Guid, TaskDefinition> definitions, ILookup<Guid, TaskFile> files, TaskDay day, DateTime now, Guid viewer)
+    private static object ItemView(TaskItem item, Dictionary<Guid, TaskDefinition> definitions, ILookup<Guid, TaskFile> files, TaskContext context, DateTime now, Guid viewer)
     {
-        day = day with { Date = item.WorkDate };
+        var day = context.Day with { Date = item.WorkDate };
         var definition = definitions[item.VersionId];
         var line = definition.Tasks!.FirstOrDefault(task => task.Key == item.TaskKey);
         return new
         {
             id = (Guid?)item.Id, title = item.Title, details = line?.Details, section = SectionOf(definition, line), priority = item.Priority, weight = item.Weight, status = item.Status, dueKind = item.DueKind,
             opensAt = item.OpensAt, dueAt = item.DueAt, late = IsLate(item, day, now), issue = item.Issue, locked = Locked(item, day, now), shared = item.EmployeeId is null,
-            employeeId = item.EmployeeId, employeeName = item.EmployeeName, branchId = item.BranchId, branchName = item.BranchName, templateId = item.TemplateId,
+            employeeId = item.EmployeeId, employeeName = item.EmployeeName,
+            // نُقلت إليه أو ينوب فيها عن غيره.
+            insteadOf = item.EmployeeId is null || item.EmployeeId == item.OwnerId ? null : context.Staff.FirstOrDefault(person => person.Id == item.OwnerId)?.Name, branchId = item.BranchId, branchName = item.BranchName, templateId = item.TemplateId,
             finishedAt = item.FinishedAt, doneBy = item.DoneByName, reason = item.Reason, canUndo = CanUndo(item, viewer, now),
             fields = line?.Fields ?? [], values = ValuesOf(item), version = item.RecordVersion, workDate = item.WorkDate,
             review = item.Review, reviewNote = item.ReviewNote, reviewedBy = item.ReviewedByName, reviewedAt = item.ReviewedAt, sentAt = item.SentAt,
@@ -234,7 +238,7 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
         try
         {
             await connection.OpenAsync(cancellationToken);
-            await using var ready = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.DailyTaskFiles', N'U') IS NULL THEN 0 ELSE 1 END;", connection);
+            await using var ready = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.DailyTaskShifts', N'U') IS NULL THEN 0 ELSE 1 END;", connection);
             if ((int)(await ready.ExecuteScalarAsync(cancellationToken))! == 1) return connection;
         }
         catch (Exception exception)

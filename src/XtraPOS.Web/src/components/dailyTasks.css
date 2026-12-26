@@ -253,3 +253,42 @@ html.is-phone .daily-editor .daily-save button { flex: 1 1 0; min-width: 0; padd
 html.is-phone .daily-task.is-followed { flex-direction: column; align-items: stretch; }
 html.is-phone .is-followed .daily-side { grid-template-columns: 1fr 1fr; align-self: stretch; }
 html.is-phone .is-followed .daily-side button:only-child { grid-column: 1 / -1; }
+
+/* المرحلة الثالثة: التنبيهات، الغائب وبديله، ملخص الوردية */
+.daily-alert { display: flex; align-items: center; gap: 12px; margin-block-end: 12px; padding: 12px 14px; border: 1px solid #f2c26b; border-inline-start: 6px solid #d98a00; border-radius: 14px; background: #fff8e6; color: #5c3b00; }
+.daily-alert > svg { flex: none; width: 26px; height: 26px; color: #b26a00; }
+.daily-alert-text { display: grid; flex: 1; gap: 4px; min-width: 0; font-size: 16px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere; }
+.daily-alert-actions { display: flex; flex: none; gap: 8px; }
+.daily-alert-actions button { min-height: 46px; padding: 0 14px; white-space: nowrap; }
+.daily-person-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 10px; padding: 10px 12px; border-radius: 12px; background: #f1f4f9; color: #344054; font-weight: 700; }
+.daily-person-tools > span { flex: 1 1 200px; }
+.daily-person-tools button { min-height: 46px; padding: 0 14px; }
+.daily-shift { display: flex; align-items: center; gap: 12px; margin: 0 12px 10px; padding: 12px 14px; border: 1px solid #c5d3e6; border-inline-start: 5px solid #1a5fb4; border-radius: 12px; background: #f4f8fe; }
+.daily-shift.is-done { border-inline-start-color: #0f7a51; background: #f3fbf7; }
+.daily-shift > div:first-child { display: grid; flex: 1; gap: 4px; min-width: 0; }
+.daily-shift strong { font-size: 16px; }
+.daily-shift span { color: #344054; font-size: 15px; font-weight: 600; line-height: 1.6; }
+.daily-shift small { color: #0f5132; font-size: 14px; font-weight: 700; }
+.daily-shift small.daily-note { color: #93370d; }
+.daily-shift-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; }
+.daily-shift-actions button { min-height: 46px; padding: 0 14px; }
+.daily-settings { display: grid; gap: 12px; }
+.daily-settings > strong { font-size: 18px; }
+.daily-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; align-items: start; }
+.daily-settings .daily-field small { color: #475467; font-size: 13px; font-weight: 600; }
+.daily-subs { display: grid; gap: 8px; padding: 10px 12px 12px; }
+.daily-subs small { color: #475467; font-size: 14px; font-weight: 600; line-height: 1.6; }
+.daily-subs select { min-height: 48px; min-width: 0; padding: 0 12px; border: 1px solid #c5d3e6; border-radius: 12px; background: #f8fbff; color: inherit; font: inherit; font-weight: 600; }
+.daily-sub { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 8px; font-weight: 700; }
+.daily-sub-remove { display: grid; width: 46px; height: 46px; padding: 0; place-items: center; border: 1px solid #f3b8b1; border-radius: 10px; background: #fff; color: #b42318; cursor: pointer; }
+.daily-sub-remove svg { width: 20px; height: 20px; }
+.daily-settings-save { justify-self: start; min-width: 180px; min-height: 50px; }
+
+html.is-phone .daily-alert.daily-alert { flex-wrap: wrap; }
+html.is-phone .daily-alert .daily-alert-text { flex: 1 1 0; }
+html.is-phone .daily-alert .daily-alert-actions { flex: 1 0 100%; }
+html.is-phone .daily-alert .daily-alert-actions button { flex: 1; }
+html.is-phone .daily-shift.daily-shift { flex-direction: column; align-items: stretch; margin-inline: 8px; }
+html.is-phone .daily-shift .daily-shift-actions button, html.is-phone .daily-person-tools.daily-person-tools button { flex: 1 1 140px; }
+html.is-phone .daily-person-tools.daily-person-tools { margin-inline: 8px; }
+html.is-phone .daily-settings .daily-settings-save { justify-self: stretch; }
