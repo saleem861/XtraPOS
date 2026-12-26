@@ -2,7 +2,7 @@ namespace XtraPOS.Api.Sales;
 
 /// <summary>
 /// خطأ جرار أو رصيد متبقٍ من مقاصة، كما يظهر في شاشة «أخطاء الموظفين».
-/// المبلغ بإشارة: النقص سالب والزيادة موجبة.
+/// المبلغ بإشارة: النقص سالب والزيادة موجبة. Amount هو الباقي بعد المقاصة، وOriginalAmount مبلغ الخطأ الأصلي.
 /// </summary>
 public sealed record CashErrorItem(
     Guid ItemId,
@@ -26,7 +26,11 @@ public sealed record CashErrorItem(
     string? ClosedByName,
     DateTime? DeferredTo,
     int NoteCount,
-    string? EmployeeNumber = null);
+    string? EmployeeNumber = null,
+    decimal? OriginalAmount = null)
+{
+    public decimal Original => OriginalAmount ?? Amount;
+}
 
 public sealed record CashErrorSummary(
     int Count,
@@ -49,7 +53,8 @@ public sealed record CashErrorActionView(
     string? Note,
     string? ActorName,
     DateTime CreatedAt,
-    IReadOnlyList<Guid> Items);
+    IReadOnlyList<Guid> Items,
+    decimal OffsetAmount = 0);
 
 public sealed record CashErrorActionRequest(
     string? Type,
@@ -67,7 +72,8 @@ public sealed record CashErrorActionDraft(
     decimal Amount,
     string? Method,
     DateTime? DeferTo,
-    string? Note);
+    string? Note,
+    decimal Net = 0);
 
 public sealed class CashErrorException(string message, int statusCode) : Exception(message)
 {
@@ -99,6 +105,35 @@ public static class EmployeeCashErrorRules
         : deferredTo is not null ? StatusDeferred
         : StatusOpen;
 
+    /// <summary>الباقي من بند بعد ما قوصص منه (بإشارته). ما يزيد عن المبلغ لا يقلب الإشارة.</summary>
+    public static decimal Remaining(decimal amount, decimal offset) =>
+        Math.Abs(offset) >= Math.Abs(amount) ? 0m : amount - offset;
+
+    /// <summary>
+    /// طريقة المقاصة (المالك 26 ديسمبر 2026): زيادة 680 مع نقص 684، الأصغر يصفّر والفارق (-4) يبقى على الخطأ الأكبر نفسه.
+    /// يرجع ما يُخصم من كل بند بإشارته، ومجموعه صفر دائماً. مع أكثر من خطأين يُستهلك الأصغر أولاً.
+    /// </summary>
+    public static IReadOnlyList<(Guid ItemId, decimal Amount)> AllocateOffset(IReadOnlyCollection<CashErrorItem> items)
+    {
+        var shortage = -items.Where(item => item.Amount < 0).Sum(item => item.Amount);
+        var surplus = items.Where(item => item.Amount > 0).Sum(item => item.Amount);
+        var cover = Math.Min(shortage, surplus);
+        var used = new List<(Guid, decimal)>();
+        foreach (var side in items.Where(item => item.Amount != 0).GroupBy(item => Math.Sign(item.Amount)))
+        {
+            var left = cover;
+            foreach (var item in side.OrderBy(item => Math.Abs(item.Amount)).ThenBy(item => item.OccurredAt))
+            {
+                var part = Math.Min(left, Math.Abs(item.Amount));
+                if (part == 0) break;
+                used.Add((item.ItemId, side.Key * part));
+                left -= part;
+            }
+        }
+
+        return used;
+    }
+
     public static bool IsOpen(string status) => status is StatusOpen or StatusDeferred;
 
     /// <summary>
@@ -114,8 +149,8 @@ public static class EmployeeCashErrorRules
         {
             count++;
             var error = item.Kind == "Error";
-            if (error && item.Amount < 0) shortage += item.Amount;
-            if (error && item.Amount > 0) surplus += item.Amount;
+            if (error && item.Original < 0) shortage += item.Original;
+            if (error && item.Original > 0) surplus += item.Original;
             if (item.Status == StatusWaived) waived += item.Amount;
             if (item.Status == StatusSettled) settled += item.Amount;
             if (IsOpen(item.Status))
@@ -139,8 +174,8 @@ public static class EmployeeCashErrorRules
     public static bool MatchesType(CashErrorItem item, string? type) =>
         type switch
         {
-            CashDrawerRules.Shortage => item.Amount < 0,
-            CashDrawerRules.Surplus => item.Amount > 0,
+            CashDrawerRules.Shortage => item.Original < 0,
+            CashDrawerRules.Surplus => item.Original > 0,
             _ => true,
         };
 
@@ -195,6 +230,11 @@ public static class EmployeeCashErrorRules
             throw new CashErrorException("بعض الأخطاء المختارة مسوّاة أو معفاة. اختر الأخطاء غير المسوّاة فقط.", StatusCodes.Status409Conflict);
         }
 
+        if (type == Offset && (!items.Any(item => item.Amount < 0) || !items.Any(item => item.Amount > 0)))
+        {
+            throw new CashErrorException("المقاصة تكون بين نقص وزيادة. اختر خطأً ناقصاً وخطأً زائداً.", StatusCodes.Status400BadRequest);
+        }
+
         var note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
         if (note is { Length: > 500 })
         {
@@ -228,21 +268,24 @@ public static class EmployeeCashErrorRules
             }
         }
 
-        var amount = type is Offset or Settle ? items.Sum(item => item.Amount) : 0m;
+        // المقاصة لا تُنشئ رصيداً جديداً: ما بقي يبقى على الخطأ الأكبر، فمبلغ الإجراء صفر (المقاصات القديمة كان مبلغها الرصيد المتبقي).
+        var net = items.Sum(item => item.Amount);
+        var amount = type == Settle ? net : 0m;
         return new CashErrorActionDraft(
             type,
             request.EmployeeId,
-            items.Select(item => (item.ItemId, item.Amount)).ToArray(),
+            type == Offset ? AllocateOffset(items) : items.Select(item => (item.ItemId, item.Amount)).ToArray(),
             amount,
             method,
             deferTo,
-            note);
+            note,
+            net);
     }
 
     public static string Describe(CashErrorActionDraft draft, string employeeName) =>
         draft.Type switch
         {
-            Offset => $"مقاصة أخطاء الجرار — {employeeName} ({draft.Items.Count} أخطاء، الصافي {draft.Amount:0.00})",
+            Offset => $"مقاصة أخطاء الجرار — {employeeName} ({draft.Items.Count} أخطاء، الباقي {draft.Net:0.00})",
             Settle => $"تسوية أخطاء الجرار — {employeeName} ({draft.Amount:0.00})",
             Defer => $"تأجيل أخطاء الجرار — {employeeName} إلى {draft.DeferTo:yyyy-MM}",
             _ => $"ملاحظة على أخطاء الجرار — {employeeName}",

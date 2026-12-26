@@ -103,10 +103,29 @@ describe("EmployeeCashErrorsScreen", () => {
 
     await userEvent.click(within(bar).getByRole("button", { name: /مقاصة/ }));
     const dialog = screen.getByRole("dialog", { name: "مقاصة الأخطاء المختارة" });
+    expect(within(dialog).getByText(/يصفّر المبلغ الأصغر، ويبقى الفارق/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: /تأكيد مقاصة/ }));
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toEqual(expect.objectContaining({ type: "Offset", employeeId: "ahmad", itemIds: ["e1", "e2"] }));
     expect(await screen.findByText(/يُرحَّل إلى الإدارة المركزية/)).toBeTruthy();
+  });
+});
+
+describe("after an offset", () => {
+  it("keeps the difference on the larger error with its original amount, and refuses two shortages", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, headers: new Headers(), json: async () => list([
+      { ...item("e1", -4), originalAmount: -684 },
+      { ...item("e2", 0, "Offset"), originalAmount: 680 },
+      item("e3", -3),
+    ]) })));
+    render(<EmployeeCashErrorsScreen session={session} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
+    expect(await screen.findByText("الأصل -684.00")).toBeTruthy();
+    expect(screen.getByText("الأصل +680.00").closest("tr")?.textContent).toContain("زيادة");
+    const boxes = screen.getAllByRole<HTMLInputElement>("checkbox", { name: "اختيار خطأ أحمد" });
+    expect(boxes.map((box) => box.disabled)).toEqual([false, true, false]);
+    await userEvent.click(boxes[0]);
+    await userEvent.click(boxes[2]);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "مقاصة" }).disabled).toBe(true);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   monthEnd,
   monthStart,
   nextMonth,
+  offsetProblem,
   selectionNet,
   signedMoney,
   STATUS_TEXT,
@@ -138,6 +139,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   const [numberSearch, setNumberSearch] = useState("");
   const items = data?.items ?? [];
   const net = selectionNet(selected, items);
+  const offsetBlocked = offsetProblem(items.filter((item) => selected.includes(item.itemId)));
   const isThisMonth = filters.from === monthStart() && filters.to === monthEnd();
   const filtering = !isThisMonth || (!!data?.canManageAll && filters.branchId !== (session.branchId ?? ""))
     || !!filters.stationId || !!filters.employeeId || !!filters.type || !!filters.status;
@@ -312,7 +314,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
           <span><b>{selected.length}</b> مختار — {selectedEmployee?.employeeName}</span>
           <span>الصافي <strong className={amountClass(net)}>{signedMoney(net)}</strong></span>
           <div>
-            <button type="button" disabled={selected.length < 2} title={selected.length < 2 ? "المقاصة تحتاج خطأين على الأقل" : undefined} onClick={() => setDialog({ type: "Offset" })}><Scale aria-hidden="true" />مقاصة</button>
+            <button type="button" disabled={!!offsetBlocked} title={offsetBlocked || undefined} onClick={() => setDialog({ type: "Offset" })}><Scale aria-hidden="true" />مقاصة</button>
             <button type="button" onClick={() => setDialog({ type: "Settle" })}><HandCoins aria-hidden="true" />تسوية</button>
             <button type="button" onClick={() => setDialog({ type: "Defer" })}><CalendarClock aria-hidden="true" />تأجيل</button>
             <button type="button" onClick={() => setDialog({ type: "Note" })}><StickyNote aria-hidden="true" />ملاحظة</button>
@@ -413,7 +415,9 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
                 </td>
                 <td>{item.branchName ?? "—"}</td>
                 <td>{item.stationNumber != null ? `${item.stationNumber} ${item.stationName ?? ""}` : "—"}</td>
-                <td className={`cash-errors-amount ${amountClass(item.amount)}`}>{signedMoney(item.amount)}</td>
+                <td className={`cash-errors-amount ${amountClass(item.amount)}`}>{signedMoney(item.amount)}
+                  {item.originalAmount != null && item.originalAmount !== item.amount ? <small className="cash-errors-sub">الأصل {signedMoney(item.originalAmount)}</small> : null}
+                </td>
                 <td>{kindText(item)}</td>
                 <td className="cash-errors-reason">{item.justification || "—"}{item.noteCount > 0 ? <small className="cash-errors-sub">{item.noteCount} ملاحظة</small> : null}</td>
                 <td>{decisionText(item.decisionCode)}</td>
@@ -478,7 +482,7 @@ function ActionDialog({ type, count, net, employeeName, onCancel, onSubmit, onDo
         <p className="cash-errors-dialog-who">{employeeName} — {count} {count === 1 ? "خطأ" : "أخطاء"}</p>
         {type === "Offset" ? (
           <p className="cash-errors-dialog-explain">
-            تُغلق الأخطاء المختارة، و{net === 0 ? "لا يبقى على الموظف شيء منها." : <>يبقى على الموظف رصيد واحد بقيمة <strong className={amountClass(net)}>{signedMoney(net)}</strong>.</>}
+            {net === 0 ? "تصفّر الأخطاء المختارة، ولا يبقى على الموظف شيء منها." : <>يصفّر المبلغ الأصغر، ويبقى الفارق <strong className={amountClass(net)}>{signedMoney(net)}</strong> على الخطأ الأكبر.</>}
           </p>
         ) : null}
         {type === "Settle" ? (
@@ -564,7 +568,7 @@ function EmployeeStatement({ session, user, employeeId, from, to, onBack }: {
                     <span>{stamp(action.createdAt)} — {action.actorName ?? ""}</span>
                     <span>
                       {action.items.length} {action.items.length === 1 ? "خطأ" : "أخطاء"}
-                      {action.type === "Offset" ? <> — المتبقي <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b></> : null}
+                      {action.type === "Offset" ? <>{action.offsetAmount ? <> — قوصص {action.offsetAmount.toFixed(2)}</> : null}{action.amount ? <> — المتبقي <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b></> : null}</> : null}
                       {action.type === "Settle" ? <> — <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b> {action.method ? METHOD_TEXT[action.method] : ""}</> : null}
                       {action.type === "Defer" && action.deferTo ? <> — إلى {action.deferTo.slice(0, 7)}</> : null}
                     </span>

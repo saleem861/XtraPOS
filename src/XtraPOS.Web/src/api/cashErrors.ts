@@ -15,7 +15,10 @@ export interface CashErrorItem {
   branchName: string | null;
   stationNumber: number | null;
   stationName: string | null;
+  /** الباقي بعد المقاصة. */
   amount: number;
+  /** مبلغ الخطأ الأصلي قبل أي مقاصة. */
+  originalAmount?: number | null;
   occurredAt: string;
   effectiveAt: string;
   justification: string | null;
@@ -78,6 +81,8 @@ export interface CashErrorAction {
   actorName: string | null;
   createdAt: string;
   items: string[];
+  /** ما قوصص من كل جهة. */
+  offsetAmount?: number;
 }
 
 export interface CashErrorStatement {
@@ -213,7 +218,13 @@ export function signedMoney(value: number) {
 
 export function kindText(item: CashErrorItem) {
   if (item.kind === "Residual") return "متبقٍ من مقاصة";
-  return item.amount < 0 ? "نقص" : "زيادة";
+  return (item.originalAmount ?? item.amount) < 0 ? "نقص" : "زيادة";
+}
+
+/** المقاصة بين نقص وزيادة. "" = مسموحة. */
+export function offsetProblem(items: CashErrorItem[]) {
+  if (items.length < 2) return "المقاصة تحتاج خطأين على الأقل";
+  return items.some((item) => item.amount < 0) && items.some((item) => item.amount > 0) ? "" : "المقاصة تكون بين نقص وزيادة";
 }
 
 export function decisionText(code: string | null) {
