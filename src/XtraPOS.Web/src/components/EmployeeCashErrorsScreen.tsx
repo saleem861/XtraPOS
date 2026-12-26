@@ -32,7 +32,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import { DateInput } from "./DateInput";
-import { formatDate, formatDateTime, shortDate } from "../dateFormat";
+import { formatDate, formatDateTime, formatTime, shortDate } from "../dateFormat";
 
 function stamp(value: string) {
   const date = new Date(value);
@@ -373,6 +373,7 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
           <tr>
             {readOnly ? null : <th aria-label="اختيار" />}
             <th>التاريخ</th>
+            <th>الوقت</th>
             <th>رقم الموظف</th>
             <th>الموظف</th>
             <th>الفرع</th>
@@ -385,7 +386,7 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
           </tr>
         </thead>
         <tbody>
-          {items.length === 0 ? <tr><td colSpan={readOnly ? 10 : 11} className="cash-errors-empty">لا توجد أخطاء مطابقة.</td></tr> : items.map((item) => {
+          {items.length === 0 ? <tr><td colSpan={readOnly ? 11 : 12} className="cash-errors-empty">لا توجد أخطاء مطابقة.</td></tr> : items.map((item) => {
             const chosen = selected.includes(item.itemId);
             return (
               <tr key={item.itemId} className={chosen ? "is-chosen" : isOpen(item) ? undefined : "is-closed"} onClick={readOnly ? undefined : () => onToggle(item)}>
@@ -403,8 +404,9 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
                 )}
                 <td>
                   {day(item.effectiveAt)}
-                  {item.deferredTo ? <small className="cash-errors-sub">الأصل {day(item.occurredAt)}</small> : null}
+                  {item.deferredTo ? <small className="cash-errors-sub">الأصل {stamp(item.occurredAt)}</small> : null}
                 </td>
+                <td>{item.deferredTo ? "—" : formatTime(item.effectiveAt)}</td>
                 <td>{item.employeeNumber ?? "—"}</td>
                 <td>
                   {onEmployee ? (

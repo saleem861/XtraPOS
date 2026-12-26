@@ -83,6 +83,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
   const [status, setStatus] = useState("");
   const [decision, setDecision] = useState("");
   const [countType, setCountType] = useState("");
+  const [attempt, setAttempt] = useState("");
   const [reportId, setReportId] = useState<string | null>(null);
   const [detail, setDetail] = useState<{ count: CountDetail; firstAttempt: CountDetail | null } | null>(null);
   const [note, setNote] = useState("");
@@ -102,6 +103,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
     if (status) params.set("status", status);
     if (decision) params.set("decision", decision);
     if (countType) params.set("countType", countType);
+    if (attempt) params.set("attempt", attempt);
     const response = await fetch(`/api/cash-drawer/reviews?${params}`, { headers: deviceHeaders(session) });
     if (!response.ok) {
       setMessage("تعذر قراءة عمليات الجرد.");
@@ -131,11 +133,12 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
     setStatus("");
     setDecision("");
     setCountType("");
+    setAttempt("");
     setPage(0);
   }
 
   const phone = isPhoneUi();
-  const filterKey = JSON.stringify([branchId, stationId, userId, dateFrom, dateTo, status, decision, countType]);
+  const filterKey = JSON.stringify([branchId, stationId, userId, dateFrom, dateTo, status, decision, countType, attempt]);
   const loadedKey = useRef(filterKey);
   useEffect(() => {
     // على الموبايل يُطبَّق الفلتر فور تغييره؛ على الحاسوب بزر «تحديث» أو Enter كما هو.
@@ -289,7 +292,7 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
         <div className="sales-review-main">
           <FloatingFilters
             className="sales-review-filters drawer-filters"
-            active={!!(branchId || stationId || userId || dateFrom || dateTo || status || decision || countType)}
+            active={!!(branchId || stationId || userId || dateFrom || dateTo || status || decision || countType || attempt)}
             summary={periodText(dateFrom, dateTo, "")}
             resetKey={filterKey}
             onSubmit={apply}
@@ -305,8 +308,9 @@ export function CashDrawerReviewScreen({ session, onBack }: { session: DeviceSes
             <label>النقطة<select data-review-field value={stationId} onChange={(event) => setStationId(event.target.value)}><option value="">كل النقاط</option>{distinctBy(stations, (station) => `${station.stationNumber} — ${station.name}`).map((station) => <option key={station.id} value={station.id}>{station.stationNumber} — {station.name}</option>)}</select></label>
             <label>الحالة<select data-review-field value={status} onChange={(event) => setStatus(event.target.value)}><option value="">الكل</option><option value="Matched">مطابق</option><option value="Shortage">نقص</option><option value="Surplus">زيادة</option></select></label>
             <label>نوع الجرد<select data-review-field value={countType} onChange={(event) => setCountType(event.target.value)}><option value="">الكل</option><option value="ShiftReceive">استلام شيفت</option><option value="ShiftEnd">إنهاء شيفت</option><option value="Periodic">جرد طبيعي دوري</option></select></label>
+            <label>المحاولة<select data-review-field value={attempt} onChange={(event) => setAttempt(event.target.value)}><option value="">الكل</option><option value="1">الأول</option><option value="2">الثاني</option></select></label>
             <label>القرار<select data-review-field value={decision} onChange={(event) => setDecision(event.target.value)}><option value="">الكل</option><option value="None">بلا قرار</option><option value="KeepShortage">إبقاء النقص</option><option value="KeepSurplus">اعتماد الزيادة</option><option value="Waive">إعفاء</option></select></label>
-            {phone ? <div className="floating-wide"><button type="button" className="is-danger" onClick={reset}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button></div> : null}
+            {phone ? <button type="button" className="is-danger floating-half" onClick={reset}><Trash2 aria-hidden="true" />إلغاء الفلاتر</button> : null}
           </FloatingFilters>
         </div>
         <div className="sales-review-results">

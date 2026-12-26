@@ -110,6 +110,23 @@ describe("EmployeeCashErrorsScreen", () => {
   });
 });
 
+describe("EmployeeCashErrorsScreen time column", () => {
+  it("shows the date and time of each error, newest first, and the original time of a deferred one", async () => {
+    const at = (value: string, id: string) => ({ ...item(id, -5), occurredAt: value, effectiveAt: value });
+    const deferred = { ...item("d", -7, "Deferred"), occurredAt: "2026-11-09T14:20:00", effectiveAt: "2026-12-01T00:00:00", deferredTo: "2026-12-01T00:00:00" };
+    const body = list([deferred, at("2026-11-10T18:45:00", "late"), at("2026-11-10T09:05:00", "early")]);
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() })));
+    render(<EmployeeCashErrorsScreen session={session} user={makeUser(["CashDrawer.Review"])} onBack={() => {}} />);
+    expect(await screen.findByRole("columnheader", { name: "الوقت" })).toBeTruthy();
+    const rows = screen.getAllByRole("row").slice(1).map((row) => [...row.querySelectorAll("td")].slice(1, 3).map((cell) => cell.textContent));
+    expect(rows).toEqual([
+      ["01/12/2026الأصل 09/11/2026 14:20", "—"],
+      ["10/11/2026", "18:45"],
+      ["10/11/2026", "09:05"],
+    ]);
+  });
+});
+
 describe("HomeScreen audit and review menu", () => {
   it("shows sales, errors and drawer review to a supervisor and nothing to a cashier", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}) })));

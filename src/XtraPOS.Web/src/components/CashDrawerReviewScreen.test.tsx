@@ -147,4 +147,28 @@ describe("cash drawer review display", () => {
     expect(urls).toContain("/api/cash-drawer/counts/end/shift-report");
     expect(screen.getByRole("button", { name: "طباعة التقرير" })).toBeTruthy();
   });
+
+  it("filters by the first or second count and clears it", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      urls.push(String(url));
+      return Promise.resolve({ ok: true, json: async () => ({ total: 0, shortageTotal: 0, lines: [], options: { branches: [], stations: [], users: [] } }) });
+    }));
+
+    render(<CashDrawerReviewScreen session={session} onBack={() => undefined} />);
+    await screen.findByText("لا توجد عمليات جرد.");
+    const attempt = screen.getByLabelText("المحاولة") as HTMLSelectElement;
+    expect([...attempt.options].map((option) => option.text)).toEqual(["الكل", "الأول", "الثاني"]);
+    expect(urls.at(-1)).not.toContain("attempt=");
+    for (const value of ["1", "2"]) {
+      fireEvent.change(attempt, { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "تحديث" }));
+      expect(urls.at(-1)).toContain(`attempt=${value}`);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "إلغاء الفلاتر" }));
+    expect(attempt.value).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "تحديث" }));
+    expect(urls.at(-1)).not.toContain("attempt=");
+  });
 });

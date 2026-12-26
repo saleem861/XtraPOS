@@ -422,7 +422,8 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         int skip,
         int take,
         CancellationToken cancellationToken,
-        string? countType = null)
+        string? countType = null,
+        int? attempt = null)
     {
         await RelayPendingAsync(cancellationToken);
         var central = await OpenCentralAsync(cancellationToken);
@@ -485,6 +486,13 @@ public sealed class CashDrawerService(SqlConnectionFactory connections, SyncEndp
         {
             where.Add("count.CountType = @type");
             command.Parameters.AddWithValue("@type", countType);
+        }
+
+        // المحاولة: 1 = العد الأول، 2 = العد الثاني، وغيرهما الكل.
+        if (attempt is 1 or 2)
+        {
+            where.Add("count.AttemptNumber = @attempt");
+            command.Parameters.AddWithValue("@attempt", attempt.Value);
         }
 
         if (decision == "None")
