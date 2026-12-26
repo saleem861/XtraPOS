@@ -175,7 +175,8 @@ export interface SaveInvoiceRequest {
   paymentMethod: PaymentMethod;
   invoiceDate: string;
   notes: string;
-  lines: { itemId: string; quantity: number; unitCost: number; links?: ReturnLinkRequest[] }[];
+  /** lineTotal: الإجمالي كما كتبه المستخدم. غائب = الكمية × التكلفة. */
+  lines: { itemId: string; quantity: number; unitCost: number; lineTotal?: number; links?: ReturnLinkRequest[] }[];
 }
 
 export interface ReturnLinkRequest {
@@ -298,6 +299,8 @@ export interface DraftLine {
   item: PurchaseItemInfo;
   quantity: string;
   unitCost: string;
+  /** الإجمالي كما كتبه المستخدم: يبقى ثابتاً وتُحسب منه التكلفة. غائب = التكلفة هي الثابتة ويُحسب منها الإجمالي. */
+  total?: string;
   /** سطر مرتجع: الفواتير المربوطة والكمية من كل واحدة. */
   links?: ReturnLink[];
 }
@@ -317,7 +320,15 @@ export function round4(value: number): number {
   return Math.round((value + Number.EPSILON) * 10000) / 10000;
 }
 
-export function lineTotal(line: Pick<DraftLine, "quantity" | "unitCost">): number {
+/** الإجمالي المكتوب رقماً، أو null إن كانت التكلفة هي الثابتة (أو لم يُكتب رقم صحيح). */
+export function typedTotal(line: Pick<DraftLine, "total">): number | null {
+  const total = line.total === undefined ? null : parseAmount(line.total);
+  return total === null ? null : round4(total);
+}
+
+export function lineTotal(line: Pick<DraftLine, "quantity" | "unitCost" | "total">): number {
+  const typed = typedTotal(line);
+  if (typed !== null) return typed;
   const quantity = parseAmount(line.quantity) ?? 0;
   const cost = parseAmount(line.unitCost) ?? 0;
   return round4(quantity * cost);
@@ -329,6 +340,24 @@ export function costFromTotal(quantity: string, total: string): string {
   const sum = parseAmount(total);
   if (amount === null || amount === 0 || sum === null) return "";
   return String(round4(sum / amount));
+}
+
+/** المستخدم كتب الإجمالي: يثبت كما كتبه وتتعدل التكلفة. */
+export function withTotal(line: DraftLine, total: string): DraftLine {
+  return { ...line, total, unitCost: costFromTotal(line.quantity, total) };
+}
+
+/** المستخدم كتب التكلفة: تثبت كما كتبها ويتعدل الإجمالي. */
+export function withCost(line: DraftLine, unitCost: string): DraftLine {
+  return { ...line, unitCost, total: undefined };
+}
+
+/** تغيير الكمية: آخر رقم كتبه المستخدم (الإجمالي أو التكلفة) يبقى ويُحسب الآخر. إشارة الإجمالي تتبع الكمية (مرتجع أو شراء). */
+export function withQuantity(line: DraftLine, quantity: string): DraftLine {
+  const typed = typedTotal(line);
+  if (line.total === undefined || typed === null) return { ...line, quantity };
+  const total = typed * (parseAmount(quantity) ?? 0) < 0 ? String(-typed) : line.total;
+  return { ...line, quantity, total, unitCost: costFromTotal(quantity, total) };
 }
 
 export function invoiceTotal(lines: DraftLine[]): number {
@@ -459,6 +488,14 @@ export function balanceBefore(data: Pick<SupplierBalance, "balance" | "pendingTo
  */
 export function toDraftLines(invoice: PurchaseInvoice, known: DraftLine[] = []): DraftLine[] {
   const byItem = new Map(known.map((line) => [line.item.itemId, line.item]));
+  const typedByItem = new Map(known.map((line) => [line.item.itemId, line.total]));
+  /** الإجمالي المكتوب يبقى ثابتاً بعد الحفظ، وكذلك المحفوظ الذي لا يساوي الكمية × التكلفة المقرّبة (150 لا 149.9999). */
+  const savedTotal = (line: PurchaseLine): string | undefined => {
+    if (line.lineTotal == null) return undefined;
+    const typed = typedByItem.get(line.itemId);
+    if (typed !== undefined && typedTotal({ total: typed }) === line.lineTotal) return typed;
+    return line.lineTotal === round4(line.quantity * line.unitCost) ? undefined : String(line.lineTotal);
+  };
   return invoice.lines.map((line) => ({
     key: line.lineId,
     item: line.item ?? byItem.get(line.itemId) ?? {
@@ -480,6 +517,7 @@ export function toDraftLines(invoice: PurchaseInvoice, known: DraftLine[] = []):
     },
     quantity: String(line.quantity),
     unitCost: String(line.unitCost),
+    total: savedTotal(line),
     ...(line.quantity < 0 ? { links: (line.returnLinks ?? []).map((link) => ({ ...link })) } : {}),
   }));
 }

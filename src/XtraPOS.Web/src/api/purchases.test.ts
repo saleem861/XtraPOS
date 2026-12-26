@@ -12,12 +12,18 @@ import {
   invoiceTotal,
   ledgerFiltersActive,
   lineError,
+  lineTotal,
   matchSuppliers,
   parseAmount,
   priceWarning,
   supplierKey,
+  toDraftLines,
+  withCost,
+  withQuantity,
+  withTotal,
   type DraftLine,
   type LedgerEntry,
+  type PurchaseInvoice,
   type PurchaseItemInfo,
 } from "./purchases";
 
@@ -40,6 +46,31 @@ describe("purchase rules (client)", () => {
     expect(invoiceTotal([line("2", "10.5"), line("3", "1")])).toBe(24);
     expect(costFromTotal("4", "10")).toBe("2.5");
     expect(costFromTotal("0", "10")).toBe("");
+  });
+
+  it("keeps the number the user typed: the total or the cost", () => {
+    const typed = withTotal(line("7", ""), "150");
+    expect(typed.unitCost).toBe("21.4286");
+    expect(lineTotal(typed)).toBe(150);
+    expect(invoiceTotal([typed, line("1", "10")])).toBe(160);
+    // تغيير الكمية بعد الإجمالي: الإجمالي ثابت والتكلفة تتعدل، حتى لو مُسحت الكمية أثناء الكتابة.
+    const changed = withQuantity(withQuantity(typed, ""), "9");
+    expect([changed.total, changed.unitCost, lineTotal(changed)]).toEqual(["150", "16.6667", 150]);
+    // مرتجع: إشارة الإجمالي تتبع الكمية فلا تصير التكلفة سالبة.
+    const back = withQuantity(typed, "-7");
+    expect([lineTotal(back), back.unitCost]).toEqual([-150, "21.4286"]);
+    // كتابة التكلفة تلغي ثبات الإجمالي.
+    const cost = withCost(typed, "21.5");
+    expect([cost.unitCost, lineTotal(cost)]).toEqual(["21.5", 150.5]);
+    expect(lineTotal(withQuantity(cost, "2"))).toBe(43);
+  });
+
+  it("reopens a saved invoice with the typed total, not quantity × rounded cost", () => {
+    const saved = (quantity: number, unitCost: number, total: number) => ({ lines: [{ lineId: "l1", itemId: "i1", itemNumber: "100", itemName: "سكر", quantity, unitCost, lineTotal: total, item }] }) as unknown as PurchaseInvoice;
+    expect(invoiceTotal(toDraftLines(saved(7, 21.4286, 150)))).toBe(150);
+    expect(toDraftLines(saved(10, 11, 110))[0].total).toBeUndefined();
+    // بعد الحفظ أثناء الإدخال يبقى الإجمالي المكتوب هو الثابت.
+    expect(toDraftLines(saved(10, 15, 150), [withTotal(line("10", ""), "150")])[0].total).toBe("150");
   });
 
   it("blocks a non-positive quantity and a negative cost but allows cost zero in a draft", () => {

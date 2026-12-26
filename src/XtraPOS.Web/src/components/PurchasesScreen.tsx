@@ -4,7 +4,6 @@ import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   balanceBefore,
-  costFromTotal,
   createPurchaseClient,
   exactSupplier,
   invoiceTotal,
@@ -20,6 +19,10 @@ import {
   STATUS_TEXT,
   SUPPLIER_PAYMENT_METHOD_TEXT,
   toDraftLines,
+  typedTotal,
+  withCost,
+  withQuantity,
+  withTotal,
   type DraftLine,
   type InvoiceFilters,
   type PaymentMethod,
@@ -446,6 +449,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
         itemId: line.item.itemId,
         quantity: parseAmount(line.quantity) ?? 0,
         unitCost: parseAmount(line.unitCost) ?? 0,
+        lineTotal: typedTotal(line) ?? undefined,
         ...(isReturnLine(line)
           ? {
               links: (line.links ?? []).map((link) => ({
@@ -511,11 +515,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     });
   }
 
-  // نص خانة الإجمالي كما يكتبه المستخدم أثناء التحرير: لو اشتُقّ من التكلفة المقرّبة لضاعت النقطة والأصفار والمسح.
-  const [totalDraft, setTotalDraft] = useState<{ key: string; text: string } | null>(null);
-
-  function updateLine(key: string, patch: Partial<DraftLine>) {
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  function updateLine(key: string, change: (line: DraftLine) => DraftLine) {
+    setLines((current) => current.map((line) => (line.key === key ? change(line) : line)));
     touch();
   }
 
@@ -593,7 +594,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   function applyReturn(key: string, links: ReturnLink[], unitCost: number | null) {
     setReturnFor(null);
     setLines((current) => current.map((line) => (line.key === key
-      ? { ...line, links, unitCost: unitCost !== null ? String(unitCost) : line.unitCost }
+      ? { ...(unitCost !== null ? withCost(line, String(unitCost)) : line), links }
       : line)));
     touch();
     requestLineFocus(key, "cost");
@@ -994,7 +995,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 aria-invalid={problem.startsWith("الكمية") || undefined}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                                onChange={(event) => updateLine(line.key, (current) => withQuantity(current, event.target.value))}
                               />
                             )}
                           </td>
@@ -1010,7 +1011,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 aria-invalid={problem.startsWith("أدخل") || undefined}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
+                                onChange={(event) => updateLine(line.key, (current) => withCost(current, event.target.value))}
                               />
                             )}
                           </td>
@@ -1021,15 +1022,14 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 data-line={line.key}
                                 data-field="total"
                                 aria-label={`إجمالي ${line.item.itemNumber}`}
-                                value={totalDraft?.key === line.key ? totalDraft.text : line.unitCost === "" ? "" : String(lineTotal(line))}
+                                value={line.total !== undefined ? line.total : line.unitCost === "" ? "" : String(lineTotal(line))}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
-                                onBlur={() => setTotalDraft((current) => (current?.key === line.key ? null : current))}
-                                onKeyDown={onEnterKey}
-                                onChange={(event) => {
-                                  const text = event.target.value;
-                                  setTotalDraft({ key: line.key, text });
-                                  updateLine(line.key, { unitCost: costFromTotal(line.quantity, text) });
+                                onBlur={() => {
+                                  // إجمالي ممسوح أو غير رقمي لا يثبت: تعود الخانة محسوبة من التكلفة.
+                                  if (line.total !== undefined && typedTotal(line) === null) updateLine(line.key, (current) => ({ ...current, total: undefined }));
                                 }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, (current) => withTotal(current, event.target.value))}
                               />
                             )}
                           </td>
