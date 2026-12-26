@@ -24,12 +24,15 @@ import {
   orUnreachable,
   readFollowerDevice,
   registerFollower,
+  restoreFollowerDevice,
+  returnToPoint,
   saveCentralHostSetup,
   saveFollowerDevice,
   startPairing,
   startPairingByLink,
   type CentralHostStatus,
   type Pairing,
+  type PreviousPoint,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
 import { staffEntryFromUrl, staffEntryPending } from "../api/staffEntry";
@@ -60,6 +63,7 @@ import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
 import { RefreshButton } from "./RefreshButton";
+import { PreviousPointPicker, previousPoints } from "./PreviousPointPicker";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { prepareAppleInstall, takeInstalledLink } from "../pwa/iosInstall";
@@ -156,6 +160,11 @@ export function CentralHostApp({
       }
       // أيقونة iPhone المثبتة: تخزينها منفصل عن Safari، فتأخذ ربط الجهاز من رمز التثبيت عند أول فتح.
       await takeInstalledLink(Boolean(readFollowerDevice()), saveFollowerDevice);
+      // ضاع الربط من تخزين المتصفح: يعود الجهاز لنقطته نفسها بلا إعداد.
+      if (!readFollowerDevice()) {
+        const restored = await restoreFollowerDevice();
+        if (restored?.deviceId) saveFollowerDevice({ ...restored, follower: true });
+      }
       const stored = readFollowerDevice();
       const linkTicket = linkTicketFromUrl();
       if (linkTicket) clearLinkTicketFromUrl();
@@ -620,6 +629,8 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   onRegistered: (session: DeviceSession) => void;
 }) {
   const [branchId, setBranchId] = useState(pairing.branches.length === 1 ? pairing.branches[0].branchId : "");
+  const previous = previousPoints(pairing.previous, !mobilePlatform());
+  const [fresh, setFresh] = useState(previous.length === 0);
   const [name, setName] = useState(`${mobilePlatform() ? "موبايل" : "حاسوب"} ${pairing.nextPosNumber}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -640,9 +651,31 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
     }
   }
 
+  async function goBackTo(point: PreviousPoint) {
+    setPending(true);
+    setError("");
+    try {
+      onRegistered(await returnToPoint(pairing.pairingToken, point, mobilePlatform() ?? "desktop", pairing.joinCode));
+    } catch (failure) {
+      setError(errorText(failure, "تعذر الرجوع إلى هذه النقطة."));
+      setPending(false);
+    }
+  }
+
+  if (!fresh) {
+    return (
+      <section className="card">
+        <ScreenHeader title="نقطة هذا الجهاز" onBack={onBack} />
+        {pairing.companyName ? <header className="card-header"><p className="follower-company">{pairing.companyName}</p></header> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <PreviousPointPicker points={previous} pending={pending} onPick={(point) => void goBackTo(point)} onNew={() => { setError(""); setFresh(true); }} />
+      </section>
+    );
+  }
+
   return (
     <section className="card">
-      <ScreenHeader title="الفرع الأصيل" onBack={onBack} />
+      <ScreenHeader title="الفرع الأصيل" onBack={previous.length ? () => setFresh(false) : onBack} />
       {pairing.companyName ? <header className="card-header"><p className="follower-company">{pairing.companyName}</p></header> : null}
       <form className="form" onSubmit={(event) => void submit(event)}>
         <BranchCardPicker

@@ -262,7 +262,11 @@ public sealed class CentralHostIdentity(
     public static async Task<HostDevice?> ReadDeviceAsync(SqlConnection central, HttpRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(request.Headers["X-Device-Id"], out var deviceId)) return null;
-        var token = request.Headers["X-Device-Token"].ToString();
+        return await ReadDeviceAsync(central, deviceId, request.Headers["X-Device-Token"].ToString(), cancellationToken);
+    }
+
+    public static async Task<HostDevice?> ReadDeviceAsync(SqlConnection central, Guid deviceId, string token, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(token)) return null;
         if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken)) return null;
         await using var command = new SqlCommand(
@@ -616,7 +620,7 @@ public sealed class CentralHostIdentity(
                 new Claim(AuthClaimTypes.DeviceId, device.DeviceId.ToString()),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme));
-        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, CentralHostRules.SignInProperties(device.Platform, DateTimeOffset.UtcNow));
     }
 
     private sealed record Session(HostUser User, HostDevice Device, IReadOnlyList<string> Permissions);

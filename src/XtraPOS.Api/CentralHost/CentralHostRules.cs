@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Authentication;
 using XtraPOS.Api.Data;
 using XtraPOS.Api.Devices;
 
@@ -76,6 +77,17 @@ public static class CentralHostRules
 
     /// <summary>حاسوب «فرع تابع» (لا موبايل): يُسجَّل في المنصّة حاسوباً ضمن حد الأجهزة.</summary>
     public static bool IsComputer(string platform) => platform == "Windows";
+
+    /// <summary>
+    /// مدة دخول الموظف على الموبايل (المالك 26 ديسمبر 2026: «ما بده يطلع... إلا كل أسبوع»). كانت جلسة تنتهي بإغلاق المتصفح أو بعد 12 ساعة.
+    /// الحاسوب المشترك في المحل يبقى كما كان.
+    /// </summary>
+    public static readonly TimeSpan PhoneSignInLifetime = TimeSpan.FromDays(7);
+
+    public static AuthenticationProperties SignInProperties(string platform, DateTimeOffset now) =>
+        platform is "Android" or "iOS"
+            ? new AuthenticationProperties { IsPersistent = true, IssuedUtc = now, ExpiresUtc = now + PhoneSignInLifetime, AllowRefresh = false }
+            : new AuthenticationProperties();
 
     /// <summary>
     /// «فرع تابع»: رقم النقطة الذي اختاره المدير. null = يُعطى أول رقم متاح.
