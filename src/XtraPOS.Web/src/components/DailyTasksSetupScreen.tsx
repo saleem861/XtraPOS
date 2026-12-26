@@ -1,6 +1,6 @@
 import { Archive, ArchiveRestore, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
+import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSettings, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
 import { blankDefinition, blankTask, cleanNumber, copyDefinition, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, orderedTasks, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
@@ -30,14 +30,13 @@ export function audienceText(audience: TaskAudience, setup: TaskSetup): string {
 export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
   const client = useMemo(() => createDailyTasksClient(session), [session]);
   const [setup, setSetup] = useState<TaskSetup | null>(null);
-  const [title, setTitle] = useState("");
-  const [keep, setKeep] = useState("90");
+  const [form, setForm] = useState<TaskSettings | null>(null);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<SuccessNotice | null>(null);
 
-  const apply = useCallback((next: TaskSetup) => { setSetup(next); setTitle(next.settings.title); setKeep(String(next.settings.keepDays)); }, []);
+  const apply = useCallback((next: TaskSetup) => { setSetup(next); setForm(next.settings); }, []);
   useEffect(() => {
     let active = true;
     client.setup().then((next) => { if (active) apply(next); }, (failure) => { if (active) setError(messageOf(failure)); });
@@ -103,10 +102,9 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
             </div>
             <button type="button" className={setup.settings.enabled ? "ghost-button" : "primary-button"} disabled={busy}
               onClick={() => void change(() => client.saveSettings({ ...setup.settings, enabled: !setup.settings.enabled }), setup.settings.enabled ? "توقف سجل المهمات" : "بدأ سجل المهمات")}>{setup.settings.enabled ? "إيقاف" : "تفعيل"}</button>
-            <label className="daily-field"><span>اسم البطاقة عند الموظف</span><input maxLength={40} value={title} onChange={(event) => setTitle(event.target.value)} /></label>
-            <label className="daily-field"><span>أيام حفظ الصور والفيديو</span><input inputMode="numeric" value={keep} onChange={(event) => setKeep(cleanNumber(event.target.value))} /></label>
-            {title.trim() !== setup.settings.title || Number(keep) !== setup.settings.keepDays ? <button type="button" className="ghost-button" disabled={busy} onClick={() => void change(() => client.saveSettings({ enabled: setup.settings.enabled, title, keepDays: Math.round(Number(keep)) || 90 }), "حُفظت الإعدادات")}>حفظ</button> : null}
           </section>
+          {form ? <SettingsPanel setup={setup} form={form} busy={busy} onChange={setForm}
+            onSave={() => void change(() => client.saveSettings({ ...form, enabled: setup.settings.enabled, substitutes: Object.fromEntries(Object.entries(form.substitutes).filter(([, to]) => to)) }), "حُفظت الإعدادات")} /> : null}
           {setup.warnings.map((warning) => <p key={warning} className="attendance-notice is-waiting">{warning}</p>)}
           <div className="daily-setup-new">
             <button type="button" className="primary-button" disabled={busy} onClick={() => setDraft({ id: null, name: "", version: 0, definition: blankDefinition() })}><Plus aria-hidden="true" />نموذج جديد</button>
@@ -118,6 +116,51 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
         </>
       ) : null}
       <SuccessToast notice={toast} onClose={() => setToast(null)} />
+    </section>
+  );
+}
+
+/** إعدادات السجل كلها في مكان واحد، وزر الحفظ يظهر عند أول تغيير. */
+function SettingsPanel({ setup, form, busy, onChange, onSave }: { setup: TaskSetup; form: TaskSettings; busy: boolean; onChange: (form: TaskSettings) => void; onSave: () => void }) {
+  const number = (key: "keepDays" | "remindMinutes" | "againMinutes" | "escalateMinutes", label: string, unit: string, hint?: string) => (
+    <label className="daily-field"><span>{label}</span>
+      <span className="daily-unit"><input inputMode="numeric" aria-label={label} value={String(form[key])} onChange={(event) => onChange({ ...form, [key]: Math.round(Number(cleanNumber(event.target.value))) || 0 })} /><b>{unit}</b></span>
+      {hint ? <small>{hint}</small> : null}</label>
+  );
+  const pairs = Object.entries(form.substitutes);
+  const name = (id: string) => setup.employees.find((entry) => entry.id === id)?.name ?? "موظف سابق";
+  const setPair = (from: string, to: string | null) => {
+    const next = { ...form.substitutes };
+    if (to === null) delete next[from]; else next[from] = to;
+    onChange({ ...form, substitutes: next });
+  };
+  const dirty = JSON.stringify(form) !== JSON.stringify(setup.settings);
+  return (
+    <section className="daily-panel daily-settings">
+      <strong>الإعدادات</strong>
+      <div className="daily-settings-grid">
+        <label className="daily-field"><span>اسم البطاقة عند الموظف</span><input maxLength={40} value={form.title} onChange={(event) => onChange({ ...form, title: event.target.value })} /></label>
+        {number("keepDays", "حفظ الصور والفيديو", "يوم")}
+        {number("remindMinutes", "تذكير الموظف قبل الموعد", "دقيقة", "0: بلا تذكير")}
+        {number("escalateMinutes", "تنبيه المسؤول بعد فوات الموعد", "دقيقة", "العالية الأهمية تصله فوراً. 0: لا تنبيه")}
+        {number("againMinutes", "إعادة التنبيه ما دام سببه قائماً", "دقيقة", "0: مرة واحدة")}
+      </div>
+      <details className="daily-picker" open={pairs.length > 0}>
+        <summary><span>من ينوب في الإجازة</span><b>{pairs.length || "لا أحد"}</b></summary>
+        <div className="daily-subs">
+          <small>في يوم إجازة الموظف حسب «إعدادات الدوام» تنتقل مهامه المخصصة له إلى بديله، ويظهر عند البديل أنها بدلاً منه.</small>
+          {pairs.map(([from, to]) => (
+            <div key={from} className="daily-sub">
+              <span>{name(from)}</span>
+              <select aria-label={`بديل ${name(from)}`} value={to} onChange={(event) => setPair(from, event.target.value)}><option value="">اختر البديل</option>{setup.employees.filter((entry) => entry.id !== from).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+              <button type="button" className="daily-sub-remove" aria-label={`حذف بديل ${name(from)}`} onClick={() => setPair(from, null)}><Trash2 aria-hidden="true" /></button>
+            </div>
+          ))}
+          <select aria-label="إضافة موظف له بديل" value="" onChange={(event) => { if (event.target.value) setPair(event.target.value, ""); }}>
+            <option value="">إضافة موظف…</option>{setup.employees.filter((entry) => !(entry.id in form.substitutes)).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
+        </div>
+      </details>
+      {dirty ? <button type="button" className="primary-button daily-settings-save" disabled={busy} onClick={onSave}>{busy ? "جاري الحفظ…" : "حفظ الإعدادات"}</button> : null}
     </section>
   );
 }

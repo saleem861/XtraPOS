@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { DailyTaskError, type DailyTask, type DailyTasksClient, type DecisionKind, type FollowedDay } from "../api/dailyTasks";
-import { isOpen } from "../dailyTasks/taskRules";
+import { clock12 } from "../attendance/attendanceRules";
+import { isOpen, tasksWord, type PersonDay } from "../dailyTasks/taskRules";
 import { Dialog } from "./AttendanceDialogs";
 
 const TEXT: Record<DecisionKind, { button: string; title: string; note: string; done: string; danger?: boolean }> = {
@@ -131,5 +132,115 @@ export function UrgentDialog({ client, data, onCancel, onSaved }: { client: Dail
         </div>
       </form>
     </Dialog>
+  );
+}
+
+const failureText = (failure: unknown) => (failure instanceof Error && failure.message ? failure.message : "تعذر تنفيذ القرار.");
+
+/** معرّف الطلب يبقى حتى يرد الخادم: إعادة الضغط بعد انقطاع لا تكرر القرار. */
+function useOnce<T>(send: (key: string, input: T) => Promise<FollowedDay>, onDone: (day: FollowedDay) => void) {
+  const key = useRef(crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function run(input: T) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const next = await send(key.current, input);
+      key.current = crypto.randomUUID();
+      onDone(next);
+    } catch (failure) {
+      if (failure instanceof DailyTaskError && failure.status > 0) key.current = crypto.randomUUID();
+      setError(failureText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, run };
+}
+
+/** الغائب وله مهام اليوم: تنتقل كلها لبديل، أو يُعفى منها، بقرار واحد. */
+export function AbsentTools({ row, data, client, onChanged }: { row: PersonDay; data: FollowedDay; client: DailyTasksClient; onChanged: (day: FollowedDay, done: string) => void }) {
+  const [asking, setAsking] = useState<"move" | "exempt" | null>(null);
+  const [toId, setToId] = useState("");
+  const [note, setNote] = useState("");
+  const left = row.tasks.filter(isOpen).length;
+  const { busy, error, run } = useOnce<{ toId?: string; note?: string }>(
+    (key, input) => client.absent({ key, fromId: row.key, ...input }),
+    (next) => { onChanged(next, asking === "move" ? "نُقلت مهامه" : "أُعفي من مهام اليوم"); setAsking(null); });
+  if (!left) return null;
+  return (
+    <div className="daily-person-tools">
+      <span>لم يحضر، وله {tasksWord(left)} اليوم.</span>
+      <button type="button" className="ghost-button" onClick={() => setAsking("move")}>نقل مهامه لموظف آخر</button>
+      <button type="button" className="ghost-button" onClick={() => setAsking("exempt")}>إعفاؤه من مهام اليوم</button>
+      {asking ? (
+        <Dialog title={asking === "move" ? `نقل مهام ${row.name}` : `إعفاء ${row.name} من مهام اليوم`} onCancel={() => setAsking(null)}>
+          <form className="daily-dialog" onSubmit={(event) => { event.preventDefault(); if (asking === "exempt" || toId) void run({ toId: asking === "move" ? toId : undefined, note: note.trim() || undefined }); }}>
+            <p className="daily-details">{asking === "move" ? `${tasksWord(left)} لم تُنفذ تنتقل كلها، ويبقى في السجل أنها كانت له.` : `${tasksWord(left)} لم تُنفذ تخرج من نسبة الإنجاز، ويبقى سببها في السجل.`}</p>
+            {asking === "move" ? (
+              <label className="daily-field"><span>إلى</span>
+                <select value={toId} onChange={(event) => setToId(event.target.value)}><option value="">اختر الموظف</option>{data.staff.filter((person) => person.id !== row.key).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
+            ) : null}
+            <label className="daily-field"><span>السبب (اختياري)</span><input maxLength={500} placeholder="غائب اليوم" value={note} onChange={(event) => setNote(event.target.value)} /></label>
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            <div className="attendance-dialog-actions">
+              <button type="submit" className="primary-button" disabled={busy || (asking === "move" && !toId)}>{busy ? "جاري الحفظ…" : asking === "move" ? "نقل المهام" : "إعفاء"}</button>
+              <button type="button" className="ghost-button" disabled={busy} onClick={() => setAsking(null)}>إلغاء</button>
+            </div>
+          </form>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
+/** ملخص وردية الموظف بدل تصوير الورقة: أرقامها، ثم اعتماد المسؤول أو طلب تصحيح. */
+export function ShiftSummary({ row, data, client, onChanged }: { row: PersonDay; data: FollowedDay; client: DailyTasksClient; onChanged: (day: FollowedDay, done: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [note, setNote] = useState("");
+  const review = data.shifts?.find((entry) => entry.id === row.key);
+  const out = data.left?.find((entry) => entry.id === row.key);
+  const { busy, error, run } = useOnce<{ action: "approve" | "return"; note?: string }>(
+    (key, input) => client.reviewShift({ key, employeeId: row.key, day: data.day, version: review?.version ?? 0, ...input }),
+    (next) => { onChanged(next, asking ? "طُلب التصحيح" : "اعتُمد ملخص الوردية"); setAsking(false); setNote(""); });
+  // قبل خروجه الأرقام ما زالت تتغير. بلا «دوامي» لا يُعرف خروجه، فالقرار للمسؤول.
+  if (data.attendance !== false && !data.ended && data.day === data.today && !out) return null;
+  const { counts } = row;
+  const doneLate = row.tasks.filter((task) => task.status === "Done" && task.late).length;
+  const facts = [
+    `أنجز ${counts.done} من ${counts.total}`, ...(doneLate ? [`منها متأخرة ${doneLate}`] : []), ...(counts.left ? [`لم تُنفذ ${counts.left}`] : []), ...(counts.unable ? [`تعذر ${counts.unable}`] : []),
+    ...(counts.issues ? [`خلل ${counts.issues}`] : []), ...(counts.waiting ? [`بانتظار الاعتماد ${counts.waiting}`] : []), ...(counts.exempt ? [`معفاة ${counts.exempt}`] : []),
+  ];
+  const approved = review?.state === "Approved" && !review.changed;
+  return (
+    <div className={`daily-shift${approved ? " is-done" : ""}`}>
+      <div>
+        <strong>ملخص الوردية{out ? ` · خرج ${clock12(out.at, data.timeZone)}` : ""}</strong>
+        <span>{facts.join(" · ")}</span>
+        {review?.state === "Approved" ? <small className={review.changed ? "daily-note" : undefined}>{review.changed ? `تغيّرت الأرقام بعد أن اعتمده ${review.by}. راجعه من جديد.` : `اعتمده ${review.by}`}</small> : null}
+        {review?.state === "Returned" ? <small className="daily-note">{review.by} طلب تصحيحاً: {review.note} · بانتظار الموظف</small> : null}
+        {review?.state === "Answered" ? <small className="daily-note">أنهى الموظف التصحيح الذي طلبه {review.by}: {review.note}</small> : null}
+        {error && !asking ? <p className="form-error" role="alert">{error}</p> : null}
+      </div>
+      <div className="daily-shift-actions">
+        {approved ? null : <button type="button" className="primary-button" disabled={busy} onClick={() => void run({ action: "approve" })}>اعتماد الملخص</button>}
+        {review?.state === "Returned" ? null : <button type="button" className="ghost-button" disabled={busy} onClick={() => setAsking(true)}>طلب تصحيح</button>}
+      </div>
+      {asking ? (
+        <Dialog title={`طلب تصحيح من ${row.name}`} onCancel={() => setAsking(false)}>
+          <form className="daily-dialog" onSubmit={(event) => { event.preventDefault(); if (note.trim()) void run({ action: "return", note: note.trim() }); }}>
+            <label className="daily-field"><span>ما المطلوب تصحيحه؟</span><textarea maxLength={500} value={note} onChange={(event) => setNote(event.target.value)} /></label>
+            <p className="daily-details">يصله الطلب على بطاقة مهامه. لإعادة مهمة بعينها استعمل «إجراء» على المهمة نفسها.</p>
+            {error ? <p className="form-error" role="alert">{error}</p> : null}
+            <div className="attendance-dialog-actions">
+              <button type="submit" className="primary-button" disabled={busy || !note.trim()}>{busy ? "جاري الحفظ…" : "طلب تصحيح"}</button>
+              <button type="button" className="ghost-button" disabled={busy} onClick={() => setAsking(false)}>إلغاء</button>
+            </div>
+          </form>
+        </Dialog>
+      ) : null}
+    </div>
   );
 }

@@ -9,8 +9,16 @@ namespace XtraPOS.Api.DailyTasks;
 
 /// <param name="Enabled">مطفأة حتى يفعّلها المدير: لا مهام تُنشأ ولا بطاقة تظهر للموظفين.</param>
 /// <param name="KeepDays">أيام حفظ الصور والفيديو. بعدها يُمحى المحتوى ويبقى سجل المهمة.</param>
-public sealed record DailyTaskSettings(bool Enabled = false, string? Title = null, int? KeepDays = null)
+/// <param name="RemindMinutes">تذكير الموظف قبل الموعد. 0: بلا تذكير.</param>
+/// <param name="AgainMinutes">تكرار التنبيه ما دام السبب قائماً. 0: مرة واحدة.</param>
+/// <param name="EscalateMinutes">بعد الموعد بهذه المدة تصل المتأخرة إلى المسؤول، والعالية الأهمية فوراً. 0: لا تصل.</param>
+/// <param name="Substitutes">من ينوب عن الموظف في يوم إجازته.</param>
+public sealed record DailyTaskSettings(
+    bool Enabled = false, string? Title = null, int? KeepDays = null, int? RemindMinutes = null, int? AgainMinutes = null, int? EscalateMinutes = null, Dictionary<Guid, Guid>? Substitutes = null)
 {
+    public int Remind => RemindMinutes ?? 30;
+    public int Again => AgainMinutes ?? 60;
+    public int Escalate => EscalateMinutes ?? 30;
     public const int DefaultKeepDays = 90;
     public int Keep => KeepDays ?? DefaultKeepDays;
 
@@ -19,8 +27,9 @@ public sealed record DailyTaskSettings(bool Enabled = false, string? Title = nul
 
 /// <summary>كل ما يلزم لحساب مهام يوم واحد، مقروءاً مرة واحدة.</summary>
 /// <param name="Present">من سجّل حضوره ذلك اليوم.</param>
+/// <param name="Left">من أنهى دوامه، ووقت خروجه.</param>
 /// <param name="Attendance">«دوامي» مفعّل، فغياب الموظف معروف.</param>
-internal sealed record TaskContext(TaskDay Day, List<TaskTemplate> Templates, List<TaskStaff> Staff, List<TaskBranch> Branches, HashSet<Guid> Present, bool Attendance);
+internal sealed record TaskContext(TaskDay Day, List<TaskTemplate> Templates, List<TaskStaff> Staff, List<TaskBranch> Branches, HashSet<Guid> Present, Dictionary<Guid, DateTime> Left, bool Attendance);
 
 /// <summary>مهمة محفوظة كما في dbo.DailyTaskItems.</summary>
 internal sealed record TaskItem(
@@ -92,7 +101,7 @@ internal static class DailyTaskStore
 
             SELECT EmployeeID, GroupID FROM dbo.StaffAttendanceGroupMembers WHERE BusinessID = @business AND FromDate <= @day AND (ToDate IS NULL OR ToDate > @day);
 
-            SELECT EmployeeID, MIN(InAt) FROM dbo.StaffAttendance WHERE BusinessID = @business AND WorkDate = @day AND Voided = 0 GROUP BY EmployeeID;
+            SELECT EmployeeID, MIN(InAt), CASE WHEN COUNT(*) = COUNT(OutAt) THEN MAX(OutAt) END FROM dbo.StaffAttendance WHERE BusinessID = @business AND WorkDate = @day AND Voided = 0 GROUP BY EmployeeID;
 
             SELECT template.TemplateID, template.TemplateName, version.VersionID, version.Definition, template.Urgent
             FROM dbo.DailyTaskTemplates AS template
@@ -119,7 +128,8 @@ internal static class DailyTaskStore
         var access = (await NextAsync(row => (User: row.GetGuid(0), Branch: row.GetGuid(1)))).ToLookup(row => row.User, row => row.Branch);
         var roles = (await NextAsync(row => (User: row.GetGuid(0), Id: row.GetGuid(1), Code: row.GetString(2), Name: row.GetString(3)))).ToLookup(row => row.User);
         var groups = (await NextAsync(row => (User: row.GetGuid(0), Group: row.GetGuid(1)))).ToLookup(row => row.User, row => row.Group);
-        var punches = (await NextAsync(row => (User: row.GetGuid(0), At: Utc(row, 1)))).ToDictionary(row => row.User, row => row.At);
+        var shifts = await NextAsync(row => (User: row.GetGuid(0), At: Utc(row, 1), Out: UtcOrNull(row, 2)));
+        var punches = shifts.ToDictionary(row => row.User, row => row.At);
         var templates = await NextAsync(row => new TaskTemplate(row.GetGuid(0), row.GetString(1), row.GetGuid(2), TaskDefinition.Parse(row.GetString(3)), row.GetBoolean(4)));
         var evening = SalesTargetRules.NormalizeEveningStart((await NextAsync(row => row.GetString(0))).FirstOrDefault());
 
@@ -149,7 +159,7 @@ internal static class DailyTaskStore
             var (start, end) = Span(policy.On(workday, Guid.Empty, branch.Id));
             return new TaskBranch(branch.Id, branch.Name, start, end);
         }).ToList();
-        return new(day, templates, staff, places, [.. punches.Keys], attendance);
+        return new(day, templates, staff, places, [.. punches.Keys], shifts.Where(row => row.Out is not null).ToDictionary(row => row.User, row => row.Out!.Value), attendance);
     }
 
     public static Task<List<TaskItem>> ItemsAsync(SqlConnection connection, SqlTransaction? transaction, string where, CancellationToken cancellationToken, params (string Name, object? Value)[] values) =>
@@ -176,9 +186,9 @@ internal static class DailyTaskStore
     /// مهام اليوم في القاعدة تصبح كالجدول: تُنشأ الناقصة، وتُحدَّث التي لم تبدأ، ويُلغى ما لم يعد مطلوباً. ما بدأه الموظف أو سلّمه لا يُمس.
     /// تُستدعى عند كل فتح، ولا تكتب شيئاً إن لم يتغير شيء.
     /// </summary>
-    public static async Task SyncAsync(SqlConnection connection, Guid business, TaskContext context, int keepDays, DateTime now, CancellationToken cancellationToken)
+    public static async Task SyncAsync(SqlConnection connection, Guid business, TaskContext context, DailyTaskSettings settings, DateTime now, CancellationToken cancellationToken)
     {
-        var plan = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches).Tasks;
+        var plan = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches, settings.Substitutes).Tasks;
         Task<List<TaskItem>> ReadAsync(SqlTransaction? transaction) =>
             ItemsAsync(connection, transaction, "item.BusinessID = @business AND item.WorkDate = @day", cancellationToken, ("@business", business), ("@day", context.Day.Date));
         if (Compare(plan, await ReadAsync(null), context, now).IsEmpty) return;
@@ -221,7 +231,7 @@ internal static class DailyTaskStore
                  FROM dbo.DailyTaskItems AS item INNER JOIN OPENJSON(@rows) {Columns} AS line ON line.id = item.ItemID
                  WHERE item.Status = N'Void' OR item.VersionID <> line.version;
 
-                 UPDATE item SET VersionID = line.version, EmployeeName = line.employeeName, BranchID = line.branch, BranchName = line.branchName, Title = line.title, Priority = line.priority, Weight = line.weight,
+                 UPDATE item SET VersionID = line.version, EmployeeID = line.employee, EmployeeName = line.employeeName, BranchID = line.branch, BranchName = line.branchName, Title = line.title, Priority = line.priority, Weight = line.weight,
                         SortOrder = line.[order], DueKind = line.kind, OpensAt = line.opens, DueAt = line.due, GraceMinutes = line.grace, Status = N'Pending', RecordVersion = item.RecordVersion + 1
                  FROM dbo.DailyTaskItems AS item INNER JOIN OPENJSON(@rows) {Columns} AS line ON line.id = item.ItemID;
                  """, ("@business", business), ("@system", SystemId), ("@systemName", SystemName),
@@ -242,7 +252,7 @@ internal static class DailyTaskStore
 
         await transaction.CommitAsync(cancellationToken);
         // مهام جديدة تُنشأ عادة مرة أول كل يوم، فيكفي التنظيف معها.
-        if (change.Insert.Count > 0) await ForgetOldFilesAsync(connection, business, keepDays, cancellationToken);
+        if (change.Insert.Count > 0) await ForgetOldFilesAsync(connection, business, settings.Keep, cancellationToken);
     }
 
     public sealed record Difference(List<PlannedTask> Insert, List<(TaskItem Item, PlannedTask Task)> Update, List<TaskItem> Remove)
@@ -298,7 +308,7 @@ internal static class DailyTaskStore
             ("@business", business), ("@days", days)), cancellationToken);
 
     private static bool Same(TaskItem item, PlannedTask task) =>
-        item.VersionId == task.Template.VersionId && item.BranchId == task.BranchId && item.OpensAt == task.OpensAt && item.DueAt == task.DueAt;
+        item.VersionId == task.Template.VersionId && item.BranchId == task.BranchId && item.EmployeeId == task.EmployeeId && item.OpensAt == task.OpensAt && item.DueAt == task.DueAt;
 
     public static async Task<Dictionary<Guid, TaskDefinition>> DefinitionsAsync(SqlConnection connection, IEnumerable<Guid> versions, CancellationToken cancellationToken)
     {

@@ -35,14 +35,15 @@ public sealed partial class DailyTaskService
         var today = context.Day.Date;
         var day = date ?? today;
         if (day > today) throw new DailyTaskException("المتابعة لليوم وما قبله.");
-        if (day == today && settings.Enabled) await SyncAsync(connection, actor.BusinessId, context, settings.Keep, now, cancellationToken);
+        if (day == today && settings.Enabled) await SyncAsync(connection, actor.BusinessId, context, settings, now, cancellationToken);
         if (day != today) context = await ContextAsync(connection, actor.BusinessId, now, day, cancellationToken);
         var items = await ItemsAsync(connection, null, $"item.BusinessID = @business AND item.WorkDate = @day AND item.Status <> N'Void' AND {string.Format(Mine, "item")}", cancellationToken, [.. Scope(actor, all), ("@day", day)]);
         var definitions = await DefinitionsAsync(connection, items.Select(item => item.VersionId), cancellationToken);
         // من لم يداوم ولم يعمل شيئاً: يظهر ولا تُحسب مهامه عليه.
         var active = items.Where(item => item.Status != Pending && item.EmployeeId is not null).Select(item => item.EmployeeId!.Value).ToHashSet();
         var files = await FilesAsync(connection, null, items.Select(item => item.Id), cancellationToken);
-        var branches = await BranchesAsync(connection, actor, all, cancellationToken);
+        var branches = await BranchesAsync(connection, null, actor, all, cancellationToken);
+        var shifts = (await ShiftsAsync(connection, actor.BusinessId, "WorkDate = @day", cancellationToken, ("@day", day))).ToDictionary(entry => entry.EmployeeId);
         return new
         {
             enabled = settings.Enabled, now, today, day, timeZone = Zone.Id, canDecideOwn = all,
@@ -50,12 +51,20 @@ public sealed partial class DailyTaskService
             // من يُكلَّف بمهمة: موظفو فروع هذا المسؤول.
             staff = context.Staff.Where(person => branches.Any(branch => person.Branches.Contains(branch.Id))).Select(person => new { id = person.Id, name = person.Name }),
             absent = context.Attendance ? items.Where(item => item.EmployeeId is Guid id && !context.Present.Contains(id) && !active.Contains(id)).Select(item => item.EmployeeId).Distinct().ToList() : [],
-            tasks = items.Select(item => ItemView(item, definitions, files, context.Day, now, Guid.Empty)),
+            left = context.Left.Select(entry => new { id = entry.Key, at = entry.Value }), attendance = context.Attendance, ended = now >= context.Day.Ends,
+            substitutes = settings.Substitutes ?? [],
+            shifts = shifts.Values.Where(entry => items.Any(item => Belongs(item, entry.EmployeeId))).Select(entry => new
+            {
+                id = entry.EmployeeId, state = entry.State, note = entry.Note, by = entry.By, at = entry.At, version = entry.Version,
+                // تسليم وصل متأخراً بعد الاعتماد، أو قرار تغيّر: يراه المسؤول ولا يتغير ما اعتمده بصمت.
+                changed = all && entry.State == Approved && entry.Summary != SummaryOf(items.Where(item => Belongs(item, entry.EmployeeId))),
+            }),
+            tasks = items.Select(item => ItemView(item, definitions, files, context, now, Guid.Empty)),
         };
     }
 
-    private static Task<List<(Guid Id, string Name)>> BranchesAsync(SqlConnection connection, PosDeviceContext actor, bool all, CancellationToken cancellationToken) =>
-        ListAsync(Command(connection, null, $"SELECT branch.BranchID, branch.BranchName FROM dbo.Branches AS branch WHERE branch.BusinessID = @business AND branch.IsActive = 1 AND {string.Format(Mine, "branch")} ORDER BY branch.BranchName;", Scope(actor, all)),
+    private static Task<List<(Guid Id, string Name)>> BranchesAsync(SqlConnection connection, SqlTransaction? transaction, PosDeviceContext actor, bool all, CancellationToken cancellationToken) =>
+        ListAsync(Command(connection, transaction, $"SELECT branch.BranchID, branch.BranchName FROM dbo.Branches AS branch WHERE branch.BusinessID = @business AND branch.IsActive = 1 AND {string.Format(Mine, "branch")} ORDER BY branch.BranchName;", Scope(actor, all)),
             reader => (reader.GetGuid(0), reader.GetString(1)), cancellationToken);
 
     public async Task<object> EventsAsync(PosDeviceContext actor, bool all, Guid id, CancellationToken cancellationToken)
@@ -118,7 +127,7 @@ public sealed partial class DailyTaskService
             reader => new { id = reader.GetGuid(0), name = reader.GetString(1) }, cancellationToken);
         return new
         {
-            settings = new { settings.Enabled, title = settings.Title ?? DailyTaskSettings.DefaultTitle, keepDays = settings.Keep }, today = context.Day.Date, timeZone = Zone.Id, attendance = context.Attendance,
+            settings = new { settings.Enabled, title = settings.Title ?? DailyTaskSettings.DefaultTitle, keepDays = settings.Keep, remindMinutes = settings.Remind, againMinutes = settings.Again, escalateMinutes = settings.Escalate, substitutes = settings.Substitutes ?? [] }, today = context.Day.Date, timeZone = Zone.Id, attendance = context.Attendance,
             eveningStart = SalesTargetTime(context.Day.EveningStart), templates, branches = context.Branches.Select(branch => new { id = branch.Id, name = branch.Name }),
             employees = context.Staff.Select(person => new { id = person.Id, name = person.Name }), roles, groups, warnings = warnings ?? [], saved,
         };
@@ -131,7 +140,11 @@ public sealed partial class DailyTaskService
         ManagerOnly(all);
         await using var connection = await OpenDatabaseAsync(cancellationToken);
         if (request.Keep is < 7 or > 730) throw new DailyTaskException("مدة حفظ الصور من 7 أيام إلى 730 يوماً.");
-        var next = new DailyTaskSettings(request.Enabled, TaskDefinition.Text(request.Title, 40), request.KeepDays);
+        if (new[] { request.Remind, request.Again, request.Escalate }.Any(minutes => minutes is < 0 or > 720)) throw new DailyTaskException("مدة التنبيه من 0 إلى 720 دقيقة.");
+        var staff = (await ContextAsync(connection, actor.BusinessId, await NowAsync(connection, null, cancellationToken), null, cancellationToken)).Staff.Select(person => person.Id).ToHashSet();
+        // من تُرك عمله لا يبقى بديلاً ولا أصيلاً.
+        var substitutes = request.Substitutes?.Where(entry => entry.Key != entry.Value && staff.Contains(entry.Key) && staff.Contains(entry.Value)).ToDictionary();
+        var next = request with { Title = TaskDefinition.Text(request.Title, 40), Substitutes = substitutes };
         var before = await SettingsAsync(connection, actor.BusinessId, cancellationToken);
         await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken))
         {

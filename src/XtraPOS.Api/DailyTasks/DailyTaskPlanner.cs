@@ -67,7 +67,7 @@ public static class DailyTaskPlanner
     public static bool Shares(TaskAudience audience, TaskStaff person, Guid branch) =>
         person.Branches.Contains(branch) && Includes(audience with { Shift = "all" }, person) && (audience.Shift is null or "all" || person.Shift is null || person.Shift == audience.Shift);
 
-    public static TaskPlan Plan(TaskDay day, IReadOnlyList<TaskTemplate> templates, IReadOnlyList<TaskStaff> staff, IReadOnlyList<TaskBranch> branches)
+    public static TaskPlan Plan(TaskDay day, IReadOnlyList<TaskTemplate> templates, IReadOnlyList<TaskStaff> staff, IReadOnlyList<TaskBranch> branches, IReadOnlyDictionary<Guid, Guid>? substitutes = null)
     {
         var plan = new List<PlannedTask>();
         foreach (var template in templates)
@@ -91,12 +91,21 @@ public static class DailyTaskPlanner
                 continue;
             }
 
-            foreach (var person in staff.Where(person => (!person.Off || template.Urgent) && Includes(audience, person)))
+            foreach (var owner in staff)
             {
+                var person = owner;
+                if (owner.Off && !template.Urgent)
+                {
+                    // إجازة: ينوب عنه بديله إن كان على رأس عمله. ومن له النموذج نفسه أصلاً ينفذ مهامه مرة واحدة.
+                    if (substitutes is null || !substitutes.TryGetValue(owner.Id, out var id) || staff.FirstOrDefault(entry => entry.Id == id && !entry.Off) is not { } substitute || Includes(audience, substitute)) continue;
+                    person = substitute;
+                }
+
+                if (!Includes(audience, owner with { Shift = person.Shift })) continue;
                 // فرعه اليوم إن شمله النموذج. ومن لم يُعرف فرعه بعد يأخذ أول فرع مصرح له في النموذج.
-                var place = person.Home is Guid home ? places.FirstOrDefault(branch => branch.Id == home) : places.FirstOrDefault(branch => person.Branches.Contains(branch.Id));
+                var place = owner.Home is Guid home ? places.FirstOrDefault(branch => branch.Id == home) : places.FirstOrDefault(branch => owner.Branches.Contains(branch.Id));
                 if (place is null) continue;
-                plan.AddRange(lines.SelectMany(line => Expand(day, template, line.Line, line.Order, place, person, person.Start, person.End)));
+                plan.AddRange(lines.SelectMany(line => Expand(day, template, line.Line, line.Order, place, person, person.Start, person.End, owner.Id)));
             }
         }
 
@@ -110,9 +119,9 @@ public static class DailyTaskPlanner
         return shift switch { "morning" => (start, evening), "evening" => (evening, end), _ => (start, end) };
     }
 
-    private static IEnumerable<PlannedTask> Expand(TaskDay day, TaskTemplate template, TaskLine line, int order, TaskBranch branch, TaskStaff? person, DateTime? start, DateTime? end)
+    private static IEnumerable<PlannedTask> Expand(TaskDay day, TaskTemplate template, TaskLine line, int order, TaskBranch branch, TaskStaff? person, DateTime? start, DateTime? end, Guid? owner = null)
     {
-        PlannedTask Make(int slot, DateTime? opens, DateTime? due) => new(template, line, slot, person?.Id ?? branch.Id, person?.Id, person?.Name, branch.Id, branch.Name, order, opens, due);
+        PlannedTask Make(int slot, DateTime? opens, DateTime? due) => new(template, line, slot, owner ?? branch.Id, person?.Id, person?.Name, branch.Id, branch.Name, order, opens, due);
         var timing = line.Timing!;
         switch (timing.Kind)
         {

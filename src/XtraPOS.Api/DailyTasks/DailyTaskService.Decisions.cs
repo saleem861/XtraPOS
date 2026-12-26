@@ -140,7 +140,7 @@ public sealed partial class DailyTaskService
         if (!(await SettingsAsync(connection, actor.BusinessId, cancellationToken)).Enabled) throw new DailyTaskException("سجل المهمات غير مفعّل.", StatusCodes.Status409Conflict);
         var now = await NowAsync(connection, null, cancellationToken);
         var context = await ContextAsync(connection, actor.BusinessId, now, null, cancellationToken);
-        var branches = await BranchesAsync(connection, actor, all, cancellationToken);
+        var branches = await BranchesAsync(connection, null, actor, all, cancellationToken);
         if (request.Time is not null) At(request.Time, context.Day, now);
         TaskAudience audience;
         if (request.EmployeeId is null)

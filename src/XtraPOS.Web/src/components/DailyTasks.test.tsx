@@ -5,6 +5,7 @@ import { useState } from "react";
 import { createDailyTasksClient, type DailyTask, type MyTasks, type TaskSetup } from "../api/dailyTasks";
 import { createTaskOutbox, memoryStores, type TaskStores } from "../dailyTasks/taskOutbox";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { LeadAlertBar, TaskReminderBar } from "./DailyTaskAlerts";
 import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
 import { MyTasksScreen } from "./DailyTasks";
 import { DailyTasksSetupScreen } from "./DailyTasksSetupScreen";
@@ -18,7 +19,7 @@ const task = (patch: Partial<DailyTask>): DailyTask => ({
 const glass = task({ id: "t2", title: "تفقد الزجاج", fields: [{ key: "g", kind: "match", label: "الزجاج نظيف", required: true, askReason: true }] });
 const mine = (tasks: DailyTask[], patch: Partial<MyTasks> = {}): MyTasks => ({ enabled: true, title: "مهامي اليومية", now: "2026-12-26T08:00:00Z", today: "2026-12-26", day: "2026-12-26", timeZone: "Asia/Hebron", undoMinutes: 10, tasks, ...patch });
 const setup = (patch: Partial<TaskSetup> = {}): TaskSetup => ({
-  settings: { enabled: false, title: "مهامي اليومية", keepDays: 90 }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
+  settings: { enabled: false, title: "مهامي اليومية", keepDays: 90, remindMinutes: 30, againMinutes: 60, escalateMinutes: 30, substitutes: {} }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
   employees: [{ id: "e1", name: "سامي" }], roles: [{ id: "Cashier", name: "كاشير" }], groups: [], warnings: [], saved: null, ...patch,
 });
 
@@ -178,6 +179,85 @@ describe("decisions", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "نقل لموظف آخر" }));
     expect(await screen.findByRole("button", { name: /المستحقة\s*0/ })).toBeTruthy();
     expect(calls.at(-1)!.body).toMatchObject({ action: "reassign", employeeId: "e2", note: "مريض" });
+  });
+});
+
+describe("alerts, absence and the shift summary", () => {
+  const day = (tasks: DailyTask[], patch: Record<string, unknown> = {}) => ({ ...mine(tasks), canDecideOwn: true, branches: [{ id: "b1", name: "الفرع الاول" }], staff: [{ id: "e1", name: "سامي" }, { id: "e2", name: "ليلى" }], absent: [], left: [], attendance: true, ended: false, shifts: [], ...patch });
+
+  it("reminds the employee of what is due soon, once until it changes", async () => {
+    const soon = task({ title: "عد الصندوق", dueKind: "times", dueAt: "2026-12-26T08:20:00Z" });
+    const view = render(<TaskReminderBar mine={mine([soon, task({ id: "t5", title: "بعيدة", dueAt: "2026-12-26T12:00:00Z" })], { remind: 30, again: 0 })} owner="e1" onOpen={() => undefined} />);
+    expect(screen.getByRole("status").textContent).toContain("اقترب موعد مهمة: «عد الصندوق»");
+    await userEvent.click(screen.getByRole("button", { name: "حسناً" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    view.rerender(<TaskReminderBar mine={mine([{ ...soon, late: true }], { remind: 30, again: 0, now: "2026-12-26T08:21:00Z" })} owner="e1" onOpen={() => undefined} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    view.rerender(<TaskReminderBar mine={mine([{ ...soon, late: true }, task({ id: "t6", title: "ثانية", late: true })], { remind: 30, again: 0 })} owner="e1" onOpen={() => undefined} />);
+    expect(screen.getByRole("status").textContent).toContain("فات موعد مهمتين");
+  });
+
+  it("tells the lead what waits for him and opens the follow-up", async () => {
+    const open = vi.fn();
+    render(<LeadAlertBar alerts={{ enabled: true, again: 60, waiting: 3, late: [{ id: "t1", title: "تنظيف", name: "سامي" }], absent: ["ليلى"] }} owner="m1" onOpen={open} />);
+    const text = screen.getByRole("status").textContent;
+    expect(text).toContain("بانتظار اعتمادك: 3 مهام");
+    expect(text).toContain("«تنظيف» عند سامي");
+    expect(text).toContain("ليلى");
+    await userEvent.click(screen.getByRole("button", { name: "فتح المتابعة" }));
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("moves all the tasks of an absent employee with one decision", async () => {
+    const calls = api((call) => ({ body: day(call.method === "GET" ? [task({ employeeId: "e2", employeeName: "ليلى" })] : [task({ insteadOf: "ليلى" })], { absent: call.method === "GET" ? ["e2"] : [] }) }));
+    render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByText("ليلى", { selector: "strong" }));
+    await userEvent.click(screen.getByRole("button", { name: "نقل مهامه لموظف آخر" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.selectOptions(within(dialog).getByLabelText("إلى"), "e1");
+    await userEvent.click(within(dialog).getByRole("button", { name: "نقل المهام" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls.at(-1)).toMatchObject({ path: "/api/daily-tasks/manage/absent", body: { fromId: "e2", toId: "e1" } });
+  });
+
+  it("shows the shift summary only after the employee left, and approves it", async () => {
+    let left: unknown[] = [];
+    const calls = api((call) => ({ body: day([task({ status: "Done" }), task({ id: "t7", title: "ترتيب" })], { left, shifts: call.method === "GET" ? [] : [{ id: "e1", state: "Approved", note: null, by: "طارق", at: "2026-12-26T14:00:00Z", version: 1, changed: false }] }) }));
+    const view = render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    await screen.findByText("سامي", { selector: "strong" });
+    expect(screen.queryByText(/ملخص الوردية/)).toBeNull();
+    left = [{ id: "e1", at: "2026-12-26T14:00:00Z" }];
+    view.unmount();
+    render(<DailyTasksFollowScreen session={session} onBack={() => undefined} />);
+    expect((await screen.findByText(/ملخص الوردية/)).parentElement!.textContent).toContain("أنجز 1 من 2 · لم تُنفذ 1");
+    await userEvent.click(screen.getByRole("button", { name: "اعتماد الملخص" }));
+    expect(await screen.findByText("اعتمده طارق")).toBeTruthy();
+    expect(calls.at(-1)!.body).toMatchObject({ employeeId: "e1", day: "2026-12-26", action: "approve", version: 0 });
+    expect(screen.queryByRole("button", { name: "اعتماد الملخص" })).toBeNull();
+  });
+
+  it("shows the employee the correction asked for his shift and sends his answer", async () => {
+    const calls = api((call) => ({ body: mine([task({})], call.method === "GET" ? { shift: { day: "2026-12-25", note: "أكمل الترتيب", by: "طارق" } } : {}) }));
+    render(<Mine />);
+    expect((await screen.findByText(/طلب تصحيح وردية/)).textContent).toContain("أكمل الترتيب");
+    await userEvent.click(screen.getByRole("button", { name: "أنهيت التصحيح" }));
+    await waitFor(() => expect(screen.queryByText(/طلب تصحيح وردية/)).toBeNull());
+    expect(calls.at(-1)).toMatchObject({ path: "/api/daily-tasks/shift", body: { day: "2026-12-25" } });
+  });
+
+  it("saves reminder times and who covers a leave", async () => {
+    const calls = api((call) => ({ body: setup(call.method === "PUT" ? { settings: { ...setup().settings, ...call.body } } : {}) }));
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    const remind = await screen.findByLabelText("تذكير الموظف قبل الموعد");
+    expect(screen.queryByRole("button", { name: "حفظ الإعدادات" })).toBeNull();
+    await userEvent.clear(remind);
+    await userEvent.type(remind, "15");
+    await userEvent.click(screen.getByText("من ينوب في الإجازة"));
+    await userEvent.selectOptions(screen.getByLabelText("إضافة موظف له بديل"), "e1");
+    await userEvent.click(screen.getByRole("button", { name: "حفظ الإعدادات" }));
+    await waitFor(() => expect(calls.at(-1)!.method).toBe("PUT"));
+    // بديل لم يُختر لا يُرسل.
+    expect(calls.at(-1)!.body).toMatchObject({ remindMinutes: 15, enabled: false, substitutes: {} });
   });
 });
 

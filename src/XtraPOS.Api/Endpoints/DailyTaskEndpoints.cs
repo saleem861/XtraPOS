@@ -21,6 +21,9 @@ public static class DailyTaskEndpoints
         mine.MapGet("/files/{id:guid}", (Guid id, bool? thumb, HttpContext http, AuthService auth, DailyTaskService service, CancellationToken token) =>
             SelfAsync(http, auth, async actor => await service.FileAsync(actor, null, id, thumb == true, token), token));
 
+        mine.MapPost("/shift", (DailyTaskService.AnswerRequest body, HttpContext http, AuthService auth, DailyTaskService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.AnswerShiftAsync(actor, body, token), token));
+
         var manage = app.MapGroup("/api/daily-tasks/manage");
         manage.MapGet("/day", (DateOnly? day, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.DayAsync(actor, all, day, token), token));
@@ -28,6 +31,12 @@ public static class DailyTaskEndpoints
             LeadAsync(http, auth, permissions, (actor, all) => service.EventsAsync(actor, all, id, token), token));
         manage.MapPost("/items/{id:guid}", (Guid id, DailyTaskService.ManageRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.ManageAsync(actor, all, id, body, token), token));
+        manage.MapGet("/alerts", (HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.AlertsAsync(actor, all, token), token));
+        manage.MapPost("/absent", (DailyTaskService.AbsentRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.AbsentAsync(actor, all, body, token), token));
+        manage.MapPost("/shift", (DailyTaskService.ShiftRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.ReviewShiftAsync(actor, all, body, token), token));
         manage.MapPost("/urgent", (DailyTaskService.UrgentRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.UrgentAsync(actor, all, body, token), token));
         manage.MapGet("/files/{id:guid}", (Guid id, bool? thumb, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>

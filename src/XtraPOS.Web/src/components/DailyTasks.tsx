@@ -91,6 +91,7 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack }: { clie
   // المعرّف يبقى حتى يصل رد: إعادة الضغط بعد انقطاع لا تُسجَّل مرتين.
   const pending = useRef<{ for: string; key: string } | null>(null);
   const running = useRef(false);
+  const shiftKey = useRef<string | null>(null);
 
   const show = useCallback((next: MyTasks) => {
     setData(next);
@@ -167,6 +168,24 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack }: { clie
 
   const tasks = data ? sortTasks(data.tasks) : [];
   const counts = countTasks(tasks);
+  async function answer(day: string) {
+    if (running.current) return;
+    running.current = true;
+    setBusy("shift");
+    setError("");
+    try {
+      show(await client.answerShift({ key: (shiftKey.current ??= crypto.randomUUID()), day }));
+      shiftKey.current = null;
+      setToast({ id: Date.now(), title: "وصل ردك للمسؤول" });
+    } catch (failure) {
+      if (!offline(failure)) shiftKey.current = null;
+      setError(messageOf(failure));
+    } finally {
+      running.current = false;
+      setBusy(null);
+    }
+  }
+
   const opened = tasks.find((task) => task.id && task.id === openId) ?? null;
   const today = !data || data.day === data.today;
   const waiting = box.acts.filter((act) => !act.error).length;
@@ -195,6 +214,10 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack }: { clie
       {cut || waiting ? (
         <p className="attendance-notice is-waiting daily-offline" role="status"><CloudUpload aria-hidden="true" /><span>{waiting ? `بانتظار المزامنة: ${waiting}. ${cut ? "تُرسل وحدها عند عودة الاتصال." : "جاري الإرسال."}` : "لا اتصال الآن. تعمل بشكل طبيعي، وما تنجزه يُرسل عند عودة الاتصال."}</span>
           <button type="button" className="ghost-button" onClick={() => void load()}>إرسال الآن</button></p>
+      ) : null}
+      {data?.shift && today ? (
+        <p className="attendance-notice is-waiting daily-offline" role="status"><span>{data.shift.by} طلب تصحيح وردية {shortDate(data.shift.day)}: {data.shift.note}</span>
+          <button type="button" className="ghost-button" disabled={busy !== null} onClick={() => void answer(data.shift!.day)}>أنهيت التصحيح</button></p>
       ) : null}
       {lost.map((act) => <p key={act.item} className="form-error" role="alert">«{act.title}»: {act.error} <button type="button" className="cash-errors-link" onClick={() => void outbox.forget(act.item)}>حسناً</button></p>)}
       {!data && !error ? cut ? <p className="daily-empty">لم تصل مهام اليوم إلى هذا الجهاز بعد. اتصل بالإنترنت ثم أعد المحاولة.</p> : <Waiting label="جاري تحميل المهام…" /> : null}
@@ -254,6 +277,7 @@ function TaskRow({ task, day, timeZone, now, busy, queued, onForget, onOpen, onA
           {isOpen(task) ? <span>{proofText(task.fields)}</span> : null}
           {task.shared ? <span><Users aria-hidden="true" />جماعية</span> : null}
           {task.section ? <span>{task.section}</span> : null}
+          {task.insteadOf ? <span>بدلاً من {task.insteadOf}</span> : null}
           {queued && !queued.error ? <span className="daily-state is-draft">بانتظار المزامنة</span> : <TaskState task={task} />}
         </span>
         {task.reviewNote ? <small className="daily-note">{task.reviewedBy}: {task.reviewNote}</small> : null}
