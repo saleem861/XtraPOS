@@ -7,12 +7,13 @@ namespace XtraPOS.Api.CentralHost;
 
 public sealed record StaffEntryStarted(Guid Id, string Code, string Link, DateTime ExpiresAtUtc);
 
-/// <param name="Status">Pending، أو Verified، أو NoNumber (أخفى واتساب الرقم)، أو Mismatch (أُرسلت من رقم غير المكتوب).</param>
-public sealed record StaffEntryView(string Status, string Phone);
+/// <param name="Status">Pending، أو Verified، أو NoNumber (أخفى واتساب الرقم).</param>
+/// <param name="Phone">رقم المرسل كما أكدته ميتا. null قبل وصول الرسالة.</param>
+public sealed record StaffEntryView(string Status, string? Phone);
 
 /// <summary>
-/// دخول الموظف من الموبايل برسالة واتساب منه (المالك 26 ديسمبر 2026): يكتب رقمه، فيفتح واتسابه برسالة جاهزة فيها كود،
-/// ووصولها من ميتا يثبت الرقم. منفصل عن أكواد الزبائن (VP-)، فلا يملأ أحدهما مكان الآخر.
+/// دخول الموظف من الموبايل برسالة واتساب منه (المالك 26 ديسمبر 2026): يفتح واتسابه برسالة جاهزة فيها كود،
+/// ووصولها من ميتا يعرّف برقم المرسل، فلا يكتب رقمه. منفصل عن أكواد الزبائن (VP-)، فلا يملأ أحدهما مكان الآخر.
 /// المعرّف يبقى في الهاتف الذي بدأ الدخول ولا يظهر في الرسالة: من رأى الرسالة لا يدخل بها.
 /// </summary>
 public sealed partial class StaffPhoneEntries
@@ -29,7 +30,7 @@ public sealed partial class StaffPhoneEntries
     private readonly Dictionary<Guid, Entry> _entries = [];
 
     /// <summary>null: طلبات كثيرة مفتوحة الآن.</summary>
-    public StaffEntryStarted? Start(string phoneLocal, string businessNumber, string? address, DateTime utcNow)
+    public StaffEntryStarted? Start(string businessNumber, string? address, DateTime utcNow)
     {
         lock (_gate)
         {
@@ -42,7 +43,7 @@ public sealed partial class StaffPhoneEntries
             }
             while (_entries.Values.Any(entry => entry.Code == code));
             var id = new Guid(RandomNumberGenerator.GetBytes(16));
-            _entries[id] = new Entry(phoneLocal, code, address) { ExpiresAtUtc = utcNow.Add(Lifetime) };
+            _entries[id] = new Entry(code, address) { ExpiresAtUtc = utcNow.Add(Lifetime) };
             return new StaffEntryStarted(id, code, Link(businessNumber, code), utcNow.Add(Lifetime));
         }
     }
@@ -61,10 +62,11 @@ public sealed partial class StaffPhoneEntries
                 return false;
             }
 
-            entry.Status = WhatsAppPhoneForms.For(message.From).Local == entry.PhoneLocal ? "Verified" : "Mismatch";
+            entry.Phone = WhatsAppPhoneForms.For(message.From).Local;
+            entry.Status = "Verified";
             // وقت لاختيار الفرع وإكمال الدخول.
             entry.ExpiresAtUtc = utcNow.Add(Lifetime);
-            return entry.Status == "Verified";
+            return true;
         }
     }
 
@@ -72,7 +74,7 @@ public sealed partial class StaffPhoneEntries
     {
         lock (_gate)
         {
-            return _entries.TryGetValue(id, out var entry) && entry.ExpiresAtUtc > utcNow ? new StaffEntryView(entry.Status, entry.PhoneLocal) : null;
+            return _entries.TryGetValue(id, out var entry) && entry.ExpiresAtUtc > utcNow ? new StaffEntryView(entry.Status, entry.Phone) : null;
         }
     }
 
@@ -112,9 +114,9 @@ public sealed partial class StaffPhoneEntries
     [GeneratedRegex(@"\bVS-([A-HJ-NP-Z2-9]{8})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex CodePattern();
 
-    private sealed class Entry(string phoneLocal, string code, string? address)
+    private sealed class Entry(string code, string? address)
     {
-        public string PhoneLocal { get; } = phoneLocal;
+        public string? Phone { get; set; }
         public string Code { get; } = code;
         public string? Address { get; } = address;
         public DateTime ExpiresAtUtc { get; set; }

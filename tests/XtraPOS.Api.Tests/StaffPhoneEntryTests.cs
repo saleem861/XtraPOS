@@ -29,10 +29,10 @@ public class StaffPhoneEntryTests
     private static readonly DateTime Now = new(2026, 12, 26, 8, 0, 0, DateTimeKind.Utc);
 
     [Fact]
-    public void Only_a_message_from_the_typed_number_verifies_the_entry_once()
+    public void The_first_message_names_its_sender_and_the_entry_is_used_once()
     {
         var entries = new StaffPhoneEntries();
-        var started = entries.Start("0591111111", "972593676848", "10.0.0.1", Now)!;
+        var started = entries.Start("972593676848", "10.0.0.1", Now)!;
         Assert.StartsWith("https://wa.me/972593676848?text=", started.Link);
         Assert.Contains(started.Code, Uri.UnescapeDataString(started.Link));
         Assert.DoesNotContain(started.Id.ToString("N"), started.Link.Replace("-", ""));
@@ -43,14 +43,12 @@ public class StaffPhoneEntryTests
         Assert.Equal("NoNumber", entries.Read(started.Id, Now)!.Status);
         Assert.True(entries.Receive(new WhatsAppInboundMessage("+972591111111", $"دخول {started.Code}"), Now));
         Assert.False(entries.Receive(new WhatsAppInboundMessage("+970592222222", started.Code), Now));
-        Assert.Equal("Verified", entries.Read(started.Id, Now)!.Status);
+        Assert.Equal(new StaffEntryView("Verified", "0591111111"), entries.Read(started.Id, Now));
         Assert.True(entries.Use(started.Id));
         Assert.False(entries.Use(started.Id));
 
-        var other = entries.Start("0591111111", "972593676848", "10.0.0.1", Now)!;
-        Assert.False(entries.Receive(new WhatsAppInboundMessage("+970592222222", other.Code), Now));
-        Assert.Equal("Mismatch", entries.Read(other.Id, Now)!.Status);
-        Assert.False(entries.Receive(new WhatsAppInboundMessage("+970591111111", other.Code), Now));
+        var other = entries.Start("972593676848", "10.0.0.1", Now)!;
+        Assert.Equal(new StaffEntryView("Pending", null), entries.Read(other.Id, Now));
         Assert.Null(entries.Read(other.Id, Now.Add(StaffPhoneEntries.Lifetime)));
     }
 
@@ -58,14 +56,14 @@ public class StaffPhoneEntryTests
     public void One_address_cannot_fill_the_store()
     {
         var entries = new StaffPhoneEntries();
-        for (var index = 0; index < StaffPhoneEntries.MaxOpenPerAddress; index++) Assert.NotNull(entries.Start("0591111111", "1", "10.0.0.1", Now));
-        Assert.Null(entries.Start("0591111111", "1", "10.0.0.1", Now));
-        Assert.NotNull(entries.Start("0591111111", "1", "10.0.0.2", Now));
-        Assert.NotNull(entries.Start("0591111111", "1", "10.0.0.1", Now.Add(StaffPhoneEntries.Lifetime)));
+        for (var index = 0; index < StaffPhoneEntries.MaxOpenPerAddress; index++) Assert.NotNull(entries.Start("1", "10.0.0.1", Now));
+        Assert.Null(entries.Start("1", "10.0.0.1", Now));
+        Assert.NotNull(entries.Start("1", "10.0.0.2", Now));
+        Assert.NotNull(entries.Start("1", "10.0.0.1", Now.Add(StaffPhoneEntries.Lifetime)));
     }
 }
 
-/// <summary>من كتابة الرقم حتى فتح الجلسة، على مركز ومنصّة حقيقيين (يُتخطى دون SQL Server بحساب sa).</summary>
+/// <summary>من إرسال الرسالة حتى فتح الجلسة، على مركز ومنصّة حقيقيين (يُتخطى دون SQL Server بحساب sa).</summary>
 public class StaffPhoneEntryFlowTests
 {
     private const string Platform = "XtraPOS_Platform_Test_StaffEntry";
@@ -87,15 +85,14 @@ public class StaffPhoneEntryFlowTests
             using var http = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(app.Urls.First()) };
 
             Assert.True((await http.GetFromJsonAsync<JsonElement>("/api/central-host/status")).GetProperty("staffEntry").GetBoolean());
-            Assert.Equal(HttpStatusCode.BadRequest, (await http.PostAsJsonAsync("/api/central-host/staff-entry", new { phone = "12" })).StatusCode);
 
-            // رقم لا يخص أحداً: لا يُعرف ذلك إلا بعد رسالته هو.
-            var stranger = await StartEntryAsync(http, "0597777777");
+            // رقم لا يخص أحداً: لا يدخل برسالته.
+            var stranger = await StartEntryAsync(http);
             Assert.Equal("Pending", (await CheckAsync(http, stranger.Id)).GetProperty("status").GetString());
             await SendAsync(http, "970597777777", stranger.Code);
             Assert.Equal("Unknown", (await CheckAsync(http, stranger.Id)).GetProperty("status").GetString());
 
-            var entry = await StartEntryAsync(http, "+972 59 111 1111");
+            var entry = await StartEntryAsync(http);
             await SendAsync(http, "972591111111", entry.Code);
             var ready = await CheckAsync(http, entry.Id);
             Assert.Equal("Ready", ready.GetProperty("status").GetString());
@@ -148,11 +145,11 @@ public class StaffPhoneEntryFlowTests
 
             // الرسالة لدخول واحد، ودون رسالة لا دخول.
             Assert.Equal(HttpStatusCode.Gone, (await LoginAsync(entry.Id)).Status);
-            var waiting = await StartEntryAsync(http, "0591111111");
+            var waiting = await StartEntryAsync(http);
             Assert.Equal(HttpStatusCode.Gone, (await LoginAsync(waiting.Id)).Status);
 
             // مدير النظام على الجهاز المربوط: الرسالة وحدها لا تكفي.
-            var admin = await StartEntryAsync(http, "0592222222");
+            var admin = await StartEntryAsync(http);
             await SendAsync(http, "970592222222", admin.Code);
             var asked = await LoginAsync(admin.Id);
             Assert.True(asked.Body.GetProperty("passwordNeeded").GetBoolean());
@@ -161,7 +158,7 @@ public class StaffPhoneEntryFlowTests
             Assert.Equal(FollowerCentralDatabase.User, (await LoginAsync(admin.Id, "Admin-pass-1")).Body.GetProperty("user").GetProperty("userId").GetGuid());
 
             // موظف توقف بعد إرسال رسالته لا يدخل.
-            var stopped = await StartEntryAsync(http, "0591111111");
+            var stopped = await StartEntryAsync(http);
             await SendAsync(http, "970591111111", stopped.Code);
             await central.ExecuteAsync($"UPDATE dbo.Users SET IsActive = 0 WHERE UserID = '{Employee}';");
             Assert.Equal(HttpStatusCode.Forbidden, (await LoginAsync(stopped.Id)).Status);
@@ -219,9 +216,9 @@ public class StaffPhoneEntryFlowTests
         Assert.Null(await FindAsync("0593333333"));
     }
 
-    private static async Task<(Guid Id, string Code)> StartEntryAsync(HttpClient http, string phone)
+    private static async Task<(Guid Id, string Code)> StartEntryAsync(HttpClient http)
     {
-        var response = await http.PostAsJsonAsync("/api/central-host/staff-entry", new { phone });
+        var response = await http.PostAsJsonAsync("/api/central-host/staff-entry", new { });
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
         return (body.GetProperty("id").GetGuid(), StaffPhoneEntries.CodeIn(Uri.UnescapeDataString(body.GetProperty("link").GetString()!))!);

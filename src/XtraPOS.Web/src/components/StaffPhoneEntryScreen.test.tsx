@@ -56,11 +56,10 @@ describe("staff phone entry", () => {
     render(<CentralHostApp phone mobile />);
     await userEvent.click(await screen.findByRole("button", { name: /جهاز تابع/ }));
     await userEvent.click(screen.getByRole("button", { name: "البدء بالإعداد" }));
-    await userEvent.click(screen.getByRole("button", { name: /الدخول برقم الموبايل/ }));
-    await userEvent.type(screen.getByLabelText("رقم الموبايل"), "0591234567");
-    await userEvent.click(screen.getByRole("button", { name: "متابعة إلى واتساب" }));
+    await userEvent.click(screen.getByRole("button", { name: /الدخول برسالة واتساب/ }));
+    await userEvent.click(screen.getByRole("button", { name: "فتح واتساب" }));
     expect((await screen.findByRole("link", { name: "فتح واتساب" })).getAttribute("href")).toBe(link);
-    expect(sent(calls, "/api/central-host/staff-entry")[0].body).toEqual({ phone: "0591234567" });
+    expect(sent(calls, "/api/central-host/staff-entry")[0].body).toEqual({});
 
     arrived = true;
     document.dispatchEvent(new Event("visibilitychange"));
@@ -88,7 +87,7 @@ describe("staff phone entry", () => {
     server({ check: () => ({ status: "Unknown", companies: [] }) });
     render(<CentralHostApp phone mobile />);
     expect((await screen.findByRole("alert")).textContent).toContain("إدارة المستخدمين");
-    expect(screen.getByLabelText("رقم الموبايل")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "فتح واتساب" })).toBeTruthy();
     expect(localStorage.getItem("vellpos-staff-entry")).toBeNull();
   });
 
@@ -97,8 +96,7 @@ describe("staff phone entry", () => {
     const calls = server({ check: () => ({ status: "Ready", companies: [] }), login: (body) => (body.password ? [{ user }] : [{ passwordNeeded: true }]) });
     render(<CentralHostApp phone mobile />);
     await userEvent.click(await screen.findByRole("button", { name: "الدخول برسالة واتساب" }));
-    await userEvent.type(screen.getByLabelText("رقم الموبايل"), "0591234567");
-    await userEvent.click(screen.getByRole("button", { name: "متابعة إلى واتساب" }));
+    await userEvent.click(screen.getByRole("button", { name: "فتح واتساب" }));
     await userEvent.type(await screen.findByLabelText("كلمة المرور"), "pw");
     await userEvent.click(screen.getByRole("button", { name: "دخول" }));
     expect(await screen.findByText("مرحباً يزن")).toBeTruthy();

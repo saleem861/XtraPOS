@@ -24,7 +24,7 @@ export function FollowerStartScreen({
   onNavigate: (url: string) => void;
   /** على موقع المركز: معلومات الموقع وتغيير إعداد قاعدة المركز (للمدير). */
   onCentralSettings?: () => void;
-  /** موبايل على الموقع: موظف يدخل برقم موبايله ورسالة واتساب، بلا رمز شركة ولا مدير. */
+  /** موبايل على الموقع: موظف يدخل برسالة واتساب من رقمه المسجل، بلا رمز شركة ولا مدير. */
   onStaffPhone?: () => void;
 }) {
   const [step, setStep] = useState<Step>("ask");
@@ -64,8 +64,8 @@ export function FollowerStartScreen({
           <div className="setup-choice-grid">
             <button className="setup-choice-card" type="button" onClick={onStaffPhone}>
               <MessageCircle aria-hidden="true" />
-              <strong>أنا موظف: الدخول برقم الموبايل</strong>
-              <span>ترسل رسالة واتساب جاهزة، بلا رقم ترخيص ولا رمز شركة.</span>
+              <strong>أنا موظف: الدخول برسالة واتساب</strong>
+              <span>ترسل رسالة جاهزة من رقمك المسجل في نظام الشركة، بلا رقم ترخيص ولا رمز شركة.</span>
             </button>
           </div>
         ) : null}
