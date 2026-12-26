@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { smartMembership } from "../membership/smartMembership";
 import { createPortal } from "react-dom";
-import { MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
+import { MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, ListChecks, ListTodo, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
@@ -15,6 +15,9 @@ import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
 import { AttendanceManageScreen } from "./AttendanceManageScreen";
 import { AttendanceSettingsScreen } from "./AttendanceSettingsScreen";
+import { DailyTasksCard, MyTasksScreen, useMyTasks } from "./DailyTasks";
+import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
+import { DailyTasksSetupScreen } from "./DailyTasksSetupScreen";
 import { CustomersMenuScreen, type CustomersMenuView } from "./CustomersMenuScreen";
 import { HOME_GROUP, HomeShortcutsDock, HomeShortcutsSettingsScreen, useHomeShortcutIds, type HomeShortcut } from "./HomeShortcuts";
 import { ScreenHeader } from "./ScreenHeader";
@@ -117,6 +120,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
   const attendance = useMyAttendance(session, user.userId);
+  const [tasksView, setTasksView] = useState<"mine" | "follow" | "setup" | null>(null);
+  const dailyTasks = useMyTasks(session);
   const [showTargets, setShowTargets] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
@@ -199,6 +204,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const allShortcuts: HomeShortcut[] = [
     ...(onInventory ? [{ id: "home.inventory", group: HOME_GROUP, title: "الجرد", description: "جرد الأصناف والنواقص", icon: ClipboardCheck, open: onInventory }] : []),
     ...(attendance.mine?.enabled ? [{ id: "home.attendanceLog", group: HOME_GROUP, title: "سجل دوامي", description: "حضوري وانصرافي وطلباتي", icon: CalendarClock, open: () => setAttendanceView("log") }] : []),
+    ...(dailyTasks.mine ? [{ id: "home.tasks", group: HOME_GROUP, title: dailyTasks.mine.title, description: "المطلوب مني في هذه الوردية", icon: ListTodo, open: () => setTasksView("mine") }] : []),
     ...(canViewItems ? [
       { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => openPos() },
       { id: "home.items", group: HOME_GROUP, title: "الأصناف", icon: Package, open: () => setShowItems(true) },
@@ -257,6 +263,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "home.complaints", group: HOME_GROUP, title: "شكاوى الزبائن", description: "ملاحظات الجودة والسعر والإجراء", icon: MessageSquareWarning, open: () => setShowComplaints(true) },
       ...(managesAttendance ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
       ...(attendance.mine ? [{ id: "settings.attendance", group: SETTINGS, title: "إعدادات الدوام", icon: CalendarCog, open: () => setAttendanceView("settings") }] : []),
+      ...(dailyTasks.mine ? [{ id: "home.tasksFollow", group: HOME_GROUP, title: "متابعة المهمات", description: "المنجز والمتأخر وما تعذر", icon: ListChecks, open: () => setTasksView("follow") }] : []),
+      ...(isManager ? [{ id: "settings.tasks", group: SETTINGS, title: "إعدادات المهمات والنماذج", icon: ListTodo, open: () => setTasksView("setup") }] : []),
       { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
       { id: "settings.offers", group: SETTINGS, title: "العروض والحزم", description: "حزمة أصناف أو كمية بسعر خاص", icon: Gift, open: () => setShowOffers(true) },
     ] : []),
@@ -333,6 +341,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowAi(false);
       setShowWhatsApp(false);
       setAttendanceView(null);
+      setTasksView(null);
       setShowTargets(false);
       setShowOffers(false);
       setShowTargetsReport(false);
@@ -443,6 +452,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     if (attendanceView === "manage" && managesAttendance) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
     if (attendanceView === "settings" && isLead) return <AttendanceSettingsScreen session={session} onBack={back} />;
     return <AttendanceLogScreen session={session} user={user} onBack={back} />;
+  }
+
+  if (tasksView) {
+    const back = () => {
+      setTasksView(null);
+      void dailyTasks.load();
+    };
+    if (tasksView === "follow" && isLead) return <DailyTasksFollowScreen session={session} onBack={back} />;
+    if (tasksView === "setup" && isManager) return <DailyTasksSetupScreen session={session} onBack={back} />;
+    return <MyTasksScreen client={dailyTasks.client} initial={dailyTasks.mine} onBack={back} />;
   }
 
   if (showWhatsApp && canManageCustomers) {
@@ -816,6 +835,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
                 </span>
               </button>
             ) : null}
+            {isManager ? (
+              <button className="home-nav-card" type="button" data-screen="settings.tasks" disabled={pending} onClick={() => setTasksView("setup")}>
+                <span className="home-nav-icon" aria-hidden="true"><ListTodo /></span>
+                <span>
+                  <strong>إعدادات المهمات والنماذج</strong>
+                  <small>مهام الموظفين اليومية ومواعيدها</small>
+                </span>
+              </button>
+            ) : null}
             {isLead ? (
               <button className="home-nav-card" type="button" data-screen="settings.targets" disabled={pending} onClick={() => setShowTargets(true)}>
                 <span className="home-nav-icon" aria-hidden="true"><Target /></span>
@@ -947,6 +975,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
         ) : null}
         {/* «دوامي» لكل المستخدمين، بعد «الجرد» مباشرة على الموبايل. */}
         <AttendanceCard attendance={attendance} onLog={() => setAttendanceView("log")} />
+        {dailyTasks.mine ? <DailyTasksCard mine={dailyTasks.mine} onOpen={() => setTasksView("mine")} /> : null}
         {canViewItems ? (
           <button className="home-nav-card" type="button" data-screen="home.pos" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
@@ -1002,6 +1031,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>الزبائن</strong>
               <small>إدارة الزبائن والحسابات</small>
+            </span>
+          </button>
+        ) : null}
+        {dailyTasks.mine && isLead ? (
+          <button className="home-nav-card" type="button" data-screen="home.tasksFollow" onClick={() => setTasksView("follow")}>
+            <span className="home-nav-icon" aria-hidden="true"><ListChecks /></span>
+            <span>
+              <strong>متابعة المهمات</strong>
+              <small>المنجز والمتأخر وما تعذر</small>
             </span>
           </button>
         ) : null}

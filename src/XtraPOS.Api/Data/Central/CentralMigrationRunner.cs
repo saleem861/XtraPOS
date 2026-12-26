@@ -282,6 +282,9 @@ public sealed class CentralMigrationRunner
     // موبايل الموظف لدخوله برسالة واتساب. على المركز وحده.
     public const string UserMobilePhonesMigrationId = "098_CentralUserMobilePhones";
     public const string UserMobilePhonesMigrationName = "Employee mobile numbers for WhatsApp sign-in";
+    // «سجل المهمات اليومية». Same SQL file as branch 095. New tables.
+    public const string DailyTasksMigrationId = "099_CentralDailyTasks";
+    public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -384,6 +387,7 @@ public sealed class CentralMigrationRunner
         (BundleOffersMigrationId, BundleOffersMigrationName, "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
         (CustomerWhatsAppNumbersMigrationId, CustomerWhatsAppNumbersMigrationName, "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
         (UserMobilePhonesMigrationId, UserMobilePhonesMigrationName, "XtraPOS.Api.Data.Shared.UserMobilePhones.sql"),
+        (DailyTasksMigrationId, DailyTasksMigrationName, "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
     ];
 
     private static readonly string ApplicationVersion =

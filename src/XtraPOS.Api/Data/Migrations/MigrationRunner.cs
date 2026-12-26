@@ -228,6 +228,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // أرقام واتساب المربوطة بالزبون. Same SQL file as central 097. New table.
     public const string CustomerWhatsAppNumbersMigrationId = "094_CustomerWhatsAppNumbers";
     public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
+    // «سجل المهمات اليومية»: للجهاز الواحد بلا مركز. Same SQL file as central 099. New tables.
+    public const string DailyTasksMigrationId = "095_DailyTasks";
+    public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -614,6 +617,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             CustomerWhatsAppNumbersMigrationId,
             CustomerWhatsAppNumbersMigrationName,
             "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
+        new(
+            DailyTasksMigrationId,
+            DailyTasksMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

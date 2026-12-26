@@ -1,0 +1,213 @@
+/* «مهامي اليومية» و«متابعة المهمات» و«إعدادات المهمات والنماذج». الحالة نص دائماً مع اللون.
+   قواعد الموبايل بصنفين لأن phone.css يأتي بعد هذا الملف في نسخة البناء. */
+.daily-card { display: flex; grid-column: 1 / -1; align-items: center; gap: 16px; padding: 18px 24px; border: 1px solid var(--xp-border); border-inline-start: 6px solid var(--xp-primary); border-radius: 20px; background: var(--xp-surface); box-shadow: var(--shadow); color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
+.daily-card.is-late { border-inline-start-color: #c4320a; }
+.daily-card.is-done { border-inline-start-color: #0f7a51; }
+.daily-card-icon { display: grid; flex: none; width: 48px; height: 48px; place-items: center; border-radius: 14px; background: #e3eefc; color: var(--xp-primary); }
+.daily-card.is-done .daily-card-icon { background: #e3f4ec; color: #0f7a51; }
+.daily-card-icon svg { width: 26px; height: 26px; }
+.daily-card-body { display: grid; flex: 1; gap: 4px; min-width: 0; font-size: 17px; font-weight: 700; color: #475467; }
+.daily-card-body strong { font-size: 24px; color: var(--ink); }
+.daily-card-body b { color: #b42318; }
+.daily-card-body small { overflow: hidden; color: var(--muted); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.daily-card-body progress { width: 100%; height: 8px; margin-top: 4px; overflow: hidden; border: 0; border-radius: 99px; background: #e4ebf3; accent-color: #0f7a51; appearance: none; }
+.daily-card-body progress::-webkit-progress-bar { background: #e4ebf3; }
+.daily-card-body progress::-webkit-progress-value { border-radius: 99px; background: #0f7a51; }
+.daily-card-body progress::-moz-progress-bar { border-radius: 99px; background: #0f7a51; }
+
+.settings-screen.daily-screen { display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; width: min(900px, 100%); }
+.settings-screen.daily-follow, .settings-screen.daily-setup, .settings-screen.daily-editor { width: min(1240px, 100%); }
+.daily-screen :is(p, dl, dd, ul, ol) { margin: 0; }
+.daily-screen :is(ul, ol), .daily-dialog ul { margin: 0; padding: 0; list-style: none; }
+/* attendance.css ينقل التنبيه تحت بطاقة الدوام على الشاشة العريضة؛ هنا يبقى مكانه. */
+:is(.daily-screen, .daily-dialog) .attendance-notice { flex: none; order: 0; }
+.daily-empty { padding: 28px 12px; color: #475467; font-size: 17px; font-weight: 600; text-align: center; }
+
+.daily-days { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.daily-days button { display: grid; min-width: 44px; height: 44px; place-items: center; border: 1px solid var(--xp-border); border-radius: 12px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer; }
+.daily-days strong { min-width: 130px; font-size: 19px; text-align: center; }
+.daily-days small { color: var(--muted); font-size: 15px; }
+.daily-days .daily-today { padding: 0 14px; }
+
+.daily-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.daily-counts div { display: grid; padding: 10px 6px; border-radius: 12px; background: #f1f5fa; text-align: center; }
+.daily-counts dt { color: #475467; font-size: 14px; font-weight: 700; }
+.daily-counts dd { font-size: 24px; font-weight: 800; }
+.daily-counts .is-done dd { color: #067647; }
+.daily-counts .is-late { background: #fdecea; }
+.daily-counts .is-late dd { color: #b42318; }
+.daily-counts .is-unable { background: #fff4e0; }
+.daily-counts .is-unable dd { color: #93370d; }
+
+.daily-list { display: grid; gap: 10px; }
+.daily-task { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--xp-border); border-inline-start: 5px solid #a3b5cc; border-radius: 14px; background: #fff; }
+.daily-task.is-late { border-inline-start-color: #c4320a; }
+.daily-task.is-done { border-inline-start-color: #0f7a51; background: #f7fcf9; }
+.daily-task.is-unable { border-inline-start-color: #d98a00; background: #fffcf5; }
+.daily-task-main { display: grid; flex: 1; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
+button.daily-task-main:enabled { cursor: pointer; }
+.daily-task-main strong { display: flex; align-items: center; gap: 6px; font-size: 18px; line-height: 1.4; overflow-wrap: anywhere; }
+.daily-task-main strong svg { flex: none; width: 20px; height: 20px; color: #c4320a; }
+.daily-task-main small { color: #475467; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.daily-task-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; color: #475467; font-size: 15px; font-weight: 600; }
+.daily-task-facts > span { display: inline-flex; align-items: center; gap: 5px; }
+.daily-task-facts svg { width: 16px; height: 16px; }
+.daily-state { padding: 2px 10px; border-radius: 99px; background: #eaf0f7; color: #344054; font-size: 14px; font-weight: 700; white-space: nowrap; }
+.daily-state.is-done { background: #dff5ea; color: #067647; }
+.daily-state.is-late { background: #fde3e0; color: #b42318; }
+.daily-state.is-unable { background: #feefd0; color: #93370d; }
+.daily-state.is-draft { background: #e0edfd; color: #0b4fae; }
+.daily-action { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-width: 88px; min-height: 52px; padding: 0 16px; border: 0; border-radius: 12px; background: #0f7a51; color: #fff; font: inherit; font-size: 17px; font-weight: 800; cursor: pointer; }
+.daily-action.is-open { background: var(--xp-primary); }
+.daily-action.is-undo { min-width: 0; min-height: 44px; border: 1px solid var(--xp-border); background: #fff; color: #14365c; font-size: 15px; }
+.daily-action:disabled { opacity: 0.6; cursor: default; }
+.daily-action svg { width: 20px; height: 20px; }
+
+.daily-dialog { display: grid; gap: 14px; }
+.daily-dialog > p { margin: 0; }
+.daily-dialog h3, .daily-panel h3 { margin: 0; color: #0b3f6b; font-size: 18px; }
+.daily-details { color: #344054; line-height: 1.6; white-space: pre-line; overflow-wrap: anywhere; }
+.daily-field { display: grid; align-content: start; gap: 6px; min-width: 0; color: #14365c; font-size: 16px; font-weight: 700; }
+.daily-field i { color: #b42318; font-style: normal; }
+.daily-field small { color: #475467; font-size: 14px; font-weight: 600; }
+.daily-field :is(input:not([type="checkbox"]):not([type="date"]), select, textarea), .daily-times input, .daily-section-head input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 48px; padding: 8px 12px; border: 1px solid var(--xp-border); border-radius: 10px; background: #f8fbff; color: var(--ink); font: inherit; font-size: 16px; font-weight: 600; }
+.daily-field textarea { min-height: 76px; resize: vertical; }
+.daily-field .date-input { box-sizing: border-box; width: 100%; height: 48px; font-size: 16px; }
+.daily-unit { display: flex; align-items: center; gap: 8px; }
+.daily-unit b { flex: none; color: #475467; }
+.daily-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.daily-pair button, .daily-options button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 6px 14px; border: 1px solid var(--xp-border); border-radius: 12px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer; }
+.daily-pair svg { width: 18px; height: 18px; }
+.daily-pair .is-ok { border-color: #0f7a51; background: #0f7a51; color: #fff; }
+.daily-pair .is-bad { border-color: #b42318; background: #b42318; color: #fff; }
+.daily-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.daily-options button[aria-pressed="true"] { border-color: var(--xp-primary); background: var(--xp-primary); color: #fff; }
+.daily-inspect { display: grid; gap: 8px; }
+.daily-inspect > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(200px, auto); align-items: center; gap: 10px; }
+.daily-inspect > div > span { overflow-wrap: anywhere; }
+.daily-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.daily-checks label, .daily-field-flags label { display: flex; align-items: center; gap: 10px; min-height: 46px; font-size: 16px; font-weight: 600; cursor: pointer; }
+.daily-checks label { padding: 0 12px; border: 1px solid var(--xp-border); border-radius: 10px; background: #fff; }
+.daily-checks span { min-width: 0; overflow-wrap: anywhere; }
+.daily-checks input, .daily-field-flags input { flex: none; width: 22px; height: 22px; margin: 0; accent-color: var(--xp-primary); }
+.daily-lines { display: grid; gap: 6px; }
+.daily-lines > div { display: flex; align-items: center; gap: 8px; }
+.daily-lines > div > span { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px; background: #f1f5fa; font-weight: 600; overflow-wrap: anywhere; }
+.daily-lines input { flex: 1; min-width: 0; min-height: 48px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--xp-border); border-radius: 10px; background: #f8fbff; font: inherit; font-size: 16px; }
+.daily-lines button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-width: 46px; min-height: 46px; padding: 0 10px; border: 1px solid var(--xp-border); border-radius: 10px; background: #fff; color: #14365c; font: inherit; font-weight: 700; cursor: pointer; }
+.daily-lines svg { width: 18px; height: 18px; }
+.daily-answers { display: grid; gap: 6px; }
+.daily-answers div { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 8px 12px; border-radius: 10px; background: #f1f5fa; font-size: 15px; }
+.daily-answers dt { color: #475467; font-weight: 700; }
+.daily-answers dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+
+/* المتابعة */
+.daily-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.daily-filters label, .daily-follow label { display: grid; flex: 1 1 170px; gap: 4px; min-width: 0; color: #14365c; font-size: 15px; font-weight: 700; }
+.daily-follow label :is(select, .date-input) { box-sizing: border-box; width: 100%; height: 46px; font: inherit; font-size: 16px; }
+.daily-follow label select { padding: 0 10px; border: 1px solid var(--xp-border); border-radius: 10px; background: #fff; color: inherit; }
+.daily-refresh { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 46px; }
+.daily-refresh svg { width: 18px; height: 18px; }
+.daily-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.daily-tiles button { display: grid; align-content: space-between; gap: 2px; padding: 10px 8px; border: 2px solid transparent; border-radius: 12px; background: #f1f5fa; color: #344054; font: inherit; text-align: center; cursor: pointer; }
+.daily-tiles button.is-on { border-color: var(--xp-primary); }
+.daily-tiles small { font-size: 14px; font-weight: 700; }
+.daily-tiles b { font-size: 24px; }
+.daily-tiles .is-done b { color: #067647; }
+.daily-tiles .is-late { background: #fdecea; color: #b42318; }
+.daily-tiles .is-unable { background: #fff4e0; color: #93370d; }
+.daily-rate { color: #475467; font-size: 15px; font-weight: 600; }
+.daily-rate b { color: var(--ink); font-size: 18px; }
+.daily-people { display: grid; gap: 10px; }
+.daily-person { border: 1px solid var(--xp-border); border-radius: 14px; background: #fbfdff; }
+.daily-person summary { display: flex; align-items: center; gap: 10px; min-height: 60px; padding: 8px 14px; cursor: pointer; list-style: none; }
+.daily-person summary::-webkit-details-marker { display: none; }
+.daily-person summary > svg { flex: none; width: 20px; height: 20px; color: #5b6f89; transition: transform 0.15s ease; }
+.daily-person[open] summary > svg { transform: rotate(180deg); }
+.daily-person-name { display: grid; flex: 1; min-width: 0; }
+.daily-person-name strong { font-size: 18px; }
+.daily-person-name small { color: #475467; font-size: 14px; }
+.daily-person-marks { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+.daily-person > ul { padding: 0 10px 10px; }
+.daily-events { display: grid; gap: 4px; padding-inline-start: 12px; border-inline-start: 3px solid #d5e0ee; color: #475467; font-size: 14px; }
+
+/* الإعدادات والنماذج */
+.daily-panel { display: grid; align-content: start; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--xp-border); border-radius: 16px; background: #fff; }
+.daily-switch { grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-inline-start: 6px solid #a3b5cc; }
+.daily-switch.is-on { border-inline-start-color: #0f7a51; }
+.daily-switch strong { font-size: 19px; }
+.daily-switch p { color: #475467; font-weight: 600; }
+.daily-switch > button { min-width: 110px; min-height: 48px; }
+.daily-switch > .daily-field { max-width: 420px; }
+.daily-switch > .daily-field + button { align-self: end; }
+.daily-setup-new { display: flex; flex-wrap: wrap; gap: 10px; }
+.daily-setup-new button, .daily-task-editor > .ghost-button, .daily-times .ghost-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; padding: 0 18px; }
+.daily-setup-new svg, .daily-task-editor > .ghost-button svg, .daily-times .ghost-button svg { width: 18px; height: 18px; }
+.daily-templates { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+.daily-template { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-width: 0; padding: 14px 16px; border: 1px solid var(--xp-border); border-inline-start: 5px solid #0f7a51; border-radius: 14px; background: #fff; }
+.daily-template.is-off { border-inline-start-color: #a3b5cc; background: #f8fafc; }
+.daily-template > div:first-child { display: grid; gap: 4px; }
+.daily-template strong { font-size: 19px; overflow-wrap: anywhere; }
+.daily-template em { margin-inline-start: 8px; padding: 1px 10px; border-radius: 99px; background: #e4ebf3; font-size: 14px; font-style: normal; }
+.daily-template span { color: #344054; font-weight: 600; overflow-wrap: anywhere; }
+.daily-template small { color: #5b6f89; }
+.daily-template-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; }
+.daily-template-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 0 6px; border: 1px solid var(--xp-border); border-radius: 10px; background: #fff; color: #14365c; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.daily-template-tools svg { width: 17px; height: 17px; }
+.daily-archive summary { padding: 8px 0 12px; color: #475467; font-weight: 700; cursor: pointer; }
+.daily-editor-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: start; gap: 14px; }
+.daily-picker { border: 1px solid var(--xp-border); border-radius: 12px; background: #fbfdff; }
+.daily-picker summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 6px 14px; font-weight: 700; cursor: pointer; }
+.daily-picker summary b { min-width: 0; color: var(--xp-primary); font-size: 15px; text-align: end; overflow-wrap: anywhere; }
+.daily-picker > :not(summary) { padding: 4px 12px 12px; }
+.daily-section { display: grid; gap: 8px; }
+.daily-section-head { display: flex; gap: 6px; }
+.daily-section-head input { flex: 1; font-weight: 800; }
+.daily-lines-list { display: grid; gap: 6px; }
+.daily-line { display: flex; align-items: center; gap: 6px; padding: 4px; border: 1px solid #dbe6f3; border-radius: 12px; background: #fff; }
+.daily-line.is-hidden .daily-line-main { opacity: 0.5; }
+.daily-line.is-lifted { border-color: var(--xp-primary); box-shadow: 0 6px 18px rgb(15 23 42 / 18%); }
+.daily-grip { display: grid; flex: none; width: 40px; height: 48px; place-items: center; border: 0; border-radius: 8px; background: none; color: #5b6f89; cursor: grab; touch-action: none; }
+.daily-line-main { display: grid; flex: 1; gap: 2px; min-width: 0; min-height: 48px; padding: 4px 2px; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.daily-line-main strong { font-size: 16px; overflow-wrap: anywhere; }
+.daily-line-main small { color: #475467; font-size: 14px; }
+.daily-tool { display: grid; flex: none; width: 44px; height: 44px; place-items: center; border: 1px solid var(--xp-border); border-radius: 10px; background: #fff; color: #33506f; cursor: pointer; }
+.daily-tool.is-danger { color: #b42318; }
+.daily-tool svg, .daily-grip svg { width: 19px; height: 19px; }
+.daily-save { position: sticky; z-index: 5; bottom: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border: 1px solid var(--xp-border); border-radius: 14px; background: #fff; box-shadow: 0 -6px 18px rgb(15 23 42 / 10%); }
+.daily-save button { flex: 1 1 130px; min-height: 50px; }
+.daily-save small { flex-basis: 100%; color: #475467; font-weight: 600; }
+.attendance-dialog:has(.daily-task-editor) { width: min(720px, 100%); }
+.attendance-dialog form.daily-task-editor { display: grid; }
+.daily-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: end; gap: 12px; }
+.daily-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); align-items: end; gap: 12px; }
+.daily-times { display: flex; flex-wrap: wrap; gap: 8px; }
+.daily-times > span { display: inline-flex; align-items: center; gap: 4px; }
+.daily-times input { width: 140px; }
+.daily-field-editor { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid #dbe6f3; border-radius: 12px; background: #fbfdff; }
+.daily-field-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; }
+.daily-field-flags button { margin-inline-start: auto; }
+.daily-preview li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-top: 1px solid #e4ebf3; font-weight: 600; }
+.daily-preview small { flex: none; color: #475467; }
+
+@media (max-width: 860px) {
+  .daily-editor-layout { grid-template-columns: minmax(0, 1fr); }
+  .daily-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* الموبايل */
+html.is-phone .settings-screen.daily-screen { width: 100%; gap: 12px; }
+html.is-phone .daily-card.daily-card { gap: 12px; padding: 14px 16px; border-radius: 16px; }
+html.is-phone .daily-card .daily-card-icon { width: 40px; height: 40px; border-radius: 12px; }
+html.is-phone .daily-card .daily-card-body { font-size: 15px; }
+html.is-phone .daily-card .daily-card-body strong { font-size: 19px; }
+html.is-phone .daily-screen .daily-task { padding: 10px 12px; }
+html.is-phone .daily-screen .daily-task-main strong { font-size: 17px; }
+html.is-phone .daily-screen .daily-action { min-width: 76px; padding: 0 12px; }
+html.is-phone .daily-person .daily-person-marks { flex-direction: column; align-items: flex-end; gap: 4px; }
+html.is-phone .daily-screen .daily-panel { padding: 12px; }
+html.is-phone .daily-dialog .daily-inspect > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+html.is-phone .daily-screen .daily-switch { grid-template-columns: minmax(0, 1fr); }
+html.is-phone .daily-setup .daily-template-tools { grid-template-columns: 1fr 1fr; }
+html.is-phone .daily-editor .daily-save { gap: 8px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); }
+html.is-phone .daily-editor .daily-save button { flex: 1 1 0; min-width: 0; padding: 0 6px; font-size: 15px; }
