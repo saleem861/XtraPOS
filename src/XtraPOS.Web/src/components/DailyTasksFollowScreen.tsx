@@ -1,26 +1,31 @@
-import { ChevronDown, RefreshCw } from "lucide-react";
+import { ChevronDown, Plus, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createDailyTasksClient, type DailyTask, type DailyTasksClient, type FollowedDay, type TaskEvent } from "../api/dailyTasks";
 import { clock12, stampIn } from "../attendance/attendanceRules";
 import { completion, countTasks, dueText, isOpen, peopleOf, PRIORITY_TEXT, type PersonDay } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
+import { DecisionButtons, UrgentDialog } from "./DailyTaskDecisions";
 import { TaskAnswers, TaskState } from "./DailyTasks";
 import { DateInput } from "./DateInput";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
+import { SuccessToast, type SuccessNotice } from "./SuccessToast";
+import { TaskFileThumb } from "./TaskMedia";
 import { Waiting } from "./Waiting";
 import "./attendance.css";
 import "./dailyTasks.css";
 
-type Show = "all" | "late" | "unable" | "issue" | "left" | "done";
+type Show = "all" | "waiting" | "returned" | "late" | "unable" | "issue" | "left" | "done";
 const SHOW: Record<Show, (task: DailyTask) => boolean> = {
   all: () => true,
-  done: (task) => task.status === "Done",
+  done: (task) => task.status === "Done" && task.review !== "Waiting" && task.review !== "Rejected",
+  waiting: (task) => task.review === "Waiting",
+  returned: (task) => task.review === "Returned" && isOpen(task),
   left: isOpen,
   late: (task) => isOpen(task) && task.late,
   unable: (task) => task.status === "Unable",
-  issue: (task) => task.issue,
+  issue: (task) => task.issue || task.review === "Rejected",
 };
 
 /** «متابعة المهمات»: ما يحتاج تدخلاً أولاً. المدير لكل الفروع والمشرف لفروعه. */
@@ -34,6 +39,9 @@ export function DailyTasksFollowScreen({ session, onBack }: { session: DeviceSes
   const [show, setShow] = useState<Show>("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [urgent, setUrgent] = useState(false);
+  const [toast, setToast] = useState<SuccessNotice | null>(null);
+  const changed = (next: FollowedDay, title: string) => { setData(next); setToast({ id: Date.now(), title }); };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -87,24 +95,29 @@ export function DailyTasksFollowScreen({ session, onBack }: { session: DeviceSes
           {!data.enabled ? <p className="attendance-notice is-waiting">سجل المهمات متوقف. فعّله من «إعدادات المهمات والنماذج».</p> : null}
           <div className="daily-tiles" role="group" aria-label="ملخص اليوم">
             {tile("all", "المستحقة", counts.total)}
-            {tile("done", "المنجزة", counts.done, "is-done")}
+            {tile("done", "المنجزة", counts.accepted, "is-done")}
+            {tile("waiting", "بانتظار الاعتماد", counts.waiting, "is-review")}
             {tile("left", "المتبقية", counts.left)}
             {tile("late", "المتأخرة", counts.late, "is-late")}
+            {tile("returned", "أُعيدت للتصحيح", counts.returned, "is-unable")}
             {tile("unable", "تعذر تنفيذها", counts.unable, "is-unable")}
-            {tile("issue", "فيها خلل", counts.issues, "is-unable")}
+            {tile("issue", "خلل أو رفض", counts.issues, "is-unable")}
           </div>
-          <p className="daily-rate">نسبة الإنجاز: <b>{rate === null ? "لا ينطبق" : `${rate}%`}</b>{rate === null ? "" : ` (${counts.done} من ${counts.total} حسب الأوزان)`}{data.absent.length ? " · من لم يسجل حضوره لا تُحسب مهامه" : ""}</p>
+          <p className="daily-rate">نسبة الإنجاز: <b>{rate === null ? "لا ينطبق" : `${rate}%`}</b>{rate === null ? "" : ` (${counts.accepted} من ${counts.total} حسب الأوزان)`}{counts.exempt ? ` · معفاة: ${counts.exempt}` : ""}{data.absent.length ? " · من لم يسجل حضوره لا تُحسب مهامه" : ""}</p>
+          {data.enabled && data.day === data.today ? <div className="daily-setup-new"><button type="button" className="ghost-button" onClick={() => setUrgent(true)}><Plus aria-hidden="true" />مهمة طارئة</button></div> : null}
           {!rows.length ? <p className="daily-empty">{show === "all" ? `لا توجد مهام يوم ${shortDate(data.day)}.` : "لا شيء هنا."}</p> : null}
           <div className="daily-people">
-            {rows.map((row) => <PersonRow key={`${row.key}|${show}`} row={row} data={data} client={client} filter={SHOW[show]} open={show !== "all" || !!person} />)}
+            {rows.map((row) => <PersonRow key={`${row.key}|${show}`} row={row} data={data} client={client} filter={SHOW[show]} open={show !== "all" || !!person} onChanged={changed} />)}
           </div>
         </>
       ) : null}
+      {urgent && data ? <UrgentDialog client={client} data={data} onCancel={() => setUrgent(false)} onSaved={(next) => { setUrgent(false); changed(next, "أُضيفت المهمة الطارئة"); }} /> : null}
+      <SuccessToast notice={toast} onClose={() => setToast(null)} />
     </section>
   );
 }
 
-function PersonRow({ row, data, client, filter, open }: { row: PersonDay; data: FollowedDay; client: DailyTasksClient; filter: (task: DailyTask) => boolean; open: boolean }) {
+function PersonRow({ row, data, client, filter, open, onChanged }: { row: PersonDay; data: FollowedDay; client: DailyTasksClient; filter: (task: DailyTask) => boolean; open: boolean; onChanged: (day: FollowedDay, done: string) => void }) {
   const { counts } = row;
   return (
     <details className="daily-person" open={open}>
@@ -112,16 +125,17 @@ function PersonRow({ row, data, client, filter, open }: { row: PersonDay; data: 
         <span className="daily-person-name"><strong>{row.name}</strong><small>{row.branch}{row.lastAt ? ` · آخر نشاط ${clock12(row.lastAt, data.timeZone)}` : ""}</small></span>
         {row.absent ? <span className="daily-state">{data.day === data.today ? "لم يحضر بعد" : "لم يسجل حضوره"}</span> : (
           <span className="daily-person-marks">
+            {counts.waiting ? <span className="daily-state is-draft">للاعتماد {counts.waiting}</span> : null}
             {counts.late ? <span className="daily-state is-late">متأخر {counts.late}</span> : null}
             {counts.unable ? <span className="daily-state is-unable">تعذر {counts.unable}</span> : null}
             {counts.issues ? <span className="daily-state is-unable">خلل {counts.issues}</span> : null}
-            <b>{counts.done} من {counts.total}{row.rate === null ? "" : ` · ${row.rate}%`}</b>
+            <b>{counts.accepted} من {counts.total}{row.rate === null ? "" : ` · ${row.rate}%`}</b>
           </span>
         )}
         <ChevronDown aria-hidden="true" />
       </summary>
       <ul className="daily-list">
-        {row.tasks.filter(filter).map((task) => <FollowedTask key={task.id} task={task} data={data} client={client} />)}
+        {row.tasks.filter(filter).map((task) => <FollowedTask key={task.id} task={task} data={data} client={client} onChanged={onChanged} />)}
       </ul>
     </details>
   );
@@ -129,27 +143,36 @@ function PersonRow({ row, data, client, filter, open }: { row: PersonDay; data: 
 
 const ACTION_TEXT: Record<string, string> = {
   Draft: "حفظ مسودة", Done: "تم التنفيذ", Unable: "تعذر التنفيذ", Undo: "تراجع عن التسجيل", Upgrade: "تحدّثت من النموذج", Void: "أُلغيت من النموذج", Restore: "عادت من النموذج",
+  Approve: "اعتُمدت", Return: "أُعيدت للتصحيح", Reject: "رُفضت", Exempt: "إعفاء", Unexempt: "أُلغي الإعفاء", Postpone: "تأجيل", Reassign: "نقل",
 };
 
-function FollowedTask({ task, data, client }: { task: DailyTask; data: FollowedDay; client: DailyTasksClient }) {
+function FollowedTask({ task, data, client, onChanged }: { task: DailyTask; data: FollowedDay; client: DailyTasksClient; onChanged: (day: FollowedDay, done: string) => void }) {
+  const load = (id: string, thumb: boolean) => client.file(id, thumb, true);
+  const [deciding, setDeciding] = useState(false);
+  const review = task.review === "Waiting";
   const [events, setEvents] = useState<TaskEvent[] | string | null>(null);
   async function history() {
     if (events) { setEvents(null); return; }
     try { setEvents((await client.events(task.id!)).events); } catch (failure) { setEvents(failure instanceof Error ? failure.message : "تعذر تحميل السجل."); }
   }
   return (
-    <li className={`daily-task is-${task.status.toLowerCase()}${task.late && isOpen(task) ? " is-late" : ""}`}>
+    <li className={`daily-task is-followed is-${task.status.toLowerCase()}${task.late && isOpen(task) ? " is-late" : ""}`}>
       <div className="daily-task-main">
         <strong>{task.title}</strong>
         <span className="daily-task-facts"><span>{dueText(task, data.day, data.timeZone)}</span><TaskState task={task} />{task.issue ? <span className="daily-state is-unable">فيها خلل</span> : null}</span>
-        {task.finishedAt ? <small>{task.doneBy} · {clock12(task.finishedAt, data.timeZone)}</small> : null}
+        {task.finishedAt ? <small>{task.doneBy} · {clock12(task.finishedAt, data.timeZone)}{task.sentAt ? ` · بلا اتصال، وصلت ${clock12(task.sentAt, data.timeZone)}` : ""}</small> : null}
+        {task.reviewedBy ? <small className={task.review === "Approved" ? undefined : "daily-note"}>{task.review === "Approved" ? "اعتمدها: " : ""}{task.reviewedBy}{task.reviewNote ? `: ${task.reviewNote}` : ""}</small> : null}
         {task.reason ? <p className="daily-details">السبب: {task.reason}</p> : null}
-        <TaskAnswers task={task} />
+        <TaskAnswers task={task} load={load} />
+        {review || deciding ? <DecisionButtons key={task.version} task={task} data={data} client={client} onChanged={onChanged} /> : null}
         {typeof events === "string" ? <p className="form-error">{events}</p> : events ? (
-          <ol className="daily-events">{events.length ? events.map((entry) => <li key={entry.id}>{stampIn(entry.at, data.timeZone)} · {ACTION_TEXT[entry.action] ?? entry.action} · {entry.by}{entry.action === "Unable" && entry.after ? `: ${entry.after}` : ""}</li>) : <li>لا حركة بعد.</li>}</ol>
+          <ol className="daily-events">{events.length ? events.map((entry) => <li key={entry.id}>{stampIn(entry.at, data.timeZone)} · {ACTION_TEXT[entry.action] ?? entry.action} · {entry.by}{entry.after ? `: ${entry.after}` : ""}{entry.files?.length ? <span className="daily-thumbs">{entry.files.map((id, index) => { const file = task.files?.find((one) => one.id === id); return file ? <TaskFileThumb key={id} file={file} label={`ملف المحاولة ${index + 1}`} load={load} /> : null; })}</span> : null}</li>) : <li>لا حركة بعد.</li>}</ol>
         ) : null}
       </div>
-      <button type="button" className="daily-action is-undo" aria-expanded={events !== null} aria-label={`سجل ${task.title}`} onClick={() => void history()}>السجل</button>
+      <div className="daily-side">
+        {review ? null : <button type="button" className="daily-action is-undo" aria-expanded={deciding} aria-label={`إجراء ${task.title}`} onClick={() => setDeciding(!deciding)}>إجراء</button>}
+        <button type="button" className="daily-action is-undo" aria-expanded={events !== null} aria-label={`سجل ${task.title}`} onClick={() => void history()}>السجل</button>
+      </div>
     </li>
   );
 }

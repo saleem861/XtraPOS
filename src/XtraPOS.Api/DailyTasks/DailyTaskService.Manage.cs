@@ -35,21 +35,28 @@ public sealed partial class DailyTaskService
         var today = context.Day.Date;
         var day = date ?? today;
         if (day > today) throw new DailyTaskException("المتابعة لليوم وما قبله.");
-        if (day == today && settings.Enabled) await SyncAsync(connection, actor.BusinessId, context, now, cancellationToken);
+        if (day == today && settings.Enabled) await SyncAsync(connection, actor.BusinessId, context, settings.Keep, now, cancellationToken);
         if (day != today) context = await ContextAsync(connection, actor.BusinessId, now, day, cancellationToken);
         var items = await ItemsAsync(connection, null, $"item.BusinessID = @business AND item.WorkDate = @day AND item.Status <> N'Void' AND {string.Format(Mine, "item")}", cancellationToken, [.. Scope(actor, all), ("@day", day)]);
         var definitions = await DefinitionsAsync(connection, items.Select(item => item.VersionId), cancellationToken);
         // من لم يداوم ولم يعمل شيئاً: يظهر ولا تُحسب مهامه عليه.
         var active = items.Where(item => item.Status != Pending && item.EmployeeId is not null).Select(item => item.EmployeeId!.Value).ToHashSet();
+        var files = await FilesAsync(connection, null, items.Select(item => item.Id), cancellationToken);
+        var branches = await BranchesAsync(connection, actor, all, cancellationToken);
         return new
         {
-            enabled = settings.Enabled, now, today, day, timeZone = Zone.Id,
-            branches = await ListAsync(Command(connection, null, $"SELECT branch.BranchID, branch.BranchName FROM dbo.Branches AS branch WHERE branch.BusinessID = @business AND branch.IsActive = 1 AND {string.Format(Mine, "branch")} ORDER BY branch.BranchName;", Scope(actor, all)),
-                reader => new { id = reader.GetGuid(0), name = reader.GetString(1) }, cancellationToken),
+            enabled = settings.Enabled, now, today, day, timeZone = Zone.Id, canDecideOwn = all,
+            branches = branches.Select(branch => new { id = branch.Id, name = branch.Name }),
+            // من يُكلَّف بمهمة: موظفو فروع هذا المسؤول.
+            staff = context.Staff.Where(person => branches.Any(branch => person.Branches.Contains(branch.Id))).Select(person => new { id = person.Id, name = person.Name }),
             absent = context.Attendance ? items.Where(item => item.EmployeeId is Guid id && !context.Present.Contains(id) && !active.Contains(id)).Select(item => item.EmployeeId).Distinct().ToList() : [],
-            tasks = items.Select(item => ItemView(item, definitions, context.Day, now, Guid.Empty)),
+            tasks = items.Select(item => ItemView(item, definitions, files, context.Day, now, Guid.Empty)),
         };
     }
+
+    private static Task<List<(Guid Id, string Name)>> BranchesAsync(SqlConnection connection, PosDeviceContext actor, bool all, CancellationToken cancellationToken) =>
+        ListAsync(Command(connection, null, $"SELECT branch.BranchID, branch.BranchName FROM dbo.Branches AS branch WHERE branch.BusinessID = @business AND branch.IsActive = 1 AND {string.Format(Mine, "branch")} ORDER BY branch.BranchName;", Scope(actor, all)),
+            reader => (reader.GetGuid(0), reader.GetString(1)), cancellationToken);
 
     public async Task<object> EventsAsync(PosDeviceContext actor, bool all, Guid id, CancellationToken cancellationToken)
     {
@@ -61,8 +68,18 @@ public sealed partial class DailyTaskService
              WHERE entry.ItemID = @id AND item.BusinessID = @business AND {string.Format(Mine, "item")}
              ORDER BY entry.EventID;
              """, [.. Scope(actor, all), ("@id", id)]),
-            reader => new { id = reader.GetInt64(0), action = reader.GetString(1), by = reader.GetString(2), at = Utc(reader, 3), before = ReasonOf(Text(reader, 4)), after = ReasonOf(Text(reader, 5)) }, cancellationToken);
+            reader => new { id = reader.GetInt64(0), action = reader.GetString(1), by = reader.GetString(2), at = Utc(reader, 3), before = ReasonOf(Text(reader, 4)), after = ReasonOf(Text(reader, 5)), files = reader.GetString(1) is "Done" or "Unable" ? Guids(Text(reader, 5)) : [] }, cancellationToken);
         return new { events };
+    }
+
+    /// <summary>ملفات المحاولة كما سُلّمت: المحاولات السابقة تبقى ظاهرة بعد إعادة التصحيح.</summary>
+    private static List<Guid> Guids(string? snapshot)
+    {
+        if (snapshot is null) return [];
+        using var document = JsonDocument.Parse(snapshot);
+        return !document.RootElement.TryGetProperty("values", out var values) ? [] : values.EnumerateObject()
+            .Where(entry => entry.Value.TryGetProperty("list", out var list) && list.ValueKind == JsonValueKind.Array)
+            .SelectMany(entry => entry.Value.GetProperty("list").EnumerateArray().Select(value => Guid.TryParse(value.GetString(), out var id) ? id : Guid.Empty)).Where(id => id != Guid.Empty).ToList();
     }
 
     /// <summary>سبب التعذر من لقطة الحدث، وهو ما يهم قراءته في السجل.</summary>
@@ -89,7 +106,7 @@ public sealed partial class DailyTaskService
             """
             SELECT template.TemplateID, template.TemplateName, template.State, template.LastVersion, version.EffectiveFrom, version.Definition, version.CreatedAt, version.CreatedByName
             FROM dbo.DailyTaskTemplates AS template INNER JOIN dbo.DailyTaskVersions AS version ON version.TemplateID = template.TemplateID AND version.VersionNumber = template.LastVersion
-            WHERE template.BusinessID = @business ORDER BY template.CreatedAt, template.TemplateID;
+            WHERE template.BusinessID = @business AND template.Urgent = 0 ORDER BY template.CreatedAt, template.TemplateID;
             """, ("@business", actor.BusinessId)),
             reader => new
             {
@@ -101,7 +118,7 @@ public sealed partial class DailyTaskService
             reader => new { id = reader.GetGuid(0), name = reader.GetString(1) }, cancellationToken);
         return new
         {
-            settings = new { settings.Enabled, title = settings.Title ?? DailyTaskSettings.DefaultTitle }, today = context.Day.Date, timeZone = Zone.Id, attendance = context.Attendance,
+            settings = new { settings.Enabled, title = settings.Title ?? DailyTaskSettings.DefaultTitle, keepDays = settings.Keep }, today = context.Day.Date, timeZone = Zone.Id, attendance = context.Attendance,
             eveningStart = SalesTargetTime(context.Day.EveningStart), templates, branches = context.Branches.Select(branch => new { id = branch.Id, name = branch.Name }),
             employees = context.Staff.Select(person => new { id = person.Id, name = person.Name }), roles, groups, warnings = warnings ?? [], saved,
         };
@@ -113,7 +130,8 @@ public sealed partial class DailyTaskService
     {
         ManagerOnly(all);
         await using var connection = await OpenDatabaseAsync(cancellationToken);
-        var next = new DailyTaskSettings(request.Enabled, TaskDefinition.Text(request.Title, 40));
+        if (request.Keep is < 7 or > 730) throw new DailyTaskException("مدة حفظ الصور من 7 أيام إلى 730 يوماً.");
+        var next = new DailyTaskSettings(request.Enabled, TaskDefinition.Text(request.Title, 40), request.KeepDays);
         var before = await SettingsAsync(connection, actor.BusinessId, cancellationToken);
         await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken))
         {

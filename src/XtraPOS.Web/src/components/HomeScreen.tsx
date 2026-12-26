@@ -121,7 +121,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
   const attendance = useMyAttendance(session, user.userId);
   const [tasksView, setTasksView] = useState<"mine" | "follow" | "setup" | null>(null);
-  const dailyTasks = useMyTasks(session);
+  const dailyTasks = useMyTasks(session, user.userId);
   const [showTargets, setShowTargets] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
@@ -461,7 +461,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     };
     if (tasksView === "follow" && isLead) return <DailyTasksFollowScreen session={session} onBack={back} />;
     if (tasksView === "setup" && isManager) return <DailyTasksSetupScreen session={session} onBack={back} />;
-    return <MyTasksScreen client={dailyTasks.client} initial={dailyTasks.mine} onBack={back} />;
+    return <MyTasksScreen client={dailyTasks.client} outbox={dailyTasks.outbox} owner={dailyTasks.owner} initial={dailyTasks.mine} onBack={back} />;
   }
 
   if (showWhatsApp && canManageCustomers) {

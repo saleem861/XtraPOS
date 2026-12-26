@@ -153,4 +153,36 @@ public sealed class DailyTaskRulesTests
 
     [Fact]
     public void A_follower_device_reaches_the_central_tasks() => Assert.True(CentralFollowerRoute.IsSalePath("/api/daily-tasks/mine"));
+
+    [Fact]
+    public void A_photo_asked_only_for_a_problem_is_not_needed_without_one()
+    {
+        TaskField[] fields = [new("photo", "photo", "صورة الخلل", true, Min: 1, Max: 2, OnlyIssue: true), new("m", "match", "المولد")];
+        Assert.False(DailyTaskAnswers.Check(fields, new Dictionary<string, TaskFieldValue> { ["m"] = new("ok") }, true).Issue);
+        Dictionary<string, TaskFieldValue> bad = new() { ["m"] = new("bad") };
+        Assert.Contains("الصورة مطلوبة", Assert.Throws<DailyTaskException>(() => DailyTaskAnswers.Check(fields, bad, true)).Message);
+        var file = Guid.NewGuid();
+        bad["photo"] = new(List: [file.ToString()]);
+        Assert.Equal(file.ToString(), Assert.Single(DailyTaskAnswers.Check(fields, bad, true, new HashSet<(string, Guid)> { ("photo", file) }).Values["photo"].List!));
+    }
+
+    [Fact]
+    public void Files_are_judged_by_content_not_by_name()
+    {
+        static string Text(params byte[] head) => Convert.ToBase64String([.. head, .. new byte[30]]);
+        Assert.Equal("image/jpeg", DailyTaskFileRules.Read(Text(0xFF, 0xD8, 0xFF), false)?.Type);
+        Assert.Equal("video/mp4", DailyTaskFileRules.Read(Text([0, 0, 0, 24, .. "ftypmp42"u8]), true)?.Type);
+        Assert.Null(DailyTaskFileRules.Read(Text(0xFF, 0xD8, 0xFF), true));
+        Assert.Null(DailyTaskFileRules.Read(Text([.. "MZ"u8]), false));
+        Assert.Null(DailyTaskFileRules.Read(Convert.ToBase64String([0xFF, 0xD8, 0xFF, .. new byte[DailyTaskFileRules.MaxPhotoBytes]]), false));
+    }
+
+    [Fact]
+    public void An_urgent_task_does_not_replace_the_daily_one_of_the_same_name_and_reaches_someone_on_leave()
+    {
+        var person = Person("سامي", Shop1, off: true);
+        var urgent = Template("طارئة", new("Each", Employees: [person.Id]), Line("تنظيف")) with { Urgent = true };
+        Assert.Single(DailyTaskPlanner.Plan(Day(), [urgent], [person], Branches).Tasks);
+        Assert.Equal(2, DailyTaskPlanner.Plan(Day(), [urgent, Template("عام", new("Each"), Line("تنظيف"))], [person with { Off = false }], Branches).Tasks.Count);
+    }
 }

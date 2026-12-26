@@ -1,8 +1,10 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders } from "./client";
 
-export type TaskStatus = "Pending" | "Draft" | "Done" | "Unable";
-export type FieldKind = "confirm" | "match" | "choice" | "multi" | "checklist" | "inspect" | "number" | "percent" | "text" | "long" | "list" | "date" | "time";
+export type TaskStatus = "Pending" | "Draft" | "Done" | "Unable" | "Exempt";
+/** Waiting: بانتظار الاعتماد. null: لا اعتماد مطلوب. */
+export type ReviewState = "Waiting" | "Approved" | "Returned" | "Rejected";
+export type FieldKind = "confirm" | "match" | "choice" | "multi" | "checklist" | "inspect" | "number" | "percent" | "text" | "long" | "list" | "date" | "time" | "photo" | "video";
 
 export interface TaskField {
   key: string;
@@ -14,7 +16,13 @@ export interface TaskField {
   min?: number | null;
   max?: number | null;
   askReason?: boolean;
+  /** photo: يُسمح بالمعرض، وإلا تصوير مباشر. */
+  gallery?: boolean;
+  /** photo وvideo: يُطلب فقط عند وجود خلل في بقية الإجابات. */
+  onlyIssue?: boolean;
 }
+
+export interface TaskFileInfo { id: string; field: string; video: boolean; repeated: boolean; takenAt: string | null; at: string; by: string; /** false: انتهت مدة الحفظ. */ kept: boolean }
 
 /** list: المختار من البنود، أو نتيجة كل بند بالترتيب (ok أو bad) في inspect. */
 export interface FieldValue { text?: string | null; list?: string[] | null; reason?: string | null }
@@ -48,11 +56,24 @@ export interface DailyTask {
   fields: TaskField[];
   values: FieldValues;
   version: number;
+  workDate?: string;
+  review?: ReviewState | null;
+  reviewNote?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  /** سُجلت بلا اتصال: وقت وصولها إلى الخادم. */
+  sentAt?: string | null;
+  files?: TaskFileInfo[];
 }
 
 export interface MyTasks { enabled: boolean; title: string; now: string; today: string; day: string; timeZone: string; undoMinutes: number; tasks: DailyTask[] }
 
-export interface TaskAct { action: "draft" | "done" | "unable" | "undo"; key: string; version: number; values?: FieldValues; reason?: string }
+export interface TaskAct { action: "draft" | "done" | "unable" | "undo"; key: string; version: number; values?: FieldValues; reason?: string; agoSeconds?: number }
+export interface TaskFileInput { key: string; field: string; data: string; thumb: string | null; takenAt: string }
+
+export type DecisionKind = "approve" | "return" | "reject" | "exempt" | "unexempt" | "postpone" | "reassign";
+export interface TaskDecision { action: DecisionKind; key: string; version: number; note?: string; employeeId?: string; time?: string }
+export interface UrgentTask { key: string; title: string; details?: string; employeeId?: string; branchId?: string; time?: string; photo: boolean; high: boolean }
 
 export interface Named { id: string; name: string }
 
@@ -63,12 +84,14 @@ export interface FollowedDay {
   day: string;
   timeZone: string;
   branches: Named[];
+  /** من يمكن تكليفه. */
+  staff: Named[];
   /** لم يسجلوا حضورهم ولم ينفذوا شيئاً: لا تُحسب مهامهم عليهم. */
   absent: string[];
   tasks: DailyTask[];
 }
 
-export interface TaskEvent { id: number; action: string; by: string; at: string; before: string | null; after: string | null }
+export interface TaskEvent { id: number; action: string; by: string; at: string; before: string | null; after: string | null; files?: string[] }
 
 export type RepeatKind = "daily" | "week" | "days" | "weeks" | "date";
 export type TimingKind = "day" | "times" | "start" | "end";
@@ -87,6 +110,8 @@ export interface TaskLine {
   timing: TaskTiming;
   grace: number;
   fields: TaskField[];
+  review?: "none" | "all" | "issue" | "sample" | null;
+  sample?: number;
 }
 export interface TaskSection { key: string; name: string }
 export interface TaskDefinition { audience: TaskAudience; sections: TaskSection[]; tasks: TaskLine[] }
@@ -102,8 +127,10 @@ export interface TaskTemplate {
   updatedBy: string;
 }
 
+export interface TaskSettings { enabled: boolean; title: string; keepDays: number }
+
 export interface TaskSetup {
-  settings: { enabled: boolean; title: string };
+  settings: TaskSettings;
   today: string;
   timeZone: string;
   /** «دوامي» مفعّل: الوردية والغياب معروفان. */
@@ -141,7 +168,7 @@ export class DailyTaskError extends Error {
 const OFFLINE_TEXT = "تعذر الاتصال. تحقق من الإنترنت.";
 
 export function createDailyTasksClient(session: DeviceSession) {
-  async function call<T>(path: string, method = "GET", body?: unknown, background = false): Promise<T> {
+  async function send(path: string, method = "GET", body?: unknown, background = false): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`/api/daily-tasks${path}`, {
@@ -152,20 +179,26 @@ export function createDailyTasksClient(session: DeviceSession) {
     } catch {
       throw new DailyTaskError(OFFLINE_TEXT, 0);
     }
-    if (response.ok) return response.json() as Promise<T>;
+    if (response.ok) return response;
     if (response.status === 401) throw new DailyTaskError("انتهت الجلسة. سجّل الدخول مرة أخرى.", 401);
     const failure = (await response.json().catch(() => null)) as { message?: string } | null;
     const unanswered = !failure?.message && response.status >= 502;
     throw new DailyTaskError(failure?.message?.trim() || (unanswered ? OFFLINE_TEXT : "تعذر تنفيذ الطلب."), unanswered ? 0 : response.status);
   }
+  const call = async <T,>(...input: Parameters<typeof send>): Promise<T> => (await send(...input)).json() as Promise<T>;
 
   return {
     mine: (day?: string, background = false) => call<MyTasks>(`/mine${day ? `?day=${day}` : ""}`, "GET", undefined, background),
-    act: (id: string, input: TaskAct) => call<MyTasks>(`/items/${id}`, "POST", input),
+    act: (id: string, input: TaskAct) => call<MyTasks>(`/items/${id}`, "POST", input, true),
+    // في الخلفية: شبكة معلقة تُقطع بعد ثوانٍ فتبقى الحركة على الجهاز، وإعادتها بالمعرّف نفسه آمنة.
+    upload: (id: string, file: TaskFileInput) => call<{ id: string }>(`/items/${id}/files`, "POST", file, true),
+    file: async (id: string, thumb: boolean, manage = false) => (await send(`${manage ? "/manage" : ""}/files/${id}${thumb ? "?thumb=true" : ""}`, "GET", undefined, true)).blob(),
+    decide: (id: string, decision: TaskDecision) => call<FollowedDay>(`/manage/items/${id}`, "POST", decision),
+    urgent: (task: UrgentTask) => call<FollowedDay>("/manage/urgent", "POST", task),
     day: (day?: string) => call<FollowedDay>(`/manage/day${day ? `?day=${day}` : ""}`),
     events: (id: string) => call<{ events: TaskEvent[] }>(`/manage/items/${id}/events`),
     setup: () => call<TaskSetup>("/manage/setup"),
-    saveSettings: (settings: { enabled: boolean; title: string }) => call<TaskSetup>("/manage/settings", "PUT", settings),
+    saveSettings: (settings: TaskSettings) => call<TaskSetup>("/manage/settings", "PUT", settings),
     saveTemplate: (draft: TemplateDraft, tomorrow: boolean) => call<TaskSetup>("/manage/templates", "PUT", { ...draft, tomorrow }),
     setState: (id: string, state: TaskTemplate["state"]) => call<TaskSetup>(`/manage/templates/${id}/state`, "POST", { state }),
     preview: (draft: TemplateDraft, date: string) => call<TaskPreview>("/manage/preview", "POST", { id: draft.id, name: draft.name, definition: draft.definition, date }),

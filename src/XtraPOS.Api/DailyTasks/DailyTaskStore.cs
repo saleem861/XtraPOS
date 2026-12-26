@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Attendance;
@@ -7,8 +8,12 @@ using static XtraPOS.Api.Attendance.AttendanceStore;
 namespace XtraPOS.Api.DailyTasks;
 
 /// <param name="Enabled">مطفأة حتى يفعّلها المدير: لا مهام تُنشأ ولا بطاقة تظهر للموظفين.</param>
-public sealed record DailyTaskSettings(bool Enabled = false, string? Title = null)
+/// <param name="KeepDays">أيام حفظ الصور والفيديو. بعدها يُمحى المحتوى ويبقى سجل المهمة.</param>
+public sealed record DailyTaskSettings(bool Enabled = false, string? Title = null, int? KeepDays = null)
 {
+    public const int DefaultKeepDays = 90;
+    public int Keep => KeepDays ?? DefaultKeepDays;
+
     public const string DefaultTitle = "مهامي اليومية";
 }
 
@@ -21,10 +26,14 @@ internal sealed record TaskContext(TaskDay Day, List<TaskTemplate> Templates, Li
 internal sealed record TaskItem(
     Guid Id, DateOnly WorkDate, Guid TemplateId, Guid VersionId, Guid TaskKey, int Slot, Guid OwnerId, Guid? EmployeeId, string? EmployeeName, Guid BranchId, string BranchName,
     string Title, int Priority, decimal Weight, int Order, string DueKind, DateTime? OpensAt, DateTime? DueAt, int Grace, string Status, DateTime? FinishedAt, Guid? DoneById, string? DoneByName,
-    bool Late, bool Issue, string? Reason, string? Values, int RecordVersion)
+    bool Late, bool Issue, string? Reason, string? Values, int RecordVersion,
+    string? Review, string? ReviewNote, Guid? ReviewedById, string? ReviewedByName, DateTime? ReviewedAt, bool Held, DateTime? SentAt)
 {
     public (Guid, Guid, int, Guid) Key => (TemplateId, TaskKey, Slot, OwnerId);
 }
+
+/// <summary>ملف إثبات بلا محتواه.</summary>
+internal sealed record TaskFile(Guid Id, Guid ItemId, string Field, string Type, bool Repeated, DateTime? TakenAt, DateTime At, string By, bool Kept);
 
 internal static class DailyTaskStore
 {
@@ -33,6 +42,12 @@ internal static class DailyTaskStore
     public const string Done = "Done";
     public const string Unable = "Unable";
     public const string Cancelled = "Void";
+    public const string Exempt = "Exempt";
+
+    public const string Waiting = "Waiting";
+    public const string Approved = "Approved";
+    public const string Returned = "Returned";
+    public const string Rejected = "Rejected";
 
     public static readonly Guid SystemId = Guid.Empty;
     public const string SystemName = "النظام";
@@ -79,11 +94,11 @@ internal static class DailyTaskStore
 
             SELECT EmployeeID, MIN(InAt) FROM dbo.StaffAttendance WHERE BusinessID = @business AND WorkDate = @day AND Voided = 0 GROUP BY EmployeeID;
 
-            SELECT template.TemplateID, template.TemplateName, version.VersionID, version.Definition
+            SELECT template.TemplateID, template.TemplateName, version.VersionID, version.Definition, template.Urgent
             FROM dbo.DailyTaskTemplates AS template
-            CROSS APPLY (SELECT TOP (1) entry.VersionID, entry.Definition FROM dbo.DailyTaskVersions AS entry
+            CROSS APPLY (SELECT TOP (1) entry.VersionID, entry.Definition, entry.EffectiveFrom FROM dbo.DailyTaskVersions AS entry
                          WHERE entry.TemplateID = template.TemplateID AND entry.EffectiveFrom <= @day ORDER BY entry.VersionNumber DESC) AS version
-            WHERE template.BusinessID = @business AND template.State = N'Active'
+            WHERE template.BusinessID = @business AND template.State = N'Active' AND (template.Urgent = 0 OR version.EffectiveFrom = @day)
             ORDER BY template.CreatedAt, template.TemplateID;
 
             -- «أهداف البائعين» على المركز وحده؛ الجهاز الواحد يأخذ الحد الافتراضي بين الصباحي والمسائي.
@@ -105,7 +120,7 @@ internal static class DailyTaskStore
         var roles = (await NextAsync(row => (User: row.GetGuid(0), Id: row.GetGuid(1), Code: row.GetString(2), Name: row.GetString(3)))).ToLookup(row => row.User);
         var groups = (await NextAsync(row => (User: row.GetGuid(0), Group: row.GetGuid(1)))).ToLookup(row => row.User, row => row.Group);
         var punches = (await NextAsync(row => (User: row.GetGuid(0), At: Utc(row, 1)))).ToDictionary(row => row.User, row => row.At);
-        var templates = await NextAsync(row => new TaskTemplate(row.GetGuid(0), row.GetString(1), row.GetGuid(2), TaskDefinition.Parse(row.GetString(3))));
+        var templates = await NextAsync(row => new TaskTemplate(row.GetGuid(0), row.GetString(1), row.GetGuid(2), TaskDefinition.Parse(row.GetString(3)), row.GetBoolean(4)));
         var evening = SalesTargetRules.NormalizeEveningStart((await NextAsync(row => row.GetString(0))).FirstOrDefault());
 
         var day = new TaskDay(workday, newDay, evening, Zone);
@@ -143,7 +158,8 @@ internal static class DailyTaskStore
                 $"""
                  SELECT item.ItemID, item.WorkDate, item.TemplateID, item.VersionID, item.TaskKey, item.Slot, item.OwnerID, item.EmployeeID, item.EmployeeName, item.BranchID, item.BranchName,
                         item.Title, item.Priority, item.Weight, item.SortOrder, item.DueKind, item.OpensAt, item.DueAt, item.GraceMinutes, item.Status, item.FinishedAt, item.DoneByID, item.DoneByName,
-                        item.Late, item.Issue, item.Reason, item.FieldValues, item.RecordVersion
+                        item.Late, item.Issue, item.Reason, item.FieldValues, item.RecordVersion,
+                        item.Review, item.ReviewNote, item.ReviewedByID, item.ReviewedByName, item.ReviewedAt, item.Held, item.SentAt
                  FROM dbo.DailyTaskItems AS item
                  WHERE {where}
                  ORDER BY ISNULL(item.DueAt, '9999-12-31'), item.Priority, item.SortOrder, item.Slot;
@@ -152,14 +168,15 @@ internal static class DailyTaskStore
                 reader.GetGuid(0), DateOnly.FromDateTime(reader.GetDateTime(1)), reader.GetGuid(2), reader.GetGuid(3), reader.GetGuid(4), reader.GetInt32(5), reader.GetGuid(6),
                 reader.IsDBNull(7) ? null : reader.GetGuid(7), Text(reader, 8), reader.GetGuid(9), reader.GetString(10), reader.GetString(11), reader.GetByte(12), reader.GetDecimal(13), reader.GetInt32(14),
                 reader.GetString(15), UtcOrNull(reader, 16), UtcOrNull(reader, 17), reader.GetInt32(18), reader.GetString(19), UtcOrNull(reader, 20), reader.IsDBNull(21) ? null : reader.GetGuid(21), Text(reader, 22),
-                reader.GetBoolean(23), reader.GetBoolean(24), Text(reader, 25), Text(reader, 26), reader.GetInt32(27)),
+                reader.GetBoolean(23), reader.GetBoolean(24), Text(reader, 25), Text(reader, 26), reader.GetInt32(27),
+                Text(reader, 28), Text(reader, 29), reader.IsDBNull(30) ? null : reader.GetGuid(30), Text(reader, 31), UtcOrNull(reader, 32), reader.GetBoolean(33), UtcOrNull(reader, 34)),
             cancellationToken);
 
     /// <summary>
     /// مهام اليوم في القاعدة تصبح كالجدول: تُنشأ الناقصة، وتُحدَّث التي لم تبدأ، ويُلغى ما لم يعد مطلوباً. ما بدأه الموظف أو سلّمه لا يُمس.
     /// تُستدعى عند كل فتح، ولا تكتب شيئاً إن لم يتغير شيء.
     /// </summary>
-    public static async Task SyncAsync(SqlConnection connection, Guid business, TaskContext context, DateTime now, CancellationToken cancellationToken)
+    public static async Task SyncAsync(SqlConnection connection, Guid business, TaskContext context, int keepDays, DateTime now, CancellationToken cancellationToken)
     {
         var plan = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches).Tasks;
         Task<List<TaskItem>> ReadAsync(SqlTransaction? transaction) =>
@@ -224,6 +241,8 @@ internal static class DailyTaskStore
         }
 
         await transaction.CommitAsync(cancellationToken);
+        // مهام جديدة تُنشأ عادة مرة أول كل يوم، فيكفي التنظيف معها.
+        if (change.Insert.Count > 0) await ForgetOldFilesAsync(connection, business, keepDays, cancellationToken);
     }
 
     public sealed record Difference(List<PlannedTask> Insert, List<(TaskItem Item, PlannedTask Task)> Update, List<TaskItem> Remove)
@@ -238,11 +257,45 @@ internal static class DailyTaskStore
         var current = context.Templates.ToDictionary(template => template.Id, template => template.VersionId);
         return new(
             plan.Where(task => !known.ContainsKey(task.Key)).ToList(),
-            plan.Where(task => known.TryGetValue(task.Key, out var item) && (item.Status == Cancelled || item.Status == Pending && !Same(item, task))).Select(task => (known[task.Key], task)).ToList(),
+            plan.Where(task => known.TryGetValue(task.Key, out var item) && (item.Status == Cancelled || item.Status == Pending && !item.Held && !Same(item, task))).Select(task => (known[task.Key], task)).ToList(),
             // تغيّر النموذج: يُلغى ما حُذف منه. تغيّر الموظف أو فرعه: يُلغى ما لم يفت موعده فقط، فلا يختفي تأخير وقع.
-            items.Where(item => item.Status == Pending && !planned.Contains(item.Key)
+            items.Where(item => item.Status == Pending && !item.Held && !planned.Contains(item.Key)
                 && (!current.TryGetValue(item.TemplateId, out var version) || version != item.VersionId || now <= (item.DueAt ?? context.Day.Ends).AddMinutes(item.Grace))).ToList());
     }
+
+    public static Task<int> SaveItemAsync(SqlConnection connection, SqlTransaction transaction, TaskItem next, int version, CancellationToken cancellationToken) =>
+        RunAsync(Command(connection, transaction,
+            """
+            UPDATE dbo.DailyTaskItems
+            SET Status = @status, EmployeeID = @employee, EmployeeName = @employeeName, DueKind = @kind, OpensAt = @opens, DueAt = @due, FinishedAt = @finished, DoneByID = @doneBy, DoneByName = @doneName, Late = @late, Issue = @issue,
+                Reason = @reason, FieldValues = @values, Review = @review, ReviewNote = @note, ReviewedByID = @reviewer, ReviewedByName = @reviewerName, ReviewedAt = @reviewed, Held = @held, SentAt = @sent, RecordVersion = RecordVersion + 1
+            WHERE ItemID = @id AND RecordVersion = @version;
+            """, ("@id", next.Id), ("@version", version), ("@status", next.Status), ("@kind", next.DueKind), ("@late", next.Late), ("@issue", next.Issue), ("@held", next.Held))
+            .With("@employee", SqlDbType.UniqueIdentifier, next.EmployeeId).With("@employeeName", SqlDbType.NVarChar, next.EmployeeName)
+            .With("@opens", SqlDbType.DateTime2, next.OpensAt).With("@due", SqlDbType.DateTime2, next.DueAt).With("@finished", SqlDbType.DateTime2, next.FinishedAt)
+            .With("@doneBy", SqlDbType.UniqueIdentifier, next.DoneById).With("@doneName", SqlDbType.NVarChar, next.DoneByName)
+            .With("@reason", SqlDbType.NVarChar, next.Reason).With("@values", SqlDbType.NVarChar, next.Values)
+            .With("@review", SqlDbType.NVarChar, next.Review).With("@note", SqlDbType.NVarChar, next.ReviewNote).With("@reviewer", SqlDbType.UniqueIdentifier, next.ReviewedById)
+            .With("@reviewerName", SqlDbType.NVarChar, next.ReviewedByName).With("@reviewed", SqlDbType.DateTime2, next.ReviewedAt).With("@sent", SqlDbType.DateTime2, next.SentAt), cancellationToken);
+
+    public static async Task<ILookup<Guid, TaskFile>> FilesAsync(SqlConnection connection, SqlTransaction? transaction, IEnumerable<Guid> items, CancellationToken cancellationToken)
+    {
+        var ids = items.ToList();
+        return (ids.Count == 0 ? [] : await ListAsync(
+            Command(connection, transaction,
+                """
+                SELECT entry.FileID, entry.ItemID, entry.FieldKey, entry.ContentType, entry.Repeated, entry.TakenAt, entry.CreatedAt, entry.CreatedByName, CONVERT(bit, CASE WHEN entry.Content IS NULL THEN 0 ELSE 1 END)
+                FROM dbo.DailyTaskFiles AS entry WHERE entry.ItemID IN (SELECT CONVERT(uniqueidentifier, value) FROM OPENJSON(@ids)) ORDER BY entry.CreatedAt;
+                """, ("@ids", JsonSerializer.Serialize(ids))),
+            reader => new TaskFile(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.GetString(3), reader.GetBoolean(4), UtcOrNull(reader, 5), Utc(reader, 6), reader.GetString(7), reader.GetBoolean(8)),
+            cancellationToken)).ToLookup(file => file.ItemId);
+    }
+
+    /// <summary>بعد مدة الحفظ يُمحى محتوى الصور والفيديو، ويبقى أنها رُفعت ومتى ومِمَّن.</summary>
+    private static Task ForgetOldFilesAsync(SqlConnection connection, Guid business, int days, CancellationToken cancellationToken) =>
+        RunAsync(Command(connection, null,
+            "UPDATE dbo.DailyTaskFiles SET Content = NULL, Thumb = NULL WHERE BusinessID = @business AND Content IS NOT NULL AND CreatedAt < DATEADD(DAY, -@days, SYSUTCDATETIME());",
+            ("@business", business), ("@days", days)), cancellationToken);
 
     private static bool Same(TaskItem item, PlannedTask task) =>
         item.VersionId == task.Template.VersionId && item.BranchId == task.BranchId && item.OpensAt == task.OpensAt && item.DueAt == task.DueAt;
