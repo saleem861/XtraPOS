@@ -75,7 +75,7 @@ describe("my daily tasks", () => {
   it("wants the reason of a mismatch before finishing", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([glass]) } : { body: mine([{ ...glass, status: "Done" }]) }));
     render(<Mine />);
-    await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: تفقد الزجاج" }));
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "غير مطابق" }));
     await userEvent.click(within(dialog).getByRole("button", { name: "تم التنفيذ" }));
@@ -89,10 +89,10 @@ describe("my daily tasks", () => {
   it("keeps what was filled as a draft when the window is closed", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([glass]) } : { body: mine([{ ...glass, status: "Draft" }]) }));
     render(<Mine />);
-    await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: تفقد الزجاج" }));
     await userEvent.click(screen.getByRole("button", { name: "مطابق" }));
     await userEvent.click(screen.getByRole("button", { name: "إغلاق" }));
-    expect(await screen.findByRole("button", { name: "متابعة" })).toBeTruthy();
+    expect(await screen.findByText("قيد التنفيذ")).toBeTruthy();
     expect(calls.at(-1)!.body).toMatchObject({ action: "draft", values: { g: { text: "ok" } } });
   });
 });
@@ -102,7 +102,7 @@ describe("photo proof", () => {
   it("asks for the photo, and shows it only on a problem when set so", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([task({ title: "الرف", fields: [glass.fields[0], { ...photo, onlyIssue: true }] })]) } : { body: mine([]) }));
     render(<Mine />);
-    await userEvent.click(await screen.findByRole("button", { name: "تنفيذ" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: الرف" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).queryByText(/صورة الرف/)).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "غير مطابق" }));
@@ -118,6 +118,45 @@ describe("photo proof", () => {
     render(<Mine />);
     expect(await screen.findByText("طارق: الصورة غير واضحة")).toBeTruthy();
     expect(screen.getByText("مطلوبة للتصحيح")).toBeTruthy();
+  });
+
+  it("turns «تم» into a green check, strikes the task in its place, and fills the bar, with no message", async () => {
+    let now = mine([task({}), task({ id: "t9", title: "ترتيب الرف" })]);
+    api((call) => {
+      if (call.method === "GET") return { body: now };
+      now = call.body.action === "undo" ? mine([task({ version: 5 }), task({ id: "t9", title: "ترتيب الرف" })])
+        : mine([task({ status: "Done", canUndo: true, doneBy: "سامي", finishedAt: "2026-12-26T08:00:00Z", version: 4 }), task({ id: "t9", title: "ترتيب الرف" })]);
+      return { body: now };
+    });
+    render(<Mine />);
+    const bar = await screen.findByRole("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("0");
+    expect(screen.getAllByRole("button", { name: /^تم التنفيذ:/ }).map((button) => button.textContent)).toEqual(["تم", "تم"]);
+    await userEvent.click(screen.getByRole("button", { name: "تم التنفيذ: تنظيف الرصيف" }));
+    const mark = await screen.findByRole("img", { name: "منجزة" });
+    expect(mark.className).toContain("is-fresh");
+    const rows = screen.getAllByRole("listitem");
+    expect(rows[0].textContent).toContain("تنظيف الرصيف");
+    expect(rows[0].className).toContain("is-struck");
+    expect(screen.getByText("1 من 2")).toBeTruthy();
+    expect(screen.queryByText("تم التنفيذ")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "تراجع: تنظيف الرصيف" }));
+    await waitFor(() => expect(screen.queryByRole("img", { name: "منجزة" })).toBeNull());
+    expect(screen.getByText("0 من 2")).toBeTruthy();
+  });
+
+  it("opens the form from «تم» when the task needs an answer, and cheers when the day is finished", async () => {
+    api(() => ({ body: mine([glass, task({ status: "Done" })]) }));
+    render(<Mine />);
+    const button = await screen.findByRole("button", { name: "تم التنفيذ: تفقد الزجاج" });
+    expect(button.textContent).toBe("تم");
+    expect(screen.queryByText("خلصت كل مهام اليوم")).toBeNull();
+    await userEvent.click(button);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    cleanup();
+    api(() => ({ body: mine([task({ status: "Done" })]) }));
+    render(<Mine />);
+    expect(await screen.findByText("خلصت كل مهام اليوم")).toBeTruthy();
   });
 
   it("lists the tasks in the order the manager set, whatever their time, priority or state", async () => {
