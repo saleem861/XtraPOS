@@ -156,6 +156,36 @@ describe("PurchasesScreen", () => {
     expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("3.3333");
   });
 
+  it("keeps the typed total (150) after leaving the field and sends it with the invoice", async () => {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    stub(calls);
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} userName="مشرف" onBack={() => undefined} />);
+    await openNew(user);
+    fireEvent.change(screen.getByLabelText("التاجر"), { target: { value: "مؤسسه الامل" } });
+    await user.click(await screen.findByRole("option", { name: "مؤسسة الأمل" }));
+    await user.type(screen.getByLabelText("رقم الصنف"), "100");
+    await user.click(screen.getByRole("button", { name: /^إضافة$/ }));
+    await screen.findByText("سكر 1 كغ");
+
+    const quantity = screen.getByLabelText("كمية 100");
+    await user.clear(quantity);
+    await user.type(quantity, "7");
+    const total = screen.getByLabelText("إجمالي 100") as HTMLInputElement;
+    await user.type(total, "150");
+    await user.tab();
+    expect(document.activeElement).not.toBe(total);
+    expect(total.value).toBe("150");
+    expect((screen.getByLabelText("تكلفة 100") as HTMLInputElement).value).toBe("21.4286");
+    expect(within(screen.getByLabelText("مجموع الفاتورة")).getByText("150.00")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "تثبيت" }));
+    await user.click(within(screen.getByRole("dialog", { name: "تثبيت الفاتورة" })).getByRole("button", { name: "تثبيت" }));
+    await waitFor(() => expect(calls.some((call) => call.url.endsWith("/approve"))).toBe(true));
+    const save = calls.find((call) => call.url.startsWith("/api/purchases/invoices") && call.method === "POST");
+    expect(save?.body).toMatchObject({ lines: [{ itemId: "i1", quantity: 7, unitCost: 21.4286, lineTotal: 150 }] });
+  });
+
   it("«إجراء دفع» saves the invoice and opens the payment screen on its supplier", async () => {
     const calls: { url: string; method: string; body: unknown }[] = [];
     stub(calls);
