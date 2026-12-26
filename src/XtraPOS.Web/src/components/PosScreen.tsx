@@ -1561,7 +1561,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     }
   }
 
-  /** زر «إيصال»: وصل آخر بيعة، وإن لم توجد فوصل السلة الحالية، مباشرة على الطابعة المضبوطة. */
+  /** زر «إيصال»: وصل البيعة الحالية ما دام في السلة أصناف، وإن كانت فارغة فوصل آخر بيعة، مباشرة على الطابعة المضبوطة. */
   async function printReceiptButton() {
     const config = await freshPrinterConfig();
     if (!config.enabled) {
@@ -1569,7 +1569,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       return;
     }
     let data = lastReceipt;
-    if (!data && cart && cart.lines.length > 0) {
+    if (cart && cart.lines.length > 0) {
       const draft = buildA4Document({
         cart,
         businessName: user.businessDisplayName || user.businessName,
@@ -2559,7 +2559,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
               return (
                 <span key={label} style={{ display: "contents" }}>
                   <button {...quickSlot(label)} type="button" data-screen={salesAction ? "pos.sales" : drawerAction ? "pos.drawer" : undefined} disabled={receiptAction ? false : displayAction ? !displayEnabled : drawerAction || salesAction ? false : !creditAction || !creditAllowed} title={receiptAction
-                    ? lastReceipt ? "طباعة وصل آخر بيعة" : "طباعة وصل السلة الحالية"
+                    ? lastReceipt && cart.lines.length === 0 ? "طباعة وصل آخر بيعة" : "طباعة وصل البيعة الحالية"
                     : displayAction && !displayEnabled ? "شاشة الزبون غير مفعّلة لهذه النقطة. فعّلها من الإعدادات، القيم الأولية للنقطة الحالية." : title} onClick={() => {
                     if (receiptAction) { void printReceiptButton(); return; }
                     if (drawerAction) {

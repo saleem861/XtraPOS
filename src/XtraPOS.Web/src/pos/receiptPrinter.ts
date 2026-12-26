@@ -105,7 +105,7 @@ export function describeBehavior(config: ReceiptPrinterConfig): string[] {
   } else {
     lines.push("عند إتمام البيع لا يُطبع وصل.");
   }
-  lines.push(`زر «طباعة وصل» في شاشة البيع يطبع وصل آخر بيعة عند طلب الزبون.`);
+  lines.push(`زر «إيصال» في شاشة البيع يطبع أصناف البيعة الحالية، وإن كانت السلة فارغة يطبع وصل آخر بيعة.`);
   if (config.drawerMode === "serial" || config.drawerMode === "emptyPrint" || config.drawerMode === "rawKick") lines.push("زر «الجرار» يفتح الدرج ثم يعرض شاشة عدّ النقد.");
   return lines;
 }

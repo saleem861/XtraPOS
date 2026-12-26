@@ -502,6 +502,53 @@ describe("POS cashier screen", () => {
     expect(bodies[0]).toMatch(/"method":"Cash","amount":-10,"tenderedAmount":-10/);
   });
 
+  it("prints the open sale from «إيصال», and the previous sale only while the cart is empty", async () => {
+    installFakeIndexedDb();
+    localStorage.clear();
+    const cashier = userEvent.setup();
+    const printed: { saleNumber: number | null; lines: { name: string }[] }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/device-settings/current")) return json({ settings: [{ key: "receiptPrinter.enabled", value: true }] });
+      if (path.includes("/api/local-printer/print-receipt")) {
+        printed.push(JSON.parse(String(init?.body)));
+        return json({ ok: true, message: "" });
+      }
+      if (path.includes("/api/local-printer/")) return json({ ok: true, message: "" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/pricing/items/")) {
+        const id = path.includes("id-301") ? "id-301" : "id-224";
+        return json({ itemId: id, priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض"), item("301", "صنف 301")], totalCount: 2, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        return json({ saleId: "sale-p", saleNumber: 12, total: 10, payments: [{ method: "Cash", amount: 10, tenderedAmount: 10, changeAmount: 0 }], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await cashier.clear(await screen.findByLabelText("المبلغ المستلم"));
+    await cashier.type(screen.getByLabelText("المبلغ المستلم"), "10");
+    await cashier.click(await screen.findByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "كمية صنف منخفض" })).toBeNull());
+
+    await cashier.click(screen.getByRole("button", { name: "إيصال" }));
+    await waitFor(() => expect(printed).toHaveLength(1));
+    expect(printed[0].saleNumber).toBe(12);
+    expect(printed[0].lines.map((line) => line.name)).toEqual(["صنف منخفض"]);
+
+    await cashier.type(screen.getByLabelText("رقم الصنف"), "#301{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف 301" });
+    await cashier.click(screen.getByRole("button", { name: "إيصال" }));
+    await waitFor(() => expect(printed).toHaveLength(2));
+    expect(printed[1].saleNumber).toBeNull();
+    expect(printed[1].lines.map((line) => line.name)).toEqual(["صنف 301"]);
+  });
+
   it("closes payment after an exchange is sold even when the browser cannot save the draft", async () => {
     installFakeIndexedDb();
     localStorage.clear();
