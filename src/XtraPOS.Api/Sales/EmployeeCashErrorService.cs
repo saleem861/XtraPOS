@@ -475,15 +475,16 @@ public sealed class EmployeeCashErrorService(
                 reader.IsDBNull(6) ? null : reader.GetInt32(6),
                 reader.IsDBNull(7) ? null : reader.GetString(7),
                 reader.GetDecimal(8),
-                reader.GetDateTime(9),
-                reader.GetDateTime(10),
+                Utc(reader.GetDateTime(9)),
+                // المؤجل: يوم محلي بلا وقت، فلا يُعلَّم UTC. غيره: وقت الخطأ نفسه (UTC).
+                deferredTo is null ? Utc(reader.GetDateTime(10)) : reader.GetDateTime(10),
                 reader.IsDBNull(11) ? null : reader.GetString(11),
                 decision,
                 EmployeeCashErrorRules.StatusOf(decision, closedType, deferredTo),
                 reader.IsDBNull(13) ? null : reader.GetGuid(13),
                 closedType,
                 reader.IsDBNull(15) ? null : reader.GetString(15),
-                reader.IsDBNull(16) ? null : reader.GetDateTime(16),
+                reader.IsDBNull(16) ? null : Utc(reader.GetDateTime(16)),
                 reader.IsDBNull(17) ? null : reader.GetString(17),
                 deferredTo,
                 Convert.ToInt32(reader.GetValue(19), System.Globalization.CultureInfo.InvariantCulture),
@@ -492,6 +493,9 @@ public sealed class EmployeeCashErrorService(
 
         return result;
     }
+
+    /// <summary>الأوقات محفوظة UTC؛ بلا هذا التعليم تعرضها الشاشة متأخرة ساعتين أو ثلاثاً.</summary>
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 
     private static async Task<IReadOnlyList<CashErrorActionView>> ReadActionsAsync(
         SqlConnection connection,
@@ -537,7 +541,7 @@ public sealed class EmployeeCashErrorService(
                         reader.IsDBNull(4) ? null : reader.GetDateTime(4),
                         reader.IsDBNull(5) ? null : reader.GetString(5),
                         reader.IsDBNull(6) ? null : reader.GetString(6),
-                        reader.GetDateTime(7)));
+                        Utc(reader.GetDateTime(7))));
                 }
 
                 if (!reader.IsDBNull(8))
