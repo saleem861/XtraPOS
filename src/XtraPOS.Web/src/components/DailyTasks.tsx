@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck,
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createDailyTasksClient, DailyTaskError, type DailyTask, type DailyTasksClient, type FieldValue, type FieldValues, type MyTasks, type TaskAct, type TaskField } from "../api/dailyTasks";
 import { addDays, clock12, weekday } from "../attendance/attendanceRules";
-import { answerText, cleanNumber, countTasks, dueText, isFile, isOpen, missingAnswer, needsReason, proofText, shownFields, sortTasks } from "../dailyTasks/taskRules";
+import { answerText, cleanNumber, countTasks, dueText, isFile, isOpen, missingAnswer, needsReason, proofText, shownFields } from "../dailyTasks/taskRules";
 import { createTaskOutbox, keepTyping, recallMine, rememberMine, typedValues, type QueuedAct, type TaskOutbox } from "../dailyTasks/taskOutbox";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
@@ -64,7 +64,7 @@ export function useMyTasks(session: DeviceSession, owner: string): MyTasksState 
 export function DailyTasksCard({ mine, onOpen }: { mine: MyTasks; onOpen: () => void }) {
   if (!mine.tasks.length) return null;
   const counts = countTasks(mine.tasks);
-  const next = sortTasks(mine.tasks).find(isOpen);
+  const next = mine.tasks.find(isOpen);
   return (
     <button type="button" className={`daily-card${counts.late ? " is-late" : counts.left ? "" : " is-done"}`} data-screen="home.tasks" onClick={onOpen}>
       <span className="daily-card-icon" aria-hidden="true">{counts.left ? <ClipboardList /> : <CircleCheck />}</span>
@@ -166,7 +166,8 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInvent
     }
   }
 
-  const tasks = data ? sortTasks(data.tasks) : [];
+  // بالترتيب الذي ضبطه المدير في النموذج، كما يرسله الخادم.
+  const tasks = data ? data.tasks : [];
   const counts = countTasks(tasks);
   async function answer(day: string) {
     if (running.current) return;

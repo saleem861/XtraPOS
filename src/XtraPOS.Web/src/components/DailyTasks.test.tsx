@@ -113,12 +113,21 @@ describe("photo proof", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
   });
 
-  it("shows a returned task with the correction note first", async () => {
+  it("shows a returned task with the correction note", async () => {
     api(() => ({ body: mine([task({ title: "أولى" }), task({ id: "t3", title: "الرف", status: "Draft", review: "Returned", reviewNote: "الصورة غير واضحة", reviewedBy: "طارق" })]) }));
     render(<Mine />);
     expect(await screen.findByText("طارق: الصورة غير واضحة")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")[0].textContent).toContain("الرف");
     expect(screen.getByText("مطلوبة للتصحيح")).toBeTruthy();
+  });
+
+  it("lists the tasks in the order the manager set, whatever their time, priority or state", async () => {
+    api(() => ({ body: mine([
+      task({ id: "a", title: "الأولى", status: "Done" }), task({ id: "b", title: "الثانية", dueAt: "2026-12-26T18:00:00Z", priority: 3 }),
+      task({ id: "c", title: "الثالثة", dueAt: "2026-12-26T09:00:00Z", priority: 1, late: true }), task({ id: "d", title: "الرابعة", status: "Draft", review: "Returned" }),
+    ]) }));
+    render(<Mine />);
+    await screen.findByText("الأولى");
+    expect(screen.getAllByRole("listitem").map((row) => ["الأولى", "الثانية", "الثالثة", "الرابعة"].find((title) => row.textContent?.includes(title)))).toEqual(["الأولى", "الثانية", "الثالثة", "الرابعة"]);
   });
 });
 
