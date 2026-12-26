@@ -123,6 +123,25 @@ public sealed class DailyTaskFlowTests
     }
 
     [Fact]
+    public async Task The_employee_sees_his_tasks_in_the_order_set_in_the_template()
+    {
+        if (await OpenAsync("TasksOrder") is not var (central, desk)) return;
+        await using var _ = central;
+        // الموعد والأهمية لا يغيران الترتيب: الأخيرة أبكر موعداً وأعلى أهمية.
+        var (first, second, third) = (Line("ترتيب الرفوف") with { Timing = new("times", ["20:00"]), Priority = 3 }, Line("تنظيف"), Line("عد الصندوق") with { Timing = new("times", ["07:00"]), Priority = 1 });
+        TaskAudience audience = new("Each", Employees: [Seller]);
+        var id = (await desk.SaveAsync(For(audience, first, second, third))).GetProperty("saved").GetGuid();
+        string[] Titles(JsonElement[] tasks) => [.. tasks.Select(task => task.GetProperty("title").GetString()!)];
+        Assert.Equal(["ترتيب الرفوف", "تنظيف", "عد الصندوق"], Titles(await desk.TasksAsync(SellerActor)));
+
+        // بعد إنجاز مهمة ثم تغيير الترتيب في النموذج: الكل بالترتيب الجديد.
+        var tasks = await desk.TasksAsync(SellerActor);
+        await desk.ActAsync(SellerActor, tasks[1], "done", new());
+        await desk.SaveAsync(For(audience, third, second, first), id, 1);
+        Assert.Equal(["عد الصندوق", "تنظيف", "ترتيب الرفوف"], Titles(await desk.TasksAsync(SellerActor)));
+    }
+
+    [Fact]
     public async Task Editing_a_template_changes_what_has_not_started_and_keeps_old_results()
     {
         if (await OpenAsync("TasksEdit") is not var (central, desk)) return;

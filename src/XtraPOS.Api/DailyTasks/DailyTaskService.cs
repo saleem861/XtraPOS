@@ -60,12 +60,14 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
             enabled = true, title = settings.Title ?? DailyTaskSettings.DefaultTitle, now, today, day, timeZone = Zone.Id, undoMinutes = UndoMinutes, remind = settings.Remind, again = settings.Again, tasks, shift,
         };
         var me = context.Staff.FirstOrDefault(person => person.Id == actor.UserId);
+        // الموظف يرى مهامه بالترتيب الذي ضبطه المدير في النموذج: الطارئة أولاً، ثم النماذج بترتيب إنشائها، ثم ترتيب المهام داخل النموذج.
+        var rank = context.Templates.Select((template, index) => (template, index)).ToDictionary(entry => entry.template.Id, entry => entry.template.Urgent ? -1 : entry.index);
         if (day > today && day > business)
         {
             // القادمة عرض فقط: تُنشأ في يومها، وقد يتغير النموذج قبله.
             var coming = DailyTaskPlanner.Plan(context.Day, context.Templates, context.Staff, context.Branches, settings.Substitutes).Tasks
                 .Where(task => task.EmployeeId == actor.UserId || (task.EmployeeId is null && task.BranchId == actor.BranchId && me is not null && DailyTaskPlanner.Shares(task.Template.Definition.Audience!, me, task.BranchId)))
-                .OrderBy(task => task.DueAt ?? DateTime.MaxValue).ThenBy(task => task.Line.Priority).ThenBy(task => task.Order);
+                .OrderBy(task => task.Template.Urgent ? 0 : 1).ThenBy(task => rank.GetValueOrDefault(task.Template.Id, int.MaxValue)).ThenBy(task => task.Template.Definition.Tasks!.IndexOf(task.Line)).ThenBy(task => task.Slot);
             return View(coming.Select(task => (object)new
             {
                 id = (Guid?)null, title = task.Line.Title, details = task.Line.Details, section = SectionOf(task.Template.Definition, task.Line), priority = task.Line.Priority, status = Pending, dueKind = task.Line.Timing!.Kind,
@@ -86,6 +88,7 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
         var files = await FilesAsync(connection, null, items.Select(item => item.Id), cancellationToken);
         return View(items
             .Where(item => item.EmployeeId is not null || item.DoneById == actor.UserId || (me is not null && DailyTaskPlanner.Shares(definitions[item.VersionId].Audience!, me, item.BranchId)))
+            .OrderBy(item => item.WorkDate).ThenBy(item => rank.GetValueOrDefault(item.TemplateId, int.MaxValue)).ThenBy(item => DailyTaskPlanner.Position(definitions[item.VersionId], item.TaskKey)).ThenBy(item => item.Slot)
             .Select(item => ItemView(item, definitions, files, context, now, actor.UserId)));
     }
 

@@ -67,6 +67,13 @@ public static class DailyTaskPlanner
     public static bool Shares(TaskAudience audience, TaskStaff person, Guid branch) =>
         person.Branches.Contains(branch) && Includes(audience with { Shift = "all" }, person) && (audience.Shift is null or "all" || person.Shift is null || person.Shift == audience.Shift);
 
+    /// <summary>موضع المهمة في نموذجها كما رتبه المدير. ما لم يعد في النموذج يأتي آخراً.</summary>
+    public static int Position(TaskDefinition definition, Guid key)
+    {
+        var index = definition.Tasks?.FindIndex(line => line.Key == key) ?? -1;
+        return index < 0 ? int.MaxValue : index;
+    }
+
     public static TaskPlan Plan(TaskDay day, IReadOnlyList<TaskTemplate> templates, IReadOnlyList<TaskStaff> staff, IReadOnlyList<TaskBranch> branches, IReadOnlyDictionary<Guid, Guid>? substitutes = null)
     {
         var plan = new List<PlannedTask>();
