@@ -7229,7 +7229,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .drawer-grid article.drawer-card.is-focus { border-color: #0b3f6b; }
 .drawer-grid article.drawer-card input { background: #e3eefc; }
 .drawer-done { display: grid; place-items: center; gap: 12px; flex: 1; }
-.drawer-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.drawer-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .drawer-detail { padding: 16px; overflow: auto; }
 .drawer-detail > div { display: grid; gap: 12px; background: #fff; border-radius: 16px; padding: 16px; }
 .drawer-view { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(280px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 8px; overflow: hidden; }

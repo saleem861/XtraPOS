@@ -387,6 +387,7 @@ public static class CashDrawerEndpoints
         string? status,
         string? decision,
         string? countType,
+        int? attempt,
         int? skip,
         int? take,
         HttpContext http,
@@ -397,7 +398,7 @@ public static class CashDrawerEndpoints
     {
         var actor = await RequireAsync(http, auth, permissions, PermissionCodes.CashDrawerReview, cancellationToken);
         if (actor.Result is not null) return actor.Result;
-        return Results.Ok(await drawer.ReviewAsync(branchId, stationId, userId, dateFrom, dateTo, status, decision, skip ?? 0, take ?? 50, cancellationToken, countType));
+        return Results.Ok(await drawer.ReviewAsync(branchId, stationId, userId, dateFrom, dateTo, status, decision, skip ?? 0, take ?? 50, cancellationToken, countType, attempt));
     }
 
     private static async Task<IResult> DetailAsync(Guid countId, HttpContext http, AuthService auth, PermissionService permissions, CashDrawerService drawer, CancellationToken cancellationToken)
