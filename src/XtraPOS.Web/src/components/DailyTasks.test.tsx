@@ -359,6 +359,53 @@ describe("templates", () => {
     expect(saved).toMatchObject({ name: "مهام الكاشير", tomorrow: false, definition: { tasks: [{ title: "تنظيف شامل", repeat: { kind: "week", days: [1] } }] } });
   });
 
+  it("moves a task up and down with the buttons and by dragging its row", async () => {
+    api(() => ({ body: setup() }));
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    const first = () => screen.getAllByRole("button", { name: /^ترتيب/ })[0].getAttribute("aria-label");
+    expect((screen.getByRole("button", { name: "رفع تنظيف الأرضية والكاونتر والرصيف" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "إنزال تنظيف الأرضية والكاونتر والرصيف" }));
+    expect(first()).toContain("تنظيف الرفوف");
+    await userEvent.click(screen.getByRole("button", { name: "رفع تنظيف الأرضية والكاونتر والرصيف" }));
+    expect(first()).toContain("تنظيف الأرضية");
+
+    // السحب من المقبض: يتبع المؤشر في النافذة، ولا يتبدل المكان إلا بعد تجاوز منتصف السطر الآخر.
+    const target = screen.getByRole("button", { name: /^ترتيب تنظيف الرفوف/ }).closest("li")!;
+    target.getBoundingClientRect = () => ({ top: 100, height: 60, bottom: 160, left: 0, right: 300, width: 300, x: 0, y: 100, toJSON: () => ({}) });
+    document.elementFromPoint = () => target;
+    const move = (y: number) => { const event = new Event("pointermove", { cancelable: true }); Object.assign(event, { clientX: 10, clientY: y }); window.dispatchEvent(event); };
+    fireEvent.pointerDown(screen.getByRole("button", { name: /^ترتيب تنظيف الأرضية/ }), { button: 0, clientY: 50 });
+    move(110);
+    expect(first()).toContain("تنظيف الأرضية");
+    move(140);
+    await waitFor(() => expect(first()).toContain("تنظيف الرفوف"));
+    window.dispatchEvent(new Event("pointerup"));
+    move(10);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(first()).toContain("تنظيف الرفوف");
+  });
+
+  it("copies a task and pastes it after it, into a section, and into another template", async () => {
+    api(() => ({ body: setup() }));
+    const view = render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    expect(screen.queryByRole("button", { name: /^لصق/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "نسخ تفقد الزجاج" }));
+    expect(screen.getByRole("status").textContent).toContain("نُسخت «تفقد الزجاج»");
+    await userEvent.click(screen.getByRole("button", { name: "لصق بعد تنظيف الرفوف" }));
+    const labels = () => screen.getAllByRole("button", { name: /^ترتيب/ }).map((grip) => grip.getAttribute("aria-label")!.replace(/^ترتيب (.*): .*$/, "$1"));
+    expect(labels().slice(0, 4)).toEqual(["تنظيف الأرضية والكاونتر والرصيف", "تنظيف الرفوف", "تفقد الزجاج", "تفقد الزجاج"]);
+    await userEvent.click(screen.getByRole("button", { name: "لصق المهمة المنسوخة في النواقص" }));
+    expect(labels().filter((title) => title === "تفقد الزجاج")).toHaveLength(3);
+    // نموذج آخر جديد: المنسوخة باقية على الجهاز، وتُلصق بلا قسم لأن قسمها ليس فيه.
+    view.unmount();
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "لصق «تفقد الزجاج»" }));
+    expect(labels()).toEqual(["تفقد الزجاج"]);
+  });
+
   it("reorders tasks from the keyboard", async () => {
     api(() => ({ body: setup() }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);

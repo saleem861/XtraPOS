@@ -337,3 +337,15 @@ html.is-phone .daily-settings .daily-settings-save { justify-self: stretch; }
 .daily-link svg { width: 18px; height: 18px; }
 .daily-audit-line { margin: 0; padding: 10px 14px; border: 1px solid #d9e2ec; border-radius: 12px; background: #f6f9fc; color: #344054; font-size: 15px; line-height: 1.7; }
 .daily-audit-line small { display: block; color: #667085; font-size: 13px; }
+
+/* ترتيب المهام ونسخها في محرر النموذج */
+.daily-line { flex-wrap: wrap; user-select: none; -webkit-user-select: none; }
+.daily-line-main { flex: 1 1 200px; }
+.daily-line-tools { display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
+.daily-tool:disabled { opacity: 0.35; cursor: default; }
+.daily-line.is-lifted { background: #eef5ff; }
+.daily-line.is-lifted, .daily-line.is-lifted .daily-line-main, .daily-line.is-lifted .daily-grip { cursor: grabbing; }
+.daily-copy-note { margin: 0; color: #067647; font-size: 15px; font-weight: 700; }
+@media (max-width: 420px) { .daily-line-tools .daily-tool { width: 42px; height: 42px; } }
+/* phone.css يعطي كل زر touch-action: manipulation، فكان المتصفح يمرر الصفحة ويقطع السحب من المقبض على الهاتف. */
+html.is-phone .daily-line .daily-grip { touch-action: none; }

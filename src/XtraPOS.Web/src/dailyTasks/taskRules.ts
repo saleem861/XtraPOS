@@ -225,6 +225,40 @@ export function moveTask(tasks: TaskLine[], key: string, target: string): TaskLi
   return next;
 }
 
+/**
+ * هل يأخذ المسحوب مكان المهمة التي فوقها المؤشر؟ فقط بعد أن يتجاوز المؤشر منتصفها في اتجاه الحركة،
+ * وإلا تبادلت مهمتان مختلفتا الارتفاع مكانيهما مع كل حركة صغيرة.
+ */
+export const passedMiddle = (from: number, to: number, y: number, top: number, height: number) => (from < to ? y > top + height / 2 : from > to && y < top + height / 2);
+
+const COPIED_TASK = "xtrapos.tasks.copiedTask";
+
+/** المهمة المنسوخة تبقى على هذا الجهاز، فتُلصق في نموذج آخر أو في نموذج جديد. */
+export function copiedTask(): TaskLine | null {
+  try {
+    const task = JSON.parse(localStorage.getItem(COPIED_TASK) ?? "null") as TaskLine | null;
+    return task && typeof task.title === "string" && Array.isArray(task.fields) ? task : null;
+  } catch {
+    return null;
+  }
+}
+
+export function copyTask(task: TaskLine): void {
+  try { localStorage.setItem(COPIED_TASK, JSON.stringify(task)); } catch { /* التخزين ممتلئ أو ممنوع: يبقى النسخ في الشاشة المفتوحة فقط. */ }
+}
+
+/**
+ * نسخة مستقلة بمفتاح جديد، فلا تختلط نتائجها بنتائج الأصل. after: تأتي بعد هذه المهمة وفي قسمها، وإلا في آخر القسم المطلوب.
+ * القسم غير الموجود في هذا النموذج يصير «بلا قسم».
+ */
+export function pasteTask(definition: TaskDefinition, copied: TaskLine, section: string | null, after?: string): TaskLine[] {
+  const tasks = orderedTasks(definition);
+  const index = after ? tasks.findIndex((task) => task.key === after) : -1;
+  const wanted = index >= 0 ? tasks[index].section : section;
+  const task: TaskLine = { ...structuredClone(copied), key: newKey(), section: definition.sections.some((entry) => entry.key === wanted) ? wanted : null };
+  return index >= 0 ? [...tasks.slice(0, index + 1), task, ...tasks.slice(index + 1)] : [...tasks, task];
+}
+
 /** المهام بترتيب ظهورها: بلا قسم أولاً، ثم الأقسام بترتيبها. */
 export const orderedTasks = (definition: TaskDefinition): TaskLine[] =>
   [null, ...definition.sections.map((section) => section.key)].flatMap((key) => definition.tasks.filter((task) => (definition.sections.some((section) => section.key === task.section) ? task.section : null) === key));
