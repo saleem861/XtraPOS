@@ -4,6 +4,8 @@ import {
   findCentralManually,
   findCompany,
   registerFollower,
+  returnToPoint,
+  type PreviousPoint,
   startPairing,
   type CounterDatabaseInput,
   startPairingByLink,
@@ -12,11 +14,12 @@ import {
 import { SetupClientError } from "../api/client";
 import type { DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
+import { PreviousPointPicker, previousPoints } from "./PreviousPointPicker";
 import { ScreenHeader } from "./ScreenHeader";
 import { NewLocalBranchDatabase } from "./SetupWizard";
 import { branchDatabaseNameReady } from "../setup/connectionContext";
 
-type Step = "source" | "code" | "manual" | "admin" | "branch" | "mode" | "database" | "link";
+type Step = "source" | "code" | "manual" | "admin" | "previous" | "branch" | "mode" | "database" | "link";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof SetupClientError || error instanceof Error ? error.message || fallback : fallback;
@@ -102,7 +105,15 @@ export function FollowerBranchSetup({
     setBranchId(paired.branches.length === 1 ? paired.branches[0].branchId : "");
     setPointNumber(String(paired.nextPosNumber));
     setPointName(`كاونتر ${paired.nextPosNumber}`);
-    go("branch");
+    go(previousPoints(paired.previous, true).length > 0 ? "previous" : "branch");
+  }
+
+  function goBackTo(point: PreviousPoint) {
+    if (!pairing) return;
+    void run(async () => {
+      const session = await returnToPoint(pairing.pairingToken, point, "windows", joinCode);
+      onRegistered({ ...session, follower: true });
+    }, "تعذر الرجوع إلى هذه النقطة.");
   }
 
   function go(next: Step) {
@@ -330,6 +341,17 @@ export function FollowerBranchSetup({
     );
   }
 
+  if (step === "previous") {
+    return (
+      <section className="card">
+        <ScreenHeader title="نقطة هذا الحاسوب" onBack={linkTicket ? onCancel : () => go("admin")} />
+        {company ? <header className="card-header"><p className="follower-company">{company}</p></header> : null}
+        {errorLine}
+        <PreviousPointPicker points={previousPoints(pairing?.previous, true)} pending={pending} onPick={goBackTo} onNew={() => go("branch")} />
+      </section>
+    );
+  }
+
   if (step === "mode") {
     return (
       <section className="card follower-start">
@@ -386,7 +408,7 @@ export function FollowerBranchSetup({
 
   return (
     <section className="card">
-      <ScreenHeader title="اختيار الفرع" onBack={linkTicket ? onCancel : () => go("admin")} />
+      <ScreenHeader title="اختيار الفرع" onBack={previousPoints(pairing?.previous, true).length > 0 ? () => go("previous") : linkTicket ? onCancel : () => go("admin")} />
       <header className="card-header">
         {company ? <p className="follower-company">{company}</p> : null}
         <p>{onOwnDatabase

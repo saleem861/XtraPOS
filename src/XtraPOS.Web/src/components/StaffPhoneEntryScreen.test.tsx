@@ -14,7 +14,7 @@ const company = { companyName: "عالم المدخن", joinCode: "XT-1", pairin
 
 type Call = { url: string; body: Record<string, unknown>; headers: Record<string, string> };
 
-function server(answers: { check: () => unknown; login?: (body: Record<string, unknown>) => [unknown, number?]; linked?: boolean }) {
+function server(answers: { check: () => unknown; login?: (body: Record<string, unknown>) => [unknown, number?]; linked?: boolean; restore?: unknown }) {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -22,6 +22,7 @@ function server(answers: { check: () => unknown; login?: (body: Record<string, u
     const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (url === "/api/central-host/status") return reply({ mode: "PublicSite", configured: true, companyJoin: true, staffEntry: true, publicOrigin: window.location.origin });
     if (url === "/api/central-host/devices/current") return reply(device);
+    if (url === "/api/central-host/devices/restore") return answers.restore ? reply(answers.restore) : new Response(null, { status: 204 });
     if (url === "/api/central-host/auth/me") return reply({}, 401);
     if (url === "/api/central-host/staff-entry") return reply({ id: "e1", link });
     if (url === "/api/central-host/staff-entry/e1") return reply(answers.check());
@@ -81,6 +82,31 @@ describe("staff phone entry", () => {
     expect(sent(calls, "/api/central-host/devices")[0].body.branchId).toBe("b2");
   });
 
+  it("returns to the employee's previous point instead of taking a new number", async () => {
+    window.history.replaceState(null, "", "/?staff=1");
+    localStorage.setItem("vellpos-staff-entry", JSON.stringify({ id: "e1", link, at: Date.now() }));
+    const old = { deviceId: "d2", branchId: "b1", branchName: "الفرع الأول", posNumber: 2, deviceName: "موبايل 2", computer: false, lastSeenAt: "2026-12-25T08:00:00Z", lastUserName: "يزن", mine: true };
+    const calls = server({ check: () => ({ status: "Ready", companies: [{ ...company, previous: [old, { ...old, deviceId: "pc", deviceName: "كاونتر 3", computer: true }] }] }) });
+    render(<CentralHostApp phone mobile />);
+    await userEvent.click(await screen.findByRole("button", { name: /موبايل 2/ }));
+    expect(screen.queryByRole("button", { name: /كاونتر 3/ })).toBeNull();
+    expect(await screen.findByText("مرحباً يزن")).toBeTruthy();
+    const register = sent(calls, "/api/central-host/devices");
+    expect(register).toHaveLength(1);
+    expect(register[0].body).toEqual({ pairingToken: "pair-1", branchId: "b1", previousDeviceId: "d2", platform: "android" });
+  });
+
+  it("gives a new number only when the employee asks for it", async () => {
+    window.history.replaceState(null, "", "/?staff=1");
+    localStorage.setItem("vellpos-staff-entry", JSON.stringify({ id: "e1", link, at: Date.now() }));
+    const old = { deviceId: "d2", branchId: "b1", branchName: "الفرع الأول", posNumber: 2, deviceName: "موبايل 2", computer: false, lastSeenAt: null, lastUserName: "يزن", mine: true };
+    const calls = server({ check: () => ({ status: "Ready", companies: [{ ...company, previous: [old] }] }) });
+    render(<CentralHostApp phone mobile />);
+    await userEvent.click(await screen.findByRole("button", { name: "جهاز جديد برقم جديد" }));
+    expect(await screen.findByText("مرحباً يزن")).toBeTruthy();
+    expect(sent(calls, "/api/central-host/devices")[0].body).not.toHaveProperty("previousDeviceId");
+  });
+
   it("explains an unknown number and starts over", async () => {
     window.history.replaceState(null, "", "/?staff=1");
     localStorage.setItem("vellpos-staff-entry", JSON.stringify({ id: "e1", link, at: Date.now() }));
@@ -112,5 +138,13 @@ describe("staff phone entry", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("ليس لك صلاحية");
     expect(screen.getByRole("button", { name: "إعادة المحاولة" })).toBeTruthy();
     await waitFor(() => expect(sent(calls, "/api/central-host/auth/login/whatsapp")).toHaveLength(1));
+  });
+
+  it("a phone whose browser storage was cleared goes back to its own point by itself", async () => {
+    const calls = server({ check: () => ({}), restore: device });
+    render(<CentralHostApp phone mobile />);
+    expect(await screen.findByText(/موبايل 9 \(نقطة رقم 9\)/)).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem("xtrapos.centralHost.device")!).deviceToken).toBe("phone-token");
+    expect(sent(calls, "/api/central-host/devices")).toHaveLength(0);
   });
 });

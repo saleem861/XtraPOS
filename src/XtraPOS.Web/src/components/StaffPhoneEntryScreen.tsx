@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { registerFollower, saveFollowerDevice } from "../api/centralHost";
+import { registerFollower, returnToPoint, saveFollowerDevice, type PreviousPoint } from "../api/centralHost";
 import {
   checkStaffEntry,
   clearStaffEntry,
@@ -14,12 +14,14 @@ import { mobilePlatform } from "../centralHost/mobile";
 import { saveSignedIn } from "../offline/offlineLogin";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
+import { PreviousPointPicker, previousPoints } from "./PreviousPointPicker";
 import { ScreenHeader } from "./ScreenHeader";
 
 type Step =
   | { kind: "start" }
   | { kind: "message"; entry: StaffEntry }
   | { kind: "company"; entry: StaffEntry; companies: StaffCompany[] }
+  | { kind: "previous"; entry: StaffEntry; company: StaffCompany }
   | { kind: "branch"; entry: StaffEntry; company: StaffCompany }
   | { kind: "working" }
   | { kind: "retry"; entry: StaffEntry; session: DeviceSession }
@@ -105,24 +107,33 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
     }
   }
 
-  async function join(entry: StaffEntry, company: StaffCompany, branchId: string) {
+  async function join(entry: StaffEntry, company: StaffCompany, target: string | PreviousPoint, back: Step) {
     setError("");
     setStep({ kind: "working" });
     try {
       if (!linked.current) {
-        const registered = await registerFollower(company.pairingToken, branchId, `موبايل ${company.nextPosNumber}`, mobilePlatform() ?? "desktop", company.joinCode);
+        const platform = mobilePlatform() ?? "desktop";
+        const registered = typeof target !== "string"
+          ? await returnToPoint(company.pairingToken, target, platform, company.joinCode)
+          : await registerFollower(company.pairingToken, target, `موبايل ${company.nextPosNumber}`, platform, company.joinCode);
         linked.current = { ...registered, follower: true };
         saveFollowerDevice(linked.current);
       }
     } catch (failure) {
-      fail(failure, { kind: "branch", entry, company });
+      fail(failure, back);
       return;
     }
     await enter(linked.current, entry);
   }
 
+  /** موظف كان على نقطة من قبل يرجع إليها؛ رقم جديد فقط إن اختاره. */
   function openCompany(entry: StaffEntry, company: StaffCompany) {
-    if (company.branches.length === 1) void join(entry, company, company.branches[0].branchId);
+    if (previousPoints(company.previous, false).length > 0) setStep({ kind: "previous", entry, company });
+    else newPoint(entry, company);
+  }
+
+  function newPoint(entry: StaffEntry, company: StaffCompany) {
+    if (company.branches.length === 1) void join(entry, company, company.branches[0].branchId, { kind: "branch", entry, company });
     else setStep({ kind: "branch", entry, company });
   }
 
@@ -210,6 +221,22 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
     );
   }
 
+  if (step.kind === "previous") {
+    return (
+      <section className="card">
+        <ScreenHeader title="نقطة هذا الموبايل" onBack={() => restart()} />
+        <header className="card-header"><p className="follower-company">{step.company.companyName}</p></header>
+        {problem}
+        <PreviousPointPicker
+          points={previousPoints(step.company.previous, false)}
+          pending={pending}
+          onPick={(point) => void join(step.entry, step.company, point, step)}
+          onNew={() => { setError(""); newPoint(step.entry, step.company); }}
+        />
+      </section>
+    );
+  }
+
   if (step.kind === "branch") {
     return (
       <section className="card">
@@ -220,7 +247,7 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
           label="الفرع"
           branches={step.company.branches.map((branch) => ({ branchId: branch.branchId, branchName: branch.branchName, note: branch.businessName }))}
           selected={[]}
-          onToggle={(branchId) => void join(step.entry, step.company, branchId)}
+          onToggle={(branchId) => void join(step.entry, step.company, branchId, step)}
         />
       </section>
     );

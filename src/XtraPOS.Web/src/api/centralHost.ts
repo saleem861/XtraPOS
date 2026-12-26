@@ -50,10 +50,25 @@ export interface PairingBranch {
   businessName: string;
 }
 
+/** نقطة تابعة سابقة يعود إليها الجهاز بنفس الرقم والاسم. */
+export interface PreviousPoint {
+  deviceId: string;
+  branchId: string;
+  branchName: string;
+  posNumber: number;
+  deviceName: string;
+  computer: boolean;
+  lastSeenAt: string | null;
+  lastUserName: string | null;
+  /** آخر من دخل عليها هو من يربط الآن. */
+  mine: boolean;
+}
+
 export interface Pairing {
   pairingToken: string;
   nextPosNumber: number;
   branches: PairingBranch[];
+  previous?: PreviousPoint[];
   /** رمز الشركة الذي بدأ به الربط (يُرسل مع تسجيل الجهاز ليصل لمركز نفس الشركة). */
   joinCode?: string;
   /** اسم الشركة (يأتي مع QR ربط الجهاز). */
@@ -193,6 +208,20 @@ export function registerFollower(
     { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId, deviceName, platform, posNumber }) },
     "تعذر ربط هذا الجهاز.",
   );
+}
+
+/** يرجع الجهاز إلى نقطته السابقة: نفس الرقم والاسم والحركات، بلا نقطة جديدة. */
+export function returnToPoint(pairingToken: string, point: PreviousPoint, platform: string, joinCode?: string): Promise<DeviceSession> {
+  return send(
+    "/api/central-host/devices",
+    { method: "POST", headers: joinHeaders(joinCode), body: JSON.stringify({ pairingToken, branchId: point.branchId, previousDeviceId: point.deviceId, platform }) },
+    "تعذر الرجوع إلى هذه النقطة.",
+  );
+}
+
+/** ضاع الربط من تخزين المتصفح: يعود من كوكي الجهاز إن بقيت. null: لا شيء محفوظ، فيُكمل الإعداد. */
+export async function restoreFollowerDevice(): Promise<DeviceSession | null> {
+  return (await send<DeviceSession | undefined>("/api/central-host/devices/restore", { method: "POST", headers: json, body: "{}" }, "تعذر التحقق من هذا الجهاز.")) ?? null;
 }
 
 /** «إنشاء قاعدة بيانات خاصة (جهاز مبيعات وفوترة)»: كاونتر جديد للفرع بقاعدة محلية على هذا الحاسوب. */

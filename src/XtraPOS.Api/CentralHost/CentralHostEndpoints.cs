@@ -40,6 +40,7 @@ public static partial class CentralHostEndpoints
         group.MapPost("/devices", RegisterAsync);
         group.MapPost("/counter-database", CounterDatabaseAsync);
         group.MapGet("/devices/current", CurrentDeviceAsync);
+        group.MapPost("/devices/restore", RestoreDeviceAsync);
         group.MapPost("/devices/current/release", ReleaseCurrentDeviceAsync);
         group.MapPost("/devices/current/install-ticket", InstallTicketAsync);
         group.MapPost("/install/{code}", RedeemInstallTicket);
@@ -341,10 +342,12 @@ public static partial class CentralHostEndpoints
 
             var branches = await CentralHostIdentity.BranchesForAsync(central, user.UserId, admin, cancellationToken);
             if (branches.Count == 0) return Problem("لا توجد فروع فعالة متاحة لهذا المدير.", StatusCodes.Status409Conflict);
+            var nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken);
             return Results.Ok(new
             {
                 pairingToken = pairings.Issue(user.UserId, admin, company?.CompanyId),
-                nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
+                nextPosNumber,
+                previous = FollowerRelink.View(await FollowerRelink.ListAsync(central, branches, user.UserId, false, cancellationToken)),
                 branches = branches.Select(branch => new
                 {
                     branchId = branch.BranchId,
@@ -390,11 +393,13 @@ public static partial class CentralHostEndpoints
             await using var central = await identity.OpenAsync(cancellationToken);
             var branches = await CentralHostIdentity.BranchesForAsync(central, Guid.Empty, true, cancellationToken);
             if (branches.Count == 0) return Problem("لا توجد فروع فعالة في هذه الشركة.", StatusCodes.Status409Conflict);
+            var nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken);
             return Results.Ok(new
             {
                 companyName = company.CompanyName,
                 pairingToken = pairings.Issue(Guid.Empty, true, company.CompanyId),
-                nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
+                nextPosNumber,
+                previous = FollowerRelink.View(await FollowerRelink.ListAsync(central, branches, Guid.Empty, false, cancellationToken)),
                 branches = branches.Select(branch => new
                 {
                     branchId = branch.BranchId,
@@ -413,6 +418,8 @@ public static partial class CentralHostEndpoints
         public string? Platform { get; set; }
         /// <summary>«فرع تابع» على الحاسوب: رقم النقطة الذي اختاره المدير (فارغ = أول رقم متاح).</summary>
         public int? PosNumber { get; set; }
+        /// <summary>النقطة السابقة التي يعود إليها هذا الجهاز برقمها واسمها (FollowerRelink)، بدل نقطة جديدة.</summary>
+        public Guid? PreviousDeviceId { get; set; }
     }
 
     private static async Task<IResult> RegisterAsync(
@@ -425,22 +432,25 @@ public static partial class CentralHostEndpoints
         var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
         var grant = pairings.Peek(body?.PairingToken);
         if (grant is null) return Problem("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
-        if (body!.BranchId == Guid.Empty) return Problem("يرجى اختيار الفرع الأصيل.");
+        var previous = body!.PreviousDeviceId;
+        if (previous is null && body.BranchId == Guid.Empty) return Problem("يرجى اختيار الفرع الأصيل.");
         return await GuardAsync(async () =>
         {
             var company = await identity.CurrentCompanyAsync(cancellationToken);
             if (identity.RequiresJoinCode && company is null) return Problem(JoinCodeFirst, StatusCodes.Status400BadRequest);
             // رمز الربط صدر لمدير شركة بعينها: لا يُستعمل مع رمز شركة أخرى.
             if (grant.Value.CompanyId != company?.CompanyId) return Problem("انتهت مهلة الربط. سجّل دخول المدير من جديد.", StatusCodes.Status401Unauthorized);
-            if (company is not null) await companies!.EnsureDeviceRoomAsync(company, cancellationToken);
+            if (company is not null) await companies!.EnsureDeviceRoomAsync(company, cancellationToken, previous);
             await using var central = await identity.OpenAsync(cancellationToken);
-            var branch = (await CentralHostIdentity.BranchesForAsync(central, grant.Value.UserId, grant.Value.Admin, cancellationToken))
-                .FirstOrDefault(item => item.BranchId == body.BranchId);
-            if (branch is null) return Problem("الفرع غير متاح لهذا المدير.", StatusCodes.Status403Forbidden);
+            var branches = await CentralHostIdentity.BranchesForAsync(central, grant.Value.UserId, grant.Value.Admin, cancellationToken);
+            var branch = branches.FirstOrDefault(item => item.BranchId == body.BranchId);
+            if (previous is null && branch is null) return Problem("الفرع غير متاح لهذا المدير.", StatusCodes.Status403Forbidden);
             var platform = CentralHostRules.NormalizePlatform(body.Platform);
             if (grant.Value.PhoneOnly && platform is not ("Android" or "iOS")) return Problem("الربط برسالة واتساب للموبايل فقط.", StatusCodes.Status403Forbidden);
-            var (device, token) = await CentralHostIdentity.RegisterAsync(
-                central, branch, body.DeviceName, platform, grant.Value.UserId, cancellationToken, body.PosNumber);
+            var (device, token) = previous is Guid previousId
+                ? await FollowerRelink.ReturnAsync(central, branches, previousId, grant.Value.UserId, grant.Value.PhoneOnly, platform, cancellationToken)
+                : await CentralHostIdentity.RegisterAsync(
+                    central, branch!, body.DeviceName, platform, grant.Value.UserId, cancellationToken, body.PosNumber);
             pairings.Consume(body.PairingToken);
             if (company is not null)
             {
@@ -449,6 +459,7 @@ public static partial class CentralHostEndpoints
                     CentralHostRules.IsComputer(platform) ? "Computer" : "Phone");
             }
 
+            FollowerDeviceCookie.Save(http, device.DeviceId, token);
             return Results.Ok(SessionView(device, token));
         });
     }
@@ -616,6 +627,7 @@ public static partial class CentralHostEndpoints
             var companies = http.RequestServices.GetService<XtraPOS.Api.Platform.CompanyCentralResolver>();
             if (companies is { Enabled: true }) await companies.DeactivateDeviceAsync(device.DeviceId, cancellationToken);
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            FollowerDeviceCookie.Clear(http);
             return Results.Ok(new { released = true, posNumber = device.PosNumber });
         });
 
@@ -677,8 +689,34 @@ public static partial class CentralHostEndpoints
 
             if (device is null) return Problem("هذا الجهاز غير مربوط أو أُلغي ربطه.", StatusCodes.Status401Unauthorized);
             await CentralHostIdentity.TouchAsync(central, device.DeviceId, cancellationToken);
-            return Results.Ok(SessionView(device, http.Request.Headers["X-Device-Token"].ToString()));
+            var token = http.Request.Headers["X-Device-Token"].ToString();
+            // أجهزة رُبطت قبل الكوكي تأخذها عند أول فتح، وتتجدد مدتها كل فتح.
+            FollowerDeviceCookie.Save(http, device.DeviceId, token);
+            return Results.Ok(SessionView(device, token));
         });
+
+    /// <summary>ضاع ربط الجهاز من تخزين الصفحة: يعود من كوكي الجهاز. 204 = لا شيء محفوظ أو أُلغي ربطه، فيُكمل الإعداد.</summary>
+    private static async Task<IResult> RestoreDeviceAsync(HttpContext http, CentralHostIdentity identity, CancellationToken cancellationToken)
+    {
+        if (FollowerDeviceCookie.Read(http) is not { } link) return Results.NoContent();
+        // مركز الشركة يُعرف من رقم الجهاز في الرأس.
+        http.Request.Headers["X-Device-Id"] = link.DeviceId.ToString("D");
+        http.Request.Headers["X-Device-Token"] = link.Token;
+        return await GuardAsync(async () =>
+        {
+            await using var central = await identity.OpenAsync(cancellationToken);
+            var device = await CentralHostIdentity.ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null)
+            {
+                if (await CentralHostIdentity.IsStoppedAsync(central, http.Request, cancellationToken)) return Problem(CentralHostIdentity.StoppedByAdmin, StatusCodes.Status423Locked);
+                FollowerDeviceCookie.Clear(http);
+                return Results.NoContent();
+            }
+
+            await CentralHostIdentity.TouchAsync(central, device.DeviceId, cancellationToken);
+            return Results.Ok(SessionView(device, link.Token));
+        });
+    }
 
     private static async Task<IResult> LoginAsync(
         CredentialsBody? body,

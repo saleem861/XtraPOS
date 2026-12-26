@@ -82,12 +82,14 @@ public static partial class CentralHostEndpoints
                     .Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
                 var branches = await CentralHostIdentity.BranchesForAsync(central, userId, admin, cancellationToken);
                 if (branches.Count == 0) continue;
+                var nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken);
                 found.Add(new
                 {
                     companyName = company.CompanyName,
                     joinCode = CompanyCentralResolver.IssueFollowerTicket(company.CompanyId),
                     pairingToken = pairings.Issue(userId, admin, company.CompanyId, phoneOnly: true),
-                    nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken),
+                    nextPosNumber,
+                    previous = FollowerRelink.View(await FollowerRelink.ListAsync(central, branches, userId, true, cancellationToken)),
                     branches = branches.Select(branch => new
                     {
                         branchId = branch.BranchId,
