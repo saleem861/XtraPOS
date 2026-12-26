@@ -165,7 +165,7 @@ export function CentralHostApp({
           setView({ kind: "choose", pairing: await startPairingByLink(linkTicket) });
           return;
         }
-        // دخول برقم الموبايل: من تطبيق VELLPOS (‎/?staff=1‎)، أو عودة من واتساب بعد إرسال الرسالة.
+        // دخول الموظف برسالة واتساب: من تطبيق VELLPOS (‎/?staff=1‎)، أو عودة من واتساب بعد إرسال الرسالة.
         if (phone && mobilePlatform() !== null && (staffEntryFromUrl() || staffEntryPending())) {
           setView({ kind: "staff", session: null });
           return;
@@ -589,7 +589,7 @@ function PairScreen({ companyJoin, onBack, onPaired, onStaffPhone }: {
               {pending ? "جاري التحقق..." : "متابعة"}
             </button>
           </div>
-          {onStaffPhone ? <button className="ghost-button" type="button" disabled={pending} onClick={onStaffPhone}>ما عندي رمز: الدخول برقم الموبايل</button> : null}
+          {onStaffPhone ? <button className="ghost-button" type="button" disabled={pending} onClick={onStaffPhone}>ما عندي رمز: الدخول برسالة واتساب</button> : null}
         </form>
       </section>
     );

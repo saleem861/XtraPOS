@@ -2,9 +2,9 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import type { Pairing } from "./centralHost";
 import { deviceHeaders, SetupClientError } from "./client";
 
-// دخول الموظف من الموبايل برقمه ورسالة واتساب منه (المالك 26 ديسمبر 2026). الخادم: CentralHost/StaffPhoneEntryEndpoints.cs.
+// دخول الموظف من الموبايل برسالة واتساب من رقمه المسجل (المالك 26 ديسمبر 2026). الخادم: CentralHost/StaffPhoneEntryEndpoints.cs.
 
-/** عنوان الدخول برقم الموبايل من تطبيق VELLPOS. */
+/** عنوان دخول الموظف برسالة واتساب من تطبيق VELLPOS. */
 export const staffEntryUrl = "/?staff=1";
 
 export interface StaffEntry {
@@ -18,7 +18,7 @@ export interface StaffCompany extends Pairing {
 }
 
 export interface StaffEntryCheck {
-  status: "Pending" | "NoNumber" | "Mismatch" | "Unknown" | "Ready";
+  status: "Pending" | "NoNumber" | "Unknown" | "Ready";
   companies: StaffCompany[];
 }
 
@@ -64,8 +64,8 @@ async function post<T>(url: string, body: unknown, headers: HeadersInit = {}): P
   throw response.status === 410 ? new StaffEntryExpiredError(message) : new SetupClientError(message);
 }
 
-export async function startStaffEntry(phone: string): Promise<StaffEntry> {
-  const { id, link } = await post<StaffEntry>("/api/central-host/staff-entry", { phone });
+export async function startStaffEntry(): Promise<StaffEntry> {
+  const { id, link } = await post<StaffEntry>("/api/central-host/staff-entry", {});
   try {
     localStorage.setItem(pendingKey, JSON.stringify({ id, link, at: Date.now() }));
   } catch {

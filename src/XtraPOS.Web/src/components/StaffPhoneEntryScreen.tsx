@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { registerFollower, saveFollowerDevice } from "../api/centralHost";
 import {
   checkStaffEntry,
@@ -17,7 +17,7 @@ import { BranchCardPicker } from "./BranchCardPicker";
 import { ScreenHeader } from "./ScreenHeader";
 
 type Step =
-  | { kind: "phone" }
+  | { kind: "start" }
   | { kind: "message"; entry: StaffEntry }
   | { kind: "company"; entry: StaffEntry; companies: StaffCompany[] }
   | { kind: "branch"; entry: StaffEntry; company: StaffCompany }
@@ -27,13 +27,10 @@ type Step =
 
 const checkEveryMs = 2500;
 
-const refused = {
-  Mismatch: "الرسالة وصلت من رقم غير الذي كتبته. اكتب رقم الواتساب الموجود على هذا الهاتف.",
-  Unknown: "هذا الرقم غير مسجل لموظف. اطلب من المدير إضافته في «إدارة المستخدمين»، ثم أعد المحاولة.",
-};
+const unknown = "الرقم الذي أرسلت منه غير مسجل في نظام الشركة. اطلب من المدير إضافته في «إدارة المستخدمين»، ثم أعد المحاولة.";
 
 /**
- * دخول الموظف برقم موبايله (المالك 26 ديسمبر 2026): يكتب رقمه، يرسل رسالة واتساب جاهزة، فيُربط الهاتف بشركته وفرعه
+ * دخول الموظف (المالك 26 ديسمبر 2026): يرسل رسالة واتساب جاهزة من رقمه المسجل، ولا يكتب الرقم، فيُربط الهاتف بشركته وفرعه
  * ويدخل بدوره وصلاحياته. بلا رقم ترخيص ولا رمز شركة. هاتف مربوط (session) يدخل مباشرة بعد الرسالة.
  */
 export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = (url: string) => window.location.assign(url) }: {
@@ -44,9 +41,8 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
 }) {
   const [step, setStep] = useState<Step>(() => {
     const entry = staffEntryPending();
-    return entry ? { kind: "message", entry } : { kind: "phone" };
+    return entry ? { kind: "message", entry } : { kind: "start" };
   });
-  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -58,7 +54,7 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
     setPending(false);
     setPassword("");
     setError(message);
-    setStep({ kind: "phone" });
+    setStep({ kind: "start" });
   }
 
   function fail(failure: unknown, back: Step) {
@@ -72,18 +68,17 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
     setStep(back);
   }
 
-  async function start(event: FormEvent) {
-    event.preventDefault();
+  async function start() {
     setPending(true);
     setError("");
     try {
-      const entry = await startStaffEntry(phone.trim());
+      const entry = await startStaffEntry();
       setPending(false);
       setStep({ kind: "message", entry });
       // المتصفح يفتح واتساب وحده بعد اللمس بثوانٍ فقط؛ بعدها يبقى الزر.
       if (navigator.userActivation?.isActive) navigate(entry.link);
     } catch (failure) {
-      fail(failure, { kind: "phone" });
+      fail(failure, { kind: "start" });
     }
   }
 
@@ -143,7 +138,7 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
       try {
         const answer = await checkStaffEntry(entry.id, linked.current !== null);
         if (stop) return;
-        if (answer.status === "Mismatch" || answer.status === "Unknown") restart(refused[answer.status]);
+        if (answer.status === "Unknown") restart(unknown);
         else if (answer.status === "NoNumber") setError("وصلت الرسالة دون رقمك، لأن واتساب يخفيه. أرسلها من واتساب يظهر رقمه.");
         else if (answer.status === "Ready") {
           setError("");
@@ -182,7 +177,7 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
         {problem}
         <div className="wizard-actions">
           <button className="primary-button" type="button" onClick={() => void enter(step.session, step.entry)}>إعادة المحاولة</button>
-          <button className="ghost-button" type="button" onClick={() => restart()}>رقم آخر</button>
+          <button className="ghost-button" type="button" onClick={() => restart()}>رسالة جديدة</button>
         </div>
       </section>
     );
@@ -192,11 +187,10 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
     return (
       <section className="card">
         <ScreenHeader title="أرسل رسالة واتساب" onBack={() => restart()} />
-        <header className="card-header"><p>الرسالة جاهزة. افتح واتساب، اضغط إرسال كما هي، ثم ارجع إلى هنا فتدخل وحدك.</p></header>
+        <header className="card-header"><p>أرسل الرسالة الجاهزة كما هي من رقمك المسجل في نظام الشركة، ثم ارجع إلى هنا فتدخل وحدك.</p></header>
         {problem}
         <div className="wizard-actions">
           <a className="primary-button" href={step.entry.link}>فتح واتساب</a>
-          <button className="ghost-button" type="button" onClick={() => restart()}>تغيير الرقم</button>
         </div>
         <p className="form-notice" role="status">بانتظار وصول الرسالة...</p>
       </section>
@@ -259,17 +253,11 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
   return (
     <section className="card">
       <ScreenHeader title="دخول الموظف" onBack={onBack} />
-      <header className="card-header"><p>اكتب رقم موبايلك المسجل عند المدير، ثم أرسل رسالة واتساب الجاهزة منه.</p></header>
-      <form className="form" onSubmit={(event) => void start(event)}>
-        <label className="field">
-          <span>رقم الموبايل</span>
-          <input type="tel" dir="ltr" inputMode="tel" value={phone} placeholder="0591234567" onChange={(event) => { setPhone(event.target.value); setError(""); }} autoComplete="tel" disabled={pending} />
-        </label>
-        {problem}
-        <div className="wizard-actions">
-          <button className="primary-button" type="submit" disabled={pending || phone.replace(/\D/g, "").length < 9}>{pending ? "لحظة..." : "متابعة إلى واتساب"}</button>
-        </div>
-      </form>
+      <header className="card-header"><p>أرسل رسالة واتساب من رقمك المسجل في نظام الشركة.</p></header>
+      {problem}
+      <div className="wizard-actions">
+        <button className="primary-button" type="button" disabled={pending} onClick={() => void start()}>{pending ? "لحظة..." : "فتح واتساب"}</button>
+      </div>
     </section>
   );
 }

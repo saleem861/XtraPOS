@@ -6,17 +6,12 @@ using XtraPOS.Api.Security;
 namespace XtraPOS.Api.CentralHost;
 
 /// <summary>
-/// دخول الموظف برقم موبايله (StaffPhoneEntries): هاتف جديد يُربط بشركته وفرعه بلا رقم ترخيص ولا مدير، ثم يدخل بدوره وصلاحياته.
+/// دخول الموظف برسالة واتساب من موبايله المسجل (StaffPhoneEntries): هاتف جديد يُربط بشركته وفرعه بلا رقم ترخيص ولا مدير، ثم يدخل بدوره وصلاحياته.
 /// هاتف مربوط يدخل مباشرة. مدير النظام يكتب كلمة مروره أيضاً، فلا يكفي أن يُخدع برسالة.
 /// </summary>
 public static partial class CentralHostEndpoints
 {
     private const string StaffEntryUnavailable = "الدخول برسالة واتساب غير متاح الآن.";
-
-    public sealed class StaffEntryBody
-    {
-        public string? Phone { get; set; }
-    }
 
     public sealed class StaffEntryCheckBody
     {
@@ -42,14 +37,12 @@ public static partial class CentralHostEndpoints
         && http.RequestServices.GetService<StaffPhoneEntries>() is not null
         && WhatsAppInboundOptions.Read(http.RequestServices.GetRequiredService<IConfiguration>()).Available;
 
-    /// <summary>لا يقول إن كان الرقم لموظف: يُعرف ذلك بعد وصول الرسالة من صاحبه فقط.</summary>
-    private static IResult StartStaffEntry(StaffEntryBody? body, HttpContext http)
+    private static IResult StartStaffEntry(HttpContext http)
     {
         if (!StaffEntryAvailable(http)) return Problem(StaffEntryUnavailable, StatusCodes.Status404NotFound);
-        if (WhatsAppAppOtp.LocalPhone(body?.Phone) is not { } phone) return Problem("اكتب رقم الموبايل كاملاً، مثل 0591234567.");
         var number = WhatsAppInboundOptions.Read(http.RequestServices.GetRequiredService<IConfiguration>()).BusinessNumber!;
         var started = http.RequestServices.GetRequiredService<StaffPhoneEntries>()
-            .Start(phone, number, http.Connection.RemoteIpAddress?.ToString(), DateTime.UtcNow);
+            .Start(number, http.Connection.RemoteIpAddress?.ToString(), DateTime.UtcNow);
         return started is null
             ? Problem("طلبات دخول كثيرة الآن. حاول بعد عشر دقائق.", StatusCodes.Status429TooManyRequests)
             : Results.Ok(new { id = started.Id, link = started.Link, expiresAt = started.ExpiresAtUtc });
@@ -61,11 +54,11 @@ public static partial class CentralHostEndpoints
         var entries = http.RequestServices.GetRequiredService<StaffPhoneEntries>();
         http.Response.Headers.CacheControl = "no-store";
         if (entries.Read(id, DateTime.UtcNow) is not { } entry) return Problem(StaffPhoneEntries.Expired, StatusCodes.Status410Gone);
-        if (entry.Status != "Verified") return Results.Ok(new { status = entry.Status, companies = Array.Empty<object>() });
+        if (entry is not { Status: "Verified", Phone: { } phone }) return Results.Ok(new { status = entry.Status, companies = Array.Empty<object>() });
         if (body?.Linked == true) return Results.Ok(new { status = "Ready", companies = Array.Empty<object>() });
         return await GuardAsync(async () =>
         {
-            var companies = (IReadOnlyList<object>)await entries.OnceAsync(id, async () => await StaffCompaniesAsync(http, entry.Phone, cancellationToken));
+            var companies = (IReadOnlyList<object>)await entries.OnceAsync(id, async () => await StaffCompaniesAsync(http, phone, cancellationToken));
             return Results.Ok(new { status = companies.Count == 0 ? "Unknown" : "Ready", companies });
         });
     }
@@ -124,7 +117,7 @@ public static partial class CentralHostEndpoints
         if (!StaffEntryAvailable(http)) return Problem(StaffEntryUnavailable, StatusCodes.Status404NotFound);
         var entries = http.RequestServices.GetRequiredService<StaffPhoneEntries>();
         var id = body?.EntryId ?? Guid.Empty;
-        if (entries.Read(id, DateTime.UtcNow) is not { Status: "Verified" } entry) return Problem(StaffPhoneEntries.Expired, StatusCodes.Status410Gone);
+        if (entries.Read(id, DateTime.UtcNow) is not { Status: "Verified", Phone: { } phone }) return Problem(StaffPhoneEntries.Expired, StatusCodes.Status410Gone);
         return await GuardAsync(async () =>
         {
             await using var central = await identity.OpenAsync(cancellationToken);
@@ -135,10 +128,10 @@ public static partial class CentralHostEndpoints
             }
 
             if (device is null) return Problem(AuthService.DeviceMessage, StatusCodes.Status401Unauthorized);
-            var user = await StaffPhones.FindAsync(central, entry.Phone, cancellationToken) is { } userId
+            var user = await StaffPhones.FindAsync(central, phone, cancellationToken) is { } userId
                 ? await CentralHostIdentity.ReadUserAsync(central, userId, cancellationToken)
                 : null;
-            if (user is null) return Problem("هذا الرقم غير مسجل لموظف فعال في هذه الشركة.", StatusCodes.Status403Forbidden);
+            if (user is null) return Problem("الرقم الذي أرسلت منه غير مسجل لموظف فعال في هذه الشركة.", StatusCodes.Status403Forbidden);
             var permissions = await CentralHostIdentity.PermissionsAsync(central, user.UserId, cancellationToken);
             if (!await CentralHostIdentity.HasBranchAccessAsync(central, user.UserId, device.BranchId, permissions, cancellationToken))
             {

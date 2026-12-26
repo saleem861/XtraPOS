@@ -31,7 +31,7 @@ describe("AndroidStartPage", () => {
   it("offers the sign-in by mobile number under the scan", () => {
     const navigate = vi.fn();
     render(<AndroidStartPage navigate={navigate} />);
-    fireEvent.click(screen.getByRole("button", { name: "الدخول برقم الموبايل" }));
+    fireEvent.click(screen.getByRole("button", { name: "الدخول برسالة واتساب" }));
     expect(navigate).toHaveBeenCalledWith("/?staff=1");
   });
 });
