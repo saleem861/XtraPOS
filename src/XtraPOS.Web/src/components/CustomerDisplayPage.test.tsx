@@ -61,6 +61,17 @@ describe("customer display page", () => {
     pos.close();
   });
 
+  it("fills the screen with the WhatsApp code of a customer being added or edited until it is cleared", async () => {
+    render(<CustomerDisplayPage />);
+    const pos = new BroadcastChannel(customerDisplayChannel);
+    pos.postMessage({ type: "verify", qr: "data:image/png;base64,verify" });
+    const dialog = await screen.findByRole("dialog", { name: "التحقق بالواتساب" });
+    expect(dialog.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,verify");
+    pos.postMessage({ type: "verify", qr: "" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "التحقق بالواتساب" })).toBeNull());
+    pos.close();
+  });
+
   it("shows a big short welcome when the customer's WhatsApp message arrives, then hides it", async () => {
     render(<CustomerDisplayPage />);
     const pos = new BroadcastChannel(customerDisplayChannel);

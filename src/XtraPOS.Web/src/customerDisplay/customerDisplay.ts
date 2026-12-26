@@ -202,6 +202,18 @@ export function wifiQrText(ssid: string, password: string, security: string): st
   return `WIFI:T:${type};S:${escape(ssid)};${pass};`;
 }
 
+/**
+ * رمز واتساب لتحقق زبون يُضاف أو يُعدَّل (قرار المالك 26 ديسمبر 2026): يظهر كبيراً على شاشة الزبون أيضاً. qr فارغ = إخفاء.
+ * نافذة التحقق تعيد إرساله مع كل «hello» من شاشة الزبون (كل 5 ثوانٍ).
+ */
+export interface CustomerVerifyMessage {
+  type: "verify";
+  qr: string;
+}
+
+/** إن أُغلقت نافذة البرنامج فجأة ولم يعد أحد يرسل الرمز، تُخفيه شاشة الزبون بعد هذه المدة. */
+export const VERIFY_STALE_MS = 16_000;
+
 /** رسالة رمز الشبكة على قناة شاشة الزبون: qr فارغ = إخفاء. */
 export interface CustomerWifiMessage {
   type: "wifi";
