@@ -1,8 +1,8 @@
-import { Archive, ArchiveRestore, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSettings, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
-import { blankDefinition, blankTask, cleanNumber, copyDefinition, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, orderedTasks, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
+import { blankDefinition, blankTask, cleanNumber, copiedTask, copyDefinition, copyTask, dueText, exampleDefinition, FIELD_KINDS, hasOptions, isFile, moveTask, newFieldKey, orderedTasks, passedMiddle, pasteTask, PRIORITY_TEXT, proofText, REVIEW_KINDS, repeatText, timingText, WEEK } from "../dailyTasks/taskRules";
 import { shortDate } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { Dialog } from "./AttendanceDialogs";
@@ -189,32 +189,74 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
   const [previewing, setPreviewing] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [error, setError] = useState("");
-  const dragged = useRef<string | null>(null);
   const [lifted, setLifted] = useState<string | null>(null);
+  const [copied, setCopied] = useState<TaskLine | null>(copiedTask);
+  const [note, setNote] = useState("");
+  // سحبٌ انتهى للتو: النقرة التي تليه ليست طلب فتح المهمة.
+  const moved = useRef(false);
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
   const draft: TemplateDraft = { id: initial.id, name: name.trim(), version: initial.version, definition: { ...definition, tasks: orderedTasks(definition) } };
   const dirty = !initial.id || name !== initial.name || JSON.stringify(definition) !== JSON.stringify(initial.definition);
   const { audience, sections } = definition;
   const setAudience = (patch: Partial<TaskAudience>) => setDefinition((current) => ({ ...current, audience: { ...current.audience, ...patch } }));
   const setTasks = (change: (tasks: TaskLine[]) => TaskLine[]) => setDefinition((current) => ({ ...current, tasks: change(orderedTasks(current)) }));
+  const shift = (key: string, by: number) => setTasks((tasks) => { const target = tasks[tasks.findIndex((task) => task.key === key) + by]; return target ? moveTask(tasks, key, target.key) : tasks; });
 
-  function grab(event: PointerEvent, key: string) {
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragged.current = key;
-    setLifted(key);
+  /**
+   * السحب يُتابَع من النافذة كلها، لا من الزر: إعادة ترتيب القائمة تنقل الزر في الصفحة فيفلت منه المؤشر بعد أول تبديل.
+   * من المقبض يبدأ فوراً (باللمس أيضاً). ومن جسم السطر بالفأرة يبدأ بعد حركة واضحة، فتبقى النقرة لفتح المهمة واللمس لتمرير الصفحة.
+   */
+  function grab(event: PointerEvent, key: string, handle: boolean) {
+    if (event.button > 0 || stop.current) return;
+    if (!handle && (event.pointerType === "touch" || (event.target as HTMLElement).closest(".daily-tool, .daily-grip"))) return;
+    if (handle) event.preventDefault();
+    const startY = event.clientY;
+    let active = handle;
+    if (active) setLifted(key);
+    const move = (next: globalThis.PointerEvent) => {
+      if (!active) {
+        if (Math.abs(next.clientY - startY) < 8) return;
+        active = true;
+        moved.current = true;
+        setLifted(key);
+      }
+      next.preventDefault();
+      const row = document.elementFromPoint(next.clientX, next.clientY)?.closest<HTMLElement>("[data-task]");
+      const over = row?.dataset.task;
+      if (!row || !over || over === key) return;
+      const box = row.getBoundingClientRect();
+      setTasks((tasks) => (passedMiddle(tasks.findIndex((task) => task.key === key), tasks.findIndex((task) => task.key === over), next.clientY, box.top, box.height) ? moveTask(tasks, key, over) : tasks));
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      stop.current = null;
+      setLifted(null);
+      // النقرة تأتي بعد رفع الإصبع مباشرة.
+      window.setTimeout(() => { moved.current = false; }, 0);
+    };
+    window.addEventListener("pointermove", move, { passive: false });
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+    stop.current = end;
   }
-  function drag(event: PointerEvent) {
-    if (!dragged.current) return;
-    const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-task]")?.dataset.task;
-    const key = dragged.current;
-    if (over && over !== key) setTasks((tasks) => moveTask(tasks, key, over));
-  }
-  function drop() { dragged.current = null; setLifted(null); }
   function step(event: KeyboardEvent, key: string) {
     const by = event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
     if (!by) return;
     event.preventDefault();
-    setTasks((tasks) => { const target = tasks[tasks.findIndex((task) => task.key === key) + by]; return target ? moveTask(tasks, key, target.key) : tasks; });
+    shift(key, by);
+  }
+  function copy(task: TaskLine) {
+    copyTask(task);
+    setCopied(task);
+    setNote(`نُسخت «${task.title}». الصقها هنا أو في نموذج آخر.`);
+  }
+  function paste(section: string | null, after?: string) {
+    if (!copied) return;
+    setDefinition((current) => ({ ...current, tasks: pasteTask(current, copied, section, after) }));
+    setNote(`أُلصقت «${copied.title}».`);
   }
 
   async function save(tomorrow: boolean) {
@@ -222,17 +264,27 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
     setError(await onSave(draft, tomorrow));
   }
 
-  const row = (task: TaskLine) => (
-    <li key={task.key} data-task={task.key} className={`daily-line${task.hidden ? " is-hidden" : ""}${lifted === task.key ? " is-lifted" : ""}`}>
-      <button type="button" className="daily-grip" aria-label={`ترتيب ${task.title}: اسحب أو استعمل الأسهم`} onPointerDown={(event) => grab(event, task.key)} onPointerMove={drag} onPointerUp={drop} onPointerCancel={drop} onKeyDown={(event) => step(event, task.key)}><GripVertical aria-hidden="true" /></button>
-      <button type="button" className="daily-line-main" onClick={() => setEditing(task)}>
-        <strong>{task.title}</strong>
-        <small>{[repeatText(task.repeat), timingText(task.timing), proofText(task.fields), task.priority === 1 ? "أهمية عالية" : "", task.hidden ? "مخفية" : ""].filter(Boolean).join(" · ")}</small>
-      </button>
-      <button type="button" className="daily-tool" aria-label={task.hidden ? `إظهار ${task.title}` : `إخفاء ${task.title}`} onClick={() => setTasks((tasks) => tasks.map((entry) => (entry.key === task.key ? { ...entry, hidden: !entry.hidden } : entry)))}>{task.hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}</button>
-      <button type="button" className="daily-tool is-danger" aria-label={`حذف ${task.title}`} onClick={() => setTasks((tasks) => tasks.filter((entry) => entry.key !== task.key))}><Trash2 aria-hidden="true" /></button>
-    </li>
-  );
+  const order = orderedTasks(definition);
+  const row = (task: TaskLine) => {
+    const at = order.findIndex((entry) => entry.key === task.key);
+    return (
+      <li key={task.key} data-task={task.key} className={`daily-line${task.hidden ? " is-hidden" : ""}${lifted === task.key ? " is-lifted" : ""}`} onPointerDown={(event) => grab(event, task.key, false)}>
+        <button type="button" className="daily-grip" aria-label={`ترتيب ${task.title}: اسحب أو استعمل الأسهم`} onPointerDown={(event) => grab(event, task.key, true)} onKeyDown={(event) => step(event, task.key)}><GripVertical aria-hidden="true" /></button>
+        <button type="button" className="daily-line-main" onClick={() => { if (!moved.current) setEditing(task); }}>
+          <strong>{task.title}</strong>
+          <small>{[repeatText(task.repeat), timingText(task.timing), proofText(task.fields), task.priority === 1 ? "أهمية عالية" : "", task.hidden ? "مخفية" : ""].filter(Boolean).join(" · ")}</small>
+        </button>
+        <span className="daily-line-tools">
+          <button type="button" className="daily-tool" aria-label={`رفع ${task.title}`} disabled={at <= 0} onClick={() => shift(task.key, -1)}><ArrowUp aria-hidden="true" /></button>
+          <button type="button" className="daily-tool" aria-label={`إنزال ${task.title}`} disabled={at < 0 || at >= order.length - 1} onClick={() => shift(task.key, 1)}><ArrowDown aria-hidden="true" /></button>
+          <button type="button" className="daily-tool" aria-label={`نسخ ${task.title}`} onClick={() => copy(task)}><Copy aria-hidden="true" /></button>
+          {copied ? <button type="button" className="daily-tool" aria-label={`لصق بعد ${task.title}`} onClick={() => paste(task.section, task.key)}><ClipboardPaste aria-hidden="true" /></button> : null}
+          <button type="button" className="daily-tool" aria-label={task.hidden ? `إظهار ${task.title}` : `إخفاء ${task.title}`} onClick={() => setTasks((tasks) => tasks.map((entry) => (entry.key === task.key ? { ...entry, hidden: !entry.hidden } : entry)))}>{task.hidden ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}</button>
+          <button type="button" className="daily-tool is-danger" aria-label={`حذف ${task.title}`} onClick={() => setTasks((tasks) => tasks.filter((entry) => entry.key !== task.key))}><Trash2 aria-hidden="true" /></button>
+        </span>
+      </li>
+    );
+  };
   const known = new Set(sections.map((section) => section.key));
   const loose = definition.tasks.filter((task) => !task.section || !known.has(task.section));
 
@@ -268,6 +320,7 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
               <div className="daily-section-head">
                 <input aria-label="اسم القسم" maxLength={80} value={section.name} placeholder="اسم القسم" onChange={(event) => { const text = event.target.value; setDefinition((current) => ({ ...current, sections: current.sections.map((entry) => (entry.key === section.key ? { ...entry, name: text } : entry)) })); }} />
                 <button type="button" className="daily-tool" aria-label={`إضافة مهمة إلى ${section.name}`} onClick={() => setEditing(blankTask(section.key))}><Plus aria-hidden="true" /></button>
+                {copied ? <button type="button" className="daily-tool" aria-label={`لصق المهمة المنسوخة في ${section.name}`} onClick={() => paste(section.key)}><ClipboardPaste aria-hidden="true" /></button> : null}
                 <button type="button" className="daily-tool is-danger" aria-label={`حذف قسم ${section.name} وإبقاء مهامه`} onClick={() => setDefinition((current) => ({ ...current, sections: current.sections.filter((entry) => entry.key !== section.key), tasks: current.tasks.map((task) => (task.section === section.key ? { ...task, section: null } : task)) }))}><Trash2 aria-hidden="true" /></button>
               </div>
               <ul className="daily-lines-list">{definition.tasks.filter((task) => task.section === section.key).map(row)}</ul>
@@ -275,8 +328,10 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
           ))}
           <div className="daily-setup-new">
             <button type="button" className="primary-button" onClick={() => setEditing(blankTask(sections.at(-1)?.key ?? null))}><Plus aria-hidden="true" />إضافة مهمة</button>
+            {copied ? <button type="button" className="ghost-button" onClick={() => paste(sections.at(-1)?.key ?? null)}><ClipboardPaste aria-hidden="true" />لصق «{copied.title}»</button> : null}
             <button type="button" className="ghost-button" onClick={() => setDefinition((current) => ({ ...current, sections: [...current.sections, { key: newFieldKey(), name: "" }] }))}>إضافة قسم</button>
           </div>
+          {note ? <p className="daily-copy-note" role="status">{note}</p> : null}
         </div>
       </div>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
