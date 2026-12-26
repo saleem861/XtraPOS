@@ -32,6 +32,7 @@ const HANDLED_OFFLINE = [
  */
 const QUIET_OFFLINE = new Set([
   "GET /api/attendance/mine",
+  "GET /api/daily-tasks/mine",
   "GET /api/auth/login-employees",
   "GET /api/central-host/auth/me",
   "GET /api/central-host/devices/current",

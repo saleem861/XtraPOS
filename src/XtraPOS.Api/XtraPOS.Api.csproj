@@ -501,6 +501,9 @@
     <EmbeddedResource Include="Data\Shared\CustomerWhatsAppNumbers.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTasks.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTasks.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\StaffPay.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StaffPay.sql</LogicalName>
     </EmbeddedResource>
