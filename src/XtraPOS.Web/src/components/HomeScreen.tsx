@@ -463,7 +463,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     };
     if (tasksView === "follow" && isLead) return <DailyTasksFollowScreen session={session} onBack={back} />;
     if (tasksView === "setup" && isManager) return <DailyTasksSetupScreen session={session} onBack={back} />;
-    return <MyTasksScreen client={dailyTasks.client} outbox={dailyTasks.outbox} owner={dailyTasks.owner} initial={dailyTasks.mine} onBack={back} />;
+    return <MyTasksScreen client={dailyTasks.client} outbox={dailyTasks.outbox} owner={dailyTasks.owner} initial={dailyTasks.mine} onBack={back}
+      onInventory={onInventory || (canViewItems && canOpenInventory(user.permissions)) ? () => { setTasksView(null); if (onInventory) onInventory(); else openPos("inventory"); } : undefined} />;
   }
 
   if (showWhatsApp && canManageCustomers) {

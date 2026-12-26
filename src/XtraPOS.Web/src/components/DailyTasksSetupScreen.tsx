@@ -380,6 +380,7 @@ function TaskEditor({ task: initial, setup, definition, onCancel, onSave }: { ta
           <NumberInput label="الوزن في نسبة الإنجاز" value={task.weight} onChange={(weight) => set({ weight: weight ?? 0 })} />
           <label className="daily-field"><span>الاعتماد</span><select value={task.review ?? "none"} onChange={(event) => set({ review: event.target.value as TaskLine["review"], sample: task.sample || 20 })}>{REVIEW_KINDS.map((entry) => <option key={entry.kind} value={entry.kind}>{entry.label}</option>)}</select></label>
           {task.review === "sample" ? <NumberInput label="نسبة العينة" unit="%" value={task.sample} onChange={(sample) => set({ sample: Math.round(sample ?? 0) })} /> : null}
+          <label className="daily-field"><span>تُنفَّذ من شاشة</span><select value={task.link ?? ""} onChange={(event) => set({ link: event.target.value === "inventory" ? "inventory" : null })}><option value="">لا ربط</option><option value="inventory">الجرد (يظهر للموظف زر «فتح الجرد»)</option></select></label>
           {definition.sections.length ? <label className="daily-field"><span>القسم</span><select value={task.section ?? ""} onChange={(event) => set({ section: event.target.value || null })}><option value="">بلا قسم</option>{definition.sections.map((section) => <option key={section.key} value={section.key}>{section.name || "قسم بلا اسم"}</option>)}</select></label> : null}
         </div>
 

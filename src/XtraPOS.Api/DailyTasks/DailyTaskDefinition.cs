@@ -41,10 +41,11 @@ public sealed record TaskField(string? Key, string? Kind, string? Label, bool Re
     public bool IsFile => Kind is "photo" or "video";
 }
 
+/// <param name="Link">inventory: المهمة تُنفَّذ من شاشة «الجرد»، فيظهر للموظف زر يفتحها. null: لا ربط.</param>
 /// <param name="Review">none: لا اعتماد. all: كل تسليم. issue: ما فيه خلل أو تأخير. sample: نسبة Sample% عشوائية مع كل ما فيه خلل.</param>
 public sealed record TaskLine(
     Guid Key, string? Section, string? Title, string? Details, int Priority, decimal Weight, bool Hidden, TaskRepeat? Repeat, TaskTiming? Timing, int Grace, List<TaskField>? Fields,
-    string? Review = null, int Sample = 0);
+    string? Review = null, int Sample = 0, string? Link = null);
 
 /// <summary>ما يُحفظ في كل إصدار من النموذج. لا بند ثابت في البرنامج: كل شيء من هنا.</summary>
 public sealed record TaskDefinition(TaskAudience? Audience, List<TaskSection>? Sections, List<TaskLine>? Tasks)
@@ -117,7 +118,7 @@ public sealed record TaskDefinition(TaskAudience? Audience, List<TaskSection>? S
         if (task.Review == "sample" && task.Sample is < 1 or > 100) throw Bad("نسبة العينة من 1 إلى 100.");
         var section = sections.Any(entry => entry.Key == task.Section) ? task.Section : null;
         return new(task.Key, section, title, Text(task.Details, 1000), task.Priority, decimal.Round(task.Weight, 2), task.Hidden, repeat, timing, task.Grace, fields,
-            task.Review ?? "none", task.Review == "sample" ? task.Sample : 0);
+            task.Review ?? "none", task.Review == "sample" ? task.Sample : 0, task.Link == "inventory" ? task.Link : null);
     }
 
     private static TaskField Clean(TaskField field, Func<string, DailyTaskException> bad)

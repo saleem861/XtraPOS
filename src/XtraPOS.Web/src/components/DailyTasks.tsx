@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ClipboardList, Clock, CloudUpload, Plus, Undo2, Users, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, ClipboardList, Clock, CloudUpload, Plus, Undo2, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createDailyTasksClient, DailyTaskError, type DailyTask, type DailyTasksClient, type FieldValue, type FieldValues, type MyTasks, type TaskAct, type TaskField } from "../api/dailyTasks";
 import { addDays, clock12, weekday } from "../attendance/attendanceRules";
@@ -79,7 +79,7 @@ export function DailyTasksCard({ mine, onOpen }: { mine: MyTasks; onOpen: () => 
 }
 
 /** «مهامي اليومية»: مهام الوردية الحالية، والأيام السابقة والقادمة من السهمين. */
-export function MyTasksScreen({ client, outbox, owner, initial, onBack }: { client: DailyTasksClient; outbox: TaskOutbox; owner: string; initial: MyTasks | null; onBack: () => void }) {
+export function MyTasksScreen({ client, outbox, owner, initial, onBack, onInventory }: { client: DailyTasksClient; outbox: TaskOutbox; owner: string; initial: MyTasks | null; onBack: () => void; onInventory?: () => void }) {
   const [data, setData] = useState<MyTasks | null>(initial);
   const [error, setError] = useState("");
   const [cut, setCut] = useState(false);
@@ -231,7 +231,7 @@ export function MyTasksScreen({ client, outbox, owner, initial, onBack }: { clie
         ))}
       </ul>
       {opened ? (
-        <TaskDialog key={opened.id} task={opened} day={data!.day} timeZone={data!.timeZone} now={data!.now} busy={busy !== null} queued={box.acts.find((act) => act.item === opened.id)}
+        <TaskDialog key={opened.id} task={opened} day={data!.day} timeZone={data!.timeZone} now={data!.now} busy={busy !== null} queued={box.acts.find((act) => act.item === opened.id)} onInventory={onInventory}
           media={{
             files: opened.files ?? [], pending: box.files.filter((file) => file.item === opened.id), load: (id, thumb) => client.file(id, thumb),
             add: async (field, captured) => {
@@ -296,8 +296,8 @@ function TaskRow({ task, day, timeZone, now, busy, queued, onForget, onOpen, onA
   );
 }
 
-function TaskDialog({ task, day, timeZone, now, busy, queued, media, onClose, onAct }: {
-  task: DailyTask; day: string; timeZone: string; now: string; busy: boolean; queued?: QueuedAct; media: MediaPort; onClose: () => void; onAct: (input: Omit<TaskAct, "key" | "version">) => Promise<string>;
+function TaskDialog({ task, day, timeZone, now, busy, queued, media, onClose, onAct, onInventory }: {
+  task: DailyTask; day: string; timeZone: string; now: string; busy: boolean; queued?: QueuedAct; media: MediaPort; onClose: () => void; onInventory?: () => void; onAct: (input: Omit<TaskAct, "key" | "version">) => Promise<string>;
 }) {
   const [values, setValues] = useState<FieldValues>(() => queued?.values ?? typedValues(task.id!, task.version) ?? task.values);
   const [saved, setSaved] = useState(() => JSON.stringify(task.values));
@@ -344,6 +344,8 @@ function TaskDialog({ task, day, timeZone, now, busy, queued, media, onClose, on
       <div className="daily-dialog">
         <p className="daily-task-facts"><span><Clock aria-hidden="true" />{dueText(task, day, timeZone)}</span><TaskState task={task} /></p>
         {task.details ? <p className="daily-details">{task.details}</p> : null}
+        {/* المهمة تُنفَّذ من «الجرد»: ما عُبّئ هنا يبقى محفوظاً على الجهاز حتى يعود. */}
+        {task.link === "inventory" && onInventory && can ? <button type="button" className="ghost-button daily-link" disabled={busy} onClick={onInventory}><ClipboardCheck aria-hidden="true" />فتح الجرد</button> : null}
         {task.reason ? <p className="daily-details">سبب التعذر: {task.reason}</p> : null}
         {task.reviewNote ? <p className="attendance-notice is-waiting">{task.reviewedBy}: {task.reviewNote}</p> : null}
         {can && !unable ? shownFields(task.fields, values).map((field) => (

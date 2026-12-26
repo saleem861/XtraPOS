@@ -404,6 +404,41 @@ public sealed class DailyTaskFlowTests
     }
 
     [Fact]
+    public async Task The_report_counts_a_period_for_the_leads_branches_and_lists_rows_for_export()
+    {
+        if (await OpenAsync("TasksReport") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller, Other]), Line("تنظيف"), Line("ترتيب") with { Review = "all" }));
+        var mine = await desk.TasksAsync(SellerActor);
+        await desk.TasksAsync(OtherActor);
+        await desk.ActAsync(SellerActor, mine.Single(task => task.GetProperty("title").GetString() == "تنظيف"), "done");
+        await desk.ActAsync(SellerActor, mine.Single(task => task.GetProperty("title").GetString() == "ترتيب"), "done");
+        Task<JsonElement> ReportAsync(PosDeviceContext actor, bool all, Guid? employee = null, bool detail = false, DateOnly? from = null) =>
+            desk.RunAsync(service => service.ReportAsync(actor, all, from, null, null, employee, null, null, detail, CancellationToken.None));
+
+        var report = await ReportAsync(ManagerActor, true, detail: true);
+        var totals = report.GetProperty("totals");
+        // ليث لم يداوم ولم يعمل شيئاً: مهامه خارج الأرقام، ويُذكر عددها، وتبقى في التصدير.
+        Assert.Equal((2, 1, 1, 0, 2), (totals.GetProperty("due").GetInt32(), totals.GetProperty("done").GetInt32(), totals.GetProperty("waiting").GetInt32(), totals.GetProperty("missed").GetInt32(), report.GetProperty("away").GetInt32()));
+        Assert.Equal(50m, totals.GetProperty("completion").GetDecimal());
+        Assert.Equal(JsonValueKind.Null, totals.GetProperty("quality").ValueKind);
+        Assert.Equal(2, report.GetProperty("rows").EnumerateArray().Count(row => row.GetProperty("away").GetBoolean()));
+        Assert.Equal("سامي", Assert.Single(report.GetProperty("people").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Equal(2, report.GetProperty("tasks").GetArrayLength());
+
+        // بدأ ليث العمل: صارت مهامه محسوبة عليه، وهو الأقل إنجازاً فيأتي أولاً.
+        await desk.ActAsync(OtherActor, (await desk.TasksAsync(OtherActor)).First(task => task.GetProperty("title").GetString() == "تنظيف"), "unable", reason: "لا ماء");
+        var both = await ReportAsync(ManagerActor, true);
+        Assert.Equal(["ليث", "سامي"], both.GetProperty("people").EnumerateArray().Select(person => person.GetProperty("name").GetString()));
+        Assert.Equal((4, 25m, 1), (both.GetProperty("totals").GetProperty("due").GetInt32(), both.GetProperty("totals").GetProperty("completion").GetDecimal(), both.GetProperty("totals").GetProperty("unable").GetInt32()));
+        Assert.Equal(JsonValueKind.Null, both.GetProperty("rows").ValueKind);
+        Assert.Equal(2, (await ReportAsync(ManagerActor, true, Seller)).GetProperty("totals").GetProperty("due").GetInt32());
+        // المشرف يرى فروعه فقط.
+        Assert.Equal("ليث", Assert.Single((await ReportAsync(OtherActor, false)).GetProperty("people").EnumerateArray()).GetProperty("name").GetString());
+        Assert.Contains("92", (await desk.FailsAsync(() => ReportAsync(ManagerActor, true, from: DateOnly.FromDateTime(DateTime.UtcNow).AddDays(-200)))).Message);
+    }
+
+    [Fact]
     public async Task A_single_device_without_a_central_keeps_the_tasks_in_its_own_database()
     {
         if (await FollowerCentralDatabase.CreateAsync("TasksAlone") is not { } login) return;

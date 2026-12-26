@@ -34,6 +34,7 @@ export interface DailyTask {
   title: string;
   details: string | null;
   section: string | null;
+  link?: "inventory" | null;
   priority: number;
   weight: number;
   status: TaskStatus;
@@ -89,6 +90,25 @@ export interface UrgentTask { key: string; title: string; details?: string; empl
 
 export interface Named { id: string; name: string }
 
+/** null: «لا ينطبق»، لا صفر. الأعداد بالمهام، والنسب بالأوزان. */
+export interface TaskRates {
+  due: number; done: number; onTime: number; late: number; missed: number; waiting: number; returned: number; unable: number; exempt: number; issues: number; delivered: number; reviewed: number;
+  completion: number | null; commitment: number | null; quality: number | null; coverage: number | null;
+}
+export interface ReportGroup { key: string; name: string; branch: string | null; rates: TaskRates }
+export interface ReportRow {
+  day: string; branch: string; employee: string | null; title: string; template: string | null; priority: number; weight: number; status: DailyTask["status"]; review: DailyTask["review"];
+  late: boolean; issue: boolean; away: boolean; dueAt: string | null; finishedAt: string | null; doneBy: string | null; reason: string | null; reviewedBy: string | null; reviewNote: string | null;
+}
+export interface TaskReport {
+  enabled: boolean; from: string; to: string; today: string; timeZone: string; maxDays: number; attendance: boolean;
+  branches: Named[]; staff: Named[]; templates: Named[]; totals: TaskRates;
+  /** مهام من لم يداوم: خارج الأرقام. */
+  away: number;
+  people: ReportGroup[]; tasks: ReportGroup[]; days: ReportGroup[]; rows: ReportRow[] | null;
+}
+export interface ReportFilter { from?: string; to?: string; branch?: string; employee?: string; priority?: string; template?: string }
+
 export interface FollowedDay {
   enabled: boolean;
   now: string;
@@ -131,6 +151,8 @@ export interface TaskLine {
   fields: TaskField[];
   review?: "none" | "all" | "issue" | "sample" | null;
   sample?: number;
+  /** الشاشة التي تُنفَّذ منها المهمة: يظهر للموظف زر يفتحها. */
+  link?: "inventory" | null;
 }
 export interface TaskSection { key: string; name: string }
 export interface TaskDefinition { audience: TaskAudience; sections: TaskSection[]; tasks: TaskLine[] }
@@ -219,6 +241,10 @@ export function createDailyTasksClient(session: DeviceSession) {
     answerShift: (input: { key: string; day: string }) => call<MyTasks>("/shift", "POST", input),
     urgent: (task: UrgentTask) => call<FollowedDay>("/manage/urgent", "POST", task),
     day: (day?: string) => call<FollowedDay>(`/manage/day${day ? `?day=${day}` : ""}`),
+    report: (filter: ReportFilter, detail = false) => {
+      const query = new URLSearchParams(Object.entries({ ...filter, ...(detail ? { detail: "true" } : {}) }).filter((entry): entry is [string, string] => !!entry[1]));
+      return call<TaskReport>(`/manage/report${query.size ? `?${query}` : ""}`);
+    },
     events: (id: string) => call<{ events: TaskEvent[] }>(`/manage/items/${id}/events`),
     setup: () => call<TaskSetup>("/manage/setup"),
     saveSettings: (settings: TaskSettings) => call<TaskSetup>("/manage/settings", "PUT", settings),
