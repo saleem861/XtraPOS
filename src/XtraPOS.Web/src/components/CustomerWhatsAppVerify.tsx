@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { MessageCircle } from "lucide-react";
 import QRCode from "qrcode";
 import { deviceHeaders } from "../api/client";
+import { createDeviceSettingsClient, CUSTOMER_DISPLAY_ENABLED, settingValue } from "../api/deviceSettings";
+import { customerDisplayChannel, isCustomerDisplayOpen, openCustomerDisplay, type CustomerVerifyMessage } from "../customerDisplay/customerDisplay";
 import type { DeviceSession } from "../types/setup";
 import { nextWhatsAppPollMs, whatsAppWaitQuery } from "../membership/whatsAppEntry";
 import "./purchases.css";
@@ -65,6 +67,55 @@ export function CustomerWhatsAppVerify({ session, onVerified, onAvailable }: {
   );
 }
 
+/** الرمز نفسه على شاشة الزبون. إن كانت مفعّلة لهذه النقطة وغير مفتوحة تُفتح، وإن منعها المتصفح يظهر زر لفتحها. */
+function useVerifyOnCustomerDisplay(session: DeviceSession, qr: string) {
+  const [shown, setShown] = useState(false);
+  const [canOpen, setCanOpen] = useState(false);
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const qrRef = useRef(qr);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel !== "function") return undefined;
+    let stop = false;
+    const channel = new BroadcastChannel(customerDisplayChannel);
+    channelRef.current = channel;
+    channel.onmessage = (event: MessageEvent<{ type?: string }>) => {
+      if (event.data?.type !== "hello") return;
+      setShown(true);
+      if (qrRef.current) channel.postMessage({ type: "verify", qr: qrRef.current } satisfies CustomerVerifyMessage);
+    };
+    void (async () => {
+      try {
+        if (await isCustomerDisplayOpen() || stop) return;
+        const current = await createDeviceSettingsClient(session).current();
+        if (stop || !settingValue(current.settings, CUSTOMER_DISPLAY_ENABLED)) return;
+        setCanOpen(true);
+        await openCustomerDisplay();
+      } catch {
+        // دون إعدادات النقطة: الرمز على شاشة الموظف يكفي.
+      }
+    })();
+    return () => {
+      stop = true;
+      channel.postMessage({ type: "verify", qr: "" } satisfies CustomerVerifyMessage);
+      channel.close();
+      channelRef.current = null;
+    };
+  }, [session]);
+
+  useEffect(() => {
+    qrRef.current = qr;
+    channelRef.current?.postMessage({ type: "verify", qr } satisfies CustomerVerifyMessage);
+  }, [qr]);
+
+  return {
+    shown,
+    canOpen: canOpen && !shown,
+    /** ترحيب لحظي يؤكد للزبون وصول رسالته. */
+    welcome: () => channelRef.current?.postMessage({ type: "welcome", name: "" }),
+  };
+}
+
 function VerifyDialog({ session, onClose, onVerified }: {
   session: DeviceSession;
   onClose: () => void;
@@ -75,7 +126,12 @@ function VerifyDialog({ session, onClose, onVerified }: {
   const [started, setStarted] = useState<StartedCode | null>(null);
   const [image, setImage] = useState("");
   const verified = useRef(onVerified);
-  verified.current = onVerified;
+  const dead = phase === "expired" || phase === "error" || phase === "noNumber";
+  const display = useVerifyOnCustomerDisplay(session, dead ? "" : image);
+  verified.current = (phone, id) => {
+    display.welcome();
+    onVerified(phone, id);
+  };
 
   useEffect(() => {
     let stop = false;
@@ -115,7 +171,7 @@ function VerifyDialog({ session, onClose, onVerified }: {
         const response = await fetch("/api/customers/whatsapp-verification", { ...request, method: "POST" });
         if (!response.ok) throw new Error("start");
         const code = await response.json() as StartedCode;
-        const qr = await QRCode.toDataURL(code.link, { margin: 1, width: 480 });
+        const qr = await QRCode.toDataURL(code.link, { margin: 1, width: 960 });
         if (stop) return;
         setStarted(code);
         setImage(qr);
@@ -131,7 +187,6 @@ function VerifyDialog({ session, onClose, onVerified }: {
     };
   }, [session, round]);
 
-  const dead = phase === "expired" || phase === "error" || phase === "noNumber";
   return (
     <div className="purchase-dialog-backdrop" role="presentation">
       <div className="purchase-dialog customer-whatsapp-dialog" role="dialog" aria-modal="true" aria-labelledby="customer-whatsapp-title">
@@ -141,6 +196,8 @@ function VerifyDialog({ session, onClose, onVerified }: {
             <p>يمسح الزبون الرمز بكاميرا هاتفه، ثم يضغط إرسال في واتساب.</p>
             <img src={image} alt="رمز واتساب للزبون" />
             <p className="customer-whatsapp-code" dir="ltr">{started?.code}</p>
+            {display.shown ? <p>الرمز ظاهر أيضاً على شاشة الزبون.</p> : null}
+            {display.canOpen ? <button type="button" onClick={() => void openCustomerDisplay()}>فتح شاشة الزبون</button> : null}
           </>
         ) : null}
         <p role="status" className={dead ? "form-error" : "customer-whatsapp-status"}>{phaseText[phase]}</p>

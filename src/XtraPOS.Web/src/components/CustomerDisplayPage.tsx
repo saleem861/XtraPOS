@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { customerDisplayChannel, THANKS_SECONDS, WELCOME_MS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
+import { customerDisplayChannel, THANKS_SECONDS, VERIFY_STALE_MS, WELCOME_MS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { fillCustomerScreen } from "../customerDisplay/posWindowPlacement";
 import { membershipDisplayUpdate } from "../membership/membershipDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
@@ -25,6 +25,9 @@ export function CustomerDisplayPage() {
   // ترحيب كبير لحظة وصول رسالة الزبون (قرار المالك 25 ديسمبر 2026): يظهر لحظات ويختفي وحده.
   const [welcome, setWelcome] = useState<{ name: string; at: number } | null>(null);
 
+  // رمز واتساب لتحقق زبون جديد أو زبون يُعدَّل: يملأ الشاشة حتى يتحقق الزبون أو يغلق الموظف النافذة.
+  const [verify, setVerify] = useState<{ qr: string; at: number } | null>(null);
+
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
@@ -40,6 +43,7 @@ export function CustomerDisplayPage() {
         setCardQr(event.data.card ?? "");
         setLinkOffer(Boolean(event.data.link));
       }
+      if (event.data?.type === "verify") setVerify(event.data.qr ? { qr: event.data.qr, at: Date.now() } : null);
       if (event.data?.type === "welcome") {
         const name = (event.data.name ?? "").trim();
         // الاسم يصل بعد الترحيب بلحظة: يُكمَّل على الترحيب الظاهر ولا تبدأ مدته من جديد.
@@ -137,6 +141,12 @@ export function CustomerDisplayPage() {
     return () => window.clearTimeout(timer);
   }, [welcome]);
 
+  useEffect(() => {
+    if (!verify) return;
+    const timer = window.setTimeout(() => setVerify(null), VERIFY_STALE_MS);
+    return () => window.clearTimeout(timer);
+  }, [verify]);
+
   const shown: CustomerDisplayState = state.phase === "thanks" && now - state.at > THANKS_SECONDS * 1000
     ? { phase: "idle", business: state.business, branch: state.branch, memberQr: "" }
     : state;
@@ -187,6 +197,17 @@ export function CustomerDisplayPage() {
               </div>
             </div>
           ) : null}
+        </div>
+      ) : null}
+      {verify ? (
+        <div className="cd-member cd-link cd-verify" role="dialog" aria-label="التحقق بالواتساب">
+          <h2>تحقق من رقمك بالواتساب</h2>
+          <div className="cd-link-target">
+            <span className="cd-link-arrow is-left" aria-hidden="true">▶</span>
+            <img src={verify.qr} alt="رمز التحقق بالواتساب للزبون" />
+            <span className="cd-link-arrow is-right" aria-hidden="true">◀</span>
+          </div>
+          <p>امسح الرمز بكاميرا هاتفك، ثم اضغط إرسال في واتساب</p>
         </div>
       ) : null}
       {!fullscreen ? (

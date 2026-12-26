@@ -85,6 +85,12 @@
 @keyframes cd-link-nudge-right { 0%, 100% { transform: translateX(1.6vw); } 50% { transform: translateX(-0.4vw); } }
 @media (prefers-reduced-motion: reduce) { .cd-link-target img, .cd-link-arrow { animation: none; } }
 
+/* 26 ديسمبر: رمز تحقق الزبون الجديد أو المعدَّل: أكبر ما يمكن ليُمسح من بعيد، ويغطي كل ما تحته كي لا يُمسح رمز آخر. */
+.cd-verify { z-index: 4; background: #eaf1f8; }
+.cd-verify h2 { color: #0f7a45; }
+.cd-verify .cd-link-target img { width: min(64vh, 60vw); height: min(64vh, 60vw); }
+.cd-verify p { font-size: 4.4vh; font-weight: 700; color: #17324d; }
+
 .cd-fullscreen { position: absolute; left: 50%; top: 2.2vh; transform: translateX(-50%); z-index: 5; min-height: 44px; padding: 0 18px; border: 1px solid #c9d7e8; border-radius: 10px; background: rgb(255 255 255 / 85%); color: #0b3f6b; font: inherit; font-weight: 700; cursor: pointer; }
 
 /* 8 ديسمبر: بطاقتا العضوية والإنترنت بمكان محجوز في التخطيط (أسفل عمود المطلوب، أو تحت الترحيب). */

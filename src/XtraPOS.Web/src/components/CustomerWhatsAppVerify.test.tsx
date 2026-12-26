@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { CustomerWhatsAppVerify } from "./CustomerWhatsAppVerify";
+import { CustomerDisplayPage } from "./CustomerDisplayPage";
 import { NewCustomerScreen } from "./NewCustomerScreen";
 
 const session = { deviceId: "device", deviceToken: "token" } as DeviceSession;
@@ -58,6 +59,27 @@ describe("تحقق الزبون برسالة واتساب", () => {
     await tick(10);
     expect(screen.queryByRole("button", { name: "تحقق بالواتساب" })).toBeNull();
   });
+
+  it("shows the same code on the customer display and removes it when the employee closes", async () => {
+    server({ views: [{ status: "Pending" }] });
+    render(<CustomerDisplayPage />);
+    render(<CustomerWhatsAppVerify session={session} onVerified={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "تحقق بالواتساب" }));
+    const onDisplay = await screen.findByAltText("رمز التحقق بالواتساب للزبون");
+    expect(onDisplay.getAttribute("src")).toBe(screen.getByAltText("رمز واتساب للزبون").getAttribute("src"));
+    expect(await screen.findByText("الرمز ظاهر أيضاً على شاشة الزبون.", {}, { timeout: 7000 })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "إغلاق" }));
+    await vi.waitFor(() => expect(screen.queryByAltText("رمز التحقق بالواتساب للزبون")).toBeNull());
+  }, 10_000);
+
+  it("greets the customer on the display once the message arrives", async () => {
+    server({ views: [{ status: "Verified", phoneE164: "+970591111111", verificationId: "code-id" }] });
+    render(<CustomerDisplayPage />);
+    render(<CustomerWhatsAppVerify session={session} onVerified={() => undefined} />);
+    fireEvent.click(await screen.findByRole("button", { name: "تحقق بالواتساب" }));
+    expect(await screen.findByRole("status", { name: "ترحيب بالزبون" }, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByAltText("رمز التحقق بالواتساب للزبون")).toBeNull();
+  }, 10_000);
 
   it("offers a new code when the old one expires and survives a lost connection", async () => {
     vi.useFakeTimers();
