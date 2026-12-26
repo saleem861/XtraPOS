@@ -349,3 +349,7 @@ html.is-phone .daily-settings .daily-settings-save { justify-self: stretch; }
 @media (max-width: 420px) { .daily-line-tools .daily-tool { width: 42px; height: 42px; } }
 /* phone.css يعطي كل زر touch-action: manipulation، فكان المتصفح يمرر الصفحة ويقطع السحب من المقبض على الهاتف. */
 html.is-phone .daily-line .daily-grip { touch-action: none; }
+.daily-tool.is-copied { border-color: #067647; background: #067647; color: #fff; }
+.daily-tool.is-copied svg { animation: daily-copied 0.35s ease-out; }
+@keyframes daily-copied { from { transform: scale(0.4); opacity: 0; } 60% { transform: scale(1.25); } to { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .daily-tool.is-copied svg { animation: none; } }

@@ -386,24 +386,45 @@ describe("templates", () => {
     expect(first()).toContain("تنظيف الرفوف");
   });
 
-  it("copies a task and pastes it after it, into a section, and into another template", async () => {
+  it("copies a task with a mark on its button, and pastes it after a task and into another template", async () => {
     api(() => ({ body: setup() }));
     const view = render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
     await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
     expect(screen.queryByRole("button", { name: /^لصق/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "نسخ تفقد الزجاج" }));
-    expect(screen.getByRole("status").textContent).toContain("نُسخت «تفقد الزجاج»");
+    // الإشارة على الزر نفسه: يصير علامة صح لثوانٍ، بلا رسالة.
+    expect(screen.getByRole("button", { name: "تم نسخ تفقد الزجاج" }).className).toContain("is-copied");
+    expect(screen.queryByRole("status")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "نسخ تفقد الزجاج" })).toBeTruthy(), { timeout: 4000 });
     await userEvent.click(screen.getByRole("button", { name: "لصق بعد تنظيف الرفوف" }));
     const labels = () => screen.getAllByRole("button", { name: /^ترتيب/ }).map((grip) => grip.getAttribute("aria-label")!.replace(/^ترتيب (.*): .*$/, "$1"));
     expect(labels().slice(0, 4)).toEqual(["تنظيف الأرضية والكاونتر والرصيف", "تنظيف الرفوف", "تفقد الزجاج", "تفقد الزجاج"]);
-    await userEvent.click(screen.getByRole("button", { name: "لصق المهمة المنسوخة في النواقص" }));
-    expect(labels().filter((title) => title === "تفقد الزجاج")).toHaveLength(3);
-    // نموذج آخر جديد: المنسوخة باقية على الجهاز، وتُلصق بلا قسم لأن قسمها ليس فيه.
+    // نموذج آخر جديد: المنسوخة باقية على الجهاز، وتأتي بقسمها.
     view.unmount();
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
     await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
     await userEvent.click(screen.getByRole("button", { name: "لصق «تفقد الزجاج»" }));
     expect(labels()).toEqual(["تفقد الزجاج"]);
+    expect(screen.getByText(/^الفحص · كل يوم/)).toBeTruthy();
+  });
+
+  it("lists the tasks in one order with the section in the details, and sets the section on the task", async () => {
+    api(() => ({ body: setup() }));
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    expect(screen.getAllByRole("list")).toHaveLength(1);
+    expect(screen.queryByLabelText("اسم القسم")).toBeNull();
+    expect(screen.getByText(/^التنظيف والترتيب · كل يوم · أول 60 دقيقة/)).toBeTruthy();
+    // الرفع لا يغيّر قسم المهمة.
+    await userEvent.click(screen.getByRole("button", { name: "رفع تفقد الزجاج" }));
+    expect(within(screen.getAllByRole("listitem")[1]).getByText(/^الفحص · /)).toBeTruthy();
+    await userEvent.click(screen.getByText("تفقد الزجاج"));
+    const section = within(screen.getByRole("dialog")).getByLabelText("القسم (اختياري)") as HTMLInputElement;
+    expect(section.value).toBe("الفحص");
+    await userEvent.clear(section);
+    await userEvent.type(section, "الواجهة");
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /حفظ|تم/ }));
+    expect(within(screen.getAllByRole("listitem")[1]).getByText(/^الواجهة · /)).toBeTruthy();
   });
 
   it("reorders tasks from the keyboard", async () => {

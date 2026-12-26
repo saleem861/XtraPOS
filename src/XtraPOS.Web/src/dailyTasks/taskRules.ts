@@ -214,14 +214,14 @@ export const blankDefinition = (): TaskDefinition => ({ audience: { mode: "Each"
 /** نسخة مستقلة: مفاتيح جديدة حتى لا تختلط نتائجها بنتائج الأصل. */
 export const copyDefinition = (definition: TaskDefinition): TaskDefinition => ({ ...structuredClone(definition), tasks: structuredClone(definition.tasks).map((task) => ({ ...task, key: newKey() })) });
 
-/** ينقل المهمة قبل مهمة أخرى، وتأخذ قسمها. */
+/** ينقل المهمة إلى مكان مهمة أخرى. قسمها يبقى لها: القسم صفة في المهمة، لا مكان في القائمة (المالك 26 ديسمبر). */
 export function moveTask(tasks: TaskLine[], key: string, target: string): TaskLine[] {
   const from = tasks.findIndex((task) => task.key === key);
   const to = tasks.findIndex((task) => task.key === target);
   if (from < 0 || to < 0 || from === to) return tasks;
   const next = [...tasks];
   const [moved] = next.splice(from, 1);
-  next.splice(to, 0, { ...moved, section: tasks[to].section });
+  next.splice(to, 0, moved);
   return next;
 }
 
@@ -233,35 +233,41 @@ export const passedMiddle = (from: number, to: number, y: number, top: number, h
 
 const COPIED_TASK = "xtrapos.tasks.copiedTask";
 
+/** section: اسم القسم، لأن مفتاحه يخص النموذج الذي نُسخت منه. */
+export interface CopiedTask { task: TaskLine; section: string | null }
+
 /** المهمة المنسوخة تبقى على هذا الجهاز، فتُلصق في نموذج آخر أو في نموذج جديد. */
-export function copiedTask(): TaskLine | null {
+export function copiedTask(): CopiedTask | null {
   try {
-    const task = JSON.parse(localStorage.getItem(COPIED_TASK) ?? "null") as TaskLine | null;
-    return task && typeof task.title === "string" && Array.isArray(task.fields) ? task : null;
+    const saved = JSON.parse(localStorage.getItem(COPIED_TASK) ?? "null") as CopiedTask | null;
+    return saved?.task && typeof saved.task.title === "string" && Array.isArray(saved.task.fields) ? saved : null;
   } catch {
     return null;
   }
 }
 
-export function copyTask(task: TaskLine): void {
-  try { localStorage.setItem(COPIED_TASK, JSON.stringify(task)); } catch { /* التخزين ممتلئ أو ممنوع: يبقى النسخ في الشاشة المفتوحة فقط. */ }
+export function copyTask(copied: CopiedTask): void {
+  try { localStorage.setItem(COPIED_TASK, JSON.stringify(copied)); } catch { /* التخزين ممتلئ أو ممنوع: يبقى النسخ في الشاشة المفتوحة فقط. */ }
 }
 
-/**
- * نسخة مستقلة بمفتاح جديد، فلا تختلط نتائجها بنتائج الأصل. after: تأتي بعد هذه المهمة وفي قسمها، وإلا في آخر القسم المطلوب.
- * القسم غير الموجود في هذا النموذج يصير «بلا قسم».
- */
-export function pasteTask(definition: TaskDefinition, copied: TaskLine, section: string | null, after?: string): TaskLine[] {
-  const tasks = orderedTasks(definition);
-  const index = after ? tasks.findIndex((task) => task.key === after) : -1;
-  const wanted = index >= 0 ? tasks[index].section : section;
-  const task: TaskLine = { ...structuredClone(copied), key: newKey(), section: definition.sections.some((entry) => entry.key === wanted) ? wanted : null };
-  return index >= 0 ? [...tasks.slice(0, index + 1), task, ...tasks.slice(index + 1)] : [...tasks, task];
+export const sectionName = (definition: TaskDefinition, key: string | null) => definition.sections.find((section) => section.key === key)?.name || null;
+
+/** المهمة في القسم المسمى: يُستعمل الموجود بالاسم نفسه، وإلا يُنشأ. والأقسام التي لم تبق فيها مهمة تُحذف. */
+export function withSection(definition: TaskDefinition, tasks: TaskLine[], key: string, name: string | null): TaskDefinition {
+  const wanted = name?.trim() || null;
+  const found = wanted ? definition.sections.find((section) => section.name.trim() === wanted) ?? { key: newFieldKey(), name: wanted } : null;
+  const next = tasks.map((task) => (task.key === key ? { ...task, section: found?.key ?? null } : task));
+  const sections = found && !definition.sections.includes(found) ? [...definition.sections, found] : definition.sections;
+  return { ...definition, sections: sections.filter((section) => next.some((task) => task.section === section.key)), tasks: next };
 }
 
-/** المهام بترتيب ظهورها: بلا قسم أولاً، ثم الأقسام بترتيبها. */
-export const orderedTasks = (definition: TaskDefinition): TaskLine[] =>
-  [null, ...definition.sections.map((section) => section.key)].flatMap((key) => definition.tasks.filter((task) => (definition.sections.some((section) => section.key === task.section) ? task.section : null) === key));
+/** نسخة مستقلة بمفتاح جديد، فلا تختلط نتائجها بنتائج الأصل. after: تأتي بعد هذه المهمة، وإلا في آخر القائمة. */
+export function pasteTask(definition: TaskDefinition, copied: CopiedTask, after?: string): TaskDefinition {
+  const index = after ? definition.tasks.findIndex((task) => task.key === after) : -1;
+  const task: TaskLine = { ...structuredClone(copied.task), key: newKey(), section: null };
+  const tasks = index >= 0 ? [...definition.tasks.slice(0, index + 1), task, ...definition.tasks.slice(index + 1)] : [...definition.tasks, task];
+  return withSection(definition, tasks, task.key, copied.section);
+}
 
 /** بداية جاهزة من أمثلة المواصفات. تُفتح في المحرر ولا تُحفظ إلا بعد مراجعة المدير. */
 export function exampleDefinition(): TaskDefinition {
