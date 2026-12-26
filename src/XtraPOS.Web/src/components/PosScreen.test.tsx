@@ -1069,10 +1069,12 @@ describe("POS cashier screen", () => {
     expect(screen.queryByLabelText("رفض التحقق: تسعير أدنى")).toBeNull();
   });
 
-  it("treats «إتمام البيع» after «متابعة البيع» on a required check as a refusal and opens payment at one tier lower", async () => {
+  it("steps the price down at «متابعة البيع», and «إتمام البيع» keeps manual and shown prices unchanged", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
     const pricingCalls: string[] = [];
+    let releaseLower = () => {};
+    const lowerReady = new Promise<void>((resolve) => { releaseLower = resolve; });
     const events: { outcome: string }[] = [];
     const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "محل تجاري", priceCode: "Dealer", variableValueDiscountPercent: 30, isActive: true };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -1088,6 +1090,7 @@ describe("POS cashier screen", () => {
         pricingCalls.push(path);
         const itemId = path.split("/api/pricing/items/")[1]?.split("/")[0] ?? "";
         const lower = path.includes("stepDown=true");
+        if (lower) await lowerReady;
         return json({ itemId, priceTypeId: lower ? "p2" : "p1", priceTypeCode: lower ? "MajorCustomer" : "Dealer", resolvedPrice: lower ? 18 : 15, basePrice: 20, priceSource: "CentralDefault" });
       }
       if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
@@ -1108,10 +1111,27 @@ describe("POS cashier screen", () => {
     await cashier.click(within(dialog).getByRole("button", { name: "متابعة البيع" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull());
 
+    // البائع يعدّل السعر يدوياً والتسعير الأدنى ما زال جارياً: التعديل لا يضيع.
+    await waitFor(() => expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true));
+    const total = () => document.querySelector(".pos-col-total .pos-money-value, .pos-col-total button")?.textContent ?? "";
+    await cashier.click(document.querySelector<HTMLElement>(".pos-col-price button")!);
+    const editor = await screen.findByRole("dialog", { name: /سعر/ });
+    expect(editor).toBeTruthy();
+    await cashier.keyboard("12{Enter}");
+    await waitFor(() => expect(total()).toContain("12"));
+    releaseLower();
+    expect(await screen.findByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
+    expect(total()).toContain("12");
+    await cashier.type(screen.getByLabelText("رقم الصنف"), "#224{Enter}");
+    await waitFor(() => expect(document.querySelectorAll(".pos-col-total button")).toHaveLength(2));
+    expect(document.querySelectorAll(".pos-col-total button")[1]?.textContent).toContain("18");
+
+    const callsBefore = pricingCalls.length;
     await cashier.click(screen.getByRole("button", { name: /إتمام البيع/ }));
-    expect(await screen.findByRole("dialog", { name: "إتمام البيع" })).toBeTruthy();
+    const payment = await screen.findByRole("dialog", { name: "إتمام البيع" });
+    expect(payment.querySelector(".pos-checkout-total")?.textContent).toContain("30");
+    expect(pricingCalls).toHaveLength(callsBefore);
     expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull();
-    expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true);
     expect(screen.getByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
     await waitFor(() => expect(events.map((event) => event.outcome)).toEqual(["Shown", "Refused"]));
   });
