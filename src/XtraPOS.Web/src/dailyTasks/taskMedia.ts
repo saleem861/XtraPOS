@@ -18,8 +18,23 @@ function jpeg(source: CanvasImageSource, width: number, height: number, side: nu
   return canvas.toDataURL("image/jpeg", quality).split(",")[1];
 }
 
+/**
+ * الخادم لا يقبل طلباً فوق 1 ميغابايت، وصورة هاتف حديث قد تتجاوزه. الصورة تبقى دون 600 كيلوبايت
+ * (800 ألف حرف base64) فيمر الطلب مع المصغّرة: تُجرَّب الجودة الأعلى أولاً ثم الأصغر فالأصغر.
+ */
+export const PHOTO_BASE64_LIMIT = 800_000;
+const PHOTO_STEPS: readonly (readonly [side: number, quality: number])[] = [[PHOTO_SIDE, 0.8], [PHOTO_SIDE, 0.65], [1280, 0.7], [1280, 0.55], [1024, 0.6], [800, 0.6], [640, 0.5]];
+export function smallEnough(make: (side: number, quality: number) => string, limit = PHOTO_BASE64_LIMIT): string {
+  let data = "";
+  for (const [side, quality] of PHOTO_STEPS) {
+    data = make(side, quality);
+    if (data.length <= limit) return data;
+  }
+  return data;
+}
+
 export const photoOf = (source: CanvasImageSource, width: number, height: number): Captured => ({
-  data: jpeg(source, width, height, PHOTO_SIDE, 0.8), type: "image/jpeg", thumb: jpeg(source, width, height, THUMB_SIDE, 0.7), video: false,
+  data: smallEnough((side, quality) => jpeg(source, width, height, side, quality)), type: "image/jpeg", thumb: jpeg(source, width, height, THUMB_SIDE, 0.7), video: false,
 });
 
 export async function photoFromFile(file: File): Promise<Captured> {
