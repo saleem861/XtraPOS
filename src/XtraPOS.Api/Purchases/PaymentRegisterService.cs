@@ -244,10 +244,11 @@ public sealed class PaymentRegisterService(
         await using var command = scope.Command(
             DrawerRowsSql(
                 "CashExpenses", "ExpenseID", "SpentAt", reversible ? "ReversalOfExpenseID" : null,
-                "AND e.DestinationID <> @supplier" + (salaryAdvances ? "" : " AND e.DestinationID <> @advance") + " " + scope.BranchClause("e.BranchID")),
+                "AND e.DestinationID <> @supplier" + (salaryAdvances ? "" : " AND e.DestinationID NOT IN (@advance, @wages)") + " " + scope.BranchClause("e.BranchID")),
             central);
         command.Parameters.Add("@supplier", SqlDbType.UniqueIdentifier).Value = CashExpenseService.SupplierPaymentDestinationId;
         command.Parameters.Add("@advance", SqlDbType.UniqueIdentifier).Value = CashExpenseService.SalaryAdvanceDestinationId;
+        command.Parameters.Add("@wages", SqlDbType.UniqueIdentifier).Value = CashExpenseService.EmployeeWagesDestinationId;
         return await ReadDrawerRowsAsync(command, PaymentRegisterRules.Expense, scope, cancellationToken);
     }
 

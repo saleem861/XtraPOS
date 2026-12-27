@@ -32,6 +32,7 @@ public sealed class AiAssistantRulesTests
     [InlineData("SELECT ApiKey FROM AiSettings")]
     [InlineData("SELECT Body FROM dbo.AiMessages")]
     [InlineData("SELECT SettingValue FROM SystemSettings")]
+    [InlineData("SELECT Net FROM dbo.PayrollSlips")]
     [InlineData("SELECT CustomerName FROM Customers FOR JSON AUTO")]
     [InlineData("SELECT * FROM Customers")]
     [InlineData("SELECT TOP (5) c.* FROM Customers c")]

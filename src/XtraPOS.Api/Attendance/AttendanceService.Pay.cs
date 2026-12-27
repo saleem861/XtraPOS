@@ -11,7 +11,10 @@ namespace XtraPOS.Api.Attendance;
 /// </summary>
 public sealed partial class AttendanceService
 {
-    public sealed record PayRequest(string? PayType, decimal? Amount, DateOnly? EffectiveFrom);
+    /// <param name="PayCycle">كل كم تُحسب قسيمته: Monthly أو Weekly أو Daily أو Custom. فارغ: حسب نوع الأجر.</param>
+    public sealed record PayRequest(string? PayType, decimal? Amount, DateOnly? EffectiveFrom, string? PayCycle = null);
+
+    public static readonly string[] PayCycles = ["Monthly", "Weekly", "Daily", "Custom"];
 
     /// <summary>من داوم خلال هذه الأيام بلا طبيعة عمل يُذكر للمدير.</summary>
     private const int MissingPayDays = 35;
@@ -31,6 +34,7 @@ public sealed partial class AttendanceService
         await using var central = await OpenPayDatabaseAsync(cancellationToken);
         var today = AttendanceRules.LocalDay(await NowAsync(central, null, cancellationToken), Zone);
         if (WageCostRules.Check(request.PayType, request.Amount, request.EffectiveFrom, today) is string problem) throw new AttendanceException(problem);
+        if (request.PayCycle is not null && !PayCycles.Contains(request.PayCycle)) throw new AttendanceException("اختر دورة الاستحقاق.");
         if (await CountAsync(central, null,
                 "SELECT COUNT(*) FROM dbo.UserBranchAccess AS access INNER JOIN dbo.Branches AS branch ON branch.BranchID = access.BranchID WHERE access.UserID = @employee AND branch.BusinessID = @business;",
                 cancellationToken, ("@employee", employee), ("@business", actor.BusinessId)) == 0)
@@ -39,13 +43,13 @@ public sealed partial class AttendanceService
         }
 
         await RunAsync(Command(central, null,
-            "INSERT INTO dbo.StaffPay (BusinessID, EmployeeID, PayType, Amount, EffectiveFrom, CreatedByID, CreatedByName) VALUES (@business, @employee, @type, @amount, @from, @actor, @actorName);",
+            "INSERT INTO dbo.StaffPay (BusinessID, EmployeeID, PayType, Amount, EffectiveFrom, CreatedByID, CreatedByName, PayCycle) VALUES (@business, @employee, @type, @amount, @from, @actor, @actorName, @cycle);",
             ("@business", actor.BusinessId), ("@employee", employee), ("@type", request.PayType), ("@amount", request.PayType == WageCostRules.None ? 0m : request.Amount!.Value),
-            ("@from", request.EffectiveFrom!.Value), ("@actor", actor.UserId), ("@actorName", actor.DisplayName)), cancellationToken);
+            ("@from", request.EffectiveFrom!.Value), ("@actor", actor.UserId), ("@actorName", actor.DisplayName), ("@cycle", request.PayType == WageCostRules.None ? null : request.PayCycle)), cancellationToken);
         return await ReadPayAsync(central, actor.BusinessId, cancellationToken);
     }
 
-    private async Task<SqlConnection> OpenPayDatabaseAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection> OpenPayDatabaseAsync(CancellationToken cancellationToken)
     {
         var central = await OpenDatabaseAsync(cancellationToken);
         if (await PayReadyAsync(central, cancellationToken)) return central;
@@ -54,14 +58,14 @@ public sealed partial class AttendanceService
     }
 
     private static async Task<bool> PayReadyAsync(SqlConnection central, CancellationToken cancellationToken) =>
-        await CountAsync(central, null, "SELECT CASE WHEN OBJECT_ID(N'dbo.StaffPay', N'U') IS NULL OR OBJECT_ID(N'dbo.StaffAttendanceBreaks', N'U') IS NULL THEN 0 ELSE 1 END;", cancellationToken) == 1;
+        await CountAsync(central, null, "SELECT CASE WHEN OBJECT_ID(N'dbo.StaffPay', N'U') IS NULL OR OBJECT_ID(N'dbo.StaffAttendanceBreaks', N'U') IS NULL OR COL_LENGTH(N'dbo.StaffPay', N'PayCycle') IS NULL THEN 0 ELSE 1 END;", cancellationToken) == 1;
 
     private static async Task<object> ReadPayAsync(SqlConnection central, Guid business, CancellationToken cancellationToken)
     {
         var today = AttendanceRules.LocalDay(await NowAsync(central, null, cancellationToken), Zone);
         var saved = await ListAsync(
-            Command(central, null, "SELECT EmployeeID, PayType, Amount, EffectiveFrom, PayID, CreatedAt, CreatedByName FROM dbo.StaffPay WHERE BusinessID = @business ORDER BY EffectiveFrom DESC, PayID DESC;", ("@business", business)),
-            reader => (Rate: new StaffPayRate(reader.GetGuid(0), reader.GetString(1), reader.GetDecimal(2), DateOnly.FromDateTime(reader.GetDateTime(3)), reader.GetInt64(4)), At: Utc(reader, 5), By: reader.GetString(6)),
+            Command(central, null, "SELECT EmployeeID, PayType, Amount, EffectiveFrom, PayID, CreatedAt, CreatedByName, PayCycle FROM dbo.StaffPay WHERE BusinessID = @business ORDER BY EffectiveFrom DESC, PayID DESC;", ("@business", business)),
+            reader => (Rate: new StaffPayRate(reader.GetGuid(0), reader.GetString(1), reader.GetDecimal(2), DateOnly.FromDateTime(reader.GetDateTime(3)), reader.GetInt64(4)), At: Utc(reader, 5), By: reader.GetString(6), Cycle: Text(reader, 7)),
             cancellationToken);
         var attendance = await ListAsync(
             Command(central, null,
@@ -88,8 +92,8 @@ public sealed partial class AttendanceService
             staff = pays.Select(own => new
             {
                 employeeId = own.Key,
-                current = WageCostRules.RateOn(own.Select(entry => entry.Rate), today) is { } rate ? new { payType = rate.Type, amount = rate.Amount, effectiveFrom = rate.From } : null,
-                history = own.Select(entry => new { payType = entry.Rate.Type, amount = entry.Rate.Amount, effectiveFrom = entry.Rate.From, savedAt = entry.At, savedBy = entry.By }),
+                current = WageCostRules.RateOn(own.Select(entry => entry.Rate), today) is { } rate ? new { payType = rate.Type, amount = rate.Amount, effectiveFrom = rate.From, payCycle = own.First(entry => entry.Rate == rate).Cycle } : null,
+                history = own.Select(entry => new { payType = entry.Rate.Type, amount = entry.Rate.Amount, effectiveFrom = entry.Rate.From, payCycle = entry.Cycle, savedAt = entry.At, savedBy = entry.By }),
             }),
             attendance = attendance.Select(entry => new { employeeId = entry.Id, firstDay = entry.First }),
             missing = attendance.Select(entry => (entry.Id, entry.Name, entry.Last)).Concat(sellers)
@@ -147,7 +151,8 @@ public sealed partial class AttendanceService
         return WageCostRules.Compute(
             from, to, started, rates, periods.GroupBy(period => (period.EmployeeId, period.WorkDate)).SelectMany(day => WorkedDays(policy, day.ToList(), retail, now)).ToList(), sold,
             known.ToDictionary(person => person.Id, person => person.Name),
-            known.Where(person => !person.Active).ToDictionary(person => person.Id, person => person.Last));
+            known.Where(person => !person.Active).ToDictionary(person => person.Id, person => person.Last),
+            await XtraPOS.Api.Payroll.PayrollService.ApprovedCostAsync(central, business, from, to, cancellationToken));
     }
 
     /// <summary>InSource لحضور بدأ بطلب «نسيت الحضور» ولم يقرر المسؤول فيه بعد.</summary>
