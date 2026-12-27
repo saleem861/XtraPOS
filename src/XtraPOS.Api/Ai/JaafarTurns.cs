@@ -20,7 +20,7 @@ public sealed class JaafarTurn(Guid userId, Guid conversationId)
 }
 
 /// <summary>إما رسالة محفوظة أو نص خطأ.</summary>
-public sealed record JaafarOutcome(JaafarMessage? Message, string? Error);
+public sealed record JaafarOutcome(JaafarMessage? Message, string? Error, IReadOnlyList<JaafarCommand>? Commands = null);
 
 /// <summary>في ذاكرة الخادم فقط: إن أُعيد تشغيله أثناء جواب، يبقى سؤال المدير محفوظاً ويظهر له زر «حاول مرة ثانية».</summary>
 public sealed class JaafarTurns

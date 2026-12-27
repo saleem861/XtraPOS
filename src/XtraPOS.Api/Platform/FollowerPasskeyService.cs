@@ -71,8 +71,8 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
         return (Issue("login", deviceId, null), credentials);
     }
 
-    /// <summary>«دوامي»: تحدٍّ لتأكيد حركة هذا الموظف ببصمته على هذا الجهاز. لا بصمة له عليه ← null.</summary>
-    public async Task<(string Challenge, IReadOnlyList<string> Credentials)?> PunchOptionsAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken)
+    /// <summary>«دوامي» وأوامر المال في «جعفر» (purpose): تحدٍّ لتأكيد حركة هذا الموظف ببصمته على هذا الجهاز. لا بصمة له عليه ← null.</summary>
+    public async Task<(string Challenge, IReadOnlyList<string> Credentials)?> PunchOptionsAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken, string purpose = "attendance")
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand("SELECT CredentialID FROM dbo.DevicePasskeys WHERE DeviceID = @device AND UserID = @user;", connection);
@@ -81,7 +81,7 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
         var credentials = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) credentials.Add(PasskeyCeremony.Encode((byte[])reader[0]));
-        return credentials.Count == 0 ? null : (Issue("attendance", deviceId, userId), credentials);
+        return credentials.Count == 0 ? null : (Issue(purpose, deviceId, userId), credentials);
     }
 
     /// <summary>

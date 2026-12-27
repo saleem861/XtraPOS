@@ -1,4 +1,5 @@
 import type { DeviceSession } from "../types/setup";
+import type { PasskeyOptions, PunchPasskey } from "./attendance";
 import { deviceHeaders } from "./client";
 
 export interface JaafarSpending {
@@ -33,10 +34,41 @@ export interface JaafarMemory {
   createdAt: string;
 }
 
+export type JaafarCommandStatus = "Pending" | "Running" | "Done" | "Failed" | "Cancelled" | "Undoing" | "Undone" | "Expired" | "Unknown";
+
+/** أمر ينتظر الموافقة أو قُرِّر فيه: بطاقة «قبل وبعد». */
+export interface JaafarCommand {
+  id: string;
+  conversationId: string;
+  messageId: number | null;
+  title: string;
+  rows: { label: string; before: string | null; after: string }[];
+  note: string | null;
+  needsProof: boolean;
+  status: JaafarCommandStatus;
+  canUndo: boolean;
+  result: string | null;
+  createdAt: string;
+}
+
+/** ما حصل للأمر. ok = false مع البطاقة كما هي الآن: لم يُنفَّذ، والسبب في message. */
+export interface JaafarDecision {
+  ok: boolean;
+  message: string;
+  command: JaafarCommand;
+}
+
+/** إثبات أوامر المال: بصمة الهاتف أو كلمة المرور. */
+export interface JaafarProof {
+  passkey?: PunchPasskey;
+  password?: string;
+}
+
 export interface JaafarTurn {
   done: boolean;
   step: string;
   message: JaafarMessage | null;
+  commands: JaafarCommand[];
   error: string | null;
 }
 
@@ -71,7 +103,7 @@ export function jaafarApi(session: DeviceSession) {
   return {
     status: () => call<JaafarStatus>(session, "GET", "jaafar/status"),
     conversations: async () => (await call<{ conversations: JaafarConversation[] }>(session, "GET", "jaafar/conversations")).conversations,
-    messages: async (id: string) => (await call<{ messages: JaafarMessage[] }>(session, "GET", `jaafar/conversations/${id}`)).messages,
+    messages: (id: string) => call<{ messages: JaafarMessage[]; commands: JaafarCommand[] }>(session, "GET", `jaafar/conversations/${id}`),
     deleteConversation: (id: string) => call<void>(session, "DELETE", `jaafar/conversations/${id}`),
     memories: async () => (await call<{ memories: JaafarMemory[] }>(session, "GET", "jaafar/memories")).memories,
     deleteMemory: (id: number) => call<void>(session, "DELETE", `jaafar/memories/${id}`),
@@ -80,6 +112,10 @@ export function jaafarApi(session: DeviceSession) {
     retry: (conversationId: string) =>
       call<{ conversationId: string; turnId: string }>(session, "POST", "jaafar/messages", { conversationId, retry: true }),
     turn: (id: string) => call<JaafarTurn>(session, "GET", `jaafar/turns/${id}`),
+    commandLog: async () => (await call<{ commands: JaafarCommand[] }>(session, "GET", "jaafar/commands")).commands,
+    proof: () => call<PasskeyOptions>(session, "POST", "jaafar/commands/proof"),
+    decide: (id: string, action: "confirm" | "cancel" | "undo", proof: JaafarProof = {}) =>
+      call<JaafarDecision>(session, "POST", `jaafar/commands/${id}/${action}`, proof),
     saveCap: async (capUsd: number) => (await call<{ spending: JaafarSpending }>(session, "PUT", "jaafar/cap", { capUsd })).spending,
     saveKey: (apiKey: string) => call<{ keyHint: string }>(session, "PUT", "settings", { apiKey }),
   };

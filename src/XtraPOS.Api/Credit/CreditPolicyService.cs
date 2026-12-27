@@ -326,7 +326,7 @@ public sealed class CreditPolicyService(SyncEndpointStore endpoints, SqlConnecti
         return new CreditPolicyView(customerId, reader.GetBoolean(0), reader.GetDecimal(1), reader.GetInt32(2), reader.GetString(3), Convert.ToBase64String(version), true, 0m, 0m, false);
     }
 
-    private static async Task<decimal> OutstandingAsync(SqlConnection connection, Guid customerId, CancellationToken cancellationToken)
+    public static async Task<decimal> OutstandingAsync(SqlConnection connection, Guid customerId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
             """

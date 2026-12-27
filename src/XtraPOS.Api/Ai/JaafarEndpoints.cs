@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Attendance;
 using XtraPOS.Api.Security;
 
 namespace XtraPOS.Api.Ai;
@@ -16,6 +17,9 @@ public static class JaafarEndpoints
     public sealed record SendRequest(Guid? ConversationId, string? Text, bool Retry = false);
     public sealed record CapRequest(decimal CapUsd);
 
+    /// <summary>أوامر المال: بصمة الهاتف، أو كلمة المرور على جهاز بلا بصمة.</summary>
+    public sealed record DecideRequest(AttendanceService.PunchPasskey? Passkey = null, string? Password = null);
+
     public static void MapJaafarEndpoints(this WebApplication app)
     {
         app.MapGet("/api/ai/jaafar/status", StatusAsync);
@@ -26,6 +30,11 @@ public static class JaafarEndpoints
         app.MapGet("/api/ai/jaafar/memories", MemoriesAsync);
         app.MapDelete("/api/ai/jaafar/memories/{id:long}", ForgetAsync);
         app.MapPost("/api/ai/jaafar/messages", SendAsync);
+        app.MapGet("/api/ai/jaafar/commands", CommandLogAsync);
+        app.MapPost("/api/ai/jaafar/commands/proof", ProofAsync);
+        app.MapPost("/api/ai/jaafar/commands/{id:guid}/confirm", (Guid id, DecideRequest? body, HttpContext http, AuthService auth, CancellationToken token) => DecideAsync(id, body, false, http, auth, token));
+        app.MapPost("/api/ai/jaafar/commands/{id:guid}/undo", (Guid id, DecideRequest? body, HttpContext http, AuthService auth, CancellationToken token) => DecideAsync(id, body, true, http, auth, token));
+        app.MapPost("/api/ai/jaafar/commands/{id:guid}/cancel", CancelAsync);
         app.MapGet("/api/ai/jaafar/turns/{id:guid}", TurnAsync);
     }
 
@@ -75,7 +84,7 @@ public static class JaafarEndpoints
         await using var opened = await OpenAsync(http, auth, cancellationToken);
         if (opened.Error is not null) return opened.Error;
         var messages = await JaafarStore.MessagesAsync(opened.Central, opened.Caller, id, cancellationToken);
-        return messages is null ? AiAssistantEndpoints.Message(NoConversation, StatusCodes.Status404NotFound) : Results.Ok(new { messages });
+        return messages is null ? AiAssistantEndpoints.Message(NoConversation, StatusCodes.Status404NotFound) : Results.Ok(new { messages, commands = await JaafarCommands.OfConversationAsync(opened.Central, opened.Caller, id, cancellationToken) });
     }
 
     private static async Task<IResult> DeleteConversationAsync(Guid id, HttpContext http, AuthService auth, JaafarTurns turns, CancellationToken cancellationToken)
@@ -107,7 +116,7 @@ public static class JaafarEndpoints
         if (caller.Error is not null) return caller.Error;
         return turns.Find(id, caller.Caller!.UserId) is not { } turn
             ? AiAssistantEndpoints.Message("انقطع الجواب. حاول مرة ثانية.", StatusCodes.Status404NotFound)
-            : Results.Ok(new { done = turn.Outcome is not null, step = turn.Step, message = turn.Outcome?.Message, error = turn.Outcome?.Error });
+            : Results.Ok(new { done = turn.Outcome is not null, step = turn.Step, message = turn.Outcome?.Message, commands = turn.Outcome?.Commands ?? [], error = turn.Outcome?.Error });
     }
 
     private static async Task<IResult> SendAsync(SendRequest request, HttpContext http, AuthService auth, IConfiguration configuration, JaafarTurns turns, ILogger<JaafarTurns> logger, CancellationToken cancellationToken)
@@ -140,11 +149,12 @@ public static class JaafarEndpoints
         {
             if (!request.Retry) await JaafarStore.AddMessageAsync(central, conversationId, "user", request.Text!.Trim(), cancellationToken);
             conversation = await JaafarStore.MessagesAsync(central, caller, conversationId, cancellationToken) ?? [];
+            var commands = await JaafarCommands.OfConversationAsync(central, caller, conversationId, cancellationToken);
             var memories = await JaafarStore.MemoriesAsync(central, caller, cancellationToken);
             var connectionString = await AiAssistantEndpoints.CentralConnectionStringAsync(http, cancellationToken) ?? throw new AiAssistantException(AiAssistantEndpoints.CentralMissing);
             var model = configuration["Ai:JaafarModel"] is { Length: > 0 } configured ? configured : AiPricing.JaafarModel;
             // لا شيء من الطلب نفسه يدخل الخلفية (خدماته تُغلق مع نهايته): النصوص والاتصال فقط.
-            var work = new Work(caller, settings.ApiKey, model, conversation, memories, spending.CapUsd - spending.SpentUsd, connectionString);
+            var work = new Work(caller, settings.ApiKey, model, conversation, commands, memories, spending.CapUsd - spending.SpentUsd, connectionString);
             _ = Task.Run(() => RunAsync(turn, work, logger), CancellationToken.None);
         }
         catch
@@ -156,24 +166,27 @@ public static class JaafarEndpoints
         return Results.Ok(new { conversationId, turnId = turn.Id });
     }
 
-    private sealed record Work(AiCaller Caller, string ApiKey, string Model, IReadOnlyList<JaafarMessage> Conversation, IReadOnlyList<JaafarMemory> Memories, decimal BudgetLeft, string ConnectionString);
+    private sealed record Work(AiCaller Caller, string ApiKey, string Model, IReadOnlyList<JaafarMessage> Conversation, IReadOnlyList<JaafarCommand> Commands, IReadOnlyList<JaafarMemory> Memories, decimal BudgetLeft, string ConnectionString);
 
     private static async Task RunAsync(JaafarTurn turn, Work work, ILogger logger)
     {
         using var timeout = new CancellationTokenSource(JaafarTurns.MaxDuration);
         AiUsage? usage = null;
+        var proposed = new List<Guid>();
         JaafarOutcome outcome;
         try
         {
             var answer = await JaafarService.AnswerAsync(
-                AiAssistantService.Client(work.ApiKey), work.Model, work.Caller, work.Conversation, work.Memories, work.BudgetLeft,
+                AiAssistantService.Client(work.ApiKey), work.Model, work.Caller, turn.ConversationId, work.Conversation, work.Commands, work.Memories, work.BudgetLeft,
                 token => AiAssistantEndpoints.OpenAsync(work.ConnectionString, token),
                 step => turn.Step = step,
                 total => usage = total,
+                proposed.Add,
                 timeout.Token);
             await using var central = await AiAssistantEndpoints.OpenAsync(work.ConnectionString, CancellationToken.None);
             var id = await JaafarStore.AddMessageAsync(central, turn.ConversationId, "jaafar", answer, CancellationToken.None);
-            outcome = new(new JaafarMessage(id, "jaafar", answer, DateTime.UtcNow), null);
+            var commands = await JaafarCommands.AttachAsync(central, work.Caller, proposed, id, CancellationToken.None);
+            outcome = new(new JaafarMessage(id, "jaafar", answer, DateTime.UtcNow), null, commands);
         }
         catch (Exception error)
         {
@@ -200,6 +213,56 @@ public static class JaafarEndpoints
             turn.Outcome = outcome;
         }
     }
+
+    // ---------- الأوامر ----------
+
+    private static async Task<IResult> CommandLogAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        await using var opened = await OpenAsync(http, auth, cancellationToken);
+        return opened.Error ?? Results.Ok(new { commands = await JaafarCommands.LogAsync(opened.Central, opened.Caller, cancellationToken) });
+    }
+
+    private static async Task<IResult> ProofAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        var owner = await OwnerAsync(http, auth, cancellationToken);
+        if (owner.Error is not null) return owner.Error;
+        var actor = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        return actor is null ? Results.Unauthorized() : Results.Ok(await JaafarProof.OptionsAsync(http, actor, cancellationToken));
+    }
+
+    private static async Task<IResult> CancelAsync(Guid id, HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        await using var opened = await OpenAsync(http, auth, cancellationToken);
+        if (opened.Error is not null) return opened.Error;
+        var cancelled = await JaafarCommands.MoveAsync(opened.Central, opened.Caller, id, "Pending", "Cancelled", cancellationToken, "أُلغيت.");
+        return await DecidedAsync(opened, id, new(cancelled, cancelled ? "أُلغيت." : "قُرِّر في هذه البطاقة من قبل."), cancellationToken);
+    }
+
+    private static async Task<IResult> DecideAsync(Guid id, DecideRequest? body, bool undo, HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        await using var opened = await OpenAsync(http, auth, cancellationToken);
+        if (opened.Error is not null) return opened.Error;
+        if (await JaafarCommands.FindAsync(opened.Central, opened.Caller, id, cancellationToken) is not { } stored) return AiAssistantEndpoints.Message("البطاقة غير موجودة.", StatusCodes.Status404NotFound);
+        var actor = await auth.GetPosDeviceContextAsync(http, cancellationToken);
+        var catalog = await auth.GetCatalogCallerAsync(http, cancellationToken);
+        if (actor is null || catalog is null) return Results.Unauthorized();
+        if (stored.View.NeedsProof)
+        {
+            if (await JaafarProof.CheckAsync(http, opened.Central, actor, body?.Passkey, body?.Password, cancellationToken) is { } problem) return AiAssistantEndpoints.Message(problem, StatusCodes.Status403Forbidden);
+        }
+
+        var hand = new JaafarHand(http.RequestServices, actor, catalog);
+        var decision = undo
+            ? await JaafarExecutor.UndoAsync(hand, opened.Central, opened.Caller, stored, cancellationToken)
+            : await JaafarExecutor.ConfirmAsync(hand, opened.Central, opened.Caller, stored, cancellationToken);
+        return await DecidedAsync(opened, id, decision, CancellationToken.None);
+    }
+
+    /// <summary>البطاقة كما صارت، ومعها ما حصل: تُعرض حتى حين لا يُنفَّذ الأمر.</summary>
+    private static async Task<IResult> DecidedAsync(Opened opened, Guid id, JaafarDecision decision, CancellationToken cancellationToken) =>
+        await JaafarCommands.FindAsync(opened.Central, opened.Caller, id, cancellationToken) is { } stored
+            ? Results.Ok(new { ok = decision.Ok, message = decision.Message, changed = decision.Changed, command = stored.View })
+            : AiAssistantEndpoints.Message("البطاقة غير موجودة.", StatusCodes.Status404NotFound);
 
     // ---------- مشترك ----------
 

@@ -299,6 +299,9 @@ public sealed class CentralMigrationRunner
     public const string JaafarChatMigrationName = "Jaafar assistant chats, memory and monthly cap";
     public const string PayrollMigrationId = "104_CentralPayroll";
     public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
+    // أوامر «جعفر» بموافقة المدير، وسجلها والتراجع عنها. Central only. Additive.
+    public const string JaafarCommandsMigrationId = "105_CentralJaafarCommands";
+    public const string JaafarCommandsMigrationName = "Jaafar assistant approved commands";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -407,6 +410,7 @@ public sealed class CentralMigrationRunner
         (DailyTaskFilePartsMigrationId, DailyTaskFilePartsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
         (JaafarChatMigrationId, JaafarChatMigrationName, "XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql"),
         (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
+        (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
     ];
 
     private static readonly string ApplicationVersion =

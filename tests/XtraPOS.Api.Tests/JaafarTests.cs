@@ -44,8 +44,9 @@ public sealed class JaafarRulesTests
     {
         var zone = TimeZoneInfo.CreateCustomTimeZone("shop", TimeSpan.FromHours(2), "shop", "shop");
         var at = new DateTime(2026, 12, 27, 10, 0, 0, DateTimeKind.Utc);
-        var history = JaafarService.History([new(1, "jaafar", "قديم", at), new(2, "user", "سؤال", at), new(3, "jaafar", "جواب", at)], zone);
-        Assert.Equal([(true, "[2026-12-27 12:00] سؤال"), (false, "جواب")], history);
+        var history = JaafarService.History([new(1, "jaafar", "قديم", at), new(2, "user", "سؤال", at), new(3, "jaafar", "جواب", at)],
+            [new(Guid.NewGuid(), Guid.NewGuid(), 3, "price", "سعر معسل", [], null, true, "Done", true, null, at, at)], zone);
+        Assert.Equal([(true, "[2026-12-27 12:00] سؤال"), (false, "جواب\n[بطاقة: سعر معسل. الحالة: نُفّذت]")], history);
     }
 
     [Theory]
@@ -117,20 +118,22 @@ public sealed class JaafarRulesTests
         Assert.DoesNotContain("CustomerPhone", prompt);
     }
 
-    [Fact]
-    public void CentralMigration_103_IsAdditive()
+    [Theory]
+    [InlineData("103_CentralJaafarChat.sql", "dbo.AiMemories")]
+    [InlineData("105_CentralJaafarCommands.sql", "dbo.AiCommands")]
+    public void CentralMigrations_AreAdditive(string name, string table)
     {
-        using var stream = typeof(CentralMigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql");
+        using var stream = typeof(CentralMigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations." + name);
         var sql = new StreamReader(stream!).ReadToEnd();
-        Assert.Contains("dbo.AiMemories", sql);
+        Assert.Contains(table, sql);
         Assert.DoesNotContain("DROP ", sql, StringComparison.OrdinalIgnoreCase);
     }
 
     private static Task<string> AskAsync(FakeClaude claude, decimal budget, Action<string> onStep, Action<AiUsage> onUsage) =>
         JaafarService.AnswerAsync(
             new AnthropicClient { ApiKey = "test", HttpClient = new HttpClient(claude), MaxRetries = 0 },
-            AiPricing.JaafarModel, Caller, [new(1, "user", "سؤال", DateTime.UtcNow)], [], budget,
-            _ => throw new InvalidOperationException("لا قاعدة في هذا الاختبار"), onStep, onUsage, CancellationToken.None);
+            AiPricing.JaafarModel, Caller, Guid.NewGuid(), [new(1, "user", "سؤال", DateTime.UtcNow)], [], [], budget,
+            _ => throw new InvalidOperationException("لا قاعدة في هذا الاختبار"), onStep, onUsage, _ => { }, CancellationToken.None);
 
     /// <summary>ردود Claude جاهزة بالترتيب، وتسجيل ما أُرسل.</summary>
     private sealed class FakeClaude(params string[] replies) : HttpMessageHandler

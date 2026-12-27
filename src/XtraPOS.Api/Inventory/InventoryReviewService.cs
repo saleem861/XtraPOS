@@ -308,7 +308,8 @@ public sealed class InventoryReviewService(
     /// <summary>المركز في النظام المركزي (مرجع الكمية)، أو null للجهاز المنفرد.</summary>
     private async Task<SqlConnection?> OpenAuthorityAsync(CancellationToken cancellationToken)
     {
-        if (!await counting.CentralConfiguredAsync(cancellationToken)) return null;
+        // طلب من الجهاز التابع موجَّه للمركز (أوامر «جعفر» تحت /api/ai): المركز هو قاعدة الطلب نفسها، لا فرع مستقل.
+        if (XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is null && !await counting.CentralConfiguredAsync(cancellationToken)) return null;
         var central = await counting.OpenCentralAsync(cancellationToken)
             ?? throw new InventoryException(AuthorityUnavailable, StatusCodes.Status503ServiceUnavailable);
         try
