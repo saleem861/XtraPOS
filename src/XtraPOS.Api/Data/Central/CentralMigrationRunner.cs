@@ -302,6 +302,8 @@ public sealed class CentralMigrationRunner
     // أوامر «جعفر» بموافقة المدير، وسجلها والتراجع عنها. Central only. Additive.
     public const string JaafarCommandsMigrationId = "105_CentralJaafarCommands";
     public const string JaafarCommandsMigrationName = "Jaafar assistant approved commands";
+    public const string PayrollPoliciesMigrationId = "106_CentralPayrollPolicies";
+    public const string PayrollPoliciesMigrationName = "Payroll absence and leave rules, legacy payroll archive";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -411,6 +413,7 @@ public sealed class CentralMigrationRunner
         (JaafarChatMigrationId, JaafarChatMigrationName, "XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql"),
         (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
         (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
+        (PayrollPoliciesMigrationId, PayrollPoliciesMigrationName, "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
     ];
 
     private static readonly string ApplicationVersion =

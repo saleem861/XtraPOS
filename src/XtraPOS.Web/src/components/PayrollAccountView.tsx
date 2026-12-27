@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { PayrollAccount, PayrollPayment, PayrollSlip } from "../api/payroll";
 import { stampIn } from "../attendance/attendanceRules";
 import { formatDate } from "../dateFormat";
-import { ACK_TEXT, METHOD_TEXT, money, PAYMENT_TEXT, periodText, shekel, signedMoney } from "../payroll/payrollRules";
+import { allowanceText, ACK_TEXT, METHOD_TEXT, money, PAYMENT_TEXT, periodText, shekel, signedMoney } from "../payroll/payrollRules";
 
 const slipState = (slip: PayrollSlip) => (slip.status === "Cancelled" ? { text: "ملغاة", tone: "" } : slip.paid >= slip.net ? { text: "مدفوعة", tone: "is-done" } : slip.paid > 0 ? { text: `دُفع منها ${money(slip.paid)}`, tone: "is-unable" } : { text: "غير مدفوعة", tone: "is-late" });
 function paymentState(payment: PayrollPayment) {
@@ -24,6 +24,7 @@ export interface AccountTools {
   advance?: (advance: PayrollAccount["advances"][number]) => ReactNode;
   allowance?: (allowance: PayrollAccount["allowances"][number]) => ReactNode;
   leave?: (leave: PayrollAccount["leaves"][number]) => ReactNode;
+  excuse?: (excuse: { date: string; note: string | null; by: string }) => ReactNode;
 }
 
 /** حساب موظف واحد: للمسؤول ولصاحبه نفسه. الأزرار لمن له صلاحيتها فقط. */
@@ -47,8 +48,10 @@ export function PayrollAccountView({ account, tools = {}, onDocument }: { accoun
       </Section>
       {advances.length ? <Section title="السلف"><ul className="payroll-rows">{advances.map((advance) => row(advance.id, <>{advance.opening ? "سلفة سابقة" : `سلفة ${formatDate(advance.givenOn)}`}</>, <>أصلها {money(advance.amount)} · {advance.installment ? `${money(advance.installment)} من كل قسيمة` : "كاملة من أول قسيمة"} من {formatDate(advance.repayFrom)}{advance.note ? ` · ${advance.note}` : ""}</>, <>باقٍ {shekel(advance.remaining)}</>, null, tools.advance?.(advance)))}</ul></Section> : null}
       {items.length ? <Section title="إضافات وخصميات لم تدخل قسيمة"><ul className="payroll-rows">{items.map((item) => row(item.id, <>{item.label} {item.status === "Proposed" ? <span className="daily-state is-unable">بانتظار الاعتماد</span> : null}</>, <>{formatDate(item.date)} · {item.createdBy}{item.remaining !== item.amount ? ` · من أصل ${money(item.amount)}` : ""}</>, signedMoney(item.adds ? item.remaining : -item.remaining), null, tools.item?.(item)))}</ul></Section> : null}
-      {allowances.length ? <Section title="العلاوات الشهرية"><ul className="payroll-rows">{allowances.map((entry) => row(entry.id, entry.label, <>من {formatDate(entry.from)}{entry.to ? ` إلى ${formatDate(entry.to)}` : ""}</>, shekel(entry.amount), null, tools.allowance?.(entry)))}</ul></Section> : null}
-      {leaves.length ? <Section title="الإجازات"><ul className="payroll-rows">{leaves.map((leave) => row(leave.id, leave.paid ? "إجازة مدفوعة" : "إجازة غير مدفوعة", <>{periodText(leave.from, leave.to)}{leave.hours ? ` · ${leave.hours} ساعات لليوم` : ""}{leave.note ? ` · ${leave.note}` : ""}</>, "", null, tools.leave?.(leave)))}</ul></Section> : null}
+      {allowances.length ? <Section title="العلاوات الشهرية"><ul className="payroll-rows">{allowances.map((entry) => row(entry.id, entry.label, <>من {formatDate(entry.from)}{entry.to ? ` إلى ${formatDate(entry.to)}` : ""}</>, allowanceText(entry.amount, entry.unit), null, tools.allowance?.(entry)))}</ul></Section> : null}
+      {leaves.length ? <Section title="الإجازات"><ul className="payroll-rows">{leaves.map((leave) => row(leave.id, leave.label ?? (leave.paid ? "إجازة مدفوعة" : "إجازة غير مدفوعة"), <>{periodText(leave.from, leave.to)}{leave.hours ? ` · ${leave.hours} ساعات لليوم` : ""}{leave.note ? ` · ${leave.note}` : ""}</>, "", null, tools.leave?.(leave)))}</ul></Section> : null}
+      {account.leaveBalances?.length ? <p className="payroll-note">{account.leaveBalances.map((balance) => `${balance.label}: باقٍ ${balance.left} من ${balance.days} يوم هذه السنة`).join(" · ")}</p> : null}
+      {account.excuses?.length ? <Section title="أيام قُبل عذرها"><ul className="payroll-rows">{account.excuses.map((excuse) => row(excuse.date, formatDate(excuse.date), <>{excuse.note ?? "بلا ملاحظة"} · {excuse.by}</>, "", null, tools.excuse?.(excuse)))}</ul></Section> : null}
       {account.objections.length ? <Section title="الاعتراضات"><ul className="payroll-rows">{account.objections.map((entry) => row(entry.id, entry.note, entry.reply ? <>الرد ({entry.repliedBy}): {entry.reply}</> : "بانتظار الرد", "", entry.documentId))}</ul></Section> : null}
     </>
   );

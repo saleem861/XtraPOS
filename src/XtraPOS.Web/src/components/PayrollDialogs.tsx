@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { PayrollAccount, PayrollClient, PayrollPayment, PayrollPerson, PayrollSettings, PaymentKind, StaffJob } from "../api/payroll";
+import type { AllowanceType, AllowanceUnit, LeaveBalance, LeaveType, LegacyRow, PayrollAccount, PayrollClient, PayrollPayment, PayrollPerson, PayrollSettings, PaymentKind, StaffJob } from "../api/payroll";
 import { isPhoneUi } from "../centralHost/mobile";
-import { ITEM_KINDS, money, PAYMENT_TEXT, periodText, rateText, shekel, signedMoney } from "../payroll/payrollRules";
+import { formatDate } from "../dateFormat";
+import { ALLOWANCE_UNITS, ITEM_KINDS, money, PAYMENT_TEXT, periodText, rateText, shekel, signedMoney } from "../payroll/payrollRules";
 import { Dialog, useSaving } from "./AttendanceDialogs";
 import { cleanAmount, newRequestId } from "./CashTransferDialogs";
 import { DateInput } from "./DateInput";
@@ -96,6 +97,7 @@ export function DraftDialog({ client, person, through, me, canApprove, canPay, o
     onApproved(slip.number, pay);
   });
   const own = person.id === me;
+  const excuse = (date: string) => run(async () => { await client.excuse(person.id, date, ""); setStale(true); });
   return (
     <Dialog title={`مستحق ${person.name}`} onCancel={onClose}>
       <div className="payroll-document">
@@ -109,12 +111,14 @@ export function DraftDialog({ client, person, through, me, canApprove, canPay, o
             return (
               <li key={line.sourceId ?? `${line.kind}-${index}`} className={line.amount < 0 ? "is-minus" : undefined}>
                 <span>{line.label}
-                  {line.quantity != null && line.rate != null && line.quantity !== 1 ? <small>{Math.round(line.quantity * 100) / 100} × {money(line.rate)}</small> : null}
+                  {line.quantity != null && line.rate != null && line.quantity !== 1 && !line.date ? <small>{Math.round(line.quantity * 100) / 100} × {money(line.rate)}</small> : null}
                   {editable ? <small>الباقي عليه {money(line.open!)}</small> : null}
                 </span>
                 {editable ? (
                   <input inputMode="decimal" dir="ltr" aria-label={`يُخصم الآن من: ${line.label}`} value={chosen[line.sourceId!] ?? String(Math.abs(line.amount))}
                     onChange={(event) => { const value = cleanAmount(event.target.value); setChosen({ ...chosen, [line.sourceId!]: value }); setStale(true); }} />
+                ) : line.date && canApprove && !own ? (
+                  <span className="payroll-cut"><button type="button" className="ghost-button" disabled={saving || stale} onClick={() => void excuse(line.date!)}>قبول العذر</button><b>{signedMoney(line.amount)}</b></span>
                 ) : <b>{signedMoney(line.amount)}</b>}
               </li>
             );
@@ -279,8 +283,10 @@ export function AdvanceDialog({ client, employee, advance, mode, onSaved, onClos
   );
 }
 
-export function LeaveDialog({ client, employee, today, onSaved, onClose }: { client: PayrollClient; employee: { id: string; name: string }; today: string; onSaved: (text: string) => void; onClose: () => void }) {
-  const [paid, setPaid] = useState(true);
+export function LeaveDialog({ client, employee, today, types, balances, onSaved, onClose }: { client: PayrollClient; employee: { id: string; name: string }; today: string; types: LeaveType[]; balances: LeaveBalance[]; onSaved: (text: string) => void; onClose: () => void }) {
+  const [label, setLabel] = useState(types[0]?.label ?? "");
+  const paid = types.find((type) => type.label === label)?.paid ?? true;
+  const balance = balances.find((entry) => entry.label === label);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [hours, setHours] = useState("");
@@ -288,11 +294,11 @@ export function LeaveDialog({ client, employee, today, onSaved, onClose }: { cli
   const { saving, error, run } = useSaving();
   return (
     <Dialog title={`إجازة ${employee.name}`} onCancel={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); void run(async () => { await client.addLeave({ employeeId: employee.id, paid, from, to, hoursPerDay: Number(hours) > 0 ? Number(hours) : undefined, note: note.trim() || undefined }); onSaved("حُفظت الإجازة"); }); }}>
+      <form onSubmit={(event) => { event.preventDefault(); void run(async () => { await client.addLeave({ employeeId: employee.id, paid, label: label || undefined, from, to, hoursPerDay: Number(hours) > 0 ? Number(hours) : undefined, note: note.trim() || undefined }); onSaved("حُفظت الإجازة"); }); }}>
         <div className="payroll-choice" role="group" aria-label="نوع الإجازة">
-          <button type="button" aria-pressed={paid} onClick={() => setPaid(true)}>مدفوعة</button>
-          <button type="button" aria-pressed={!paid} onClick={() => setPaid(false)}>غير مدفوعة</button>
+          {types.map((type) => <button key={type.label} type="button" aria-pressed={type.label === label} onClick={() => setLabel(type.label)}>{type.label}</button>)}
         </div>
+        <p className="payroll-note">{paid ? "مدفوعة" : "بلا راتب"}{balance ? ` · باقٍ له ${balance.left} من ${balance.days} يوم هذه السنة` : ""}</p>
         <label className="payroll-field">من<DateInput aria-label="من" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
         <label className="payroll-field">إلى<DateInput aria-label="إلى" value={to} min={from} onChange={(event) => setTo(event.target.value)} /></label>
         {paid ? <AmountField label="ساعات كل يوم (لمن أجره بالساعة)" value={hours} onChange={setHours} /> : null}
@@ -304,16 +310,19 @@ export function LeaveDialog({ client, employee, today, onSaved, onClose }: { cli
   );
 }
 
-export function AllowanceDialog({ client, employee, today, onSaved, onClose }: { client: PayrollClient; employee: { id: string; name: string }; today: string; onSaved: (text: string) => void; onClose: () => void }) {
+export function AllowanceDialog({ client, employee, today, types, onSaved, onClose }: { client: PayrollClient; employee: { id: string; name: string }; today: string; types: AllowanceType[]; onSaved: (text: string) => void; onClose: () => void }) {
   const [label, setLabel] = useState("");
   const [amount, setAmount] = useState("");
+  const [unit, setUnit] = useState<AllowanceUnit>("Fixed");
   const [from, setFrom] = useState(today);
   const { saving, error, setError, run } = useSaving();
   return (
     <Dialog title={`علاوة شهرية: ${employee.name}`} onCancel={onClose}>
-      <form onSubmit={(event) => { event.preventDefault(); if (!label.trim() || !(Number(amount) > 0)) { setError("أدخل اسم العلاوة ومبلغها."); return; } void run(async () => { await client.addAllowance({ employeeId: employee.id, label: label.trim(), amount: Number(amount), from }); onSaved("حُفظت العلاوة"); }); }}>
+      <form onSubmit={(event) => { event.preventDefault(); if (!label.trim() || !(Number(amount) > 0)) { setError("أدخل اسم العلاوة ومبلغها."); return; } void run(async () => { await client.addAllowance({ employeeId: employee.id, label: label.trim(), amount: Number(amount), unit, from }); onSaved("حُفظت العلاوة"); }); }}>
+        {types.length ? <div className="payroll-choice" role="group" aria-label="اختر من القائمة">{types.map((type) => <button key={type.label} type="button" aria-pressed={type.label === label} onClick={() => { setLabel(type.label); setAmount(String(type.amount)); setUnit(type.unit ?? "Fixed"); }}>{type.label}</button>)}</div> : null}
         <label className="payroll-field">اسمها<input maxLength={100} autoFocus value={label} onChange={(event) => setLabel(event.target.value)} /></label>
-        <AmountField label="المبلغ الشهري (₪)" value={amount} onChange={setAmount} />
+        <AmountField label="القيمة" value={amount} onChange={setAmount} />
+        <label className="payroll-field">طريقة الحساب<select value={unit} onChange={(event) => setUnit(event.target.value as AllowanceUnit)}>{ALLOWANCE_UNITS.map((entry) => <option key={entry.unit} value={entry.unit}>{entry.label}</option>)}</select></label>
         <label className="payroll-field">تسري من<DateInput aria-label="تسري من" value={from} onChange={(event) => setFrom(event.target.value)} /></label>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <DialogActions saving={saving} label="حفظ" onCancel={onClose} />
@@ -322,7 +331,7 @@ export function AllowanceDialog({ client, employee, today, onSaved, onClose }: {
   );
 }
 
-const JOB_FIELDS: { key: keyof StaffJob; label: string; date?: boolean }[] = [
+const JOB_FIELDS: { key: Exclude<keyof StaffJob, "leaveDays">; label: string; date?: boolean }[] = [
   { key: "startDate", label: "بداية العمل", date: true }, { key: "fixedDate", label: "التثبيت", date: true }, { key: "endDate", label: "نهاية العمل", date: true },
   { key: "jobTitle", label: "المسمى الوظيفي" }, { key: "bankName", label: "البنك" }, { key: "bankAccount", label: "رقم الحساب أو الآيبان" },
 ];
@@ -338,6 +347,7 @@ export function JobFields({ job, onChange }: { job: StaffJob; onChange: (job: St
             : <input maxLength={field.key === "bankAccount" ? 60 : 100} dir={field.key === "bankAccount" ? "ltr" : undefined} value={job[field.key] ?? ""} onChange={(event) => onChange({ ...job, [field.key]: event.target.value || null })} />}
         </label>
       ))}
+      <label className="payroll-field">أيام إجازته السنوية<input inputMode="numeric" dir="ltr" placeholder="حسب الإعدادات" value={job.leaveDays ?? ""} onChange={(event) => { const days = event.target.value.replace(/\D/g, "").slice(0, 3); onChange({ ...job, leaveDays: days === "" ? null : Number(days) }); }} /></label>
     </div>
   );
 }
@@ -352,6 +362,34 @@ export function JobDialog({ client, employee, job: saved, onSaved, onClose }: { 
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <DialogActions saving={saving} label="حفظ" onCancel={onClose} />
       </form>
+    </Dialog>
+  );
+}
+
+const LEGACY_TEXT: Record<LegacyRow["kind"], string> = { Salary: "الرواتب المقيدة", Allowance: "العلاوات والساعات المقيدة", Advance: "السلف والأقساط", Errors: "أخطاء الجرار (مجموع كل شهر)" };
+
+/** ما نُقل من النظام القديم: للاطلاع، ولا يدخل أي حساب هنا. */
+export function LegacyDialog({ client, employee, onClose }: { client: PayrollClient; employee: { id: string; name: string }; onClose: () => void }) {
+  const [rows, setRows] = useState<LegacyRow[] | null>(null);
+  const { error, run } = useSaving();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { void run(async () => setRows((await client.legacy(employee.id)).rows)); }, [client, employee.id]);
+  return (
+    <Dialog title={`${employee.name} في النظام القديم`} onCancel={onClose}>
+      <div className="payroll-document">
+        <p className="payroll-note">للاطلاع فقط. لا يدخل شيء منها في المستحقات الجديدة.</p>
+        <LoadState error={error} loading={!rows} onRetry={() => void run(async () => setRows((await client.legacy(employee.id)).rows))} />
+        {(["Salary", "Allowance", "Advance", "Errors"] as const).map((kind) => {
+          const own = (rows ?? []).filter((row) => row.kind === kind);
+          return own.length ? (
+            <details key={kind} className="staff-pay-more" open={kind === "Salary"}><summary>{LEGACY_TEXT[kind]} ({own.length})</summary>
+              <ul className="payroll-lines">{own.map((row) => (
+                <li key={row.id}><span>{row.label}<small>{kind === "Salary" ? `أساسي ${money(row.basic ?? 0)} · إضافات ${money(row.additions ?? 0)} · خصم ${money(row.deductions ?? 0)}` : `${formatDate(row.date)}${row.endDate ? ` إلى ${formatDate(row.endDate)}` : ""}`}</small></span><b>{signedMoney(row.amount)}</b></li>
+              ))}</ul>
+            </details>
+          ) : null;
+        })}
+      </div>
     </Dialog>
   );
 }

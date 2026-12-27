@@ -7,6 +7,11 @@ export type PaymentKind = "Wage" | "Advance" | "Bonus" | "Overtime" | "Repay";
 export type PaymentStatus = "Pending" | "Confirmed" | "Reversed";
 export type AckStatus = "None" | "Pending" | "Signed" | "Declined" | "Objection" | "Paper" | "Cancelled";
 
+export type AllowanceUnit = "Fixed" | "Percent" | "Yearly";
+export interface AllowanceType { label: string; amount: number; unit: AllowanceUnit | null }
+/** days: رصيد السنة. null = بلا حد. */
+export interface LeaveType { label: string; paid: boolean; days: number | null }
+
 export interface PayrollSettings {
   startDate: string | null;
   bank: boolean;
@@ -20,10 +25,24 @@ export interface PayrollSettings {
   overtime: boolean;
   overtimeAfterHours: number;
   overtimeFactor: number;
+  overtimeMinMinutes: number;
+  overtimeMaxHours: number;
+  overtimeTypes: string[];
+  absenceCut: boolean;
+  restDays: number;
+  absenceFactor: number;
+  lateCut: boolean;
+  lateGrace: number;
+  lateWhole: boolean;
+  lateFactor: number;
+  exempt: string[];
+  allowanceTypes: AllowanceType[];
+  leaveTypes: LeaveType[];
+  effectiveFrom: string | null;
 }
 
-/** الخصم وقسط السلفة بالسالب. open: الباقي على البند أو السلفة قبل هذه القسيمة. */
-export interface PayrollLine { kind: string; label: string; quantity: number | null; rate: number | null; amount: number; sourceId: string | null; open: number | null }
+/** الخصم وقسط السلفة بالسالب. open: الباقي على البند أو السلفة قبل هذه القسيمة. date: يوم الغياب أو التأخير. */
+export interface PayrollLine { kind: string; label: string; quantity: number | null; rate: number | null; amount: number; sourceId: string | null; open: number | null; date?: string | null }
 
 export interface PayrollDraft { from: string; to: string; gross: number; deductions: number; net: number; hours: number; lines: PayrollLine[]; due: boolean; ready: boolean }
 
@@ -69,7 +88,7 @@ export interface PayrollItem {
 
 export interface PayrollAdvance { id: string; employeeId: string; employeeName: string; amount: number; remaining: number; givenOn: string; installment: number | null; repayFrom: string; opening: boolean; note: string | null }
 
-export interface StaffJob { startDate: string | null; fixedDate: string | null; endDate: string | null; jobTitle: string | null; bankName: string | null; bankAccount: string | null }
+export interface StaffJob { startDate: string | null; fixedDate: string | null; endDate: string | null; jobTitle: string | null; bankName: string | null; bankAccount: string | null; leaveDays?: number | null }
 
 export interface PayrollAccount {
   today: string;
@@ -85,9 +104,17 @@ export interface PayrollAccount {
   items: PayrollItem[];
   advances: PayrollAdvance[];
   objections: { id: string; documentId: string | null; note: string; at: string; reply: string | null; repliedAt: string | null; repliedBy: string | null }[];
-  allowances: { id: string; label: string; amount: number; from: string; to: string | null }[];
-  leaves: { id: string; paid: boolean; from: string; to: string; hours: number | null; note: string | null }[];
+  allowances: { id: string; label: string; amount: number; from: string; to: string | null; unit?: AllowanceUnit }[];
+  leaves: { id: string; paid: boolean; from: string; to: string; hours: number | null; note: string | null; label?: string | null }[];
+  leaveBalances?: LeaveBalance[];
+  excuses?: { date: string; note: string | null; by: string }[];
+  /** له سجلات منقولة من النظام القديم. */
+  legacy?: boolean;
 }
+
+export interface LeaveBalance { label: string; days: number; used: number; left: number }
+
+export interface LegacyRow { id: number; kind: "Salary" | "Allowance" | "Advance" | "Errors"; date: string; endDate: string | null; label: string; amount: number; basic: number | null; additions: number | null; deductions: number | null }
 
 export interface PayrollContent {
   type: "Slip" | "Receipt";
@@ -221,11 +248,13 @@ export function createPayrollClient(session: DeviceSession) {
     repayAdvance: (id: string, input: { key: string; amount: number; note?: string }) => json<Done>(`/manage/advances/${id}/repay`, "POST", input),
     jobs: () => json<{ jobs: (StaffJob & { employeeId: string })[] }>("/manage/jobs"),
     saveJob: (id: string, job: StaffJob) => json<Done>(`/manage/jobs/${id}`, "PUT", job),
-    addAllowance: (input: { employeeId: string; label: string; amount: number; from: string }) => json<unknown>("/manage/allowances", "POST", input),
+    addAllowance: (input: { employeeId: string; label: string; amount: number; unit: AllowanceUnit; from: string }) => json<unknown>("/manage/allowances", "POST", input),
     endAllowance: (id: string, to: string) => json<Done>(`/manage/allowances/${id}/end`, "POST", { to }),
-    addLeave: (input: { employeeId: string; paid: boolean; from: string; to: string; hoursPerDay?: number; note?: string }) => json<unknown>("/manage/leaves", "POST", input),
+    addLeave: (input: { employeeId: string; paid: boolean; from: string; to: string; hoursPerDay?: number; note?: string; label?: string }) => json<unknown>("/manage/leaves", "POST", input),
     cancelLeave: (id: string) => json<Done>(`/manage/leaves/${id}/cancel`, "POST"),
-    settings: () => json<{ settings: PayrollSettings; today: string; timeZone: string; versions: { version: number; at: string; by: string }[] }>("/manage/settings"),
+    excuse: (employeeId: string, date: string, note: string, remove = false) => json<Done>("/manage/excuses", "POST", { employeeId, date, note: note || undefined, remove }),
+    legacy: (id: string) => json<{ rows: LegacyRow[] }>(`/manage/employees/${id}/legacy`),
+    settings: () => json<{ settings: PayrollSettings; scheduled: boolean; dayOff: boolean; today: string; timeZone: string; versions: { version: number; at: string; by: string }[] }>("/manage/settings"),
     saveSettings: (settings: PayrollSettings) => json<{ settings: PayrollSettings }>("/manage/settings", "PUT", settings),
     archive: (filter: ArchiveFilter) => json<{ today: string; timeZone: string; rows: ArchiveRow[] }>(`/manage/documents${query({ ...filter })}`),
     document: (id: string) => json<PayrollDocument>(`/manage/documents/${id}`),

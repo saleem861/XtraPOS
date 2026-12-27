@@ -1,7 +1,7 @@
 import { Banknote, CheckCheck, FileSpreadsheet, HandCoins, Printer, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createAttendanceClient } from "../api/attendance";
-import { createPayrollClient, type ArchiveFilter, type ArchiveRow, type PayrollAccount, type PayrollClient, type PayrollCurrent, type PayrollPayment, type PayrollPerson, type PayrollSettings, type PayrollWaiting, type PaymentKind } from "../api/payroll";
+import { createPayrollClient, type ArchiveFilter, type ArchiveRow, type PayrollAccount, type PayrollClient, type PayrollCurrent, type PayrollPayment, type PayrollPerson, type PayrollWaiting, type PaymentKind } from "../api/payroll";
 import { dayIn, stampIn } from "../attendance/attendanceRules";
 import { formatDate } from "../dateFormat";
 import { ACK_TEXT, archiveState, isClean, LOG_TEXT, METHOD_TEXT, money, PAYMENT_TEXT, payrollReport, periodText, rateText, shekel, stateOf } from "../payroll/payrollRules";
@@ -13,8 +13,9 @@ import { newRequestId } from "./CashTransferDialogs";
 import { DateInput } from "./DateInput";
 import { FloatingFilters } from "./FloatingFilters";
 import { PayrollAccountView } from "./PayrollAccountView";
-import { AdvanceDialog, AllowanceDialog, AmountField, DialogActions, DraftDialog, ItemDialog, JobDialog, LeaveDialog, LoadState, PayDialog, ReasonDialog } from "./PayrollDialogs";
+import { AdvanceDialog, AllowanceDialog, DialogActions, DraftDialog, ItemDialog, JobDialog, LeaveDialog, LegacyDialog, LoadState, PayDialog, ReasonDialog } from "./PayrollDialogs";
 import { PayrollDocumentDialog } from "./PayrollDocumentDialog";
+import { PayrollSettingsForm } from "./PayrollSettingsForm";
 import { ScreenHeader } from "./ScreenHeader";
 import { SuccessToast, type SuccessNotice } from "./SuccessToast";
 import "./attendance.css";
@@ -323,7 +324,7 @@ function PayTab({ session, client, can, data, done, openDocument }: Shared) {
   );
 }
 
-type AccountDialog = { kind: "item" | "opening" | "leave" | "allowance" | "job" } | { kind: "plan" | "repay"; advance: PayrollAccount["advances"][number] } | { kind: "reason"; title: string; label: string; action: string; hint?: string; danger?: boolean; save: (text: string) => Promise<unknown>; toast: string } | { kind: "end"; id: string; name: string };
+type AccountDialog = { kind: "item" | "opening" | "leave" | "allowance" | "job" | "legacy" } | { kind: "plan" | "repay"; advance: PayrollAccount["advances"][number] } | { kind: "reason"; title: string; label: string; action: string; hint?: string; danger?: boolean; optional?: boolean; save: (text: string) => Promise<unknown>; toast: string } | { kind: "end"; id: string; name: string };
 
 function AccountTab({ client, can, me, data, done, openDocument, employee, stamp, onEmployee }: Shared & { employee: string; stamp: number; onEmployee: (id: string) => void }) {
   const [account, setAccount] = useState<PayrollAccount | null>(null);
@@ -365,6 +366,7 @@ function AccountTab({ client, can, me, data, done, openDocument, employee, stamp
             {can.approve && !own && data.settings.leaves ? <button type="button" className="ghost-button" onClick={() => setDialog({ kind: "leave" })}>إجازة</button> : null}
             {can.approve && !own && data.settings.allowances ? <button type="button" className="ghost-button" onClick={() => setDialog({ kind: "allowance" })}>علاوة شهرية</button> : null}
             {can.settings ? <button type="button" className="ghost-button" onClick={() => setDialog({ kind: "job" })}>بيانات العمل</button> : null}
+            {shown.legacy ? <button type="button" className="ghost-button" onClick={() => setDialog({ kind: "legacy" })}>النظام القديم</button> : null}
           </div>
           <PayrollAccountView account={shown} onDocument={openDocument} tools={{
             slip: (slip) => (can.approve && !own && slip.status === "Approved" && slip.paid <= 0
@@ -374,15 +376,17 @@ function AccountTab({ client, can, me, data, done, openDocument, employee, stamp
             item: (item) => (can.approve && !own ? button("إلغاء البند", { kind: "reason", title: "إلغاء البند", label: "السبب", action: "إلغاء البند", danger: true, save: (reason) => client.decideItem(item.id, false, reason), toast: "أُلغي البند" }) : null),
             advance: (advance) => (can.advances && !own ? <>{button("خطة السداد", { kind: "plan", advance })}{button("سداد باليد", { kind: "repay", advance })}</> : null),
             allowance: (entry) => (can.approve && !own && !entry.to ? button("إنهاء", { kind: "end", id: entry.id, name: entry.label }) : null),
+            excuse: (excuse) => (can.approve && !own ? button("إلغاء العذر", { kind: "reason", title: `إلغاء عذر يوم ${formatDate(excuse.date)}`, label: "السبب", optional: true, action: "إلغاء العذر", danger: true, hint: "يعود خصم هذا اليوم إن كان فيه غياب أو تأخير.", save: (note) => client.excuse(who.id, excuse.date, note, true), toast: "أُلغي العذر" }) : null),
             leave: (leave) => (can.approve && !own ? button("إلغاء", { kind: "reason", title: "إلغاء الإجازة", label: "السبب", action: "إلغاء الإجازة", danger: true, save: () => client.cancelLeave(leave.id), toast: "أُلغيت الإجازة" }) : null),
           }} />
           {dialog?.kind === "item" ? <ItemDialog client={client} employee={who} today={data.today} direct={can.approve} onClose={close} onSaved={(status) => saved(status === "Approved" ? "أُضيف البند" : "أُرسل البند للاعتماد")} /> : null}
           {dialog?.kind === "opening" ? <AdvanceDialog client={client} employee={who} mode="opening" onClose={close} onSaved={saved} /> : null}
           {dialog?.kind === "plan" || dialog?.kind === "repay" ? <AdvanceDialog client={client} employee={who} mode={dialog.kind} advance={dialog.advance} onClose={close} onSaved={saved} /> : null}
-          {dialog?.kind === "leave" ? <LeaveDialog client={client} employee={who} today={data.today} onClose={close} onSaved={saved} /> : null}
-          {dialog?.kind === "allowance" ? <AllowanceDialog client={client} employee={who} today={data.today} onClose={close} onSaved={saved} /> : null}
+          {dialog?.kind === "leave" ? <LeaveDialog client={client} employee={who} today={data.today} types={data.settings.leaveTypes} balances={shown.leaveBalances ?? []} onClose={close} onSaved={saved} /> : null}
+          {dialog?.kind === "allowance" ? <AllowanceDialog client={client} employee={who} today={data.today} types={data.settings.allowanceTypes} onClose={close} onSaved={saved} /> : null}
+          {dialog?.kind === "legacy" ? <LegacyDialog client={client} employee={who} onClose={close} /> : null}
           {dialog?.kind === "job" ? <JobDialog client={client} employee={who} job={shown.job} onClose={close} onSaved={saved} /> : null}
-          {dialog?.kind === "reason" ? <ReasonDialog title={dialog.title} label={dialog.label} action={dialog.action} hint={dialog.hint} danger={dialog.danger} onClose={close} onSave={async (text) => { const result = await dialog.save(text) as { warning?: string | null } | undefined; close(); done(dialog.toast, result?.warning ?? undefined); }} /> : null}
+          {dialog?.kind === "reason" ? <ReasonDialog title={dialog.title} label={dialog.label} action={dialog.action} hint={dialog.hint} danger={dialog.danger} optional={dialog.optional} onClose={close} onSave={async (text) => { const result = await dialog.save(text) as { warning?: string | null } | undefined; close(); done(dialog.toast, result?.warning ?? undefined); }} /> : null}
           {dialog?.kind === "end" ? (
             <ConfirmEnd name={dialog.name} day={endOn} onDay={setEndOn} onClose={close} onSave={async () => { await client.endAllowance(dialog.id, endOn); saved("انتهت العلاوة"); }} />
           ) : null}
@@ -477,48 +481,13 @@ function ArchiveTab({ session, client, data, openDocument, stamp }: Shared & { s
   );
 }
 
-type Flag = { [Key in keyof PayrollSettings]: PayrollSettings[Key] extends boolean ? Key : never }[keyof PayrollSettings];
-const FLAGS: { key: Flag; label: string; hint: string }[] = [
-  { key: "partialPay", label: "الدفع الجزئي", hint: "دفع جزء من المعتمد، والباقي يبقى له." },
-  { key: "bank", label: "الدفع البنكي", hint: "مع مرجع التحويل وكشف للبنك." },
-  { key: "passkey", label: "توقيع الاستلام بالبصمة", hint: "يوقّع الموظف السند ببصمة هاتفه. الدفع لا يتوقف عليه." },
-  { key: "employeeAccount", label: "شاشة «مستحقاتي» للموظف", hint: "يرى كل موظف حسابه وحده." },
-  { key: "advances", label: "السلف", hint: "صرفها وخصمها من القسائم." },
-  { key: "allowances", label: "العلاوات الشهرية", hint: "مبلغ ثابت يُضاف للراتب." },
-  { key: "leaves", label: "الإجازات", hint: "مدفوعة وغير مدفوعة." },
-  { key: "overtime", label: "العمل الإضافي التلقائي", hint: "لمن أجره بالساعة، بعد عدد ساعات في اليوم." },
-];
-
 function SettingsTab({ client, can, data, done }: Shared) {
-  const [form, setForm] = useState(data.settings);
-  const [hours, setHours] = useState(String(data.settings.overtimeAfterHours));
-  const [factor, setFactor] = useState(String(data.settings.overtimeFactor));
   const [log, setLog] = useState<Awaited<ReturnType<PayrollClient["log"]>> | null>(null);
   const { saving, error, run } = useSaving();
-  const next: PayrollSettings = { ...form, overtimeAfterHours: Number(hours) || 0, overtimeFactor: Number(factor) || 0 };
-  const changed = JSON.stringify(next) !== JSON.stringify(data.settings);
-  const disabled = !can.settings;
   return (
     <>
-      <section className="daily-panel payroll-section">
-        <header><h3>البداية والاحتساب</h3></header>
-        <div className="payroll-inline">
-          <label className="payroll-field">تاريخ البداية<DateInput aria-label="تاريخ البداية" disabled={disabled} value={form.startDate ?? ""} onChange={(event) => setForm({ ...form, startDate: event.target.value || null })} /><small>لا يُحسب دوام قبله، ولا يتغير بعد أول قسيمة.</small></label>
-          <label className="payroll-field">أيام الشهر للراتب الشهري<select disabled={disabled} value={form.monthBasis} onChange={(event) => setForm({ ...form, monthBasis: event.target.value as PayrollSettings["monthBasis"] })}><option value="Calendar">أيام الشهر الفعلية</option><option value="Thirty">30 يوماً لكل شهر</option></select></label>
-        </div>
-      </section>
-      <section className="daily-panel payroll-section">
-        <header><h3>الخيارات</h3></header>
-        <div className="payroll-flags">
-          {FLAGS.map((flag) => <label key={flag.key}><input type="checkbox" disabled={disabled} checked={form[flag.key]} onChange={(event) => setForm({ ...form, [flag.key]: event.target.checked })} /><span><strong>{flag.label}</strong><small>{flag.hint}</small></span></label>)}
-        </div>
-        {form.overtime ? <div className="payroll-inline"><AmountField label="بعد كم ساعة في اليوم؟" value={hours} onChange={setHours} /><AmountField label="تُحسب الساعة بـ (مثل 1.5)" value={factor} onChange={setFactor} /></div> : null}
-        <p className="payroll-note">التأخير والغياب لا يُخصمان تلقائياً. يضيفهما المسؤول من «الحساب المالي للموظف» مع السبب.</p>
-      </section>
+      <PayrollSettingsForm client={client} data={data} disabled={!can.settings} onSaved={() => done("حُفظت الإعدادات")} />
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {disabled ? <p className="payroll-note">تعديل الإعدادات لمن له صلاحية «إعدادات الرواتب».</p> : changed ? (
-        <div className="daily-save"><small>تغييرات لم تُحفظ.</small><button type="button" className="primary-button" disabled={saving} onClick={() => void run(async () => { await client.saveSettings(next); done("حُفظت الإعدادات"); })}>{saving ? "جارٍ الحفظ…" : "حفظ"}</button><button type="button" className="ghost-button" onClick={() => { setForm(data.settings); setHours(String(data.settings.overtimeAfterHours)); setFactor(String(data.settings.overtimeFactor)); }}>تراجع</button></div>
-      ) : null}
       {can.audit ? (
         <section className="daily-panel payroll-section">
           <header><h3>سجل الحركات</h3>{!log ? <button type="button" className="ghost-button" disabled={saving} onClick={() => void run(async () => setLog(await client.log()))}>عرض</button> : null}</header>

@@ -56,7 +56,7 @@ public sealed partial class PayrollService
         var draft = person.Draft;
         // سطر سلفة أو خصم بصفر معروض في المسودة ليعدّله المسؤول، ولا مكان له في القسيمة.
         var lines = draft.Lines.Where(line => line.Amount != 0).ToList();
-        if (draft.Gross < 0) throw new PayrollException(draft.Problems[^1], StatusCodes.Status409Conflict);
+        if (draft.Net < 0) throw new PayrollException(draft.Problems[^1], StatusCodes.Status409Conflict);
         if (lines.Count == 0) throw new PayrollException("لا مستحق جديد لهذا الموظف حتى هذا اليوم.", StatusCodes.Status409Conflict);
         if (draft.Net != request.Net)
         {
