@@ -1,5 +1,5 @@
-import { Camera, CloudUpload, Play, RotateCcw, Video, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Camera, CloudUpload, Images, Play, RotateCcw, Video, X } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import type { TaskField, TaskFileInfo } from "../api/dailyTasks";
 import { isPhoneUi } from "../centralHost/mobile";
 import type { PendingFile } from "../dailyTasks/taskOutbox";
@@ -84,6 +84,7 @@ export function TaskMediaField({ field, ids, media, disabled, onChange }: { fiel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   // إضافة صورتين متتاليتين: الثانية تُبنى على الأولى لا على ما عُرض عند بدئها.
   const current = useRef(ids);
   current.current = ids;
@@ -105,7 +106,10 @@ export function TaskMediaField({ field, ids, media, disabled, onChange }: { fiel
     }
   }
   // كاميرا الهاتف نفسها أوضح للصور. الحاسوب والفيديو من داخل البرنامج.
-  const native = !video && (field.gallery || isPhoneUi());
+  const native = !video && isPhoneUi();
+  // «السماح بالمعرض» يضيف المعرض إلى التصوير ولا يأخذ مكانه.
+  const gallery = !video && !!field.gallery;
+  const take = (event: ChangeEvent<HTMLInputElement>) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void add(() => photoFromFile(file)); };
   return (
     <div className="daily-media">
       {ids.length ? (
@@ -121,15 +125,16 @@ export function TaskMediaField({ field, ids, media, disabled, onChange }: { fiel
         </div>
       ) : null}
       {full && !disabled ? null : (
-        <button type="button" className="ghost-button daily-capture" disabled={disabled || busy || !media} onClick={() => (native ? input.current?.click() : setCamera(true))}>
-          {video ? <Video aria-hidden="true" /> : <Camera aria-hidden="true" />}{busy ? "جاري الحفظ…" : video ? `تصوير فيديو (حتى ${VIDEO_SECONDS} ثانية)` : ids.length ? "صورة أخرى" : field.gallery ? "إضافة صورة" : "التقاط صورة"}
-        </button>
+        <div className="daily-capture-row">
+          <button type="button" className="ghost-button daily-capture" disabled={disabled || busy || !media} onClick={() => (native ? input.current?.click() : setCamera(true))}>
+            {video ? <Video aria-hidden="true" /> : <Camera aria-hidden="true" />}{busy ? "جاري الحفظ…" : video ? `تصوير فيديو (حتى ${VIDEO_SECONDS} ثانية)` : ids.length ? "صورة أخرى" : "التقاط صورة"}
+          </button>
+          {gallery ? <button type="button" className="ghost-button daily-capture" disabled={disabled || busy || !media} onClick={() => picker.current?.click()}><Images aria-hidden="true" />من المعرض</button> : null}
+        </div>
       )}
       {(field.min ?? 1) > 1 || max > 1 ? <small>{`المضاف ${ids.length}، المطلوب ${(field.min ?? 1) === max ? max : `من ${field.min ?? 1} إلى ${max}`}`}</small> : null}
-      {native ? (
-        <input ref={input} type="file" accept="image/*" hidden aria-label={field.label} capture={field.gallery ? undefined : "environment"}
-          onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void add(() => photoFromFile(file)); }} />
-      ) : null}
+      {native ? <input ref={input} type="file" accept="image/*" hidden aria-label={field.label} capture="environment" onChange={take} /> : null}
+      {gallery ? <input ref={picker} type="file" accept="image/*" hidden aria-label={`${field.label} من المعرض`} onChange={take} /> : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {camera ? <CameraDialog video={video} title={field.label} onCancel={() => setCamera(false)} onDone={(captured) => { setCamera(false); void add(async () => captured); }} /> : null}
     </div>
