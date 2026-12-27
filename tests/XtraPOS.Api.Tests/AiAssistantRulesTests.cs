@@ -26,28 +26,25 @@ public sealed class AiAssistantRulesTests
     public void CheckRead_RejectsAnythingElse(string sql) => Assert.NotNull(AiSqlGuard.CheckRead(sql));
 
     [Theory]
-    [InlineData("UPDATE dbo.Items SET IsActive = 0 WHERE ItemID = 5", "Items")]
-    [InlineData("UPDATE [dbo].[ItemPrices] SET Price = 12.5 WHERE ItemID IN (SELECT ItemID FROM Items WHERE Name LIKE N'%قهوة%')", "ItemPrices")]
-    [InlineData("INSERT INTO FinanceFixedCosts (BusinessID, Name, Amount, PeriodType) VALUES (NEWID(), N'إيجار', 100, N'Monthly')", "FinanceFixedCosts")]
-    [InlineData("DELETE FROM QuickItemSetLines WHERE LineID = 3", "QuickItemSetLines")]
-    public void CheckWrite_AcceptsOneChangeOnAllowedTable(string sql, string table)
-    {
-        Assert.Null(AiSqlGuard.CheckWrite(sql, out var target));
-        Assert.Equal(table, target);
-    }
+    [InlineData("SELECT Phone FROM Customers")]
+    [InlineData("SELECT CustomerPhone AS x FROM Sales")]
+    [InlineData("SELECT PasswordHash FROM Users")]
+    [InlineData("SELECT ApiKey FROM AiSettings")]
+    [InlineData("SELECT Body FROM dbo.AiMessages")]
+    [InlineData("SELECT SettingValue FROM SystemSettings")]
+    [InlineData("SELECT CustomerName FROM Customers FOR JSON AUTO")]
+    [InlineData("SELECT * FROM Customers")]
+    [InlineData("SELECT TOP (5) c.* FROM Customers c")]
+    [InlineData("WITH t(a, b, c) AS (SELECT TOP 5 * FROM Customers) SELECT b FROM t")]
+    [InlineData("SELECT 'a' x, 'b' y UNION ALL SELECT DISTINCT * FROM Customers")]
+    public void CheckRead_KeepsPrivateDataAway(string sql) => Assert.NotNull(AiSqlGuard.CheckRead(sql));
 
     [Theory]
-    [InlineData("UPDATE Users SET PasswordHash = '' WHERE UserID = 1")]
-    [InlineData("DELETE FROM Sales WHERE SaleID = 1")]
-    [InlineData("UPDATE Items SET IsActive = 0")]
-    [InlineData("DELETE FROM Customers")]
-    [InlineData("UPDATE i SET Name = 'x' FROM Users i WHERE 1 = 1")]
-    [InlineData("UPDATE Items SET Name = 'x' WHERE ItemID = 1; DELETE FROM Items WHERE 1=1")]
-    [InlineData("DELETE i FROM Users i WHERE i.UserID = 1")]
-    [InlineData("UPDATE Items SET Name = 'x' OUTPUT inserted.* INTO Users WHERE ItemID = 1")]
-    [InlineData("DROP TABLE Items")]
-    [InlineData("SELECT 1")]
-    public void CheckWrite_RejectsDangerousChanges(string sql) => Assert.NotNull(AiSqlGuard.CheckWrite(sql, out _));
+    [InlineData("SELECT COUNT(*) FROM Sales")]
+    [InlineData("SELECT SUM(Quantity * UnitPrice) FROM SaleItems")]
+    [InlineData("SELECT ItemID FROM SecretItemLimits")]
+    [InlineData("SELECT CustomerName FROM Customers WHERE CustomerName LIKE N'%phone%'")]
+    public void CheckRead_AllowsOrdinaryColumns(string sql) => Assert.Null(AiSqlGuard.CheckRead(sql));
 
     [Fact]
     public void Estimate_BroadQuestionIsExpensive_NarrowIsCheap()

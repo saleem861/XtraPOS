@@ -9,13 +9,13 @@ namespace XtraPOS.Api.Ai;
 
 /// <summary>
 /// «الذكاء الاصطناعي»: بطاقة في الرئيسية للمدير فقط (الحاسوب والموبايل). كل الطلبات تمر بالخادم (مفتاح Claude لا يصل المتصفح)،
-/// والقراءة والتعديل على قاعدة المركز. كل عملية تُسجل في AiActivityLog باسم المستخدم.
+/// والقراءة من قاعدة المركز (بلا تعديل). كل عملية تُسجل في AiActivityLog باسم المستخدم.
 /// </summary>
 public static class AiAssistantEndpoints
 {
     public const string CentralMissing = "المساعد الذكي يحتاج الاتصال بالمركز. تحقق من الإنترنت وحاول مرة أخرى.";
     public const string NotReady = "المساعد الذكي غير جاهز في المركز بعد. حدّث التطبيق ثم حاول مرة أخرى.";
-    public const string NoKey = "لم يُضبط مفتاح الذكاء الاصطناعي بعد. يضبطه مدير النظام من «إعداد المفتاح».";
+    public const string NoKey = "لم يُضبط مفتاح الذكاء الاصطناعي بعد. يضبطه مدير النظام من إعدادات «جعفر».";
     public const int MaxQuestionLength = 1000;
 
     public sealed record QuestionRequest(string? Question);
@@ -29,8 +29,6 @@ public static class AiAssistantEndpoints
         app.MapPost("/api/ai/estimate", Estimate);
         app.MapPost("/api/ai/analyze", AnalyzeAsync);
         app.MapPost("/api/ai/ask", AskAsync);
-        app.MapPost("/api/ai/actions/{id:guid}/confirm", ConfirmAsync);
-        app.MapPost("/api/ai/actions/{id:guid}/cancel", CancelAsync);
     }
 
     /// <summary>المدير فقط: مدير النظام أو دور «مدير».</summary>
@@ -141,52 +139,12 @@ public static class AiAssistantEndpoints
                 async token => await OpenCentralAsync(http, token) ?? throw new AiAssistantException(CentralMissing),
                 cancellationToken);
             await LogAsync(central, prepared.Caller!, kind, prepared.Question, answer.Answer, null, null, answer.Usage, cancellationToken);
-            foreach (var write in answer.PendingWrites)
-            {
-                await LogAsync(central, prepared.Caller!, "ProposeWrite", prepared.Question, write.Description, write.Sql, write.AffectedRows, null, cancellationToken);
-            }
-
             return Results.Ok(answer);
         }
         catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             return Message(AiAssistantService.Explain(error), StatusCodes.Status502BadGateway);
         }
-    }
-
-    private static async Task<IResult> ConfirmAsync(Guid id, HttpContext http, AuthService auth, CancellationToken cancellationToken)
-    {
-        var caller = await CallerAsync(http, auth, cancellationToken);
-        if (caller.Error is not null) return caller.Error;
-        var pending = AiAssistantService.Take(id, caller.Caller!);
-        if (pending is null) return Message("انتهت صلاحية هذا الاقتراح أو نُفذ من قبل. اسأل مرة أخرى.", StatusCodes.Status404NotFound);
-        await using var central = await OpenCentralAsync(http, cancellationToken);
-        if (central is null) return Message(CentralMissing, StatusCodes.Status503ServiceUnavailable);
-        try
-        {
-            var rows = await AiAssistantService.ApplyAsync(central, pending, cancellationToken);
-            await LogAsync(central, caller.Caller!, "ConfirmWrite", null, pending.Description, pending.Sql, rows, null, cancellationToken);
-            return Results.Ok(new { message = $"تم التعديل: {pending.Description} ({rows} صف).", affectedRows = rows });
-        }
-        catch (AiAssistantException error)
-        {
-            await LogAsync(central, caller.Caller!, "FailedWrite", null, error.Message, pending.Sql, null, null, cancellationToken);
-            return Message(error.Message, StatusCodes.Status409Conflict);
-        }
-    }
-
-    private static async Task<IResult> CancelAsync(Guid id, HttpContext http, AuthService auth, CancellationToken cancellationToken)
-    {
-        var caller = await CallerAsync(http, auth, cancellationToken);
-        if (caller.Error is not null) return caller.Error;
-        var pending = AiAssistantService.Take(id, caller.Caller!);
-        if (pending is not null)
-        {
-            await using var central = await OpenCentralAsync(http, cancellationToken);
-            if (central is not null) await LogAsync(central, caller.Caller!, "CancelWrite", null, pending.Description, pending.Sql, null, null, cancellationToken);
-        }
-
-        return Results.Ok(new { message = "أُلغي التعديل." });
     }
 
     // ---------- مشترك ----------
@@ -208,13 +166,21 @@ public static class AiAssistantEndpoints
             return new(null, null, null, null, null, Message(settings.Ready ? NoKey : NotReady, StatusCodes.Status503ServiceUnavailable));
         }
 
+        // السقف الشهري واحد لكل استهلاك الذكاء الاصطناعي، هنا وفي «جعفر».
+        if (await JaafarStore.ReadyAsync(central, cancellationToken)
+            && await JaafarStore.SpendingAsync(central, caller.Caller.BusinessId, cancellationToken) is { Level: "stopped" } spending)
+        {
+            await central.DisposeAsync();
+            return new(null, null, null, null, null, Message(AiPricing.CapReached(spending.CapUsd), StatusCodes.Status409Conflict));
+        }
+
         return new(caller.Caller, question!.Trim(), settings.ApiKey, settings.Model, central, null);
     }
 
-    private sealed record Settings(bool Ready, string? ApiKey, string Model);
+    internal sealed record Settings(bool Ready, string? ApiKey, string Model);
 
     /// <summary>المفتاح من قاعدة المركز (يضبطه مدير النظام مرة واحدة)، أو من إعداد الخادم Ai:ApiKey إن لم يُضبط.</summary>
-    private static async Task<Settings> ReadSettingsAsync(SqlConnection central, IConfiguration configuration, Guid businessId, CancellationToken cancellationToken)
+    internal static async Task<Settings> ReadSettingsAsync(SqlConnection central, IConfiguration configuration, Guid businessId, CancellationToken cancellationToken)
     {
         var fallbackKey = configuration["Ai:ApiKey"];
         var model = configuration["Ai:Model"] is { Length: > 0 } configured ? configured : AiCostEstimator.DefaultModel;
@@ -228,13 +194,13 @@ public static class AiAssistantEndpoints
         return new(true, key, model);
     }
 
-    private static async Task<bool> TablesReadyAsync(SqlConnection central, CancellationToken cancellationToken)
+    internal static async Task<bool> TablesReadyAsync(SqlConnection central, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand("SELECT CASE WHEN OBJECT_ID(N'dbo.AiSettings', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiActivityLog', N'U') IS NOT NULL THEN 1 ELSE 0 END;", central);
         return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
     }
 
-    private static async Task LogAsync(SqlConnection central, AiCaller caller, string kind, string? question, string? detail, string? sql, int? rows, AiUsage? usage, CancellationToken cancellationToken)
+    public static async Task LogAsync(SqlConnection central, AiCaller caller, string kind, string? question, string? detail, string? sql, int? rows, AiUsage? usage, CancellationToken cancellationToken)
     {
         try
         {
@@ -266,28 +232,11 @@ public static class AiAssistantEndpoints
         }
     }
 
-    private static async Task<SqlConnection?> OpenCentralAsync(HttpContext http, CancellationToken cancellationToken)
+    internal static async Task<SqlConnection?> OpenCentralAsync(HttpContext http, CancellationToken cancellationToken)
     {
-        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
-        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
         try
         {
-            var identity = http.RequestServices.GetService<CentralHostIdentity>();
-            var settings = identity is not null
-                ? await identity.ReadSettingsAsync(cancellationToken)
-                : await http.RequestServices.GetRequiredService<SyncEndpointStore>().ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
-            if (settings is null) return null;
-            var connection = new SqlConnection(settings.BuildConnectionString(settings.DatabaseName));
-            try
-            {
-                await connection.OpenAsync(cancellationToken);
-                return connection;
-            }
-            catch
-            {
-                await connection.DisposeAsync();
-                throw;
-            }
+            return await CentralConnectionStringAsync(http, cancellationToken) is { } text ? await OpenAsync(text, cancellationToken) : null;
         }
         catch (Exception)
         {
@@ -295,7 +244,33 @@ public static class AiAssistantEndpoints
         }
     }
 
-    private static async Task<(AiCaller? Caller, CurrentUserResponse? User, IResult? Error)> CallerAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    internal static async Task<string?> CentralConnectionStringAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        // المركز منقطع (CentralReachability): لا انتظار؛ الشاشة تعمل من بيانات الفرع.
+        if (XtraPOS.Api.Sync.CentralReachability.IsOffline) return null;
+        var identity = http.RequestServices.GetService<CentralHostIdentity>();
+        var settings = identity is not null
+            ? await identity.ReadSettingsAsync(cancellationToken)
+            : await http.RequestServices.GetRequiredService<SyncEndpointStore>().ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
+        return settings?.BuildConnectionString(settings.DatabaseName);
+    }
+
+    internal static async Task<SqlConnection> OpenAsync(string connectionString, CancellationToken cancellationToken)
+    {
+        var connection = new SqlConnection(connectionString);
+        try
+        {
+            await connection.OpenAsync(cancellationToken);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    internal static async Task<(AiCaller? Caller, CurrentUserResponse? User, IResult? Error)> CallerAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
     {
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         if (current is null || current.MustChangePassword) return (null, null, Results.Unauthorized());
@@ -304,5 +279,5 @@ public static class AiAssistantEndpoints
         return context is null ? (null, null, Results.Unauthorized()) : (new AiCaller(context.UserId, context.DisplayName, context.BusinessId), current, null);
     }
 
-    private static IResult Message(string message, int status) => Results.Json(new { message }, statusCode: status);
+    internal static IResult Message(string message, int status) => Results.Json(new { message }, statusCode: status);
 }

@@ -1,0 +1,79 @@
+/* «جعفر»: على الشاشة العريضة المحادثات عمود جانبي، وعلى الضيقة (الموبايل) زر يفتحها مكان المحادثة. */
+.jaafar-screen { width: min(1200px, 100%); padding: 18px; }
+
+.jaafar-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.jaafar-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--xp-border);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.jaafar-tool svg { width: 20px; height: 20px; flex: none; }
+.jaafar-tool[aria-pressed="true"] { border-color: var(--teal); background: #e6f4f2; }
+.jaafar-only-narrow { display: none; }
+
+.jaafar-body { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 18px; }
+.jaafar-side { border-inline-end: 1px solid var(--line); padding-inline-end: 14px; }
+.jaafar-side .jaafar-list { position: sticky; top: 0; max-height: calc(100dvh - 220px); overflow-y: auto; }
+
+.jaafar-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; align-content: start; }
+.jaafar-list li { display: flex; align-items: center; gap: 4px; min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.jaafar-list li.is-open { border-color: var(--teal); background: #e6f4f2; }
+.jaafar-list .jaafar-empty { justify-content: center; padding: 14px; border-style: dashed; color: var(--muted); }
+.jaafar-list-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 12px; border: 0; background: none; color: inherit; font: inherit; font-size: 16px; text-align: start; cursor: pointer; }
+.jaafar-list-open strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.jaafar-list-open small { color: var(--muted); font-size: 13px; }
+.jaafar-memory { flex: 1; min-width: 0; padding: 10px 12px; overflow-wrap: anywhere; }
+.jaafar-icon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.jaafar-icon:hover { color: var(--danger); }
+.jaafar-icon svg { width: 18px; height: 18px; }
+
+/* المحادثة تملأ الشاشة حتى لو كانت قصيرة، ومربع الكتابة ثابت في أسفلها. */
+.jaafar-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: calc(100dvh - 240px); }
+.jaafar-main > p { margin: 0; }
+.jaafar-messages { flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.jaafar-message { max-width: min(680px, 88%); padding: 10px 14px; border-radius: 14px; }
+.jaafar-message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.jaafar-message time { display: block; margin-top: 4px; font-size: 12px; opacity: 0.75; }
+.jaafar-message.is-user { align-self: flex-start; background: var(--navy); color: #fff; border-end-start-radius: 4px; }
+.jaafar-message.is-jaafar { align-self: flex-end; background: #f1f5f8; border: 1px solid var(--line); border-end-end-radius: 4px; }
+.jaafar-step { align-self: flex-end; margin: 0; color: var(--muted); }
+.jaafar-retry { border: 0; background: none; padding: 6px; color: var(--teal-dark); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+
+.jaafar-welcome { margin: auto; display: grid; gap: 10px; justify-items: center; text-align: center; max-width: 460px; }
+.jaafar-welcome strong { font-size: 24px; }
+.jaafar-welcome p { margin: 0 0 6px; color: var(--muted); }
+.jaafar-welcome button { width: 100%; min-height: 48px; padding: 8px 14px; border: 1px solid var(--xp-border); border-radius: 12px; background: #fff; color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; }
+.jaafar-welcome button:hover { border-color: var(--teal); }
+
+.jaafar-composer { position: sticky; bottom: 0; display: flex; align-items: flex-end; gap: 8px; padding: 10px 0 4px; background: var(--card); }
+.jaafar-composer textarea { flex: 1; min-width: 0; min-height: 52px; max-height: 180px; field-sizing: content; resize: none; padding: 12px 14px; border: 1px solid var(--xp-border); border-radius: 14px; background: #fff; color: var(--ink); font: inherit; }
+.jaafar-composer button { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border: 0; border-radius: 50%; background: var(--teal); color: #fff; cursor: pointer; }
+.jaafar-composer button:disabled { opacity: 0.45; cursor: default; }
+.jaafar-composer button svg { width: 24px; height: 24px; }
+
+.jaafar-panel { display: grid; gap: 12px; align-content: start; max-width: 640px; }
+.jaafar-panel h2 { margin: 6px 0 0; font-size: 20px; }
+.jaafar-panel p { margin: 0; }
+.jaafar-hint { color: var(--muted); font-size: 15px; }
+.jaafar-setting { display: flex; align-items: flex-end; gap: 10px; }
+.jaafar-setting .field { flex: 1; min-width: 0; margin: 0; }
+.jaafar-meter { height: 12px; border-radius: 6px; background: #e3eaf0; overflow: hidden; }
+.jaafar-meter span { display: block; height: 100%; background: var(--teal); }
+.jaafar-meter.is-warning span { background: #d18a12; }
+.jaafar-meter.is-stopped span { background: var(--danger); }
+
+@media (max-width: 860px) {
+  .jaafar-only-narrow { display: inline-flex; }
+  .jaafar-side { display: none; }
+  .jaafar-body { grid-template-columns: minmax(0, 1fr); }
+}
