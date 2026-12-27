@@ -218,45 +218,49 @@ public sealed partial class PayrollService
         await using var connection = await OpenAsync(cancellationToken);
         return new
         {
-            jobs = await ListAsync(Command(connection, null, "SELECT EmployeeID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount FROM dbo.StaffEmployment WHERE BusinessID = @business;", ("@business", actor.BusinessId)),
-                reader => new { employeeId = reader.GetGuid(0), startDate = DayOrNull(reader, 1), fixedDate = DayOrNull(reader, 2), endDate = DayOrNull(reader, 3), jobTitle = Text(reader, 4), bankName = Text(reader, 5), bankAccount = Text(reader, 6) }, cancellationToken),
+            jobs = await ListAsync(Command(connection, null, "SELECT EmployeeID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount, LeaveDays FROM dbo.StaffEmployment WHERE BusinessID = @business;", ("@business", actor.BusinessId)),
+                reader => new { employeeId = reader.GetGuid(0), startDate = DayOrNull(reader, 1), fixedDate = DayOrNull(reader, 2), endDate = DayOrNull(reader, 3), jobTitle = Text(reader, 4), bankName = Text(reader, 5), bankAccount = Text(reader, 6), leaveDays = reader.IsDBNull(7) ? (int?)null : reader.GetInt32(7) }, cancellationToken),
         };
     }
 
     public async Task<object> SaveJobAsync(PosDeviceContext actor, Guid employee, Employment request, CancellationToken cancellationToken)
     {
         if (request.EndDate < request.StartDate) throw new PayrollException("تاريخ نهاية العمل قبل بدايته.");
+        if (request.LeaveDays is < 0 or > 366) throw new PayrollException("أيام الإجازة السنوية غير صحيحة.");
         await using var connection = await OpenAsync(cancellationToken);
         await RequireEmployeeAsync(connection, null, actor.BusinessId, employee, cancellationToken);
         var job = request with { JobTitle = Cut(request.JobTitle, 100), BankName = Cut(request.BankName, 100), BankAccount = Cut(request.BankAccount, 60) };
         await RunAsync(Command(connection, null,
             """
-            UPDATE dbo.StaffEmployment SET StartDate = @start, FixedDate = @fixed, EndDate = @end, JobTitle = @title, BankName = @bank, BankAccount = @account, UpdatedAt = SYSUTCDATETIME(), UpdatedByName = @by WHERE EmployeeID = @employee AND BusinessID = @business;
+            UPDATE dbo.StaffEmployment SET StartDate = @start, FixedDate = @fixed, EndDate = @end, JobTitle = @title, BankName = @bank, BankAccount = @account, LeaveDays = @leave, UpdatedAt = SYSUTCDATETIME(), UpdatedByName = @by WHERE EmployeeID = @employee AND BusinessID = @business;
             IF @@ROWCOUNT = 0
-                INSERT INTO dbo.StaffEmployment (EmployeeID, BusinessID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount, UpdatedByName) VALUES (@employee, @business, @start, @fixed, @end, @title, @bank, @account, @by);
+                INSERT INTO dbo.StaffEmployment (EmployeeID, BusinessID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount, LeaveDays, UpdatedByName) VALUES (@employee, @business, @start, @fixed, @end, @title, @bank, @account, @leave, @by);
             """, ("@employee", employee), ("@business", actor.BusinessId), ("@title", job.JobTitle), ("@bank", job.BankName), ("@account", job.BankAccount), ("@by", NameOf(actor)))
-            .With("@start", SqlDbType.Date, job.StartDate?.ToDateTime(TimeOnly.MinValue)).With("@fixed", SqlDbType.Date, job.FixedDate?.ToDateTime(TimeOnly.MinValue)).With("@end", SqlDbType.Date, job.EndDate?.ToDateTime(TimeOnly.MinValue)), cancellationToken);
+            .With("@leave", SqlDbType.Int, job.LeaveDays).With("@start", SqlDbType.Date, job.StartDate?.ToDateTime(TimeOnly.MinValue)).With("@fixed", SqlDbType.Date, job.FixedDate?.ToDateTime(TimeOnly.MinValue)).With("@end", SqlDbType.Date, job.EndDate?.ToDateTime(TimeOnly.MinValue)), cancellationToken);
         // رقم الحساب البنكي لا يُكتب في السجل.
-        await LogAsync(connection, null, actor, "JobSaved", employee, null, new { job.StartDate, job.FixedDate, job.EndDate, job.JobTitle, job.BankName, hasAccount = job.BankAccount is not null }, cancellationToken);
+        await LogAsync(connection, null, actor, "JobSaved", employee, null, new { job.StartDate, job.FixedDate, job.EndDate, job.JobTitle, job.BankName, job.LeaveDays, hasAccount = job.BankAccount is not null }, cancellationToken);
         return new { message = "حُفظت بيانات العمل." };
     }
 
-    public sealed record AllowanceRequest(Guid EmployeeId, string? Label, decimal? Amount, DateOnly? From, DateOnly? To);
+    public sealed record AllowanceRequest(Guid EmployeeId, string? Label, decimal? Amount, DateOnly? From, DateOnly? To, string? Unit = null);
 
     public async Task<object> AddAllowanceAsync(PosDeviceContext actor, AllowanceRequest request, CancellationToken cancellationToken)
     {
         var label = Cut(request.Label, 100) ?? throw new PayrollException("اكتب اسم العلاوة.");
-        var amount = Amount(request.Amount, "أدخل مبلغ العلاوة الشهري.");
+        var amount = Amount(request.Amount, "أدخل قيمة العلاوة.");
+        var unit = request.Unit ?? PayrollAllowance.Fixed;
+        if (!PayrollAllowance.Valid(unit, amount)) throw new PayrollException(unit == PayrollAllowance.Percent ? "النسبة بين 0 و100." : "قيمة العلاوة غير صحيحة.");
         if (request.From is not DateOnly from) throw new PayrollException("حدد من أي يوم تسري.");
         if (request.To < from) throw new PayrollException("تاريخ النهاية قبل البداية.");
         if (request.EmployeeId == actor.UserId) throw new PayrollException("لا أحد يعدّل مستحقاته بنفسه.", StatusCodes.Status403Forbidden);
         await using var connection = await OpenAsync(cancellationToken);
         await RequireEmployeeAsync(connection, null, actor.BusinessId, request.EmployeeId, cancellationToken);
+        if (unit == PayrollAllowance.Yearly && (await JobAsync(connection, null, request.EmployeeId, cancellationToken))?.StartDate is null) throw new PayrollException("سجّل «بداية العمل» في «بيانات العمل» أولاً، فمنها تُحسب سنوات الخدمة.");
         var id = Guid.NewGuid();
-        await RunAsync(Command(connection, null, "INSERT INTO dbo.StaffAllowances (AllowanceID, BusinessID, EmployeeID, Label, MonthlyAmount, FromDate, ToDate, CreatedByName) VALUES (@id, @business, @employee, @label, @amount, @from, @to, @by);",
-            ("@id", id), ("@business", actor.BusinessId), ("@employee", request.EmployeeId), ("@label", label), ("@amount", amount), ("@from", from), ("@by", NameOf(actor)))
+        await RunAsync(Command(connection, null, "INSERT INTO dbo.StaffAllowances (AllowanceID, BusinessID, EmployeeID, Label, MonthlyAmount, FromDate, ToDate, Unit, CreatedByName) VALUES (@id, @business, @employee, @label, @amount, @from, @to, @unit, @by);",
+            ("@id", id), ("@business", actor.BusinessId), ("@employee", request.EmployeeId), ("@label", label), ("@amount", amount), ("@from", from), ("@unit", unit), ("@by", NameOf(actor)))
             .With("@to", SqlDbType.Date, request.To?.ToDateTime(TimeOnly.MinValue)), cancellationToken);
-        await LogAsync(connection, null, actor, "AllowanceAdded", request.EmployeeId, id, new { label, amount, from, to = request.To }, cancellationToken);
+        await LogAsync(connection, null, actor, "AllowanceAdded", request.EmployeeId, id, new { label, amount, unit, from, to = request.To }, cancellationToken);
         return new { id };
     }
 
@@ -273,7 +277,27 @@ public sealed partial class PayrollService
         return new { message = "حُفظ تاريخ نهاية العلاوة." };
     }
 
-    public sealed record LeaveRequest(Guid EmployeeId, bool Paid, DateOnly? From, DateOnly? To, decimal? HoursPerDay, string? Note);
+    public sealed record LeaveRequest(Guid EmployeeId, bool Paid, DateOnly? From, DateOnly? To, decimal? HoursPerDay, string? Note, string? Label = null);
+
+    /// <summary>رصيد كل نوع إجازة له حد في السنة، وما استُعمل منه. رصيد الموظف في «بيانات العمل» يحل محل الإجازة الأولى في القائمة.</summary>
+    public sealed record LeaveBalance(string Label, int Days, int Used)
+    {
+        public int Left => Days - Used;
+    }
+
+    private static async Task<List<LeaveBalance>> BalancesAsync(SqlConnection connection, SqlTransaction? transaction, PayrollSettings settings, Employment? job, Guid employee, int year, CancellationToken cancellationToken)
+    {
+        var (first, last) = (new DateOnly(year, 1, 1), new DateOnly(year, 12, 31));
+        var used = await ListAsync(Command(connection, transaction, "SELECT Label, FromDate, ToDate FROM dbo.StaffLeaves WHERE EmployeeID = @employee AND Cancelled = 0 AND Label IS NOT NULL AND FromDate <= @last AND ToDate >= @first;",
+            ("@employee", employee), ("@first", first), ("@last", last)), reader => (Label: reader.GetString(0), From: Day(reader, 1), To: Day(reader, 2)), cancellationToken);
+        return settings.LeaveTypes.Select((type, index) => (Label: type.Label!.Trim(), Days: index == 0 && type.Days is not null ? job?.LeaveDays ?? type.Days : type.Days)).Where(type => type.Days is not null)
+            .Select(type => new LeaveBalance(type.Label, type.Days!.Value, used.Where(leave => leave.Label == type.Label)
+                .Sum(leave => (leave.To < last ? leave.To : last).DayNumber - (leave.From > first ? leave.From : first).DayNumber + 1))).ToList();
+    }
+
+    private static Task<Employment?> JobAsync(SqlConnection connection, SqlTransaction? transaction, Guid employee, CancellationToken cancellationToken) =>
+        OneAsync(Command(connection, transaction, "SELECT StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount, LeaveDays FROM dbo.StaffEmployment WHERE EmployeeID = @employee;", ("@employee", employee)),
+            reader => new Employment(DayOrNull(reader, 0), DayOrNull(reader, 1), DayOrNull(reader, 2), Text(reader, 3), Text(reader, 4), Text(reader, 5), reader.IsDBNull(6) ? null : reader.GetInt32(6)), cancellationToken);
 
     public async Task<object> AddLeaveAsync(PosDeviceContext actor, LeaveRequest request, CancellationToken cancellationToken)
     {
@@ -284,10 +308,23 @@ public sealed partial class PayrollService
         await RequireEmployeeAsync(connection, null, actor.BusinessId, request.EmployeeId, cancellationToken);
         var clash = await ListAsync(Command(connection, null, "SELECT COUNT(*) FROM dbo.StaffLeaves WHERE EmployeeID = @employee AND Cancelled = 0 AND FromDate <= @to AND ToDate >= @from;", ("@employee", request.EmployeeId), ("@from", from), ("@to", to)), reader => reader.GetInt32(0), cancellationToken);
         if (clash[0] > 0) throw new PayrollException("له إجازة مسجلة في بعض هذه الأيام.", StatusCodes.Status409Conflict);
+        var settings = await SettingsAsync(connection, null, actor.BusinessId, cancellationToken);
+        var label = Cut(request.Label, 60);
+        var type = settings.LeaveTypes.FirstOrDefault(entry => entry.Label!.Trim() == label);
+        if (label is not null && type is null) throw new PayrollException("نوع الإجازة لم يعد في الإعدادات. أعد فتح الشاشة.");
+        var paid = type?.Paid ?? request.Paid;
+        if (type?.Days is not null)
+        {
+            if (from.Year != to.Year) throw new PayrollException("سجّل أيام كل سنة في إجازة مستقلة، فلكل سنة رصيدها.");
+            var balance = (await BalancesAsync(connection, null, settings, await JobAsync(connection, null, request.EmployeeId, cancellationToken), request.EmployeeId, from.Year, cancellationToken)).First(entry => entry.Label == label);
+            var days = to.DayNumber - from.DayNumber + 1;
+            if (days > balance.Left) throw new PayrollException($"الباقي من رصيد «{label}» {Math.Max(0, balance.Left)} يوم من {balance.Days}، والمطلوب {days}. سجّل الزائد إجازة بلا راتب، أو عدّل رصيده في «بيانات العمل».", StatusCodes.Status409Conflict);
+        }
+
         var id = Guid.NewGuid();
-        await RunAsync(Command(connection, null, "INSERT INTO dbo.StaffLeaves (LeaveID, BusinessID, EmployeeID, IsPaid, FromDate, ToDate, HoursPerDay, Note, CreatedByName) VALUES (@id, @business, @employee, @paid, @from, @to, @hours, @note, @by);",
-            ("@id", id), ("@business", actor.BusinessId), ("@employee", request.EmployeeId), ("@paid", request.Paid), ("@from", from), ("@to", to), ("@hours", request.HoursPerDay), ("@note", Cut(request.Note, 300)), ("@by", NameOf(actor))), cancellationToken);
-        await LogAsync(connection, null, actor, "LeaveAdded", request.EmployeeId, id, new { paid = request.Paid, from, to, hours = request.HoursPerDay }, cancellationToken);
+        await RunAsync(Command(connection, null, "INSERT INTO dbo.StaffLeaves (LeaveID, BusinessID, EmployeeID, IsPaid, FromDate, ToDate, HoursPerDay, Note, Label, CreatedByName) VALUES (@id, @business, @employee, @paid, @from, @to, @hours, @note, @label, @by);",
+            ("@id", id), ("@business", actor.BusinessId), ("@employee", request.EmployeeId), ("@paid", paid), ("@from", from), ("@to", to), ("@hours", request.HoursPerDay), ("@note", Cut(request.Note, 300)), ("@label", label), ("@by", NameOf(actor))), cancellationToken);
+        await LogAsync(connection, null, actor, "LeaveAdded", request.EmployeeId, id, new { label, paid, from, to, hours = request.HoursPerDay }, cancellationToken);
         return new { id };
     }
 
@@ -301,6 +338,43 @@ public sealed partial class PayrollService
         return new { message = "أُلغيت الإجازة." };
     }
 
+    public sealed record ExcuseRequest(Guid EmployeeId, DateOnly? Date, string? Note, bool Remove = false);
+
+    /// <summary>قبول عذر يوم: لا يُخصم عنه غياب ولا تأخير. وإن كان في قسيمة معتمدة عاد خصمه في التالية.</summary>
+    public async Task<object> ExcuseAsync(PosDeviceContext actor, ExcuseRequest request, CancellationToken cancellationToken)
+    {
+        if (request.Date is not DateOnly date) throw new PayrollException("حدد اليوم.");
+        if (request.EmployeeId == actor.UserId) throw new PayrollException("لا أحد يعدّل مستحقاته بنفسه.", StatusCodes.Status403Forbidden);
+        await using var connection = await OpenAsync(cancellationToken);
+        await RequireEmployeeAsync(connection, null, actor.BusinessId, request.EmployeeId, cancellationToken);
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        await LockEmployeeAsync(connection, transaction, request.EmployeeId, cancellationToken);
+        await RunAsync(Command(connection, transaction,
+            """
+            DELETE FROM dbo.PayrollExcuses WHERE EmployeeID = @employee AND WorkDate = @date AND BusinessID = @business;
+            IF @remove = 0 INSERT INTO dbo.PayrollExcuses (EmployeeID, WorkDate, BusinessID, Note, CreatedByName) VALUES (@employee, @date, @business, @note, @by);
+            """, ("@employee", request.EmployeeId), ("@date", date), ("@business", actor.BusinessId), ("@remove", request.Remove), ("@note", Cut(request.Note, 300)), ("@by", NameOf(actor))), cancellationToken);
+        await LogAsync(connection, transaction, actor, request.Remove ? "ExcuseRemoved" : "DayExcused", request.EmployeeId, null, new { date, note = request.Note }, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return new { message = request.Remove ? "أُلغي العذر." : "قُبل العذر." };
+    }
+
+    /// <summary>ما نُقل من النظام القديم لهذا الموظف: للاطلاع فقط.</summary>
+    public async Task<object> LegacyAsync(PosDeviceContext actor, Guid employee, CancellationToken cancellationToken)
+    {
+        await using var connection = await OpenAsync(cancellationToken);
+        return new
+        {
+            rows = await ListAsync(Command(connection, null, "SELECT LegacyID, Kind, EntryDate, EndDate, Label, Amount, Basic, Additions, Deductions FROM dbo.PayrollLegacy WHERE BusinessID = @business AND EmployeeID = @employee ORDER BY EntryDate DESC, LegacyID DESC;",
+                ("@business", actor.BusinessId), ("@employee", employee)),
+                reader => new
+                {
+                    id = reader.GetInt64(0), kind = reader.GetString(1), date = Day(reader, 2), endDate = DayOrNull(reader, 3), label = reader.GetString(4), amount = reader.GetDecimal(5),
+                    basic = reader.IsDBNull(6) ? (decimal?)null : reader.GetDecimal(6), additions = reader.IsDBNull(7) ? (decimal?)null : reader.GetDecimal(7), deductions = reader.IsDBNull(8) ? (decimal?)null : reader.GetDecimal(8),
+                }, cancellationToken),
+        };
+    }
+
     // ------------------------------------------------------------------ الإعدادات والسجل
 
     public async Task<object> ReadSettingsAsync(PosDeviceContext actor, CancellationToken cancellationToken)
@@ -308,7 +382,8 @@ public sealed partial class PayrollService
         await using var connection = await OpenAsync(cancellationToken);
         var versions = await ListAsync(Command(connection, null, "SELECT TOP (20) VersionID, CreatedAt, CreatedByName FROM dbo.PayrollSettings WHERE BusinessID = @business ORDER BY VersionID DESC;", ("@business", actor.BusinessId)),
             reader => new { version = reader.GetInt32(0), at = Utc(reader, 1), by = reader.GetString(2) }, cancellationToken);
-        return new { settings = await SettingsAsync(connection, null, actor.BusinessId, cancellationToken), today = await TodayAsync(connection, null, cancellationToken), timeZone = Zone.Id, versions };
+        var policy = await LoadPolicyAsync(connection, null, actor.BusinessId, cancellationToken);
+        return new { settings = await SettingsAsync(connection, null, actor.BusinessId, cancellationToken), today = await TodayAsync(connection, null, cancellationToken), timeZone = Zone.Id, versions, scheduled = policy.Uses("schedule") || policy.Uses("weekSchedule"), dayOff = policy.Uses("weekend") || policy.Uses("weekSchedule") };
     }
 
     public async Task<object> SaveSettingsAsync(PosDeviceContext actor, PayrollSettings request, CancellationToken cancellationToken)
@@ -323,6 +398,9 @@ public sealed partial class PayrollService
             if (approved[0] > 0) throw new PayrollException("اعتُمدت قسائم من تاريخ البداية الحالي، فلا يتغير.", StatusCodes.Status409Conflict);
         }
 
+        // ما اعتُمد يبقى بقواعده: الجديد يسري من أول يوم بعد آخر قسيمة معتمدة، أو على كل الأيام إن لم يُعتمد شيء.
+        var last = await ListAsync(Command(connection, null, "SELECT MAX(ToDate) FROM dbo.PayrollSlips WHERE BusinessID = @business AND Status = N'Approved';", ("@business", actor.BusinessId)), reader => DayOrNull(reader, 0), cancellationToken);
+        request = request with { EffectiveFrom = last[0]?.AddDays(1) };
         await RunAsync(Command(connection, null, "INSERT INTO dbo.PayrollSettings (BusinessID, Settings, CreatedByID, CreatedByName) VALUES (@business, @settings, @actor, @name);",
             ("@business", actor.BusinessId), ("@settings", request.ToJson()), ("@actor", actor.UserId), ("@name", NameOf(actor))), cancellationToken);
         await LogAsync(connection, null, actor, "SettingsSaved", null, null, new { old = current, saved = request }, cancellationToken);

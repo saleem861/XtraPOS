@@ -12,7 +12,7 @@ vi.mock("../attendance/punchFingerprint", () => ({ confirmFingerprint: vi.fn(asy
 
 const session = { deviceId: "d", deviceToken: "t" } as unknown as DeviceSession;
 const manager = { userId: "boss", permissions: ["Payroll.View", "Payroll.Approve", "Payroll.Pay"], roles: [] } as unknown as CurrentUser;
-const settings = { startDate: "2027-01-01", bank: true, partialPay: true, passkey: true, employeeAccount: true, advances: true, monthBasis: "Calendar" as const, allowances: false, leaves: false, overtime: false, overtimeAfterHours: 8, overtimeFactor: 1.5 };
+const settings = { startDate: "2027-01-01", bank: true, partialPay: true, passkey: true, employeeAccount: true, advances: true, monthBasis: "Calendar" as const, allowances: false, leaves: false, overtime: false, overtimeAfterHours: 8, overtimeFactor: 1.5, overtimeMinMinutes: 15, overtimeMaxHours: 0, overtimeTypes: ["Monthly", "Daily", "Hourly"], absenceCut: true, restDays: 1, absenceFactor: 1, lateCut: true, lateGrace: 15, lateWhole: true, lateFactor: 1, exempt: [] as string[], allowanceTypes: [], leaveTypes: [{ label: "إجازة سنوية", paid: true, days: 14 }], effectiveFrom: null };
 
 function person(id: string, change: Partial<PayrollPerson> = {}): PayrollPerson {
   return {
@@ -96,6 +96,40 @@ describe("«الرواتب والمستحقات»", () => {
     await userEvent.click(screen.getByRole("button", { name: "اعتماد ودفع" }));
     expect(await screen.findByRole("dialog", { name: "دفع مستحقات موظف a" })).toBeTruthy();
     expect(sent.map((entry) => entry.path)).toEqual(["/manage/approve"]);
+  });
+
+  it("accepts the excuse of one absent day and shows the new net before approving", async () => {
+    const line = (kind: string, label: string, amount: number, date: string | null) => ({ kind, label, quantity: 1, rate: Math.abs(amount), amount, sourceId: null, open: null, date });
+    const wage = line("Wage", "راتب", 3000, null);
+    const one = person("a", { draft: { ...person("a").draft, gross: 3000, deductions: 100, net: 2900, lines: [wage, line("AbsentDay", "غياب يوم 6/1/2027", -100, "2027-01-06")] } });
+    const sent = serve({
+      "/manage/current": () => current([one]), "/manage/waiting": waiting, "/manage/excuses": () => ({ message: "" }),
+      "/manage/preview": () => account({ ...one, draft: { ...one.draft, deductions: 0, net: 3000, lines: [wage] } }), "/manage/approve": () => ({ slipId: "s", number: 1 }),
+    });
+    render(<PayrollScreen session={session} user={manager} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "مراجعة واعتماد" }));
+    await userEvent.click(screen.getByRole("button", { name: "قبول العذر" }));
+    await waitFor(() => expect(screen.queryByText(/غياب يوم/)).toBeNull());
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "اعتماد" }));
+    await waitFor(() => expect(sent.at(-1)).toMatchObject({ path: "/manage/approve", body: { net: 3000 } }));
+    expect(sent[0]).toMatchObject({ path: "/manage/excuses", body: { employeeId: "a", date: "2027-01-06", remove: false } });
+  });
+
+  it("shows the details of a rule only when it is on, and saves them", async () => {
+    const sent = serve({ "/manage/current": () => current([person("a")]), "/manage/waiting": waiting, "/manage/settings": () => ({ settings, scheduled: false, dayOff: false }) });
+    render(<PayrollScreen session={session} user={{ ...manager, permissions: ["System.Administer"] } as CurrentUser} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "الإعدادات" }));
+    expect(await screen.findByText(/لا يوجد وقت بداية للدوام/)).toBeTruthy();
+    expect(screen.queryByLabelText("اسم الإجازة")).toBeNull();
+    expect(screen.queryByRole("button", { name: "حفظ" })).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: /تفعيل الإجازات/ }));
+    const days = screen.getByLabelText("أيام السنة");
+    await userEvent.clear(days);
+    await userEvent.type(days, "21");
+    await userEvent.click(screen.getByRole("checkbox", { name: /احتساب العمل الإضافي/ }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "راتب شهري" }));
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(sent[0]?.body).toMatchObject({ leaves: true, overtime: true, overtimeTypes: ["Daily", "Hourly"], absenceCut: true, leaveTypes: [{ label: "إجازة سنوية", paid: true, days: 21 }] }));
   });
 
   it("shows no approve or pay button to whoever only views", async () => {

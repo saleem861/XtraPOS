@@ -1,4 +1,4 @@
-import type { AckStatus, ArchiveRow, PayrollContent, PayrollCurrent, PayrollDocument, PayrollPayment, PayrollPerson, PaymentKind, StaffJob } from "../api/payroll";
+import type { AckStatus, AllowanceUnit, ArchiveRow, PayrollContent, PayrollCurrent, PayrollDocument, PayrollPayment, PayrollPerson, PaymentKind, StaffJob } from "../api/payroll";
 import { stampIn } from "../attendance/attendanceRules";
 import { formatDate, shortDate } from "../dateFormat";
 import { escapePrintHtml as text } from "../inventory/followUpPrint";
@@ -26,10 +26,15 @@ export const ITEM_KINDS: { kind: string; label: string; adds: boolean }[] = [
   { kind: "Deduction", label: "خصم آخر", adds: false },
 ];
 
+export const ALLOWANCE_UNITS: { unit: AllowanceUnit; label: string }[] = [
+  { unit: "Fixed", label: "₪ في الشهر" }, { unit: "Percent", label: "% من الراتب الشهري" }, { unit: "Yearly", label: "₪ عن كل سنة خدمة" },
+];
+export const allowanceText = (amount: number, unit: AllowanceUnit | null | undefined) => (unit === "Percent" ? `${amount}% من الراتب` : unit === "Yearly" ? `${shekel(amount)} عن كل سنة خدمة` : shekel(amount));
+
 export const LOG_TEXT: Record<string, string> = {
   SlipApproved: "اعتماد قسيمة", SlipCancelled: "إلغاء قسيمة", PaymentCreated: "تسجيل دفعة", PaymentConfirmed: "تأكيد دفعة", PaymentReversed: "عكس دفعة", PaymentFromDrawer: "صرف من شاشة النفقات",
   ItemAdded: "إضافة بند", ItemApproved: "اعتماد بند", ItemCancelled: "إلغاء بند", ShortageRequested: "طلب خصم نقص جرار", OpeningAdvance: "سلفة سابقة", AdvancePlanned: "تعديل سداد سلفة", AdvanceRepaid: "سداد سلفة",
-  JobSaved: "تعديل بيانات عمل", AllowanceAdded: "إضافة علاوة", AllowanceEnded: "إنهاء علاوة", LeaveAdded: "إضافة إجازة", LeaveCancelled: "إلغاء إجازة", SettingsSaved: "تعديل الإعدادات",
+  JobSaved: "تعديل بيانات عمل", AllowanceAdded: "إضافة علاوة", AllowanceEnded: "إنهاء علاوة", LeaveAdded: "إضافة إجازة", LeaveCancelled: "إلغاء إجازة", DayExcused: "قبول عذر", ExcuseRemoved: "إلغاء عذر", SettingsSaved: "تعديل الإعدادات",
   ReceiptSigned: "توقيع سند", SignRefused: "توقيع مرفوض", SignDeclined: "رفض التوقيع", Objection: "اعتراض", ObjectionAnswered: "رد على اعتراض", SignLinkCreated: "رمز توقيع", PaperReceipt: "إثبات ورقي", DocumentVerified: "إعادة تحقق",
 };
 

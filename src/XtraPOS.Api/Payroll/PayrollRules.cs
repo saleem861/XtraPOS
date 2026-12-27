@@ -4,7 +4,15 @@ using XtraPOS.Api.Sales;
 
 namespace XtraPOS.Api.Payroll;
 
-/// <summary>إعدادات «الرواتب والمستحقات». الافتراضي هو السياسة البسيطة: لا خصم ولا عمل إضافي ولا علاوات تلقائية.</summary>
+/// <param name="Unit">انظر <see cref="PayrollAllowance"/>.</param>
+public sealed record PayrollAllowanceType(string? Label, decimal Amount, string? Unit);
+
+/// <param name="Days">رصيد السنة. null = بلا حد.</param>
+public sealed record PayrollLeaveType(string? Label, bool Paid, int? Days);
+
+/// <summary>
+/// إعدادات «الرواتب والمستحقات». الافتراضي (المالك 27 ديسمبر 2026): الغياب والتأخير يُخصمان، والعمل الإضافي والعلاوات والإجازات متوقفة حتى تُفعّل.
+/// </summary>
 public sealed record PayrollSettings
 {
     public const string Calendar = "Calendar";
@@ -26,6 +34,32 @@ public sealed record PayrollSettings
     public bool Overtime { get; init; }
     public decimal OvertimeAfterHours { get; init; } = 8m;
     public decimal OvertimeFactor { get; init; } = 1.5m;
+    /// <summary>زيادة أقل من هذه الدقائق في اليوم لا تُحسب.</summary>
+    public int OvertimeMinMinutes { get; init; } = 15;
+    /// <summary>أقصى ساعات إضافية في اليوم. صفر = بلا حد.</summary>
+    public decimal OvertimeMaxHours { get; init; }
+    public string[] OvertimeTypes { get; init; } = [WageCostRules.Monthly, WageCostRules.Daily, WageCostRules.Hourly];
+
+    /// <summary>خصم غياب صاحب الراتب الشهري. اليومي والساعة لا يُدفع لهما يوم لم يداوماه أصلاً.</summary>
+    public bool AbsenceCut { get; init; } = true;
+    /// <summary>أيام راحة كل أسبوع (السبت إلى الجمعة) بلا خصم، حين لا تحدد «إعدادات الدوام» يوم عطلة.</summary>
+    public int RestDays { get; init; } = 1;
+    /// <summary>كم يوماً يُخصم عن يوم الغياب.</summary>
+    public decimal AbsenceFactor { get; init; } = 1m;
+    /// <summary>خصم التأخير عن بداية الدوام في «إعدادات الدوام»، للشهري واليومي. من أجره بالساعة لا يُدفع له وقت تأخره أصلاً.</summary>
+    public bool LateCut { get; init; } = true;
+    public int LateGrace { get; init; } = 15;
+    /// <summary>بعد السماح: يُخصم التأخير كله، أو ما زاد عن السماح فقط.</summary>
+    public bool LateWhole { get; init; } = true;
+    public decimal LateFactor { get; init; } = 1m;
+    /// <summary>موظفون لا يُخصم عليهم غياب ولا تأخير.</summary>
+    public Guid[] Exempt { get; init; } = [];
+
+    public PayrollAllowanceType[] AllowanceTypes { get; init; } = [];
+    public PayrollLeaveType[] LeaveTypes { get; init; } = [new("إجازة سنوية", true, 14), new("إجازة مرضية", true, 14), new("إجازة بلا راتب", false, null)];
+
+    /// <summary>أول يوم تسري عليه هذه النسخة: ما اعتُمد قبله يبقى بقواعده. يحدده الخادم عند الحفظ. null = كل الأيام.</summary>
+    public DateOnly? EffectiveFrom { get; init; }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -39,10 +73,47 @@ public sealed record PayrollSettings
         : MonthBasis is not (Calendar or Thirty) ? "اختر أساس حساب الشهر."
         : OvertimeAfterHours is < 1 or > 24 ? "ساعات اليوم قبل الإضافي بين 1 و24."
         : OvertimeFactor is < 1 or > 5 ? "معامل العمل الإضافي بين 1 و5."
+        : OvertimeMinMinutes is < 0 or > 240 ? "أقل مدة إضافية بين 0 و240 دقيقة."
+        : OvertimeMaxHours is < 0 or > 24 ? "أقصى ساعات إضافية بين 0 و24."
+        : OvertimeTypes is null || OvertimeTypes.Any(type => type is not (WageCostRules.Monthly or WageCostRules.Daily or WageCostRules.Hourly)) || (Overtime && OvertimeTypes.Length == 0) ? "اختر لمن يُحسب العمل الإضافي."
+        : RestDays is < 0 or > 6 ? "أيام الراحة في الأسبوع بين 0 و6."
+        : AbsenceFactor is < 0.25m or > 3 ? "خصم يوم الغياب بين ربع يوم و3 أيام."
+        : LateGrace is < 0 or > 240 ? "دقائق السماح بين 0 و240."
+        : LateFactor is < 0.25m or > 3 ? "معامل خصم التأخير بين 0.25 و3."
+        : Exempt is null ? "قائمة المستثنين غير مكتملة."
+        : AllowanceTypes is null || AllowanceTypes.Length > 30 || AllowanceTypes.Any(type => !Named(type?.Label, 100) || !PayrollAllowance.Valid(type!.Unit, type.Amount)) ? "أكمل اسم كل علاوة وقيمتها."
+        : LeaveTypes is null || LeaveTypes.Length > 20 || LeaveTypes.Any(type => !Named(type?.Label, 60) || type!.Days is < 0 or > 366) ? "أكمل اسم كل إجازة وأيامها."
+        : LeaveTypes.GroupBy(type => type.Label!.Trim()).Any(group => group.Count() > 1) ? "اسم الإجازة مكرر."
         : null;
+
+    private static bool Named(string? label, int max) => !string.IsNullOrWhiteSpace(label) && label.Trim().Length <= max;
 }
 
-public sealed record PayrollAllowance(string Label, decimal MonthlyAmount, DateOnly From, DateOnly? To);
+/// <param name="Unit">Fixed: مبلغ شهري. Percent: نسبة من الراتب الشهري. Yearly: المبلغ شهرياً عن كل سنة خدمة كاملة.</param>
+public sealed record PayrollAllowance(string Label, decimal MonthlyAmount, DateOnly From, DateOnly? To, string Unit = PayrollAllowance.Fixed)
+{
+    public const string Fixed = "Fixed";
+    public const string Percent = "Percent";
+    public const string Yearly = "Yearly";
+
+    public static bool Valid(string? unit, decimal amount) =>
+        unit is null or Fixed or Percent or Yearly && amount > 0 && decimal.Round(amount, 2) == amount && amount <= (unit == Percent ? 100m : 100_000m);
+
+    /// <summary>قيمتها في شهر هذا اليوم، ثابتة طوال الشهر.</summary>
+    public decimal Monthly(StaffPayRate rate, DateOnly? employed, DateOnly day)
+    {
+        if (Unit == Percent) return rate.Type == WageCostRules.Monthly ? rate.Amount * MonthlyAmount / 100m : 0m;
+        if (Unit != Yearly) return MonthlyAmount;
+        if (employed is not DateOnly start) return 0m;
+        var first = new DateOnly(day.Year, day.Month, 1);
+        var years = first.Year - start.Year;
+        if (start.AddYears(years) > first) years--;
+        return MonthlyAmount * Math.Max(0, years);
+    }
+}
+
+/// <summary>يوم في «إعدادات الدوام». Off: عطلة. FixedRest: أيام الراحة محددة هناك. Late وRequired دقائق، والتأخير قبل السماح.</summary>
+public sealed record PayrollDayPlan(bool Off, bool FixedRest, int Late = 0, int Required = 0);
 
 public sealed record PayrollLeave(bool Paid, DateOnly From, DateOnly To, decimal? HoursPerDay);
 
@@ -66,10 +137,22 @@ public sealed record PayrollInput(
     public IReadOnlySet<DateOnly> Unsettled { get; init; } = new HashSet<DateOnly>();
     /// <summary>ما اختار المسؤول خصمه من بند أو سلفة بدل المقترح. صفر = ليس في هذه القسيمة.</summary>
     public IReadOnlyDictionary<Guid, decimal> Chosen { get; init; } = new Dictionary<Guid, decimal>();
+    /// <summary>نسخ الإعدادات بترتيب حفظها. فارغ = <see cref="Settings"/> لكل الأيام.</summary>
+    public IReadOnlyList<PayrollSettings> History { get; init; } = [];
+    public IReadOnlyDictionary<DateOnly, PayrollDayPlan> Plans { get; init; } = new Dictionary<DateOnly, PayrollDayPlan>();
+    /// <summary>أيام له فيها أي تسجيل، مكتملاً كان أو لا.</summary>
+    public IReadOnlySet<DateOnly> Present { get; init; } = new HashSet<DateOnly>();
+    public IReadOnlySet<DateOnly> Excused { get; init; } = new HashSet<DateOnly>();
+    /// <summary>اليوم نفسه وما بعده لا يُحكم بغيابه.</summary>
+    public DateOnly? Today { get; init; }
+    /// <summary>أول يوم تُحسب خصمياته، حين تُقصّ المدة الطويلة: بداية مقصوصة لا يُعرف أسبوعها وشهرها كاملين.</summary>
+    public DateOnly? CutsFrom { get; init; }
+
+    public PayrollSettings SettingsOn(DateOnly day) => History.LastOrDefault(version => version.EffectiveFrom is null || version.EffectiveFrom <= day) ?? Settings;
 }
 
-/// <summary>سطر في القسيمة. الخصم وقسط السلفة سالبان. Open: الباقي على البند أو السلفة قبل هذه القسيمة.</summary>
-public sealed record PayrollLine(string Kind, string Label, decimal? Quantity, decimal? Rate, decimal Amount, Guid? SourceId = null, decimal? Open = null);
+/// <summary>سطر في القسيمة. Date: يوم الغياب أو التأخير، ليُقبل عذره من سطره. الخصم وقسط السلفة سالبان. Open: الباقي على البند أو السلفة قبل هذه القسيمة.</summary>
+public sealed record PayrollLine(string Kind, string Label, decimal? Quantity, decimal? Rate, decimal Amount, Guid? SourceId = null, decimal? Open = null, DateOnly? Date = null);
 
 public sealed record PayrollDay(DateOnly Date, string Kind, Guid? BranchId, decimal Minutes, decimal Amount);
 
@@ -92,6 +175,8 @@ public static class PayrollRules
     public const string Allowance = "Allowance";
     public const string Overtime = "Overtime";
     public const string Extra = "Extra";
+    public const string AbsentDay = "AbsentDay";
+    public const string LateDay = "LateDay";
     public const string Correction = "Correction";
     public const string AdvanceRepay = "Advance";
 
@@ -114,6 +199,9 @@ public static class PayrollRules
 
     /// <summary>دفعة لا تعتبر رقماً أقل من قرش واحد فرقاً.</summary>
     private const decimal Cent = 0.01m;
+
+    /// <summary>خصم محسوب من الدوام، ليوم بعينه.</summary>
+    public static bool IsCut(string kind) => kind is AbsentDay or LateDay;
 
     public static bool Adds(string kind) => ItemKinds.First(item => item.Kind == kind).Adds;
 
@@ -148,7 +236,8 @@ public static class PayrollRules
         var worked = input.Worked.Where(day => day.Date >= input.Start && day.Date <= input.Through).ToLookup(day => day.Date);
         var covered = input.Covered.ToLookup(entry => (entry.Date, entry.Kind));
         var earned = new List<Earned>();
-        for (var day = input.Start; day <= input.Through; day = day.AddDays(1)) earned.AddRange(EarnedOn(input, day, worked[day].ToList(), problems));
+        var absent = Absences(input, problems);
+        for (var day = input.Start; day <= input.Through; day = day.AddDays(1)) earned.AddRange(EarnedOn(input, day, worked[day].ToList(), absent, problems));
 
         var lines = new List<PayrollLine>();
         var days = new List<PayrollDay>();
@@ -181,19 +270,20 @@ public static class PayrollRules
             amount = Round(amount);
             var residue = amount - parts.Sum(part => part.Amount);
             foreach (var part in parts) Take(part, part.Amount + (part == parts[^1] ? residue : 0m), part.Minutes);
-            lines.Add(new(group.Key.Kind, group.Key.Label, Math.Round(parts.Sum(part => part.Quantity), 4), group.Key.Rate, amount));
+            lines.Add(new(group.Key.Kind, group.Key.Label, Math.Round(parts.Sum(part => part.Quantity), 4), group.Key.Rate, amount, Date: IsCut(group.Key.Kind) ? parts[0].Date : null));
         }
 
         // أيام معتمدة تغيّر أجرها بعد الاعتماد (تصحيح دوام مثلاً): الفرق وحده، والقسيمة الأصلية كما هي.
         foreach (var entry in input.Covered.Where(entry => entry.Date >= input.Start && entry.Date <= input.Through).GroupBy(entry => (entry.Date, entry.Kind)).OrderBy(entry => entry.Key.Date))
         {
-            if (input.Unsettled.Contains(entry.Key.Date)) continue;
+            if (input.Unsettled.Contains(entry.Key.Date) || (IsCut(entry.Key.Kind) && entry.Key.Date < input.CutsFrom)) continue;
             var parts = earned.Where(part => part.Date == entry.Key.Date && part.Kind == entry.Key.Kind).ToList();
             var paid = entry.Sum(part => part.Amount);
             var difference = Round(parts.Sum(part => part.Amount) - paid);
             if (Math.Abs(difference) <= Cent) continue;
             Take(parts.FirstOrDefault() ?? new(entry.Key.Date, entry.Key.Kind, "", "", 0, 0, 0, 0, []), difference, 0);
-            lines.Add(new(Correction, $"تصحيح يوم {Text(entry.Key.Date)}: كان {Money(paid)} وصار {Money(parts.Sum(part => part.Amount))}", null, null, difference));
+            if (IsCut(entry.Key.Kind)) lines.Add(new(Correction, $"تعديل خصم يوم {Text(entry.Key.Date)}: كان {Money(-paid)} وصار {Money(-parts.Sum(part => part.Amount))}", null, null, difference));
+            else lines.Add(new(Correction, $"تصحيح يوم {Text(entry.Key.Date)}: كان {Money(paid)} وصار {Money(parts.Sum(part => part.Amount))}", null, null, difference));
         }
 
         foreach (var item in input.Items.Where(item => Adds(item.Kind) && item.Remaining > 0 && item.Date <= input.Through).OrderBy(item => item.Date))
@@ -203,8 +293,9 @@ public static class PayrollRules
             if (item.Kind != Opening) days.Add(new(item.Date, Extra, null, 0, item.Remaining));
         }
 
-        var gross = lines.Sum(line => line.Amount);
-        var available = Math.Max(0m, gross);
+        var gross = lines.Where(line => !IsCut(line.Kind)).Sum(line => line.Amount);
+        var cuts = -lines.Where(line => IsCut(line.Kind)).Sum(line => line.Amount);
+        var available = Math.Max(0m, gross - cuts);
         // الخصم ثم السلف، ولا ينزل الصافي تحت الصفر: ما لم تتسع له القسيمة يبقى للتالية.
         foreach (var (item, kind) in input.Items.Where(item => !Adds(item.Kind) && item.Date <= input.Through).OrderBy(item => item.Date).Select(item => (item, item.Kind))
                      .Concat(input.Advances.Where(advance => advance.Date <= input.Through || input.Chosen.ContainsKey(advance.Id)).OrderBy(advance => advance.Date).Select(advance => (advance, AdvanceRepay))))
@@ -216,20 +307,54 @@ public static class PayrollRules
             lines.Add(new(kind, item.Label, null, null, -amount, item.Id, item.Remaining));
         }
 
-        if (gross < 0) problems.Add($"التصحيحات أكبر من المستحق الجديد بـ {Money(-gross)}. تُسوّى من مستحق لاحق.");
+        if (gross < cuts) problems.Add($"التصحيحات وخصم الدوام أكبر من المستحق الجديد بـ {Money(cuts - gross)}. تُسوّى من مستحق لاحق.");
         var dates = days.Select(day => day.Date).ToList();
-        return new(dates.Count == 0 ? input.Through : dates.Min(), input.Through, lines, Merge(days), gross, -lines.Where(line => line.SourceId is not null && line.Amount < 0).Sum(line => line.Amount), problems);
+        return new(dates.Count == 0 ? input.Through : dates.Min(), input.Through, lines, Merge(days), gross, cuts - lines.Where(line => line.SourceId is not null && line.Amount < 0).Sum(line => line.Amount), problems);
     }
 
     /// <summary>صف واحد لكل يوم ونوع وفرع.</summary>
     private static List<PayrollDay> Merge(IEnumerable<PayrollDay> days) =>
         days.GroupBy(day => (day.Date, day.Kind, day.BranchId)).Select(group => new PayrollDay(group.Key.Date, group.Key.Kind, group.Key.BranchId, group.Sum(day => day.Minutes), group.Sum(day => day.Amount))).ToList();
 
-    private static IEnumerable<Earned> EarnedOn(PayrollInput input, DateOnly day, List<WorkedDay> worked, List<string> problems)
+    private static bool Employed(PayrollInput input, DateOnly day) => !(input.EmployedFrom is DateOnly from && day < from || input.EmployedTo is DateOnly to && day > to);
+
+    private static PayrollLeave? LeaveOn(PayrollInput input, DateOnly day) => input.SettingsOn(day).Leaves ? input.Leaves.FirstOrDefault(entry => entry.From <= day && day <= entry.To) : null;
+
+    /// <summary>
+    /// أيام غياب صاحب الراتب الشهري التي تُخصم. ليست غياباً: عطلة «إعدادات الدوام»، أو راحة الأسبوع المسموحة، أو إجازة، أو عذر مقبول، أو يوم فيه تسجيل لم يُحسم.
+    /// وشهر بلا أي تسجيل لا يُخصم منه شيء بل يُنبَّه عليه: الأرجح أنه لا يسجل دوامه، لا أنه غاب الشهر كله.
+    /// </summary>
+    private static HashSet<DateOnly> Absences(PayrollInput input, List<string> problems)
     {
+        var present = input.Present.Concat(input.Unsettled).Concat(input.Worked.Where(day => day.Minutes > 0).Select(day => day.Date)).ToHashSet();
+        var last = input.Today is DateOnly today && today <= input.Through ? today.AddDays(-1) : input.Through;
+        var missed = new List<DateOnly>();
+        for (var day = input.Start; day <= last; day = day.AddDays(1))
+        {
+            var settings = input.SettingsOn(day);
+            if (!settings.AbsenceCut || settings.Exempt.Contains(input.EmployeeId) || present.Contains(day) || input.Excused.Contains(day) || !Employed(input, day)) continue;
+            if (WageCostRules.RateOn(input.Rates, day)?.Type != WageCostRules.Monthly || LeaveOn(input, day) is not null || input.Plans.GetValueOrDefault(day) is { Off: true }) continue;
+            missed.Add(day);
+        }
+
+        var months = present.Where(day => day >= input.Start).Select(day => (day.Year, day.Month)).ToHashSet();
+        foreach (var month in missed.Where(day => day >= (input.CutsFrom ?? input.Start)).GroupBy(day => (day.Year, day.Month)).Where(month => !months.Contains(month.Key) && month.Count() >= 7))
+        {
+            problems.Add($"لا دوام مسجل له في شهر {month.Key.Month}/{month.Key.Year}، فلم يُخصم غياب. راجع دوامه.");
+        }
+
+        // الأسبوع من السبت: أول أيامه بلا حضور هي راحته.
+        return missed.GroupBy(day => (day.DayNumber + 2) / 7)
+            .SelectMany(week => week.OrderBy(day => day).Where((day, index) => input.Plans.GetValueOrDefault(day) is { FixedRest: true } || index >= input.SettingsOn(day).RestDays))
+            .Where(day => months.Contains((day.Year, day.Month)) && !(day < input.CutsFrom)).ToHashSet();
+    }
+
+    private static IEnumerable<Earned> EarnedOn(PayrollInput input, DateOnly day, List<WorkedDay> worked, HashSet<DateOnly> absent, List<string> problems)
+    {
+        var settings = input.SettingsOn(day);
         var minutes = worked.Sum(entry => entry.Minutes);
         var places = worked.Where(entry => entry.Minutes > 0).Select(entry => (entry.BranchId, Weight: entry.Minutes)).ToList();
-        if (input.EmployedFrom is DateOnly from && day < from || input.EmployedTo is DateOnly to && day > to)
+        if (!Employed(input, day))
         {
             if (minutes > 0) problems.Add($"دوام يوم {Text(day)} خارج تاريخ العمل المسجل للموظف.");
             yield break;
@@ -243,8 +368,8 @@ public static class PayrollRules
         }
 
         if (rate.Type == WageCostRules.None) yield break;
-        var leave = input.Settings.Leaves ? input.Leaves.FirstOrDefault(entry => entry.From <= day && day <= entry.To) : null;
-        var basis = input.Settings.MonthBasis;
+        var leave = LeaveOn(input, day);
+        var basis = settings.MonthBasis;
         switch (rate.Type)
         {
             case WageCostRules.Monthly when leave is not { Paid: false }:
@@ -264,24 +389,41 @@ public static class PayrollRules
                 break;
         }
 
-        if (input.Settings.Overtime && minutes > input.Settings.OvertimeAfterHours * 60m)
+        if (absent.Contains(day))
         {
-            var hours = minutes / 60m - input.Settings.OvertimeAfterHours;
+            var cut = Round(DayShare(rate.Amount, day, basis) * settings.AbsenceFactor);
+            if (cut > 0) yield return new(day, AbsentDay, "", $"غياب يوم {Text(day)}", cut, 1, -cut, 0, []);
+        }
+
+        if (settings.LateCut && rate.Type is WageCostRules.Monthly or WageCostRules.Daily && minutes > 0 && leave is null && !settings.Exempt.Contains(input.EmployeeId) && !(day < input.CutsFrom)
+            && !input.Excused.Contains(day) && !input.Unsettled.Contains(day) && input.Plans.GetValueOrDefault(day) is { Off: false } plan && plan.Late > settings.LateGrace)
+        {
+            var wage = rate.Type == WageCostRules.Daily ? rate.Amount : DayShare(rate.Amount, day, basis);
+            var late = settings.LateWhole ? plan.Late : plan.Late - settings.LateGrace;
+            var cut = Round(Math.Min(wage, wage * late * settings.LateFactor / (plan.Required > 0 ? plan.Required : settings.OvertimeAfterHours * 60m)));
+            if (cut > 0) yield return new(day, LateDay, "", $"تأخير يوم {Text(day)}: {plan.Late} دقيقة", cut, 1, -cut, 0, places);
+        }
+
+        if (settings.Overtime && settings.OvertimeTypes.Contains(rate.Type) && minutes > settings.OvertimeAfterHours * 60m && minutes - settings.OvertimeAfterHours * 60m >= settings.OvertimeMinMinutes)
+        {
+            var hours = minutes / 60m - settings.OvertimeAfterHours;
+            if (settings.OvertimeMaxHours > 0) hours = Math.Min(hours, settings.OvertimeMaxHours);
             // أجر الساعة دُفع مرة ضمن «أجر ساعات»، فالإضافي هو الزيادة فقط. غيره: الساعة الإضافية كاملة.
             var hourly = rate.Type switch
             {
-                WageCostRules.Hourly => rate.Amount * (input.Settings.OvertimeFactor - 1m),
-                WageCostRules.Daily => rate.Amount / input.Settings.OvertimeAfterHours * input.Settings.OvertimeFactor,
-                _ => rate.Amount / 30m / input.Settings.OvertimeAfterHours * input.Settings.OvertimeFactor,
+                WageCostRules.Hourly => rate.Amount * (settings.OvertimeFactor - 1m),
+                WageCostRules.Daily => rate.Amount / settings.OvertimeAfterHours * settings.OvertimeFactor,
+                _ => rate.Amount / 30m / settings.OvertimeAfterHours * settings.OvertimeFactor,
             };
             hourly = Math.Round(hourly, 4);
             if (hourly > 0) yield return new(day, Overtime, WageCostRules.Hourly, "زيادة العمل الإضافي (ساعات)", hourly, hours, hourly * hours, 0, places);
         }
 
-        if (!input.Settings.Allowances) yield break;
+        if (!settings.Allowances) yield break;
         foreach (var allowance in input.Allowances.Where(entry => entry.From <= day && (entry.To is null || day <= entry.To)))
         {
-            yield return new(day, Allowance, WageCostRules.Monthly, $"{allowance.Label} {day.Month}/{day.Year}", allowance.MonthlyAmount, 1, DayShare(allowance.MonthlyAmount, day, basis), 0, places);
+            var monthly = Round(allowance.Monthly(rate, input.EmployedFrom, day));
+            yield return new(day, Allowance, WageCostRules.Monthly, $"{allowance.Label} {day.Month}/{day.Year}", monthly, 1, DayShare(monthly, day, basis), 0, places);
         }
     }
 

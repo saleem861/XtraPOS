@@ -277,6 +277,50 @@ public sealed class PayrollFlowTests
     }
 
     [Fact]
+    public async Task Lateness_excuses_leaves_and_settings_reach_the_slip()
+    {
+        if (await OpenAsync("PayrollRules") is not { } desk) return;
+        await using var _ = desk;
+        // دوامه من 08:00 بتوقيت UTC، وبداية الدوام 9:00 بتوقيت المحل: متأخر ساعة أو ساعتين حسب التوقيت الصيفي.
+        await desk.Central.ExecuteAsync(
+            $$$"""
+            INSERT INTO dbo.StaffAttendanceSettingsLog (BusinessID, ScopeType, ScopeID, NewSettings, EffectiveFrom, ActorID, ActorName)
+            SELECT BusinessID, N'General', BusinessID, N'{"schedule":{"on":true,"value":"09:00-17:00"}}', '2026-01-01', '{{{Manager}}}', N'x' FROM dbo.Businesses;
+            """);
+        var draft = (await desk.AccountAsync()).GetProperty("person").GetProperty("draft");
+        Assert.Equal(450m, Money(draft, "gross"));
+        var cuts = Money(draft, "deductions");
+        Assert.True(cuts > 0);
+        var late = draft.GetProperty("lines").EnumerateArray().Where(line => line.GetProperty("kind").GetString() == "LateDay").ToList();
+        Assert.Equal(3, late.Count);
+        var date = DateOnly.Parse(late[0].GetProperty("date").GetString()!);
+        Assert.Equal(403, await desk.FailsAsync(target => target.Payroll.ExcuseAsync(Employee, new(Employee.UserId, date, "x"), default)));
+        await desk.RunAsync(target => target.Payroll.ExcuseAsync(ManagerActor, new(Employee.UserId, date, "عذر"), default));
+        var net = 450m - cuts / 3 * 2;
+        await desk.ApproveAsync(net);
+
+        // إلغاء العذر بعد الاعتماد: خصمه يظهر في القسيمة التالية. وتعديل الإعدادات لا يمس ما اعتُمد.
+        await desk.RunAsync(target => target.Payroll.ExcuseAsync(ManagerActor, new(Employee.UserId, date, null, true), default));
+        Assert.Equal(-cuts / 3, Money((await desk.AccountAsync()).GetProperty("person").GetProperty("draft"), "net"));
+        var saved = await desk.RunAsync(target => target.Payroll.SaveSettingsAsync(ManagerActor, new() { StartDate = Today.AddDays(-3), LateCut = false, Leaves = true, Allowances = true }, default));
+        Assert.True(saved.GetProperty("scheduled").GetBoolean());
+        Assert.Equal(-cuts / 3, Money((await desk.AccountAsync()).GetProperty("person").GetProperty("draft"), "net"));
+
+        var from = new DateOnly(Today.Year, 3, 1);
+        await desk.RunAsync(target => target.Payroll.AddLeaveAsync(ManagerActor, new(Employee.UserId, false, from, from.AddDays(9), null, null, "إجازة سنوية"), default));
+        Assert.Equal(409, await desk.FailsAsync(target => target.Payroll.AddLeaveAsync(ManagerActor, new(Employee.UserId, true, from.AddDays(20), from.AddDays(24), null, null, "إجازة سنوية"), default)));
+        await desk.RunAsync(target => target.Payroll.SaveJobAsync(ManagerActor, Employee.UserId, new(new DateOnly(2024, 1, 1), null, null, null, null, null, 21), default));
+        await desk.RunAsync(target => target.Payroll.AddLeaveAsync(ManagerActor, new(Employee.UserId, true, from.AddDays(20), from.AddDays(24), null, null, "إجازة سنوية"), default));
+        await desk.RunAsync(target => target.Payroll.AddAllowanceAsync(ManagerActor, new(Employee.UserId, "علاوة سنوية", 170m, Today, null, "Yearly"), default));
+        var account = await desk.AccountAsync();
+        var balance = account.GetProperty("leaveBalances")[0];
+        Assert.Equal((21, 15, 6), (balance.GetProperty("days").GetInt32(), balance.GetProperty("used").GetInt32(), balance.GetProperty("left").GetInt32()));
+        Assert.Equal("Yearly", account.GetProperty("allowances")[0].GetProperty("unit").GetString());
+        Assert.False(account.GetProperty("legacy").GetBoolean());
+        Assert.Empty((await desk.RunAsync(target => target.Payroll.LegacyAsync(ManagerActor, Employee.UserId, default))).GetProperty("rows").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Approved_cost_reaches_the_profit_report_once()
     {
         if (await OpenAsync("PayrollCost") is not { } desk) return;

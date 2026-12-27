@@ -40,7 +40,7 @@ public sealed partial class PayrollService(
         public string CycleNow => Cycle ?? PayrollRules.DefaultCycle(Rate?.Type);
     }
 
-    public sealed record Employment(DateOnly? StartDate, DateOnly? FixedDate, DateOnly? EndDate, string? JobTitle, string? BankName, string? BankAccount);
+    public sealed record Employment(DateOnly? StartDate, DateOnly? FixedDate, DateOnly? EndDate, string? JobTitle, string? BankName, string? BankAccount, int? LeaveDays = null);
 
     private async Task<SqlConnection> OpenAsync(CancellationToken cancellationToken)
     {
@@ -51,7 +51,7 @@ public sealed partial class PayrollService(
     }
 
     public static async Task<bool> ReadyAsync(SqlConnection connection, CancellationToken cancellationToken) =>
-        (await ListAsync(Command(connection, null, "SELECT CASE WHEN OBJECT_ID(N'dbo.PayrollLog', N'U') IS NULL THEN 0 ELSE 1 END;"), reader => reader.GetInt32(0), cancellationToken))[0] == 1;
+        (await ListAsync(Command(connection, null, "SELECT CASE WHEN OBJECT_ID(N'dbo.PayrollLegacy', N'U') IS NULL THEN 0 ELSE 1 END;"), reader => reader.GetInt32(0), cancellationToken))[0] == 1;
 
     private static async Task<T?> OneAsync<T>(SqlCommand command, Func<SqlDataReader, T> map, CancellationToken cancellationToken) where T : class =>
         (await ListAsync(command, map, cancellationToken)).FirstOrDefault();
@@ -64,6 +64,10 @@ public sealed partial class PayrollService(
 
     private static async Task<PayrollSettings> SettingsAsync(SqlConnection connection, SqlTransaction? transaction, Guid business, CancellationToken cancellationToken) =>
         PayrollSettings.Parse(await OneAsync(Command(connection, transaction, "SELECT TOP (1) Settings FROM dbo.PayrollSettings WHERE BusinessID = @business ORDER BY VersionID DESC;", ("@business", business)), reader => reader.GetString(0), cancellationToken));
+
+    /// <summary>نسخ الإعدادات بترتيب حفظها: كل يوم يُحسب بالنسخة السارية فيه، فلا يغيّر تعديل لاحق ما اعتُمد.</summary>
+    private static async Task<List<PayrollSettings>> SettingsHistoryAsync(SqlConnection connection, SqlTransaction? transaction, Guid business, CancellationToken cancellationToken) =>
+        (await ListAsync(Command(connection, transaction, "SELECT Settings FROM dbo.PayrollSettings WHERE BusinessID = @business ORDER BY VersionID;", ("@business", business)), reader => reader.GetString(0), cancellationToken)).Select(PayrollSettings.Parse).ToList();
 
     /// <summary>كل ما يغيّر حساب موظف يجري واحداً بعد الآخر: اعتمادان معاً أو دفعتان من جهازين.</summary>
     private static async Task LockAsync(SqlConnection connection, SqlTransaction transaction, string key, CancellationToken cancellationToken)
@@ -108,7 +112,11 @@ public sealed partial class PayrollService(
         SqlConnection connection, SqlTransaction? transaction, Guid business, Guid? only, DateOnly through, PayrollSettings settings, IReadOnlyDictionary<Guid, decimal>? chosen, CancellationToken cancellationToken)
     {
         var start = settings.StartDate ?? through.AddDays(1);
-        if (through.DayNumber - start.DayNumber > MaxDays) start = through.AddDays(-MaxDays);
+        DateOnly? cutsFrom = null;
+        if (through.DayNumber - start.DayNumber > MaxDays) (start, cutsFrom) = (through.AddDays(-MaxDays), through.AddDays(45 - MaxDays));
+        var history = await SettingsHistoryAsync(connection, transaction, business, cancellationToken);
+        var today = await TodayAsync(connection, transaction, cancellationToken);
+        var policy = await LoadPolicyAsync(connection, transaction, business, cancellationToken);
         (string, object?)[] scope = [("@business", business), ("@only", only ?? Guid.Empty), ("@all", only is null), ("@from", start), ("@to", through)];
         SqlCommand Read(string sql) => Command(connection, transaction, sql, scope);
         const string Mine = "(@all = 1 OR {0} = @only)";
@@ -125,12 +133,13 @@ public sealed partial class PayrollService(
             reader => (Employee: reader.GetGuid(0), Entry: new PayrollCovered(Day(reader, 1), reader.GetString(2), reader.GetDecimal(3))), cancellationToken);
         var items = await OpenItemsAsync(connection, transaction, business, only, cancellationToken);
         var advances = await OpenAdvancesAsync(connection, transaction, business, only, cancellationToken);
-        var allowances = await ListAsync(Read($"SELECT EmployeeID, Label, MonthlyAmount, FromDate, ToDate FROM dbo.StaffAllowances WHERE BusinessID = @business AND {For("EmployeeID")} ORDER BY CreatedAt;"),
-            reader => (Employee: reader.GetGuid(0), Entry: new PayrollAllowance(reader.GetString(1), reader.GetDecimal(2), Day(reader, 3), DayOrNull(reader, 4))), cancellationToken);
+        var allowances = await ListAsync(Read($"SELECT EmployeeID, Label, MonthlyAmount, FromDate, ToDate, Unit FROM dbo.StaffAllowances WHERE BusinessID = @business AND {For("EmployeeID")} ORDER BY CreatedAt;"),
+            reader => (Employee: reader.GetGuid(0), Entry: new PayrollAllowance(reader.GetString(1), reader.GetDecimal(2), Day(reader, 3), DayOrNull(reader, 4), Text(reader, 5) ?? PayrollAllowance.Fixed)), cancellationToken);
+        var excuses = await ListAsync(Read($"SELECT EmployeeID, WorkDate FROM dbo.PayrollExcuses WHERE BusinessID = @business AND {For("EmployeeID")};"), reader => (Employee: reader.GetGuid(0), Date: Day(reader, 1)), cancellationToken);
         var leaves = await ListAsync(Read($"SELECT EmployeeID, IsPaid, FromDate, ToDate, HoursPerDay FROM dbo.StaffLeaves WHERE BusinessID = @business AND Cancelled = 0 AND {For("EmployeeID")};"),
             reader => (Employee: reader.GetGuid(0), Entry: new PayrollLeave(reader.GetBoolean(1), Day(reader, 2), Day(reader, 3), reader.IsDBNull(4) ? null : reader.GetDecimal(4))), cancellationToken);
-        var jobs = (await ListAsync(Read($"SELECT EmployeeID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount FROM dbo.StaffEmployment WHERE BusinessID = @business AND {For("EmployeeID")};"),
-            reader => (Id: reader.GetGuid(0), Job: new Employment(DayOrNull(reader, 1), DayOrNull(reader, 2), DayOrNull(reader, 3), Text(reader, 4), Text(reader, 5), Text(reader, 6))), cancellationToken)).ToDictionary(row => row.Id, row => row.Job);
+        var jobs = (await ListAsync(Read($"SELECT EmployeeID, StartDate, FixedDate, EndDate, JobTitle, BankName, BankAccount, LeaveDays FROM dbo.StaffEmployment WHERE BusinessID = @business AND {For("EmployeeID")};"),
+            reader => (Id: reader.GetGuid(0), Job: new Employment(DayOrNull(reader, 1), DayOrNull(reader, 2), DayOrNull(reader, 3), Text(reader, 4), Text(reader, 5), Text(reader, 6), reader.IsDBNull(7) ? null : reader.GetInt32(7))), cancellationToken)).ToDictionary(row => row.Id, row => row.Job);
         var totals = (await ListAsync(Read(
                 $"""
                  SELECT EmployeeID, SUM(Due), SUM(Paid) FROM (
@@ -164,6 +173,12 @@ public sealed partial class PayrollService(
                 Advances = advances.Where(entry => entry.Employee == person.Id).Select(entry => entry.Item).ToList(),
                 Unsettled = worked.Where(entry => entry.Problems.Count > 0).Select(entry => entry.Date).ToHashSet(),
                 Chosen = chosen ?? new Dictionary<Guid, decimal>(),
+                History = history,
+                Today = today,
+                CutsFrom = cutsFrom,
+                Present = worked.Select(entry => entry.Date).ToHashSet(),
+                Excused = excuses.Where(entry => entry.Employee == person.Id).Select(entry => entry.Date).ToHashSet(),
+                Plans = PlansOf(policy, person.Id, start, through, worked),
             };
             var draft = PayrollRules.Build(input);
             var money = totals.GetValueOrDefault(person.Id);
@@ -182,7 +197,30 @@ public sealed partial class PayrollService(
         }).OrderBy(person => person.Name, StringComparer.Ordinal).ToList();
     }
 
-    private sealed record WorkedDate(Guid Employee, DateOnly Date, IReadOnlyList<WorkedDay> Days, IReadOnlyList<string> Problems);
+    /// <param name="ArrivedAt">أول حضور في اليوم، وفرعه.</param>
+    private sealed record WorkedDate(Guid Employee, DateOnly Date, IReadOnlyList<WorkedDay> Days, IReadOnlyList<string> Problems, DateTime? ArrivedAt, Guid? BranchId);
+
+    /// <summary>أيام العطلة والتأخير حسب «إعدادات الدوام» السارية في كل يوم. بلا وقت بداية محدد هناك لا يوجد تأخير.</summary>
+    private static Dictionary<DateOnly, PayrollDayPlan> PlansOf(AttendancePolicy policy, Guid employee, DateOnly from, DateOnly to, IReadOnlyCollection<WorkedDate> worked)
+    {
+        var plans = new Dictionary<DateOnly, PayrollDayPlan>();
+        for (var day = from; day <= to; day = day.AddDays(1))
+        {
+            var entry = worked.FirstOrDefault(row => row.Date == day);
+            var settings = policy.On(day, employee, entry?.BranchId);
+            var off = settings.IsDayOff(day);
+            var (late, required) = (0, 0);
+            if (!off && settings.ScheduleOn(day) is var (opens, closes))
+            {
+                required = (int)(closes - opens).TotalMinutes;
+                if (entry?.ArrivedAt is DateTime arrived && AttendanceRules.ToUtc(day, opens.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), Zone) is DateTime opening) late = Math.Max(0, AttendanceRules.MinutesBetween(opening, arrived));
+            }
+
+            plans[day] = new(off, settings.On("weekend") || settings.On("weekSchedule"), late, required);
+        }
+
+        return plans;
+    }
 
     /// <summary>دوام كل يوم: المكتمل المعتمد وحده يُحسب، والباقي يُذكر استثناءً ولا يعد غياباً. الجاري الآن ينتظر انتهاءه بلا تنبيه.</summary>
     private static async Task<List<WorkedDate>> WorkedAsync(
@@ -216,7 +254,8 @@ public sealed partial class PayrollService(
                 minutes = total <= 0 ? [] : minutes.Select(entry => entry with { Minutes = entry.Minutes * Math.Max(0, total - shared) / total }).ToList();
             }
 
-            return new WorkedDate(key.EmployeeId, key.WorkDate, minutes, problems);
+            var first = day.MinBy(period => period.InAt);
+            return new WorkedDate(key.EmployeeId, key.WorkDate, minutes, problems, first?.InAt, first?.BranchId);
         }).ToList();
     }
 
@@ -295,7 +334,7 @@ public sealed partial class PayrollService(
 
     // ------------------------------------------------------------------ الشاشات
 
-    private static object LineView(PayrollLine line) => new { kind = line.Kind, label = line.Label, quantity = line.Quantity, rate = line.Rate, amount = line.Amount, sourceId = line.SourceId, open = line.Open };
+    private static object LineView(PayrollLine line) => new { kind = line.Kind, label = line.Label, quantity = line.Quantity, rate = line.Rate, amount = line.Amount, sourceId = line.SourceId, open = line.Open, date = line.Date };
 
     private static object DraftView(Person person) => new
     {
@@ -307,7 +346,7 @@ public sealed partial class PayrollService(
         hours = Math.Round(person.Draft.Minutes / 60m, 2),
         lines = person.Draft.Lines.Select(LineView),
         due = PayrollRules.IsDue(person.CycleNow, person.Draft.From, person.Draft.To),
-        ready = person.Draft.Gross >= 0 && person.Draft.Lines.Any(line => line.Amount != 0),
+        ready = person.Draft.Net >= 0 && person.Draft.Lines.Any(line => line.Amount != 0),
     };
 
     private static object PersonView(Person person) => new
@@ -405,10 +444,13 @@ public sealed partial class PayrollService(
         var advances = await OpenAdvancesAsync(connection, null, actor.BusinessId, employee, cancellationToken);
         var objections = await ListAsync(Command(connection, null, "SELECT TOP (50) ObjectionID, DocumentID, Note, CreatedAt, Reply, RepliedAt, RepliedByName FROM dbo.PayrollObjections WHERE BusinessID = @business AND EmployeeID = @employee ORDER BY CreatedAt DESC;", who),
             reader => new { id = reader.GetGuid(0), documentId = reader.IsDBNull(1) ? (Guid?)null : reader.GetGuid(1), note = reader.GetString(2), at = Utc(reader, 3), reply = Text(reader, 4), repliedAt = UtcOrNull(reader, 5), repliedBy = Text(reader, 6) }, cancellationToken);
-        var allowances = await ListAsync(Command(connection, null, "SELECT AllowanceID, Label, MonthlyAmount, FromDate, ToDate FROM dbo.StaffAllowances WHERE BusinessID = @business AND EmployeeID = @employee ORDER BY FromDate DESC;", who),
-            reader => new { id = reader.GetGuid(0), label = reader.GetString(1), amount = reader.GetDecimal(2), from = Day(reader, 3), to = DayOrNull(reader, 4) }, cancellationToken);
-        var leaves = await ListAsync(Command(connection, null, "SELECT LeaveID, IsPaid, FromDate, ToDate, HoursPerDay, Note FROM dbo.StaffLeaves WHERE BusinessID = @business AND EmployeeID = @employee AND Cancelled = 0 ORDER BY FromDate DESC;", who),
-            reader => new { id = reader.GetGuid(0), paid = reader.GetBoolean(1), from = Day(reader, 2), to = Day(reader, 3), hours = reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4), note = Text(reader, 5) }, cancellationToken);
+        var allowances = await ListAsync(Command(connection, null, "SELECT AllowanceID, Label, MonthlyAmount, FromDate, ToDate, Unit FROM dbo.StaffAllowances WHERE BusinessID = @business AND EmployeeID = @employee ORDER BY FromDate DESC;", who),
+            reader => new { id = reader.GetGuid(0), label = reader.GetString(1), amount = reader.GetDecimal(2), from = Day(reader, 3), to = DayOrNull(reader, 4), unit = Text(reader, 5) ?? PayrollAllowance.Fixed }, cancellationToken);
+        var leaves = await ListAsync(Command(connection, null, "SELECT LeaveID, IsPaid, FromDate, ToDate, HoursPerDay, Note, Label FROM dbo.StaffLeaves WHERE BusinessID = @business AND EmployeeID = @employee AND Cancelled = 0 ORDER BY FromDate DESC;", who),
+            reader => new { id = reader.GetGuid(0), paid = reader.GetBoolean(1), from = Day(reader, 2), to = Day(reader, 3), hours = reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4), note = Text(reader, 5), label = Text(reader, 6) }, cancellationToken);
+        var excuses = await ListAsync(Command(connection, null, "SELECT WorkDate, Note, CreatedByName FROM dbo.PayrollExcuses WHERE BusinessID = @business AND EmployeeID = @employee ORDER BY WorkDate DESC;", who),
+            reader => new { date = Day(reader, 0), note = Text(reader, 1), by = reader.GetString(2) }, cancellationToken);
+        var legacy = await ListAsync(Command(connection, null, "SELECT COUNT(*) FROM dbo.PayrollLegacy WHERE BusinessID = @business AND EmployeeID = @employee;", who), reader => reader.GetInt32(0), cancellationToken);
         return new
         {
             today,
@@ -430,6 +472,9 @@ public sealed partial class PayrollService(
             objections,
             allowances,
             leaves,
+            leaveBalances = settings.Leaves ? await BalancesAsync(connection, null, settings, person.Job, employee, today.Year, cancellationToken) : [],
+            excuses,
+            legacy = !self && legacy[0] > 0,
         };
     }
 

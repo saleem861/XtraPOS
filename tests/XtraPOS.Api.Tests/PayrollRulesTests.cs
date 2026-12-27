@@ -29,8 +29,6 @@ public sealed class PayrollRulesTests
         Assert.Equal((3000m, 0m, 3000m), (full.Gross, full.Deductions, full.Net));
         var part = PayrollRules.Build(Input(Rate("Monthly", 3000m), 30) with { EmployedFrom = Day(11) });
         Assert.Equal(2000m, part.Net);
-        // غياب بلا دوام لا يُخصم تلقائياً.
-        Assert.Empty(full.Problems);
     }
 
     [Theory]
@@ -138,6 +136,99 @@ public sealed class PayrollRulesTests
         // عشر ساعات: ساعتان إضافيتان بزيادة النصف. وإجازة مدفوعة 8 ساعات. وعلاوة يومين من ثلاثين.
         var all = PayrollRules.Build(input with { Settings = new() { Overtime = true, Leaves = true, Allowances = true } });
         Assert.Equal(100m + 10m + 80m + 20m, all.Net);
+    }
+
+    private static PayrollInput Month(params int[] missed) =>
+        Input(Rate("Monthly", 3000m), 30, Enumerable.Range(1, 30).Except(missed).Select(day => Work(day, 8)).ToArray());
+
+    [Fact]
+    public void Absence_beyond_the_weekly_rest_is_deducted_from_a_salary()
+    {
+        // 5 و6 نيسان في أسبوع واحد: أولهما راحته، والثاني غياب بيوم. و12 راحة أسبوع آخر.
+        var draft = PayrollRules.Build(Month(5, 6, 12));
+        Assert.Equal((3000m, 100m, 2900m), (draft.Gross, draft.Deductions, draft.Net));
+        var line = draft.Lines.Single(entry => entry.Kind == PayrollRules.AbsentDay);
+        Assert.Equal((-100m, Day(6)), (line.Amount, line.Date!.Value));
+        Assert.Equal(2900m, draft.Days.Sum(day => day.Amount));
+
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Excused = new HashSet<DateOnly> { Day(6) } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Present = new HashSet<DateOnly> { Day(6) } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { AbsenceCut = false } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { Exempt = [Who] } }).Net);
+        Assert.Equal(2850m, PayrollRules.Build(Month(5, 6) with { Settings = new() { AbsenceFactor = 1.5m } }).Net);
+        Assert.Equal(2800m, PayrollRules.Build(Month(5, 6) with { Settings = new() { RestDays = 0 } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { Leaves = true }, Leaves = [new(true, Day(6), Day(6), null)] }).Net);
+        // إجازة بلا راتب تُسقط أجر يومها مرة واحدة، لا مرتين.
+        Assert.Equal(2900m, PayrollRules.Build(Month(5, 6) with { Settings = new() { Leaves = true }, Leaves = [new(false, Day(6), Day(6), null)] }).Net);
+        // يوم العطلة محدد في «إعدادات الدوام»: هو الراحة، وما عداه غياب.
+        var plans = Enumerable.Range(1, 30).ToDictionary(Day, day => new PayrollDayPlan(day == 5, true));
+        Assert.Equal(2900m, PayrollRules.Build(Month(5, 6) with { Plans = plans }).Net);
+        Assert.Equal(2900m, PayrollRules.Build(Month(5, 13) with { Plans = plans }).Net);
+    }
+
+    [Fact]
+    public void Someone_who_never_punches_is_reported_and_not_deducted()
+    {
+        var draft = PayrollRules.Build(Input(Rate("Monthly", 3000m), 30));
+        Assert.Equal(3000m, draft.Net);
+        Assert.Contains("لا دوام مسجل", Assert.Single(draft.Problems));
+        // اليوم الجاري لا يُحكم عليه.
+        Assert.Equal(3000m, PayrollRules.Build(Month(29, 30) with { Today = Day(30) }).Net);
+    }
+
+    [Fact]
+    public void Lateness_past_the_grace_is_deducted_by_the_minute()
+    {
+        PayrollInput Late(int minutes) => Month() with { Plans = new Dictionary<DateOnly, PayrollDayPlan> { [Day(7)] = new(false, false, minutes, 480) } };
+        Assert.Equal(3000m, PayrollRules.Build(Late(15)).Net);
+        Assert.Equal(2987.5m, PayrollRules.Build(Late(60)).Net);
+        Assert.Equal(2990.62m, PayrollRules.Build(Late(60) with { Settings = new() { LateWhole = false } }).Net);
+        Assert.Equal(2975m, PayrollRules.Build(Late(60) with { Settings = new() { LateFactor = 2m } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Late(60) with { Settings = new() { LateCut = false } }).Net);
+        Assert.Equal(3000m, PayrollRules.Build(Late(60) with { Excused = new HashSet<DateOnly> { Day(7) } }).Net);
+        // لا يتجاوز أجر يومه.
+        Assert.Equal(2900m, PayrollRules.Build(Late(400) with { Settings = new() { LateFactor = 3m } }).Net);
+        // من أجره بالساعة لم يُدفع له وقت تأخره أصلاً، فلا يُخصم مرة ثانية.
+        Assert.Equal(70m, PayrollRules.Build(Input(Rate("Hourly", 10m), 7, Work(7, 7)) with { Plans = new Dictionary<DateOnly, PayrollDayPlan> { [Day(7)] = new(false, false, 60, 480) } }).Net);
+    }
+
+    [Fact]
+    public void An_excuse_after_approval_returns_the_deduction_and_new_rules_leave_approved_days_alone()
+    {
+        var input = Month(5, 6);
+        var approved = PayrollRules.Build(input with { Through = Day(20) });
+        var rest = input with { Covered = CoveredBy(approved) };
+        Assert.Equal(1000m, PayrollRules.Build(rest).Net);
+        Assert.Equal(1100m, PayrollRules.Build(rest with { Excused = new HashSet<DateOnly> { Day(6) } }).Net);
+        PayrollSettings before = new(), after = new() { AbsenceCut = false, Overtime = true, OvertimeAfterHours = 4, EffectiveFrom = Day(21) };
+        var changed = PayrollRules.Build(rest with { Settings = after, History = [before, after] });
+        Assert.DoesNotContain(changed.Lines, line => line.Kind == PayrollRules.Correction);
+        Assert.Equal(40m, changed.Lines.Single(line => line.Kind == PayrollRules.Overtime).Quantity);
+    }
+
+    [Fact]
+    public void Allowance_units_and_overtime_limits()
+    {
+        var input = Month() with { EmployedFrom = new DateOnly(2024, 4, 1) };
+        PayrollInput With(string unit, decimal value) => input with { Settings = new() { Allowances = true }, Allowances = [new("علاوة", value, April, null, unit)] };
+        Assert.Equal(3300m, PayrollRules.Build(With(PayrollAllowance.Percent, 10m)).Net);
+        Assert.Equal(3510m, PayrollRules.Build(With(PayrollAllowance.Yearly, 170m)).Net);
+        Assert.Equal(3340m, PayrollRules.Build(With(PayrollAllowance.Yearly, 170m) with { EmployedFrom = new DateOnly(2024, 4, 2) }).Net);
+
+        var hourly = Input(Rate("Hourly", 10m), 1, Work(1, 12));
+        Assert.Equal(140m, PayrollRules.Build(hourly with { Settings = new() { Overtime = true } }).Net);
+        Assert.Equal(130m, PayrollRules.Build(hourly with { Settings = new() { Overtime = true, OvertimeMaxHours = 2 } }).Net);
+        Assert.Equal(120m, PayrollRules.Build(hourly with { Settings = new() { Overtime = true, OvertimeMinMinutes = 241 } }).Net);
+        Assert.Equal(120m, PayrollRules.Build(hourly with { Settings = new() { Overtime = true, OvertimeTypes = ["Monthly"] } }).Net);
+    }
+
+    [Fact]
+    public void Settings_saved_before_the_new_rules_read_with_the_defaults()
+    {
+        var old = PayrollSettings.Parse("""{"startDate":"2027-01-01","overtime":false}""");
+        Assert.True(old is { AbsenceCut: true, LateCut: true, RestDays: 1, LateGrace: 15, Overtime: false, Leaves: false, Allowances: false });
+        Assert.Null(old.Problem(new DateOnly(2027, 1, 1)));
+        Assert.NotNull((old with { AllowanceTypes = [new("", 5, null)] }).Problem(new DateOnly(2027, 1, 1)));
     }
 
     [Fact]
