@@ -26,17 +26,8 @@ export interface AiAnalysis {
   usage: AiUsage;
 }
 
-export interface AiPendingWrite {
-  id: string;
-  description: string;
-  sql: string;
-  table: string;
-  affectedRows: number;
-}
-
 export interface AiAnswer {
   answer: string;
-  pendingWrites: AiPendingWrite[];
   usage: AiUsage;
   truncated: boolean;
 }
@@ -44,9 +35,6 @@ export interface AiAnswer {
 interface AiStatus {
   ready: boolean;
   configured: boolean;
-  keyHint: string;
-  model: string;
-  canSetKey: boolean;
 }
 
 const levelLabels: Record<string, string> = { low: "منخفضة", medium: "متوسطة", high: "عالية" };
@@ -78,7 +66,7 @@ async function call<T>(session: DeviceSession, path: string, body?: unknown, met
 /**
  * «الذكاء الاصطناعي» (للمدير فقط): صندوق «سؤال المستخدم»، زر «حلل السؤال»، صندوق «السؤال بصيغة احترافية».
  * قبل التحليل لا يعمل إلا «إجابة سؤالي بدون تعديل»؛ بعده يتفعّل «إجابة السؤال الاحترافي».
- * السؤال المكلف يُنبَّه عليه قبل إرساله. التعديلات المقترحة لا تُنفَّذ إلا بموافقة المدير.
+ * السؤال المكلف يُنبَّه عليه قبل إرساله. للقراءة فقط: أوامر التعديل عند «جعفر» لمدير النظام.
  */
 export function AiAssistantScreen({ session, onBack }: { session: DeviceSession; onBack: () => void }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
@@ -87,11 +75,8 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
   const [analysis, setAnalysis] = useState<AiAnalysis | null>(null);
   const [answer, setAnswer] = useState<AiAnswer | null>(null);
   const [warning, setWarning] = useState<AiEstimate | null>(null);
-  const [busy, setBusy] = useState<"" | "analyze" | "answer" | "write" | "key">("");
+  const [busy, setBusy] = useState<"" | "analyze" | "answer">("");
   const [message, setMessage] = useState("");
-  const [success, setSuccess] = useState("");
-  const [keyOpen, setKeyOpen] = useState(false);
-  const [keyDraft, setKeyDraft] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -121,7 +106,6 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
     }
     setBusy("analyze");
     setMessage("");
-    setSuccess("");
     setWarning(null);
     try {
       const result = await call<AiAnalysis>(session, "/api/ai/analyze", { question });
@@ -140,7 +124,6 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
       return;
     }
     setMessage("");
-    setSuccess("");
     if (!confirmed) {
       let estimate = analysis?.original ?? null;
       if (!estimate) {
@@ -167,42 +150,9 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
     }
     setBusy("answer");
     setMessage("");
-    setSuccess("");
     setAnswer(null);
     try {
       setAnswer(await call<AiAnswer>(session, "/api/ai/ask", { question: text, mode }));
-    } catch (error) {
-      setMessage((error as Error).message);
-    } finally {
-      setBusy("");
-    }
-  }
-
-  async function decide(write: AiPendingWrite, confirm: boolean) {
-    setBusy("write");
-    setMessage("");
-    setSuccess("");
-    try {
-      const result = await call<{ message: string }>(session, `/api/ai/actions/${write.id}/${confirm ? "confirm" : "cancel"}`);
-      setSuccess(result.message);
-    } catch (error) {
-      setMessage((error as Error).message);
-    } finally {
-      setAnswer((current) => current ? { ...current, pendingWrites: current.pendingWrites.filter((item) => item.id !== write.id) } : current);
-      setBusy("");
-    }
-  }
-
-  async function saveKey() {
-    setBusy("key");
-    setMessage("");
-    setSuccess("");
-    try {
-      const result = await call<{ message: string; keyHint: string }>(session, "/api/ai/settings", { apiKey: keyDraft.trim() }, "PUT");
-      setStatus((current) => current ? { ...current, configured: true, keyHint: result.keyHint } : current);
-      setKeyDraft("");
-      setKeyOpen(false);
-      setSuccess(result.message);
     } catch (error) {
       setMessage((error as Error).message);
     } finally {
@@ -216,7 +166,7 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
 
       {status && !status.ready ? <p className="form-error">المساعد الذكي غير جاهز في المركز بعد. حدّث التطبيق ثم حاول مرة أخرى.</p> : null}
       {status?.ready && !status.configured ? (
-        <p className="form-notice">{status.canSetKey ? "اضبط مفتاح الذكاء الاصطناعي أولاً من «إعداد المفتاح»." : "لم يُضبط مفتاح الذكاء الاصطناعي بعد. اطلب ذلك من مدير النظام."}</p>
+        <p className="form-notice">لم يُضبط مفتاح الذكاء الاصطناعي بعد. اطلب ذلك من مدير النظام.</p>
       ) : null}
 
       <label className="field">
@@ -225,7 +175,7 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
           rows={3}
           value={question}
           maxLength={1000}
-          placeholder="مثال: ما أكثر 10 أصناف مبيعاً هذا الشهر؟ أو: أوقف الصنف رقم 125"
+          placeholder="مثال: ما أكثر 10 أصناف مبيعاً هذا الشهر؟"
           onChange={(event) => changeQuestion(event.target.value)}
         />
       </label>
@@ -282,7 +232,6 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
 
       {busy === "answer" ? <p className="form-notice">جاري الإجابة…</p> : null}
       {message ? <p className="form-error">{message}</p> : null}
-      {success ? <p className="form-notice">{success}</p> : null}
 
       {answer ? (
         <div className="ai-answer">
@@ -293,38 +242,6 @@ export function AiAssistantScreen({ session, onBack }: { session: DeviceSession;
         </div>
       ) : null}
 
-      {answer?.pendingWrites.map((write) => (
-        <div className="ai-write" key={write.id} role="group" aria-label="تعديل مقترح">
-          <strong>تعديل مقترح ينتظر موافقتك</strong>
-          <p>{write.description}</p>
-          <small>الجدول {write.table} · سيتغير {write.affectedRows} صف · على قاعدة المركز</small>
-          <code dir="ltr">{write.sql}</code>
-          <div className="ai-actions">
-            <button className="primary-button" type="button" disabled={working} onClick={() => void decide(write, true)}>موافقة وتنفيذ</button>
-            <button className="ghost-button" type="button" disabled={working} onClick={() => void decide(write, false)}>إلغاء</button>
-          </div>
-        </div>
-      ))}
-
-      {status?.canSetKey ? (
-        keyOpen ? (
-          <form className="form ai-key" onSubmit={(event) => { event.preventDefault(); void saveKey(); }}>
-            <label className="field">
-              <span>مفتاح Claude API</span>
-              <input type="password" dir="ltr" autoComplete="off" value={keyDraft} onChange={(event) => setKeyDraft(event.target.value)} placeholder="sk-ant-…" />
-            </label>
-            <p className="form-notice">يُحفظ في المركز فقط ولا يظهر بعد الحفظ إلا آخر 4 أحرف.</p>
-            <div className="ai-actions">
-              <button className="primary-button" type="submit" disabled={working || keyDraft.trim() === ""}>حفظ المفتاح</button>
-              <button className="ghost-button" type="button" onClick={() => setKeyOpen(false)}>إلغاء</button>
-            </div>
-          </form>
-        ) : (
-          <button className="ghost-button" type="button" onClick={() => setKeyOpen(true)}>
-            إعداد المفتاح{status.keyHint ? ` (${status.keyHint})` : ""}
-          </button>
-        )
-      ) : null}
     </section>
   );
 }

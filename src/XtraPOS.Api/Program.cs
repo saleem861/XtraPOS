@@ -86,6 +86,7 @@ builder.Services.Configure<SqlServerOptions>(builder.Configuration.GetSection(Sq
 builder.Services.Configure<LoginProtectionOptions>(builder.Configuration.GetSection(LoginProtectionOptions.SectionName));
 builder.Services.Configure<LegacyImportOptions>(builder.Configuration.GetSection(LegacyImportOptions.SectionName));
 builder.Services.AddSingleton<OperationalBranchConnection>();
+builder.Services.AddSingleton<XtraPOS.Api.Ai.JaafarTurns>();
 builder.Services.AddSingleton<OperationalBranchConnectionStore>();
 builder.Services.AddSingleton<SchemaPropagationService>();
 builder.Services.AddHostedService<SchemaPropagationWorker>();
@@ -1665,6 +1666,7 @@ app.MapSalesInquiryEndpoints();
 app.MapProfitLossEndpoints();
 app.MapSalesGrowthEndpoints();
 app.MapAiAssistantEndpoints();
+app.MapJaafarEndpoints();
 app.MapCreditEndpoints();
 app.MapCreditCollectionEndpoints();
 app.MapCreditReversalEndpoints();

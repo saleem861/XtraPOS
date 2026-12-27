@@ -11,6 +11,7 @@ import { clearFollowerDevice, releaseFollowerDevice } from "../api/centralHost";
 import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
+import { JaafarScreen } from "./JaafarScreen";
 import { alertsOn, useAttendanceAlerts } from "./AttendanceChecks";
 import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
@@ -233,7 +234,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => openTransfers("menu") }] : []),
     ...(canOpenCustomers ? [{ id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") }] : []),
     ...(canManageCustomers ? [{ id: "home.whatsapp", group: HOME_GROUP, title: "رسائل واتساب", description: "ما يصل رقم واتساب من رسائل", icon: MessageCircle, open: () => setShowWhatsApp(true) }] : []),
-    ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: "الذكاء الاصطناعي", description: "اسأل عن بياناتك أو اطلب تعديلاً", icon: Sparkles, open: () => setShowAi(true) }] : []),
+    ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: isAdmin ? "جعفر" : "الذكاء الاصطناعي", description: isAdmin ? "اسأله عن المحلات والموظفين" : "اسأل عن بياناتك", icon: Sparkles, open: () => setShowAi(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
     ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
@@ -498,6 +499,11 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
 
   if (showWhatsApp && canManageCustomers) {
     return <WhatsAppInboxScreen session={session} onBack={() => setShowWhatsApp(false)} />;
+  }
+
+  // «جعفر» لمدير النظام وحده؛ باقي المديرين على شاشة الأسئلة.
+  if (showAi && isAdmin) {
+    return <JaafarScreen session={session} onBack={() => setShowAi(false)} />;
   }
 
   if (showAi && isManager) {
@@ -1136,8 +1142,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           <button className="home-nav-card" type="button" data-screen="home.ai" onClick={() => setShowAi(true)}>
             <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
             <span>
-              <strong>الذكاء الاصطناعي</strong>
-              <small>اسأل عن بياناتك أو اطلب تعديلاً</small>
+              <strong>{isAdmin ? "جعفر" : "الذكاء الاصطناعي"}</strong>
+              <small>{isAdmin ? "اسأله عن المحلات والموظفين" : "اسأل عن بياناتك"}</small>
             </span>
           </button>
         ) : null}

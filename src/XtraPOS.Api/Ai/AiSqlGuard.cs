@@ -4,30 +4,11 @@ namespace XtraPOS.Api.Ai;
 
 /// <summary>
 /// حارس جمل SQL التي يكتبها المساعد الذكي. القراءة: جملة SELECT واحدة (أو WITH ... SELECT) بلا أي أمر تعديل.
-/// الكتابة: جملة UPDATE / INSERT / DELETE واحدة على جدول من قائمة مسموحة، و UPDATE/DELETE بشرط WHERE.
 /// القراءة تُنفّذ أيضاً داخل معاملة تُلغى دائماً، فالحارس طبقة أولى لا الوحيدة.
 /// </summary>
 public static partial class AiSqlGuard
 {
     public const int MaxSqlLength = 4000;
-
-    /// <summary>الجداول التي يسمح للمساعد بتعديلها (بعد موافقة المدير). لا مبيعات ولا ديون ولا مستخدمين ولا صلاحيات ولا ترحيل.</summary>
-    public static readonly IReadOnlySet<string> WritableTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "Items",
-        "ItemPrices",
-        "ItemUnits",
-        "ItemInventorySettings",
-        "Customers",
-        "CustomerClassifications",
-        "Suppliers",
-        "PriceTypes",
-        "FinanceFixedCosts",
-        "CashExpenseDestinations",
-        "QuickItemSets",
-        "QuickItemSetLines",
-        "CustomerStarThresholds",
-    };
 
     private static readonly string[] ForbiddenEverywhere =
     [
@@ -39,6 +20,32 @@ public static partial class AiSqlGuard
 
     private static readonly string[] ForbiddenInRead = ["INSERT", "UPDATE", "DELETE", "INTO", "OUTPUT", "SET"];
 
+    /// <summary>
+    /// ما لا يخرج إلى Claude (وعد المالك 27 ديسمبر 2026): أرقام هواتف الزبائن وكلمات المرور والمفاتيح والرموز.
+    /// يُمنع أي اسم فيه إحدى هذه الكلمات، عموداً كان أو جدولاً. JSON و PAYLOAD: نسخ المزامنة فيها أرقام الزبائن.
+    /// </summary>
+    private static readonly string[] PrivateParts =
+    [
+        "PHONE", "MOBILE", "E164", "WHATSAPP", "EMAIL", "PASSWORD", "HASH", "TOKEN", "SECRET", "APIKEY", "CREDENTIAL", "PASSKEY",
+        "PUBLICKEY", "PROTECTED", "OTP", "ATTENDANCEPIN", "LICENSE", "JSON", "XML", "PAYLOAD",
+        // القسائم والدفعات والتوقيعات وحسابات البنوك: لا تُقرأ ولا تُعدّل إلا من شاشاتها.
+        "PAYROLL", "STAFFEMPLOYMENT",
+    ];
+
+    /// <summary>جداول لا يقرؤها المساعد: محادثات المديرين ومفتاحه، وإعدادات النظام، ونسخ المزامنة.</summary>
+    private static readonly string[] PrivateTables =
+    [
+        "AISETTINGS", "AICONVERSATIONS", "AIMESSAGES", "AIMEMORIES", "AIACTIVITYLOG", "SYSTEMSETTINGS", "SYNCCHANGELOG", "SYNCINBOX", "SYNCOUTBOX",
+        "SYNCENDPOINTS", "BRANCHSQLENDPOINTS",
+    ];
+
+    /// <summary>«الأصناف السرية» (SecretItemLimits) اسم ميزة في البرنامج، لا كلمة سر.</summary>
+    public static bool IsPrivateName(string? name)
+    {
+        var upper = (name ?? "").Trim().ToUpperInvariant();
+        return upper != "SECRETITEMLIMITS" && (PrivateTables.Contains(upper) || PrivateParts.Any(part => upper.Contains(part, StringComparison.Ordinal)));
+    }
+
     /// <summary>يعيد نص الخطأ بالعربية، أو null إذا كانت جملة قراءة مقبولة.</summary>
     public static string? CheckRead(string? sql)
     {
@@ -47,31 +54,10 @@ public static partial class AiSqlGuard
         if (words[0] is not ("SELECT" or "WITH")) return "جملة القراءة يجب أن تبدأ بـ SELECT.";
         var bad = words.FirstOrDefault(word => ForbiddenInRead.Contains(word));
         if (bad is not null) return $"جملة القراءة لا تقبل {bad}.";
-        return clean.Length == 0 ? "الجملة فارغة." : null;
-    }
-
-    /// <summary>يعيد نص الخطأ بالعربية، أو null إذا كانت جملة تعديل مقبولة. table = الجدول المستهدف.</summary>
-    public static string? CheckWrite(string? sql, out string table)
-    {
-        table = "";
-        var problem = CommonProblem(sql, out var clean, out var words);
-        if (problem is not null) return problem;
-        var verb = words[0];
-        if (verb is not ("UPDATE" or "INSERT" or "DELETE")) return "التعديل يجب أن يكون جملة UPDATE أو INSERT أو DELETE واحدة.";
-        if (words.Count(word => word is "UPDATE" or "INSERT" or "DELETE") > 1) return "جملة تعديل واحدة فقط في كل مرة.";
-
-        var target = TargetPattern().Match(clean);
-        if (!target.Success) return "لم أتعرف على الجدول المستهدف.";
-        table = target.Groups["table"].Value;
-        if (!WritableTables.Contains(table)) return $"لا يُسمح للمساعد بتعديل الجدول {table}.";
-        if (verb is "UPDATE" or "DELETE" && !words.Contains("WHERE")) return "التعديل أو الحذف يحتاج شرط WHERE.";
-        if (words.Contains("OUTPUT") || words.Contains("SET") && verb is not "UPDATE") return "صيغة التعديل غير مسموحة.";
-        // خارج الأقواس: لا FROM ولا JOIN في UPDATE، و FROM واحدة فقط مباشرة بعد DELETE (فلا يُستهدف جدول آخر بالاسم المستعار).
-        var top = Words(TopLevel(clean));
-        if (top.Contains("JOIN")) return "استعمل جدولاً واحداً (بدون JOIN).";
-        if (verb is "UPDATE" && top.Contains("FROM")) return "استعمل UPDATE بسيطاً على جدول واحد (بدون FROM).";
-        if (verb is "DELETE" && top.Count(word => word == "FROM") > (top.Count > 1 && top[1] == "FROM" ? 1 : 0)) return "استعمل DELETE بسيطاً على جدول واحد.";
-        return null;
+        var hidden = words.FirstOrDefault(IsPrivateName);
+        if (hidden is not null) return $"{hidden} بيانات خاصة لا يقرؤها المساعد.";
+        // «*» قد تجلب عموداً خاصاً تحت اسم آخر (WITH أو UNION): الأعمدة تُكتب بأسمائها.
+        return StarPattern().IsMatch(StringLiteralPattern().Replace(clean, " ")) ? "اكتب أسماء الأعمدة بدل «*»." : null;
     }
 
     private static string? CommonProblem(string? sql, out string clean, out List<string> words)
@@ -91,22 +77,6 @@ public static partial class AiSqlGuard
         return bad is null ? null : $"الأمر {bad} غير مسموح.";
     }
 
-    /// <summary>الجملة بعد حذف ما بين الأقواس والنصوص المقتبسة (المستوى الأعلى فقط).</summary>
-    internal static string TopLevel(string sql)
-    {
-        var text = StringLiteralPattern().Replace(sql, " ");
-        var builder = new System.Text.StringBuilder(text.Length);
-        var depth = 0;
-        foreach (var ch in text)
-        {
-            if (ch == '(') { depth++; builder.Append(' '); continue; }
-            if (ch == ')') { depth = Math.Max(0, depth - 1); builder.Append(' '); continue; }
-            builder.Append(depth == 0 ? ch : ' ');
-        }
-
-        return builder.ToString();
-    }
-
     /// <summary>كلمات الجملة خارج النصوص المقتبسة، بأحرف كبيرة.</summary>
     internal static List<string> Words(string sql)
     {
@@ -120,6 +90,7 @@ public static partial class AiSqlGuard
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*")]
     private static partial Regex WordPattern();
 
-    [GeneratedRegex(@"^\s*(?:UPDATE\s+(?:TOP\s*\(\s*\d+\s*\)\s+)?|INSERT\s+(?:INTO\s+)?|DELETE\s+(?:TOP\s*\(\s*\d+\s*\)\s+)?(?:FROM\s+)?)(?:\[?dbo\]?\.)?\[?(?<table>[A-Za-z_][A-Za-z0-9_]*)\]?", RegexOptions.IgnoreCase)]
-    private static partial Regex TargetPattern();
+    // COUNT(*) والضرب مسموحان؛ الممنوع «*» في قائمة الأعمدة.
+    [GeneratedRegex(@"(?:\bSELECT(?:\s+(?:ALL|DISTINCT))?(?:\s+TOP\s*(?:\([^)]*\)|\d+)(?:\s+PERCENT)?(?:\s+WITH\s+TIES)?)?|,|\.)\s*\*", RegexOptions.IgnoreCase)]
+    private static partial Regex StarPattern();
 }
