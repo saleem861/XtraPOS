@@ -73,8 +73,8 @@ createServer(async (request, response) => {
   if (path === "/transaction") return json(response, 200, { status: true, data: [...transactions.values()].filter((item) => item.status === "success") });
   if (path === "/refund" && request.method === "POST") {
     const wanted = JSON.parse(body);
-    const paid = [...transactions.values()].find((item) => String(item.id) === String(wanted.transaction));
-    if (!paid) return json(response, 404, { status: false });
+    const paid = transactions.get(wanted.transaction);
+    if (!paid) return json(response, 400, { status: false });
     refunds.set(paid.reference, "processed");
     return json(response, 200, { status: true, data: { status: "pending" } });
   }

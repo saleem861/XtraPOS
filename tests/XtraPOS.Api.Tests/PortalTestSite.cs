@@ -78,6 +78,8 @@ internal sealed class FakeProviders : HttpMessageHandler
         if (path == "/refund" && request.Method == HttpMethod.Post)
         {
             Interlocked.Increment(ref RefundCalls);
+            // كما يفعل المزود الحقيقي: المرجع مقبول ورقم المعاملة مرفوض.
+            if (!Transactions.ContainsKey(JsonDocument.Parse(body).RootElement.GetProperty("transaction").GetString()!)) return Json(400, new { status = false, message = "Transaction not found" });
             return Json(200, new { status = true, data = new { status = "pending" } });
         }
 

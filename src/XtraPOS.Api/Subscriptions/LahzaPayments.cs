@@ -28,7 +28,7 @@ public interface IPaymentProvider
     /// <summary>null = المزود لا يعرف هذا المرجع بعد.</summary>
     Task<ProviderTransaction?> VerifyAsync(string reference, CancellationToken cancellationToken);
     Task<IReadOnlyList<ProviderTransaction>> ListSuccessfulAsync(DateTime from, CancellationToken cancellationToken);
-    Task RefundAsync(string transactionId, long amountMinor, string currency, CancellationToken cancellationToken);
+    Task RefundAsync(string reference, long amountMinor, string currency, CancellationToken cancellationToken);
     /// <summary>حالة الاسترداد عند المزود، أو null.</summary>
     Task<string?> RefundStatusAsync(string reference, CancellationToken cancellationToken);
     bool IsAuthentic(ReadOnlySpan<byte> body, string? signature);
@@ -94,11 +94,11 @@ public sealed class LahzaPaymentProvider(IHttpClientFactory clients, IOptions<Su
         return rows;
     }
 
-    public async Task RefundAsync(string transactionId, long amountMinor, string currency, CancellationToken cancellationToken)
+    public async Task RefundAsync(string reference, long amountMinor, string currency, CancellationToken cancellationToken)
     {
         using var answer = await SendAsync(HttpMethod.Post, "/refund", new Dictionary<string, object?>
         {
-            ["transaction"] = transactionId,
+            ["transaction"] = reference, // لحظة ترفض رقم المعاملة (id) هنا وتقبل مرجعنا
             ["amount"] = amountMinor.ToString(CultureInfo.InvariantCulture),
             ["currency"] = currency,
         }, cancellationToken) ?? throw new PaymentProviderException("refund: transaction not found", rejected: true);

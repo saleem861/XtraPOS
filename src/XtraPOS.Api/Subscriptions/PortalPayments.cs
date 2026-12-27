@@ -304,13 +304,13 @@ public sealed class PortalPaymentService(PlatformDatabase platform, IPaymentProv
         if (!payments.IsConfigured) throw new PlatformException("مزود الدفع غير مُعدّ.", StatusCodes.Status503ServiceUnavailable);
         await using var connection = await platform.OpenAsync(cancellationToken);
         PaymentRow payment;
-        string transactionId;
+        string reference;
         await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken))
         {
             payment = await LockedAsync(connection, transaction, paymentId, cancellationToken) ?? throw Missing();
             if (payment.Status is not ("Paid" or "Review" or "Disputed")) throw new PlatformException("حالة الدفعة لا تسمح بالاسترداد.", StatusCodes.Status409Conflict);
             if (payment.Status != "Review" && payment.OrderStatus == "Paid") throw new PlatformException("الترخيص قيد الإصدار الآن. أعد المحاولة بعد اكتماله.", StatusCodes.Status409Conflict);
-            transactionId = await PortalSql.ScalarAsync<string>(connection, transaction, "SELECT ProviderTransactionID FROM dbo.SubscriptionPayments WHERE PaymentID = @id;", cancellationToken, ("id", paymentId))
+            reference = await PortalSql.ScalarAsync<string>(connection, transaction, "SELECT Reference FROM dbo.SubscriptionPayments WHERE PaymentID = @id AND ProviderTransactionID IS NOT NULL;", cancellationToken, ("id", paymentId))
                 ?? throw new PlatformException("لا رقم معاملة لهذه الدفعة. نفّذ الاسترداد من لوحة المزود.", StatusCodes.Status409Conflict);
             await PortalSql.ExecuteAsync(connection, transaction, "UPDATE dbo.SubscriptionPayments SET Status = N'RefundPending', NextCheckAt = DATEADD(MINUTE, 2, SYSUTCDATETIME()) WHERE PaymentID = @id;", cancellationToken, ("id", paymentId));
             await AdminLog.LedgerAsync(connection, transaction, "RefundRequested", payment.OrderId, paymentId, -payment.Amount, payment.Currency, actor.Name, reason, cancellationToken);
@@ -320,7 +320,7 @@ public sealed class PortalPaymentService(PlatformDatabase platform, IPaymentProv
 
         try
         {
-            await payments.RefundAsync(transactionId, payment.Amount, payment.Currency, cancellationToken);
+            await payments.RefundAsync(reference, payment.Amount, payment.Currency, cancellationToken);
         }
         catch (PaymentProviderException exception) when (exception.Rejected)
         {
