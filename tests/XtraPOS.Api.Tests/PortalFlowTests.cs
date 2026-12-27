@@ -481,7 +481,7 @@ public sealed class PortalFlowTests
         site.Providers.Pay(reference);
         await client.GetAsync($"/api/account/orders/{order}");
         await site.RunJobsAsync();
-        Assert.Equal(4, await site.ScalarAsync<int>("SELECT MaxDevices FROM dbo.Licenses;"));
+        Assert.True(await site.ScalarAsync<int>("SELECT MaxDevices FROM dbo.Licenses;") == 4, await site.JobsTextAsync());
         Assert.Equal(1, await site.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Licenses;"));
         Assert.Equal(1, await site.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.Companies;"));
 

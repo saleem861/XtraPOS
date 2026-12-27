@@ -213,6 +213,9 @@ internal sealed class PortalTestSite : IAsyncDisposable
 
     public Task RunJobsAsync() => WithAsync<PortalJobRunner>(runner => runner.RunAsync(default));
 
+    /// <summary>حالة المهام الخلفية نصاً، ليظهر السبب في رسالة الاختبار إن لم تُنفّذ مهمة.</summary>
+    public Task<string> JobsTextAsync() => ScalarAsync<string>("SELECT ISNULL(STRING_AGG(CONCAT(Kind, N' ', Status, N' attempts=', Attempts, N' next=', NextAttemptAt, N' now=', SYSUTCDATETIME(), N' ', LastError), NCHAR(10)), N'no jobs') FROM dbo.PlatformJobs;");
+
     /// <summary>كل المهام المؤجلة تصبح مستحقة الآن.</summary>
     public Task DueNowAsync() => SqlAsync("UPDATE dbo.PlatformJobs SET NextAttemptAt = DATEADD(SECOND, -2, SYSUTCDATETIME()) WHERE Status = N'Waiting'; UPDATE dbo.SubscriptionPayments SET NextCheckAt = DATEADD(SECOND, -2, SYSUTCDATETIME()) WHERE NextCheckAt IS NOT NULL;");
 
