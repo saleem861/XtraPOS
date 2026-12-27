@@ -28,6 +28,8 @@ public static partial class AiSqlGuard
     [
         "PHONE", "MOBILE", "E164", "WHATSAPP", "EMAIL", "PASSWORD", "HASH", "TOKEN", "SECRET", "APIKEY", "CREDENTIAL", "PASSKEY",
         "PUBLICKEY", "PROTECTED", "OTP", "ATTENDANCEPIN", "LICENSE", "JSON", "XML", "PAYLOAD",
+        // القسائم والدفعات والتوقيعات وحسابات البنوك: لا تُقرأ ولا تُعدّل إلا من شاشاتها.
+        "PAYROLL", "STAFFEMPLOYMENT",
     ];
 
     /// <summary>جداول لا يقرؤها المساعد: محادثات المديرين ومفتاحه، وإعدادات النظام، ونسخ المزامنة.</summary>

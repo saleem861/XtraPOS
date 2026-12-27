@@ -72,6 +72,13 @@ public static class PermissionCodes
     public const string DevicesConfigureCurrent = "Devices.ConfigureCurrent";
     public const string DevicesManageAll = "Devices.ManageAll";
     public const string SalesViewProfit = "Sales.ViewProfit";
+    public const string PayrollView = "Payroll.View";
+    public const string PayrollPrepare = "Payroll.Prepare";
+    public const string PayrollApprove = "Payroll.Approve";
+    public const string PayrollPay = "Payroll.Pay";
+    public const string PayrollAdvances = "Payroll.Advances";
+    public const string PayrollSettings = "Payroll.Settings";
+    public const string PayrollAudit = "Payroll.Audit";
 }
 
 public static class LoginFailureReasons

@@ -578,7 +578,7 @@ public static class MembershipEndpoints
         }
     }
 
-    private static string? PhonePage(HttpContext http, MembershipService membership, string path)
+    internal static string? PhonePage(HttpContext http, MembershipService membership, string path)
     {
         var host = http.RequestServices.GetService<LocalAppHostState>();
         var origin = host?.BaseUrl is not null

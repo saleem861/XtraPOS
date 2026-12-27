@@ -84,6 +84,21 @@ public sealed class FollowerPasskeyService(PlatformDatabase platform)
         return credentials.Count == 0 ? null : (Issue(purpose, deviceId, userId), credentials);
     }
 
+    /// <summary>
+    /// «مستحقاتي»: بصمات هذا الموظف على هذا الجهاز مع مفاتيحها العامة. تحدي التوقيع نفسه عند الرواتب، مربوط بالسند ومبلغه.
+    /// </summary>
+    public async Task<IReadOnlyList<(byte[] Credential, byte[] X, byte[] Y)>> KeysAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand("SELECT CredentialID, PublicKeyX, PublicKeyY FROM dbo.DevicePasskeys WHERE DeviceID = @device AND UserID = @user;", connection);
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        command.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userId;
+        var keys = new List<(byte[], byte[], byte[])>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) keys.Add(((byte[])reader[0], (byte[])reader[1], (byte[])reader[2]));
+        return keys;
+    }
+
     /// <summary>هل للموظف بصمة على هذا الجهاز؟ Fresh: فعّلها للتو، وتفعيلها نفسه تأكيد بالبصمة.</summary>
     public async Task<(bool Exists, bool Fresh)> FindAsync(Guid deviceId, Guid userId, CancellationToken cancellationToken)
     {

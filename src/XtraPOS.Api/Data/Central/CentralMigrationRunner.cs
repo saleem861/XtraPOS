@@ -297,6 +297,8 @@ public sealed class CentralMigrationRunner
     // «جعفر»: محادثات المدير وذاكرته والسقف الشهري (المالك 27 ديسمبر 2026). Central only. Additive.
     public const string JaafarChatMigrationId = "103_CentralJaafarChat";
     public const string JaafarChatMigrationName = "Jaafar assistant chats, memory and monthly cap";
+    public const string PayrollMigrationId = "104_CentralPayroll";
+    public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
     // أوامر «جعفر» بموافقة المدير، وسجلها والتراجع عنها. Central only. Additive.
     public const string JaafarCommandsMigrationId = "105_CentralJaafarCommands";
     public const string JaafarCommandsMigrationName = "Jaafar assistant approved commands";
@@ -407,6 +409,7 @@ public sealed class CentralMigrationRunner
         (DailyTaskShiftsMigrationId, DailyTaskShiftsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
         (DailyTaskFilePartsMigrationId, DailyTaskFilePartsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
         (JaafarChatMigrationId, JaafarChatMigrationName, "XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql"),
+        (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
         (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
     ];
 

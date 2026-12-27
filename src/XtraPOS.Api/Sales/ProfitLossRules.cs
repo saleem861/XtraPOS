@@ -143,7 +143,9 @@ public static class ProfitLossRules
                 var cost = type.Sum(row => row.Cost);
                 expenses.Add(type.Key == WageCostRules.Monthly
                     ? new ProfitLossExpense("رواتب شهرية", "رواتب", Round(cost), Round(cost / days), $"{people} موظف")
-                    : new ProfitLossExpense("أجور بالساعة", "رواتب", Round(cost), Round(cost / days), $"{people} موظف، {Hours(type.Sum(row => row.Row.Minutes)):0.#} ساعة"));
+                    : type.Key == WageCostRules.Daily
+                        ? new ProfitLossExpense("أجور يومية", "رواتب", Round(cost), Round(cost / days), $"{people} موظف، {type.Sum(row => row.Row.Days)} يوم عمل")
+                        : new ProfitLossExpense("أجور بالساعة", "رواتب", Round(cost), Round(cost / days), $"{people} موظف، {Hours(type.Sum(row => row.Row.Minutes)):0.#} ساعة"));
             }
         }
         else if (wageTotal > 0)

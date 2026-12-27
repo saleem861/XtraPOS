@@ -30,6 +30,8 @@ export interface CashErrorItem {
   closedAt: string | null;
   closedByName: string | null;
   deferredTo: string | null;
+  /** طُلب خصمه من الراتب، ويُقفل عند اعتماد القسيمة. */
+  payrollRequested?: boolean;
   noteCount: number;
   employeeNumber?: string | null;
 }

@@ -42,7 +42,7 @@ describe("«طبيعة العمل»", () => {
     await userEvent.type(within(dialog).getByLabelText("أجر الساعة (₪)"), "15");
     await userEvent.click(within(dialog).getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(saved).toEqual([{ payType: "Hourly", amount: 15, effectiveFrom: "2026-12-23" }]);
+    expect(saved).toEqual([{ payType: "Hourly", amount: 15, effectiveFrom: "2026-12-23", payCycle: "Monthly" }]);
     expect(screen.getAllByText("15 ₪ للساعة").length).toBeGreaterThan(0);
     expect(screen.queryByRole("note")).toBeNull();
   });
@@ -57,6 +57,7 @@ describe("«طبيعة العمل»", () => {
 
   it("describes each kind of pay", () => {
     expect(payText({ payType: "Monthly", amount: 2500 })).toBe("2,500 ₪ شهرياً");
+    expect(payText({ payType: "Daily", amount: 150 })).toBe("150 ₪ لليوم");
     expect(payText({ payType: "None", amount: 0 })).toBe("بلا راتب");
     expect(payText(null)).toBe("غير محددة");
   });

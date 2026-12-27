@@ -117,6 +117,7 @@ public static class CashDrawerEndpoints
             body?.Amount,
             body?.Note,
             seeSalaryAdvance,
+            body?.EmployeeId,
             cancellationToken));
     }
 
@@ -510,6 +511,8 @@ public static class CashDrawerEndpoints
         public Guid RequestId { get; set; }
         public Guid DestinationId { get; set; }
         public decimal? Amount { get; set; }
+        /// <summary>النفقة فقط: الموظف المستفيد من سلفة أو مكافأة أو عمل إضافي.</summary>
+        public Guid? EmployeeId { get; set; }
         /// <summary>الميزانية فقط: جزء الوصولات (اختياري)؛ Amount = النقد.</summary>
         public decimal? ReceiptsAmount { get; set; }
         public string? Note { get; set; }

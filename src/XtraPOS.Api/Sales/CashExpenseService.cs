@@ -6,6 +6,8 @@ using XtraPOS.Api.Sync;
 
 namespace XtraPOS.Api.Sales;
 
+public sealed record CashExpenseEmployee(Guid EmployeeId, string Name);
+
 public sealed class CashExpenseException(string message, int statusCode) : Exception(message)
 {
     public int StatusCode { get; } = statusCode;
@@ -31,6 +33,20 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     public const string SalaryAdvanceDestinationName = "سلفة على الراتب الشهري";
     public const string SalaryAdvanceForbidden = "«سلفة على الراتب الشهري» للمدير والمشرف فقط.";
 
+    /// <summary>وجهة ثابتة مخفية «رواتب الموظفين»: دفعة مستحق معتمد من «الرواتب والمستحقات» تخرج بها من الجرار. انظر Payroll.sql.</summary>
+    public static readonly Guid EmployeeWagesDestinationId = new("7B2D9E41-6C08-5F3A-8D17-2E9A4C5B7F60");
+
+    /// <summary>وجهتا «مكافأة» و«عمل اضافي» كما في CashExpenses.sql.</summary>
+    public static readonly Guid BonusDestinationId = new("C8603A47-75A9-5B0C-912C-3275BC810C0A");
+    public static readonly Guid OvertimeDestinationId = new("9E393834-91D3-531E-A477-ED6A7E155C55");
+
+    /// <summary>ما يُصرف منها يخص موظفاً بعينه ويدخل حسابه.</summary>
+    public static bool NeedsBeneficiary(Guid destination) =>
+        destination == SalaryAdvanceDestinationId || destination == BonusDestinationId || destination == OvertimeDestinationId;
+
+    /// <summary>دفعات لها شاشتها هي («دفع التجار»، «الرواتب والمستحقات»)، فليست وجهة نفقة تُختار أو تُعكس من هنا.</summary>
+    public static bool HasOwnScreen(Guid destination) => destination == SupplierPaymentDestinationId || destination == EmployeeWagesDestinationId;
+
     /// <summary>السلفة تظهر للمدير والمشرف فقط (المالك 23 ديسمبر 2026)، حتى لو مُنح موظف آخر صلاحية النفقات.</summary>
     public static bool MaySeeSalaryAdvance(CurrentUserResponse? user) =>
         user is not null && user.Roles.Any(role => role.RoleCode is RoleCodes.Admin or RoleCodes.Supervisor);
@@ -49,9 +65,12 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         var destinations = await ReadDestinationsAsync(local, cancellationToken);
         var session = await sessions.GetCurrentAsync(actor, cancellationToken);
         IReadOnlyList<object> recent = session is null ? Array.Empty<object>() : await ReadSessionExpensesAsync(local, session.CashSessionId, seeSalaryAdvance, cancellationToken);
+        var named = await HasBeneficiaryColumnAsync(local, cancellationToken);
         return new
         {
-            destinations = destinations.Where(row => row.IsActive && (seeSalaryAdvance || row.DestinationId != SalaryAdvanceDestinationId)).Select(row => new { row.DestinationId, row.Name, row.IsDefault }),
+            destinations = destinations.Where(row => row.IsActive && !HasOwnScreen(row.DestinationId) && (seeSalaryAdvance || row.DestinationId != SalaryAdvanceDestinationId))
+                .Select(row => new { row.DestinationId, row.Name, row.IsDefault, needsEmployee = named && NeedsBeneficiary(row.DestinationId) }),
+            employees = named ? await ReadEmployeesAsync(local, actor.UserId, cancellationToken) : [],
             expenses = recent,
             canAddDestination,
         };
@@ -88,6 +107,11 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             .FirstOrDefault(row => IsSalaryAdvanceName(clean)
                 ? row.DestinationId == SalaryAdvanceDestinationId
                 : string.Equals(row.Name, clean, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null && existing.DestinationId == EmployeeWagesDestinationId)
+        {
+            throw new CashExpenseException("رواتب الموظفين تُدفع من شاشة «الرواتب والمستحقات» وليست وجهة نفقة.", StatusCodes.Status400BadRequest);
+        }
+
         if (existing is not null && existing.DestinationId == SupplierPaymentDestinationId)
         {
             throw new CashExpenseException("«دفع تاجر» تُسجَّل من شاشة دفع التجار وليست وجهة نفقة.", StatusCodes.Status400BadRequest);
@@ -133,6 +157,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         decimal? amount,
         string? note,
         bool seeSalaryAdvance,
+        Guid? beneficiaryId,
         CancellationToken cancellationToken)
     {
         if (!seeSalaryAdvance && destinationId == SalaryAdvanceDestinationId)
@@ -170,25 +195,45 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
 
         var destination = (await ReadDestinationsAsync(local, cancellationToken))
-            .FirstOrDefault(row => row.DestinationId == destinationId && row.IsActive)
+            .FirstOrDefault(row => row.DestinationId == destinationId && row.IsActive && !HasOwnScreen(row.DestinationId))
             ?? throw new CashExpenseException("اختر وجهة الإنفاق.", StatusCodes.Status400BadRequest);
+        // سلفة أو مكافأة أو عمل إضافي: لموظف بعينه، حتى تُعرف لمن هي وتدخل حسابه. لا أحد يصرفها لنفسه.
+        var named = await HasBeneficiaryColumnAsync(local, cancellationToken);
+        CashExpenseEmployee? beneficiary = null;
+        if (named && NeedsBeneficiary(destinationId))
+        {
+            if (beneficiaryId == actor.UserId)
+            {
+                throw new CashExpenseException($"لا تصرف «{destination.Name}» لنفسك. يصرفها لك مسؤول آخر.", StatusCodes.Status403Forbidden);
+            }
+
+            beneficiary = (await ReadEmployeesAsync(local, actor.UserId, cancellationToken)).FirstOrDefault(row => row.EmployeeId == beneficiaryId)
+                ?? throw new CashExpenseException($"اختر الموظف الذي تُصرف له «{destination.Name}».", StatusCodes.Status400BadRequest);
+        }
+
         var session = await sessions.EnsureOpenAsync(actor, cancellationToken);
 
         await using (var insert = new SqlCommand(
-            """
+            $"""
             INSERT INTO dbo.CashExpenses
             (
                 ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName,
-                Amount, Note, UserID, UserName, SpentAt, RelayedAt
+                Amount, Note, UserID, UserName, SpentAt, RelayedAt{(beneficiary is null ? "" : ", BeneficiaryID, BeneficiaryName")}
             )
             VALUES
             (
                 @id, @business, @branch, @station, @device, @session, @destination, @destinationName,
-                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END
+                @amount, @note, @user, @userName, SYSUTCDATETIME(), CASE WHEN @direct = 1 THEN SYSUTCDATETIME() END{(beneficiary is null ? "" : ", @beneficiary, @beneficiaryName")}
             );
             """,
             local))
         {
+            if (beneficiary is not null)
+            {
+                insert.Parameters.AddWithValue("@beneficiary", beneficiary.EmployeeId);
+                insert.Parameters.AddWithValue("@beneficiaryName", Trim(beneficiary.Name, 150));
+            }
+
             // الجهاز التابع بلا قاعدة: النفقة كُتبت على المركز نفسه، فهي مُرحَّلة.
             insert.Parameters.AddWithValue("@direct", XtraPOS.Api.CentralHost.CentralFollowerRoute.Current is not null);
             insert.Parameters.AddWithValue("@id", requestId);
@@ -214,7 +259,12 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
 
         await TryRelayAsync(local, cancellationToken);
-        return new { expenseId = requestId, duplicate = false, message = "تم تسجيل النفقة وخُصم المبلغ من الجرار." };
+        return new
+        {
+            expenseId = requestId,
+            duplicate = false,
+            message = beneficiary is null ? "تم تسجيل النفقة وخُصم المبلغ من الجرار." : $"تم التسجيل على حساب {beneficiary.Name} وخُصم المبلغ من الجرار.",
+        };
     }
 
     /// <summary>من عامل المزامنة: تعميم الوجهات وترحيل النفقات غير المرحّلة. لا يرمي عند غياب المركز.</summary>
@@ -348,11 +398,12 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             }
 
             var centralReversals = await HasReversalColumnAsync(central, cancellationToken);
+            var centralNames = await HasBeneficiaryColumnAsync(central, cancellationToken);
             foreach (var id in pending)
             {
-                if (!await CopyExpenseAsync(local, central, id, centralReversals, cancellationToken))
+                if (!await CopyExpenseAsync(local, central, id, centralReversals, centralNames, cancellationToken))
                 {
-                    // قيد عكس والمركز لم يُحدَّث بعد: يبقى غير مُرحَّل حتى تحديث المركز.
+                    // قيد عكس أو صرف لموظف، والمركز لم يُحدَّث بعد: يبقى غير مُرحَّل حتى تحديث المركز.
                     continue;
                 }
 
@@ -370,11 +421,12 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     internal const string CopyColumns =
         "ExpenseID, BusinessID, BranchID, POSStationID, DeviceID, CashSessionID, DestinationID, DestinationName, Amount, Note, UserID, UserName, SpentAt";
 
-    /// <summary>ينسخ النفقة للمركز إن لم تكن فيه. false = قيد عكس والمركز بلا عمود العكس (لا يُعلَّم مُرحَّلاً).</summary>
-    private static async Task<bool> CopyExpenseAsync(SqlConnection local, SqlConnection central, Guid id, bool centralReversals, CancellationToken cancellationToken)
+    /// <summary>ينسخ النفقة للمركز إن لم تكن فيه. false = قيد عكس أو صرف لموظف والمركز بلا عموده (لا يُعلَّم مُرحَّلاً).</summary>
+    private static async Task<bool> CopyExpenseAsync(SqlConnection local, SqlConnection central, Guid id, bool centralReversals, bool centralNames, CancellationToken cancellationToken)
     {
         var localReversals = await HasReversalColumnAsync(local, cancellationToken);
         var columns = localReversals ? CopyColumns + ", ReversalOfExpenseID" : CopyColumns;
+        if (await HasBeneficiaryColumnAsync(local, cancellationToken)) columns += ", BeneficiaryID, BeneficiaryName";
         var values = new Dictionary<string, object?>();
         await using (var read = new SqlCommand($"SELECT {columns} FROM dbo.CashExpenses WHERE ExpenseID = @id;", local))
         {
@@ -399,6 +451,13 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
             }
 
             values.Remove("ReversalOfExpenseID");
+        }
+
+        if (values.TryGetValue("BeneficiaryID", out var beneficiary) && !centralNames)
+        {
+            if (beneficiary is not null) return false;
+            values.Remove("BeneficiaryID");
+            values.Remove("BeneficiaryName");
         }
 
         var names = values.Keys.ToArray();
@@ -431,6 +490,23 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
         }
 
         return true;
+    }
+
+    internal static async Task<bool> HasBeneficiaryColumnAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand("SELECT COL_LENGTH(N'dbo.CashExpenses', N'BeneficiaryID');", connection);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null and not DBNull;
+    }
+
+    /// <summary>من تُصرف لهم سلفة أو مكافأة: الحسابات الفعّالة عدا من يسجّل.</summary>
+    private static async Task<List<CashExpenseEmployee>> ReadEmployeesAsync(SqlConnection connection, Guid recorder, CancellationToken cancellationToken)
+    {
+        var rows = new List<CashExpenseEmployee>();
+        await using var command = new SqlCommand("SELECT UserID, DisplayName FROM dbo.Users WHERE IsActive = 1 AND UserID <> @recorder ORDER BY DisplayName;", connection);
+        command.Parameters.AddWithValue("@recorder", recorder);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) rows.Add(new(reader.GetGuid(0), reader.GetString(1)));
+        return rows;
     }
 
     internal static async Task<bool> HasReversalColumnAsync(SqlConnection connection, CancellationToken cancellationToken)
@@ -624,17 +700,19 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
     private static async Task<IReadOnlyList<object>> ReadSessionExpensesAsync(SqlConnection connection, Guid sessionId, bool seeSalaryAdvance, CancellationToken cancellationToken)
     {
         var rows = new List<object>();
+        var named = await HasBeneficiaryColumnAsync(connection, cancellationToken);
         await using var command = new SqlCommand(
-            """
-            SELECT TOP (50) ExpenseID, DestinationName, Amount, Note, UserName, SpentAt
+            $"""
+            SELECT TOP (50) ExpenseID, DestinationName, Amount, Note, UserName, SpentAt, {(named ? "BeneficiaryName" : "CAST(NULL AS nvarchar(150))")}
             FROM dbo.CashExpenses
-            WHERE CashSessionID = @session AND DestinationID <> @supplierPayment
+            WHERE CashSessionID = @session AND DestinationID NOT IN (@supplierPayment, @wages)
               AND (@seeSalaryAdvance = 1 OR DestinationID <> @salaryAdvance)
             ORDER BY SpentAt DESC;
             """,
             connection);
         command.Parameters.AddWithValue("@session", sessionId);
-        // دفعات التجار النقدية تخرج من الجرار لكنها ليست نفقات، فلا تظهر في قائمة نفقات الجرار.
+        // دفعات التجار النقدية ومستحقات الموظفين تخرج من الجرار ولها شاشاتها، فلا تظهر في قائمة نفقات الجرار.
+        command.Parameters.AddWithValue("@wages", EmployeeWagesDestinationId);
         command.Parameters.AddWithValue("@supplierPayment", SupplierPaymentDestinationId);
         command.Parameters.AddWithValue("@seeSalaryAdvance", seeSalaryAdvance);
         command.Parameters.AddWithValue("@salaryAdvance", SalaryAdvanceDestinationId);
@@ -648,6 +726,7 @@ public sealed class CashExpenseService(SqlConnectionFactory connections, SyncEnd
                 amount = reader.GetDecimal(2),
                 note = reader.IsDBNull(3) ? null : reader.GetString(3),
                 userName = reader.GetString(4),
+                employeeName = reader.IsDBNull(6) ? null : reader.GetString(6),
                 spentAt = DateTime.SpecifyKind(reader.GetDateTime(5), DateTimeKind.Utc).ToString("O", CultureInfo.InvariantCulture),
             });
         }
