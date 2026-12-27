@@ -5,12 +5,14 @@
 # -DotnetFilter  dotnet test filter (omit to skip server tests)
 # -WebTests      vitest files under src/XtraPOS.Web, space or comma separated (omit to skip web tests)
 # -SkipPublish   stop after the tests
+# -ForceWebTests run the web tests here even when GitHub already passed them for the same code
 #
 # Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
 param(
   [string]$DotnetFilter = "",
   [string[]]$WebTests = @(),
-  [switch]$SkipPublish
+  [switch]$SkipPublish,
+  [switch]$ForceWebTests
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,7 +21,8 @@ Set-Location $root
 
 function Invoke-Step([string]$name, [scriptblock]$body) {
   Write-Host ""
-  Write-Host "=== $name" -ForegroundColor Cyan
+  Write-Host "=== $name  ($(Get-Date -Format 'HH:mm:ss'))" -ForegroundColor Cyan
+  $watch = [System.Diagnostics.Stopwatch]::StartNew()
   $global:LASTEXITCODE = 0
   try {
     & $body
@@ -32,7 +35,32 @@ function Invoke-Step([string]$name, [scriptblock]$body) {
     Write-Host "STOPPED at: $name (exit code $LASTEXITCODE)" -ForegroundColor Red
     exit $LASTEXITCODE
   }
-  Write-Host "OK: $name" -ForegroundColor Green
+  Write-Host "OK: $name ($([int]$watch.Elapsed.TotalSeconds) s)" -ForegroundColor Green
+}
+
+# True when GitHub CI already ran the whole web test suite on exactly this code: either on this commit,
+# or on the merged pull request when its files are identical to this commit. Any doubt or error means false.
+function Test-WebTestsPassedOnGitHub {
+  $ErrorActionPreference = 'Continue'
+  $repo = 'repos/saleem861/xtrapos'
+  $job = 'check-runs?check_name=Frontend%20test%20and%20build'
+  try {
+    $head = ([string](git rev-parse HEAD)).Trim()
+    $tree = ([string](git rev-parse 'HEAD^{tree}')).Trim()
+    if ($head.Length -ne 40 -or $tree.Length -ne 40) { return $false }
+    if (git status --porcelain --untracked-files=no) { return $false }
+    $commits = @($head)
+    $prHead = [string](gh api "$repo/commits/$head/pulls" --jq '.[0].head.sha' 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $prHead.Length -eq 40) {
+      $prTree = [string](gh api "$repo/git/commits/$prHead" --jq '.tree.sha' 2>$null)
+      if ($LASTEXITCODE -eq 0 -and $prTree -eq $tree) { $commits += $prHead }
+    }
+    foreach ($commit in $commits) {
+      $result = [string](gh api "$repo/commits/$commit/$job" --jq '.check_runs[0].conclusion' 2>$null)
+      if ($LASTEXITCODE -eq 0 -and $result -eq 'success') { return $true }
+    }
+  } catch { }
+  return $false
 }
 
 # Google Drive drops desktop.ini files inside .git, which breaks git ("bad object refs/desktop.ini").
@@ -63,21 +91,29 @@ if ($DotnetFilter) {
 # Accept one quoted string with several files ("a.test.tsx b.test.tsx" or "a,b").
 $WebTests = @($WebTests | ForEach-Object { $_ -split '[\s,]+' } | Where-Object { $_ })
 
-if ($WebTests.Count -gt 0) {
+if ($WebTests.Count -gt 0 -or -not $SkipPublish) {
   # A new web package (zxing-wasm, PR 321) never reached the tests with git pull alone.
   # Run npm ci only when package-lock.json is newer than the last install, so normal deploys stay fast.
   $web = Join-Path $root 'src\XtraPOS.Web'
   $lock = Join-Path $web 'package-lock.json'
   $installed = Join-Path $web 'node_modules\.package-lock.json'
-  if (-not (Test-Path $installed) -or (Get-Item $lock).LastWriteTimeUtc -gt (Get-Item $installed).LastWriteTimeUtc) {
+  if (-not (Test-Path $installed) -or (Get-Item $lock).LastWriteTimeUtc -gt (Get-Item $installed -Force).LastWriteTimeUtc) {
     Invoke-Step "npm ci (web packages changed)" {
       Push-Location $web
       try { npm ci --no-audit --no-fund } finally { Pop-Location }
     }
   }
-  Invoke-Step "Web tests" {
-    Push-Location (Join-Path $root 'src\XtraPOS.Web')
-    try { npx vitest run @WebTests --silent } finally { Pop-Location }
+}
+
+if ($WebTests.Count -gt 0) {
+  if (-not $ForceWebTests -and (Test-WebTestsPassedOnGitHub)) {
+    Write-Host ""
+    Write-Host "=== Web tests skipped: GitHub CI passed the full web test suite on this same code" -ForegroundColor Cyan
+  } else {
+    Invoke-Step "Web tests" {
+      Push-Location (Join-Path $root 'src\XtraPOS.Web')
+      try { npx vitest run @WebTests --silent } finally { Pop-Location }
+    }
   }
 }
 

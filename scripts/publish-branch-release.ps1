@@ -1,17 +1,21 @@
 $ErrorActionPreference = "Stop"
 # Run from the repo this script belongs to (any folder, any PC).
 Set-Location (Split-Path -Parent $PSScriptRoot)
+# Stage names with the time, so a slow deploy shows which stage was slow.
+function Write-Stage([string]$name) { Write-Host "--- $name  ($(Get-Date -Format 'HH:mm:ss'))" -ForegroundColor Cyan }
 $serial = Get-Date -Format "yyyyMMdd-HHmmss"
 $env:VITE_RELEASE_SERIAL = $serial
 $publish = Join-Path $PWD "artifacts\branch-agent-release-$serial"
 $zip = Join-Path $PWD "artifacts\XtraPOS-BranchAgent.zip"
 New-Item -ItemType Directory -Force -Path $publish | Out-Null
+Write-Stage "Device service publish"
 dotnet publish (Join-Path $PWD "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -r win-x64 --self-contained true -o $publish
 if ($LASTEXITCODE -ne 0) { throw "API publish failed with $LASTEXITCODE." }
 # The service carries .NET 8 inside the package, so a device needs no .NET installed (a device with only .NET 10 failed on 10 Dec 2026).
 foreach ($runtimeFile in @("hostfxr.dll", "coreclr.dll", "Microsoft.AspNetCore.dll")) {
   if (-not (Test-Path (Join-Path $publish $runtimeFile))) { throw "The branch agent package is missing $runtimeFile; it must be published self-contained." }
 }
+Write-Stage "Device web build"
 Push-Location (Join-Path $PWD "src\XtraPOS.Web")
 try {
   if (-not (Test-Path "node_modules\lucide-react\package.json")) {
@@ -33,6 +37,7 @@ $updaterOut = Join-Path $publish "Updater"
 New-Item -ItemType Directory -Force -Path $updaterOut | Out-Null
 Copy-Item (Join-Path $PWD "deploy\updater\*.ps1") $updaterOut -Force
 Set-Content -Path (Join-Path $publish "release.json") -Value (@{ serial = $serial; tag = "branch-agent-$serial" } | ConvertTo-Json) -Encoding ascii
+Write-Stage "Device installer publish"
 $setupOut = Join-Path $PWD "artifacts\branch-agent-setup-$serial"
 dotnet publish (Join-Path $PWD "src\XtraPOS.BranchAgent.Setup\XtraPOS.BranchAgent.Setup.csproj") -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true -o $setupOut
 if ($LASTEXITCODE -ne 0) { throw "Branch agent installer publish failed with $LASTEXITCODE." }
@@ -70,6 +75,7 @@ if (Test-Path $settings) {
   }
   if (-not $written) { throw "Could not write appsettings.json." }
 }
+Write-Stage "Zip the device package"
 $deviceZip = Join-Path $PWD "artifacts\branch-agent.zip"
 if (Test-Path $deviceZip) { Remove-Item $deviceZip -Force }
 if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -96,6 +102,7 @@ function Write-PackageZip([string]$destination, [bool]$includeSettings) {
 Write-PackageZip $zip $false
 Write-PackageZip $deviceZip $true
 $tag = "branch-agent-" + $serial
+Write-Stage "Upload to GitHub"
 gh release create $tag $zip --repo saleem861/XtraPOS --title "XtraPOS Branch Agent $tag" --notes "Published branch agent package for the login update button and new device setup."
 if ($LASTEXITCODE -ne 0) { throw "GitHub release was not created." }
 Write-Host "Published $tag"
@@ -111,6 +118,7 @@ Set-Content -Path (Join-Path $PWD "artifacts\branch-agent-commit.txt") -Value ((
 # serial + size + sha256: the device updater reads this from the VellPOS site (not GitHub) since step D.
 $deviceSize = (Get-Item $deviceZip).Length
 Set-Content -Path (Join-Path $deviceDir "branch-agent.json") -Value (@{ version = "0.3.0"; sha256 = $hash; serial = $serial; size = $deviceSize } | ConvertTo-Json) -Encoding ascii
+Write-Stage "Copy the device package to the server"
 $bash = "C:\Program Files\Git\bin\bash.exe"
 # Deploy key: $env:XTRAPOS_DEPLOY_KEY, else the repo .ssh folder, else %USERPROFILE%\.ssh
 # (a PC whose repo sits in a cloud-synced folder keeps its own key out of the repo).
