@@ -1,4 +1,5 @@
 using Microsoft.Data.SqlClient;
+using XtraPOS.Api.Customers;
 using XtraPOS.Api.Membership;
 using XtraPOS.Api.Setup;
 
@@ -23,6 +24,12 @@ public static class BranchAgentEndpoints
         app.MapPost("/api/branch-agent/membership/card-code/{code}", RedeemWalletCode);
         app.MapPost("/api/branch-agent/membership/card-icon", PublishCardIcon);
         app.MapPost("/api/branch-agent/membership/member", PublishMember);
+        app.MapGet("/api/branch-agent/membership/whatsapp", ReadWhatsAppAvailability);
+        app.MapPost("/api/branch-agent/membership/whatsapp", StartWhatsAppCode);
+        app.MapGet("/api/branch-agent/membership/whatsapp/{id:guid}", ReadWhatsAppCode);
+        app.MapGet("/api/branch-agent/membership/whatsapp/inbox", ReadWhatsAppInbox);
+        app.MapPost("/api/branch-agent/membership/whatsapp/inbox/read", MarkWhatsAppInboxRead);
+        app.MapPost("/api/branch-agent/membership/whatsapp/inbox/reply", ReplyWhatsAppInbox);
     }
 
     private static IResult IssuePairingCode(HttpContext http, BranchAgentRegistry registry, IHostEnvironment environment)
@@ -251,6 +258,75 @@ public static class BranchAgentEndpoints
         if (!Authorize(http, registry, out var failure)) return failure!;
         relay.ClearCounterResult(token, DateTime.UtcNow);
         return Results.NoContent();
+    }
+
+    private static IResult ReadWhatsAppAvailability(HttpContext http, BranchAgentRegistry registry, IConfiguration configuration)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        return WhatsAppInboundOptions.Read(configuration).Available ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static IResult StartWhatsAppCode(HttpContext http, SharedWhatsAppStart? request, BranchAgentRegistry registry, IConfiguration configuration, WhatsAppCodeStore codes)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (request is null || request.BusinessId == Guid.Empty) return Results.BadRequest();
+        var options = WhatsAppInboundOptions.Read(configuration);
+        if (!options.Available) return Results.NotFound();
+        return codes.Start(request.BusinessId, options.BusinessNumber!, DateTime.UtcNow) is { } started
+            ? Results.Ok(started)
+            : Results.StatusCode(StatusCodes.Status429TooManyRequests);
+    }
+
+    private static async Task<IResult> ReadWhatsAppCode(Guid id, Guid business, int? wait, HttpContext http, BranchAgentRegistry registry, WhatsAppCodeStore codes)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        var seconds = Math.Clamp(wait ?? 0, 0, WhatsAppCodeStore.MaxWaitSeconds);
+        return await codes.WaitAsync(id, business, TimeSpan.FromSeconds(seconds), http.RequestAborted) is { } view ? Results.Ok(view) : Results.NotFound();
+    }
+
+    private static async Task<IResult> ReplyWhatsAppInbox(XtraPOS.Api.Platform.WhatsAppInboxReplyRequest? request, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, XtraPOS.Api.Platform.WhatsAppReplySender sender, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        if (request?.InboxId is not > 0) return Results.BadRequest();
+        try
+        {
+            return Results.Ok(await sender.SendAsync(request.InboxId.Value, request.Text, request.SentBy, cancellationToken));
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<IResult> ReadWhatsAppInbox(int? take, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, XtraPOS.Api.Platform.WhatsAppReplySender sender, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        try
+        {
+            return Results.Ok(await inbox.ListAsync(take ?? 200, cancellationToken) with { CanReply = sender.IsConfigured });
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    private static async Task<IResult> MarkWhatsAppInboxRead(XtraPOS.Api.Platform.WhatsAppInboxReadRequest? request, HttpContext http, BranchAgentRegistry registry, XtraPOS.Api.Platform.WhatsAppInbox inbox, CancellationToken cancellationToken)
+    {
+        if (!Authorize(http, registry, out var failure)) return failure!;
+        if (!inbox.IsConfigured) return Results.NotFound();
+        if (request?.UpTo is not > 0) return Results.BadRequest();
+        try
+        {
+            await inbox.MarkReadAsync(request.UpTo.Value, cancellationToken);
+            return Results.NoContent();
+        }
+        catch (XtraPOS.Api.Platform.PlatformException)
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     private static bool Authorize(HttpContext http, BranchAgentRegistry registry, out IResult? failure)

@@ -3,37 +3,33 @@ using Microsoft.Data.SqlClient;
 namespace XtraPOS.Api.Security;
 
 /// <summary>
-/// Keeps every user active on every branch, and restores the requested cashier account.
-/// Central sync copies password and activity from the center, so both databases are repaired.
+/// Clears login lockouts, keeps branch access on, and keeps the owner account active.
+/// It never writes a password: the password is whatever its owner last saved in the center.
+/// Runs on every start, so it must never reactivate an employee whom a manager deactivated.
 /// </summary>
 public static class AccountAccessRepair
 {
     public const string Username = "905017083";
-    public const string Password = "05925947077";
 
-    public const string ActivateUsersSql =
+    public const string ClearLockoutsSql =
         """
         IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL
             UPDATE dbo.Users
-            SET IsActive = 1,
-                FailedLoginCount = 0,
+            SET FailedLoginCount = 0,
                 LockoutEndAt = NULL
-            WHERE IsActive = 0 OR FailedLoginCount <> 0 OR LockoutEndAt IS NOT NULL;
+            WHERE FailedLoginCount <> 0 OR LockoutEndAt IS NOT NULL;
         """;
 
-    public const string RestoreAccountSql =
+    public const string KeepOwnerActiveSql =
         """
         IF OBJECT_ID(N'dbo.Users', N'U') IS NOT NULL
             UPDATE dbo.Users
             SET IsActive = 1,
-                FailedLoginCount = 0,
-                LockoutEndAt = NULL,
-                MustChangePassword = 0,
-                PasswordHash = @hash,
                 UpdatedAt = SYSUTCDATETIME()
-            WHERE NormalizedUsername = @name
-               OR Username = @name
-               OR EmployeeNumber = @name;
+            WHERE IsActive = 0
+              AND (NormalizedUsername = @name
+                   OR Username = @name
+                   OR EmployeeNumber = @name);
         """;
 
     public const string ActivateAccessSql =
@@ -44,17 +40,15 @@ public static class AccountAccessRepair
 
     public static async Task ApplyAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
-        await using (var activate = new SqlCommand(ActivateUsersSql, connection, transaction))
+        await using (var clearLockouts = new SqlCommand(ClearLockoutsSql, connection, transaction))
         {
-            await activate.ExecuteNonQueryAsync(cancellationToken);
+            await clearLockouts.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        var hash = new PasswordService().Hash(new Data.AppUser(), Password);
-        await using (var restore = new SqlCommand(RestoreAccountSql, connection, transaction))
+        await using (var keepActive = new SqlCommand(KeepOwnerActiveSql, connection, transaction))
         {
-            restore.Parameters.Add("@hash", System.Data.SqlDbType.NVarChar, 1000).Value = hash;
-            restore.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 100).Value = AccountIdentity.NormalizeUsername(Username);
-            await restore.ExecuteNonQueryAsync(cancellationToken);
+            keepActive.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 100).Value = AccountIdentity.NormalizeUsername(Username);
+            await keepActive.ExecuteNonQueryAsync(cancellationToken);
         }
 
         await using (var access = new SqlCommand(ActivateAccessSql, connection, transaction))

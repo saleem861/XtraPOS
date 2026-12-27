@@ -8,10 +8,11 @@ namespace XtraPOS.Api.Attendance;
 /// ValueKind: number أو hours أو date أو time (بداية ونهاية) أو week (أوقات كل يوم) أو days (أيام الأسبوع) أو dates أو branch أو employees أو devices (معرّفات) أو ips.
 /// </summary>
 /// <param name="General">للإعدادات العامة فقط، لا يُخصص لفرع أو مجموعة أو موظف.</param>
+/// <param name="Hint">سطر يوضح أثره تحت اسمه.</param>
 /// <param name="Needs">ما لا يعمل الإعداد بدونه، ويكفي واحد منها.</param>
 public sealed record AttendanceSettingDefinition(
     string Key, string Section, string Label, bool Default, string? ValueKind = null, string? ValueLabel = null, string? DefaultValue = null,
-    int Min = 1, int Max = 366, bool General = false, string[]? Needs = null);
+    int Min = 1, int Max = 366, bool General = false, string[]? Needs = null, string? Hint = null);
 
 /// <summary>قيمة محفوظة لإعداد. ما لا يُحفظ يأخذ الموروث ثم الافتراضي.</summary>
 public sealed record AttendanceSettingValue(bool On, string? Value);
@@ -24,6 +25,9 @@ public sealed record AttendanceLevel(string Key, string Title, string Descriptio
 /// </summary>
 public sealed class AttendanceSettings
 {
+    /// <summary>إيقافه لموظف (كالمدير العام): لا يُحاسب على حضوره. التسجيل يبقى متاحاً له.</summary>
+    public const string MustPunch = "mustPunch";
+
     private const string GeneralSection = "الإعدادات العامة";
     private const string Hours = "أوقات العمل والانضباط";
     private const string Corrections = "نسيان التسجيل والتصحيح";
@@ -57,6 +61,7 @@ public sealed class AttendanceSettings
         new("supervisorSettings", GeneralSection, "السماح للمشرف بتعديل إعدادات فروعه", false, General: true),
         new("supervisorGeneral", GeneralSection, "السماح للمشرف بتعديل الإعدادات العامة", false, General: true),
 
+        new(MustPunch, Hours, "التقيد بتسجيل الدوام", true, Hint: "عند إيقافه لموظف: لا يُحسب عليه غياب ولا تأخير، وراتبه الشهري كامل ولو لم يسجل دوامه."),
         new("dailyHours", Hours, "تحديد ساعات العمل اليومية", false, "hours", "ساعات اليوم", "8", Max: 24),
         new("weeklyHours", Hours, "تحديد ساعات العمل الأسبوعية", false, "hours", "ساعات الأسبوع", "48", Max: 168),
         new("schedule", Hours, "تحديد وقت بداية الدوام ونهايته", false, "time", "البداية والنهاية", "08:00-16:00"),

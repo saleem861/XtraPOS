@@ -470,6 +470,43 @@ public sealed class ItemEditService(
         }
     }
 
+    /// <summary>الوحدات المرتبطة من القاعدة التي يُكتب فيها الصنف (المركز عند الربط).</summary>
+    public async Task<IReadOnlyList<LinkedUnitView>> ReadLinkedUnitsAsync(CatalogCaller caller, Guid itemId, bool costVisible, CancellationToken cancellationToken)
+    {
+        var topology = await ResolveAsync(cancellationToken);
+        await using var target = await OpenTargetAsync(topology, cancellationToken);
+        return await ItemCatalogStore.ReadLinkedUnitsAsync(target, itemId, caller.BranchId, costVisible, cancellationToken);
+    }
+
+    public async Task SaveLinkedUnitPricesAsync(CatalogCaller caller, Guid itemId, SaveLinkedUnitPricesRequest request, CancellationToken cancellationToken)
+    {
+        if (!caller.CanEditMaster)
+        {
+            throw new ItemEditException(StatusCodes.Status403Forbidden, ItemEditing.CentralDeniedMessage);
+        }
+
+        var topology = await ResolveAsync(cancellationToken);
+        try
+        {
+            IReadOnlyList<ItemCatalogChange> changes;
+            await using (var connection = await OpenTargetAsync(topology, cancellationToken))
+            {
+                changes = await ItemCatalogStore.SaveLinkedUnitPricesAsync(
+                    connection,
+                    new CentralCaller(caller.UserId, caller.BranchId),
+                    itemId,
+                    request,
+                    cancellationToken);
+            }
+
+            await ApplyLinkedChangesAsync(topology, changes, cancellationToken);
+        }
+        catch (SqlException exception)
+        {
+            throw ItemDatabaseFailure(exception, topology.Mode != ItemEditing.Standalone);
+        }
+    }
+
     /// <summary>فروع فلتر «المخزون» و«الحركة»: من المركز عند الربط، وإن تعذّر فمن قاعدة الجهاز.</summary>
     public async Task<IReadOnlyList<ItemStockBranch>> StockBranchesAsync(CatalogCaller caller, CancellationToken cancellationToken)
     {

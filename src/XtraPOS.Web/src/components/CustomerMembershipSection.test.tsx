@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_TYPE_POS, type DeviceSession } from "../types/setup";
 import { CustomerMembershipSection } from "./CustomerMembershipSection";
+import { smartMembership } from "../membership/smartMembership";
 
 const toDataURL = vi.hoisted(() => vi.fn(async () => "data:image/png;base64,qr"));
 vi.mock("qrcode", () => ({ default: { toDataURL } }));
@@ -12,7 +13,29 @@ const session = {
   branchName: "فرع", branchType: "Retail", stationName: "كاونتر 1", stationNumber: 1,
 } satisfies DeviceSession;
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); toDataURL.mockClear(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); toDataURL.mockClear(); smartMembership.enabled = true; });
+
+describe("smart membership cancelled (owner, 25 Dec 2026)", () => {
+  it("shows no card, accounts or identity key: only the manager's exception stays", async () => {
+    smartMembership.enabled = false;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ pending: false }), { headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<CustomerMembershipSection session={session} customerId="c1" canUnlink canExcept />);
+    expect(screen.getByRole("checkbox", { name: "تسجيل الزبون بدون تحقق واتساب" })).toBeTruthy();
+    expect(screen.queryByText("العضوية الذكية")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "مفتاح التعريف" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /بطاقة/ })).toBeNull();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(fetchMock.mock.calls.map((call) => String((call as unknown[])[0]))).toEqual(["/api/customers/c1/membership/exception"]);
+  });
+
+  it("shows nothing at all to someone who cannot grant the exception", () => {
+    smartMembership.enabled = false;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { headers: { "Content-Type": "application/json" } })));
+    const { container } = render(<CustomerMembershipSection session={session} customerId="" canUnlink={false} />);
+    expect(container.textContent).toBe("");
+  });
+});
 
 describe("customer membership section (card only, 19 Dec 2026)", () => {
   it("registers by the fingerprint card: the code opens the card page, with no account choice", async () => {

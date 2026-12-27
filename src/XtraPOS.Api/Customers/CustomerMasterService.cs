@@ -324,6 +324,301 @@ public sealed class CustomerMasterService(
         return await MutationAsync(customerId, cancellationToken);
     }
 
+    /// <summary>أرقام الزبائن النشطين بصورة واحدة (WhatsAppAppOtp.LocalPhone)، لمعرفة صاحب رمز OTP من التطبيق.</summary>
+    public async Task<IReadOnlyCollection<string>> MemberPhonesAsync(CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        var businessId = await BusinessIdAsync(connection, null, cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT c.WhatsAppPhoneE164, c.NormalizedPhone, c.SecondaryNormalizedPhone,
+                   CASE WHEN c.CustomerNumber LIKE N'05%' AND LEN(c.CustomerNumber) = 10 THEN c.CustomerNumber END
+            FROM dbo.Customers AS c WHERE c.BusinessID = @business AND c.IsActive = 1
+            UNION ALL
+            SELECT n.PhoneE164, NULL, NULL, NULL
+            FROM dbo.CustomerWhatsAppNumbers AS n
+            INNER JOIN dbo.Customers AS c ON c.CustomerID = n.CustomerID AND c.IsActive = 1
+            WHERE n.BusinessID = @business;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@business", businessId);
+        var phones = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            for (var column = 0; column < 4; column++)
+            {
+                if (!reader.IsDBNull(column) && WhatsAppAppOtp.LocalPhone(reader.GetString(column)) is string phone) phones.Add(phone);
+            }
+        }
+
+        return phones;
+    }
+
+    /// <summary>
+    /// الزبون النشط صاحب هذا الرقم (كما وصل من واتسابه): برقم واتسابه المحفوظ أولاً، ثم بهاتفه أو رقم الزبون.
+    /// null إن لم يوجد، أو وُجد أكثر من زبون بالدرجة نفسها (فيختار البائع).
+    /// </summary>
+    public async Task<Guid?> FindByWhatsAppAsync(string phoneE164, CancellationToken cancellationToken)
+    {
+        var forms = WhatsAppPhoneForms.For(phoneE164);
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        var businessId = await BusinessIdAsync(connection, null, cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT TOP (2) c.CustomerID,
+                   CASE WHEN c.WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164))
+                             OR EXISTS (SELECT 1 FROM dbo.CustomerWhatsAppNumbers AS n WHERE n.CustomerID = c.CustomerID AND n.PhoneE164 IN (SELECT value FROM OPENJSON(@e164)))
+                        THEN 0 ELSE 1 END AS MatchRank
+            FROM dbo.Customers AS c
+            WHERE c.BusinessID = @business AND c.IsActive = 1
+              AND (c.WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164))
+                   OR EXISTS (SELECT 1 FROM dbo.CustomerWhatsAppNumbers AS n WHERE n.CustomerID = c.CustomerID AND n.PhoneE164 IN (SELECT value FROM OPENJSON(@e164)))
+                   OR c.NormalizedPhone IN (SELECT value FROM OPENJSON(@phones))
+                   OR c.SecondaryNormalizedPhone IN (SELECT value FROM OPENJSON(@phones))
+                   OR c.CustomerNumber IN (SELECT value FROM OPENJSON(@numbers)))
+            ORDER BY MatchRank, c.CustomerID;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@business", businessId);
+        command.Parameters.AddWithValue("@e164", System.Text.Json.JsonSerializer.Serialize(forms.E164));
+        command.Parameters.AddWithValue("@phones", System.Text.Json.JsonSerializer.Serialize(forms.Phones));
+        command.Parameters.AddWithValue("@numbers", System.Text.Json.JsonSerializer.Serialize(forms.CustomerNumbers));
+        var found = new List<(Guid Id, int Rank)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) found.Add((reader.GetGuid(0), reader.GetInt32(1)));
+        if (found.Count == 0) return null;
+        return found.Count == 1 || found[0].Rank < found[1].Rank ? found[0].Id : null;
+    }
+
+    /// <summary>
+    /// زبون مسجل من قبل أرسل من رقمه المعروف عندنا ولم يُحفظ له واتساب محقق بعد (قرار المالك 25 ديسمبر 2026:
+    /// المسجلون يُعتمدون تلقائياً من أول رسالة، دون «ربط بزبون»).
+    /// </summary>
+    public async Task<bool> NeedsWhatsAppConfirmAsync(Guid customerId, string phoneE164, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            SELECT (SELECT COUNT(*) FROM dbo.Customers
+                    WHERE CustomerID = @id AND PhoneVerificationStatus = N'Verified'
+                      AND WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164)))
+                 + (SELECT COUNT(*) FROM dbo.CustomerWhatsAppNumbers
+                    WHERE CustomerID = @id AND PhoneE164 IN (SELECT value FROM OPENJSON(@e164)));
+            """,
+            connection);
+        command.Parameters.AddWithValue("@id", customerId);
+        command.Parameters.AddWithValue("@e164", System.Text.Json.JsonSerializer.Serialize(WhatsAppPhoneForms.For(phoneE164).E164));
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 0;
+    }
+
+    /// <summary>«ربط بزبون موجود»: رقم الواتساب الذي أرسل منه الزبون يُحفظ له رقماً محققاً. الطلب يُستعمل مرة واحدة.</summary>
+    public async Task<CustomerMutationResult> LinkVerifiedPhoneAsync(Guid actorUserId, Guid customerId, Guid verificationId, CancellationToken cancellationToken)
+    {
+        await WriteAsync(
+            actorUserId,
+            customerId,
+            async (connection, transaction) =>
+            {
+                await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
+                var existing = await ReadCustomerAsync(connection, transaction, customerId, cancellationToken)
+                    ?? throw new CustomerMasterException("الزبون غير موجود.", StatusCodes.Status404NotFound);
+                await using var read = Command(
+                    connection,
+                    transaction,
+                    """
+                    SELECT DestinationE164
+                    FROM dbo.CustomerPhoneVerificationChallenges WITH (UPDLOCK, ROWLOCK)
+                    WHERE VerificationID = @id AND BusinessID = @business AND CustomerID IS NULL
+                      AND Status = N'Verified' AND VerifiedAt >= DATEADD(MINUTE, -30, SYSUTCDATETIME());
+                    """);
+                read.Parameters.AddWithValue("@id", verificationId);
+                read.Parameters.AddWithValue("@business", existing.BusinessId);
+                var phone = await read.ExecuteScalarAsync(cancellationToken) as string
+                    ?? throw new CustomerMasterException("انتهت مهلة رسالة الزبون. اطلب منه أن يرسلها مرة أخرى.", StatusCodes.Status409Conflict);
+                var local = WhatsAppPhoneForms.For(phone).Local;
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    """
+                    UPDATE dbo.Customers
+                    SET WhatsAppPhoneE164 = CASE WHEN WhatsAppPhoneE164 IS NOT NULL AND PhoneVerificationStatus = N'Verified' THEN WhatsAppPhoneE164 ELSE @phone END,
+                        Phone = CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(Phone, N''))), N'') IS NULL THEN @local ELSE Phone END,
+                        NormalizedPhone = CASE WHEN NULLIF(LTRIM(RTRIM(ISNULL(Phone, N''))), N'') IS NULL THEN @local ELSE NormalizedPhone END,
+                        PhoneVerificationStatus = N'Verified',
+                        PhoneVerifiedAt = CASE WHEN WhatsAppPhoneE164 IS NOT NULL AND PhoneVerificationStatus = N'Verified' THEN PhoneVerifiedAt ELSE SYSUTCDATETIME() END,
+                        PhoneVerifiedE164 = CASE WHEN WhatsAppPhoneE164 IS NOT NULL AND PhoneVerificationStatus = N'Verified' THEN PhoneVerifiedE164 ELSE @phone END,
+                        UpdatedAt = SYSUTCDATETIME()
+                    WHERE CustomerID = @id;
+                    """);
+                command.Parameters.AddWithValue("@id", customerId);
+                command.Parameters.AddWithValue("@phone", phone);
+                command.Parameters.AddWithValue("@local", local);
+                await command.ExecuteNonQueryAsync(cancellationToken);
+                await SaveWhatsAppNumberAsync(connection, transaction, existing.BusinessId, customerId, phone, "WhatsApp", actorUserId, cancellationToken);
+                await LinkRegistrationAsync(connection, transaction, verificationId, customerId, cancellationToken);
+                await AuditAsync(connection, transaction, actorUserId, customerId, CustomerActions.Updated, cancellationToken);
+                await LogChangeAsync(connection, transaction, customerId, actorUserId, cancellationToken);
+            },
+            cancellationToken);
+        return await MutationAsync(customerId, cancellationToken);
+    }
+
+    /// <summary>الرقم يصير لهذا الزبون وحده: صفه عند زبون آخر (بأي المقدمتين) يُنقل إليه.</summary>
+    private static async Task SaveWhatsAppNumberAsync(SqlConnection connection, SqlTransaction transaction, Guid businessId, Guid customerId, string phoneE164, string source, Guid? actorUserId, CancellationToken cancellationToken)
+    {
+        await using var command = Command(
+            connection,
+            transaction,
+            """
+            IF EXISTS (SELECT 1 FROM dbo.CustomerWhatsAppNumbers WHERE BusinessID = @business AND CustomerID = @customer AND PhoneE164 IN (SELECT value FROM OPENJSON(@e164)))
+                RETURN;
+            DELETE FROM dbo.CustomerWhatsAppNumbers WHERE BusinessID = @business AND PhoneE164 IN (SELECT value FROM OPENJSON(@e164));
+            INSERT INTO dbo.CustomerWhatsAppNumbers (BusinessID, CustomerID, PhoneE164, Source, AddedByID)
+            VALUES (@business, @customer, @phone, @source, @actor);
+            """);
+        command.Parameters.AddWithValue("@business", businessId);
+        command.Parameters.AddWithValue("@customer", customerId);
+        command.Parameters.AddWithValue("@phone", phoneE164);
+        command.Parameters.AddWithValue("@source", source);
+        command.Parameters.AddWithValue("@actor", (object?)actorUserId ?? DBNull.Value);
+        command.Parameters.AddWithValue("@e164", System.Text.Json.JsonSerializer.Serialize(WhatsAppPhoneForms.For(phoneE164).E164));
+        await command.ExecuteNonQueryAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// «أرقام واتساب المربوطة» في بطاقة الزبون (المالك 25 ديسمبر 2026): كل الأرقام بلا حد أقصى.
+    /// الرقم المحقق المحفوظ في بطاقة الزبون قبل هذا الجدول يُنسخ إليه عند أول عرض.
+    /// </summary>
+    public async Task<IReadOnlyList<CustomerWhatsAppNumber>> ListWhatsAppNumbersAsync(Guid customerId, CancellationToken cancellationToken)
+    {
+        await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
+        await connection.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            """
+            INSERT INTO dbo.CustomerWhatsAppNumbers (BusinessID, CustomerID, PhoneE164, Source)
+            SELECT c.BusinessID, c.CustomerID, c.WhatsAppPhoneE164, N'WhatsApp'
+            FROM dbo.Customers AS c
+            WHERE c.CustomerID = @id AND c.WhatsAppPhoneE164 IS NOT NULL AND c.PhoneVerificationStatus = N'Verified'
+              AND NOT EXISTS (SELECT 1 FROM dbo.CustomerWhatsAppNumbers AS n WHERE n.BusinessID = c.BusinessID AND n.PhoneE164 = c.WhatsAppPhoneE164);
+
+            SELECT n.NumberID, n.PhoneE164, n.Source, n.AddedAt, COALESCE(NULLIF(u.DisplayName, N''), u.Username)
+            FROM dbo.CustomerWhatsAppNumbers AS n
+            LEFT JOIN dbo.Users AS u ON u.UserID = n.AddedByID
+            WHERE n.CustomerID = @id
+            ORDER BY n.NumberID;
+            """,
+            connection);
+        command.Parameters.AddWithValue("@id", customerId);
+        var rows = new List<CustomerWhatsAppNumber>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var phone = reader.GetString(1);
+            rows.Add(new CustomerWhatsAppNumber(
+                reader.GetInt64(0), phone, WhatsAppPhoneForms.For(phone).Local, reader.GetString(2),
+                DateTime.SpecifyKind(reader.GetDateTime(3), DateTimeKind.Utc), reader.IsDBNull(4) ? null : reader.GetString(4)));
+        }
+
+        return rows;
+    }
+
+    /// <summary>إضافة رقم يدوياً. رقم مربوط بزبون آخر يُرفض باسمه.</summary>
+    public async Task<IReadOnlyList<CustomerWhatsAppNumber>> AddWhatsAppNumberAsync(Guid actorUserId, Guid customerId, string? phone, string? countryCode, CancellationToken cancellationToken)
+    {
+        var formatted = WhatsAppPhoneFormatter.Format(phone, countryCode);
+        var forms = System.Text.Json.JsonSerializer.Serialize(WhatsAppPhoneForms.For(formatted.E164).E164);
+        await WriteAsync(
+            actorUserId,
+            customerId,
+            async (connection, transaction) =>
+            {
+                await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
+                var existing = await ReadCustomerAsync(connection, transaction, customerId, cancellationToken)
+                    ?? throw new CustomerMasterException("الزبون غير موجود.", StatusCodes.Status404NotFound);
+                await using var owner = Command(
+                    connection,
+                    transaction,
+                    """
+                    SELECT TOP (1) c.CustomerID, c.Name
+                    FROM dbo.Customers AS c
+                    WHERE c.BusinessID = @business
+                      AND (c.WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164))
+                           OR EXISTS (SELECT 1 FROM dbo.CustomerWhatsAppNumbers AS n WHERE n.CustomerID = c.CustomerID AND n.PhoneE164 IN (SELECT value FROM OPENJSON(@e164))))
+                    ORDER BY CASE WHEN c.CustomerID = @customer THEN 0 ELSE 1 END;
+                    """);
+                owner.Parameters.AddWithValue("@business", existing.BusinessId);
+                owner.Parameters.AddWithValue("@customer", customerId);
+                owner.Parameters.AddWithValue("@e164", forms);
+                await using (var reader = await owner.ExecuteReaderAsync(cancellationToken))
+                {
+                    if (await reader.ReadAsync(cancellationToken))
+                    {
+                        throw new CustomerMasterException(
+                            reader.GetGuid(0) == customerId ? "الرقم مضاف لهذا الزبون من قبل." : $"الرقم مربوط بزبون آخر: {reader.GetString(1)}.",
+                            StatusCodes.Status409Conflict);
+                    }
+                }
+
+                await SaveWhatsAppNumberAsync(connection, transaction, existing.BusinessId, customerId, formatted.E164, "Manual", actorUserId, cancellationToken);
+                await AuditAsync(connection, transaction, actorUserId, customerId, CustomerActions.Updated, cancellationToken);
+            },
+            cancellationToken);
+        return await ListWhatsAppNumbersAsync(customerId, cancellationToken);
+    }
+
+    /// <summary>حذف رقم. إن كان هو الرقم المحقق في بطاقة الزبون يحل مكانه رقم آخر له، وإلا تصير البطاقة بلا واتساب محقق.</summary>
+    public async Task<IReadOnlyList<CustomerWhatsAppNumber>> RemoveWhatsAppNumberAsync(Guid actorUserId, Guid customerId, long numberId, CancellationToken cancellationToken)
+    {
+        // النسخ من بطاقة الزبون أولاً، كي يكون للرقم المحقق القديم صف يُحذف.
+        await ListWhatsAppNumbersAsync(customerId, cancellationToken);
+        await WriteAsync(
+            actorUserId,
+            customerId,
+            async (connection, transaction) =>
+            {
+                await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
+                await using var remove = Command(
+                    connection,
+                    transaction,
+                    "DELETE FROM dbo.CustomerWhatsAppNumbers OUTPUT deleted.PhoneE164 WHERE NumberID = @number AND CustomerID = @customer;");
+                remove.Parameters.AddWithValue("@number", numberId);
+                remove.Parameters.AddWithValue("@customer", customerId);
+                var phone = await remove.ExecuteScalarAsync(cancellationToken) as string
+                    ?? throw new CustomerMasterException("الرقم غير موجود.", StatusCodes.Status404NotFound);
+                await using var command = Command(
+                    connection,
+                    transaction,
+                    """
+                    DECLARE @next nvarchar(20) = (
+                        SELECT TOP (1) n.PhoneE164 FROM dbo.CustomerWhatsAppNumbers AS n
+                        WHERE n.CustomerID = @customer
+                          AND NOT EXISTS (SELECT 1 FROM dbo.Customers AS other WHERE other.BusinessID = n.BusinessID AND other.CustomerID <> @customer AND other.WhatsAppPhoneE164 = n.PhoneE164)
+                        ORDER BY n.NumberID DESC);
+                    UPDATE dbo.Customers
+                    SET WhatsAppPhoneE164 = @next,
+                        PhoneVerificationStatus = CASE WHEN @next IS NULL THEN N'Unverified' ELSE N'Verified' END,
+                        PhoneVerifiedE164 = @next,
+                        PhoneVerifiedAt = CASE WHEN @next IS NULL THEN NULL ELSE ISNULL(PhoneVerifiedAt, SYSUTCDATETIME()) END,
+                        UpdatedAt = SYSUTCDATETIME()
+                    WHERE CustomerID = @customer AND WhatsAppPhoneE164 IN (SELECT value FROM OPENJSON(@e164));
+                    """);
+                command.Parameters.AddWithValue("@customer", customerId);
+                command.Parameters.AddWithValue("@e164", System.Text.Json.JsonSerializer.Serialize(WhatsAppPhoneForms.For(phone).E164));
+                if (await command.ExecuteNonQueryAsync(cancellationToken) > 0)
+                {
+                    await LogChangeAsync(connection, transaction, customerId, actorUserId, cancellationToken);
+                }
+
+                await AuditAsync(connection, transaction, actorUserId, customerId, CustomerActions.Updated, cancellationToken);
+            },
+            cancellationToken);
+        return await ListWhatsAppNumbersAsync(customerId, cancellationToken);
+    }
+
     private async Task<bool> ExistsAsync(Guid customerId, CancellationToken cancellationToken)
     {
         await using var connection = new SqlConnection(connections.CreateBranchConnectionString());
@@ -348,6 +643,7 @@ public sealed class CustomerMasterService(
                 var businessId = existing.BusinessId;
                 await EnsurePriceTypeAsync(connection, transaction, draft.PriceTypeId, cancellationToken);
                 await EnsureClassificationAsync(connection, transaction, businessId, draft.ClassificationId, cancellationToken);
+                var verifiedPhone = await UnusedVerificationAsync(connection, transaction, request, businessId, draft.WhatsAppPhoneE164, cancellationToken);
                 await using var command = Command(
                     connection,
                     transaction,
@@ -367,18 +663,24 @@ public sealed class CustomerMasterService(
                         IsActive = @active,
                         Notes = @notes,
                         WhatsAppPhoneE164 = @whatsApp,
-                        PhoneVerificationStatus = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN N'Unverified' ELSE PhoneVerificationStatus END,
-                        PhoneVerifiedAt = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedAt END,
-                        PhoneVerifiedE164 = CASE WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedE164 END,
+                        PhoneVerificationStatus = CASE WHEN @verifiedPhone IS NOT NULL THEN N'Verified' WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN N'Unverified' ELSE PhoneVerificationStatus END,
+                        PhoneVerifiedAt = CASE WHEN @verifiedPhone IS NOT NULL THEN SYSUTCDATETIME() WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedAt END,
+                        PhoneVerifiedE164 = CASE WHEN @verifiedPhone IS NOT NULL THEN @verifiedPhone WHEN ISNULL(WhatsAppPhoneE164, N'') <> ISNULL(@whatsApp, N'') THEN NULL ELSE PhoneVerifiedE164 END,
                         WhatsAppOptInAt = CASE WHEN WhatsAppOptInAt IS NULL AND @consent = 1 THEN SYSUTCDATETIME() ELSE WhatsAppOptInAt END,
                         UpdatedAt = SYSUTCDATETIME()
                     WHERE CustomerID = @id AND RowVersion = @version;
                     """);
                 AddCustomer(command, customerId, businessId, draft);
                 command.Parameters.Add("@version", SqlDbType.Timestamp).Value = draft.RowVersion;
+                command.Parameters.Add("@verifiedPhone", SqlDbType.NVarChar, 20).Value = (object?)verifiedPhone ?? DBNull.Value;
                 if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
                 {
                     throw await MissingOrConflictAsync(connection, transaction, customerId, cancellationToken);
+                }
+
+                if (verifiedPhone is not null)
+                {
+                    await LinkRegistrationAsync(connection, transaction, request!.VerificationId!.Value, customerId, cancellationToken);
                 }
 
                 await AuditAsync(connection, transaction, actorUserId, customerId, CustomerActions.Updated, cancellationToken);
@@ -1587,13 +1889,46 @@ public sealed class CustomerMasterService(
             throw new CustomerMasterException("جلسة التحقق غير صالحة أو انتهت.");
         }
 
-        var rejection = RegistrationVerification.Rejection(status, linked, destination, submittedPhone, verifiedAt, DateTime.UtcNow);
+        // الرقم الفلسطيني واحد بمقدمتيه 970 و972: التحقق بإحداهما يكفي ولو حُفظ الزبون بالأخرى.
+        var samePhone = WhatsAppPhoneForms.For(submittedPhone).E164.Contains(destination, StringComparer.Ordinal);
+        var rejection = RegistrationVerification.Rejection(status, linked, destination, samePhone ? destination : submittedPhone, verifiedAt, DateTime.UtcNow);
         if (rejection is not null)
         {
             throw new CustomerMasterException(rejection);
         }
 
         return destination;
+    }
+
+    /// <summary>
+    /// تعديل زبون بعد التحقق من رقمه برسالة واتساب منه: الرقم المحقق إن طابق المحفوظ ولم يُستعمل الطلب.
+    /// غير ذلك null ويُحفظ التعديل كالمعتاد (التعديل لا يشترط التحقق).
+    /// </summary>
+    private static async Task<string?> UnusedVerificationAsync(
+        SqlConnection connection,
+        SqlTransaction transaction,
+        CustomerWriteRequest? request,
+        Guid businessId,
+        string? submittedPhone,
+        CancellationToken cancellationToken)
+    {
+        if (request?.VerificationId is not Guid verificationId || verificationId == Guid.Empty || submittedPhone is null) return null;
+        await using var read = Command(
+            connection,
+            transaction,
+            """
+            SELECT DestinationE164
+            FROM dbo.CustomerPhoneVerificationChallenges WITH (UPDLOCK, ROWLOCK)
+            WHERE VerificationID = @id AND BusinessID = @business AND DestinationE164 IN (@phone, @other) AND CustomerID IS NULL
+              AND Status = N'Verified' AND VerifiedAt >= DATEADD(MINUTE, -30, SYSUTCDATETIME());
+            """);
+        // الرقم الفلسطيني واحد بمقدمتيه 970 و972: التحقق بإحداهما يكفي ولو حُفظ الزبون بالأخرى.
+        var forms = WhatsAppPhoneForms.For(submittedPhone).E164;
+        read.Parameters.AddWithValue("@id", verificationId);
+        read.Parameters.AddWithValue("@business", businessId);
+        read.Parameters.AddWithValue("@phone", forms[0]);
+        read.Parameters.AddWithValue("@other", forms[^1]);
+        return await read.ExecuteScalarAsync(cancellationToken) as string;
     }
 
     private static async Task LinkRegistrationAsync(

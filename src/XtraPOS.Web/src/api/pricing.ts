@@ -56,10 +56,11 @@ async function readPricing<T>(response: Response, fallback: string): Promise<T> 
 
 export function createPricingClient(session: DeviceSession) {
   return {
-    async resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity = "1", applySpecial = true, stepDown = false): Promise<FixedQuote> {
+    async resolveFixed(itemId: string, customerId: string | null, itemNumber: string, itemName: string, quantity = "1", applySpecial = true, stepDown: boolean | number = false): Promise<FixedQuote> {
       const params = new URLSearchParams();
       if (customerId) params.set("customerId", customerId);
       if (customerId && stepDown) params.set("stepDown", "true");
+      if (customerId && stepDown === 2) params.set("stepDownLevels", "2");
       if (quantity && quantity !== "1") params.set("quantity", quantity);
       if (!applySpecial) params.set("applySpecial", "false");
       const query = params.size ? `?${params.toString()}` : "";
@@ -77,7 +78,7 @@ export function createPricingClient(session: DeviceSession) {
         pricingResolvedAt: new Date().toISOString(),
       };
     },
-    async resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown = false): Promise<VariableQuote> {
+    async resolveVariable(enteredScaleValue: string, customerId: string | null, referenceItemName: string, stepDown: boolean | number = false): Promise<VariableQuote> {
       if (!isPositiveDecimal(enteredScaleValue)) {
         throw new PricingClientError("قيمة الميزان غير صالحة.");
       }
@@ -87,7 +88,7 @@ export function createPricingClient(session: DeviceSession) {
       const response = await fetch("/api/pricing/variable-value/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json", ...deviceHeaders(session) },
-        body: `{"enteredScaleValue":${enteredScaleValue},"customerId":${customerId ? `"${customerId}"` : "null"}${customerId && stepDown ? `,"stepDown":true` : ""}}`,
+        body: `{"enteredScaleValue":${enteredScaleValue},"customerId":${customerId ? `"${customerId}"` : "null"}${customerId && stepDown ? `,"stepDown":true` : ""}${customerId && stepDown === 2 ? `,"stepDownLevels":2` : ""}}`,
       });
       const price = await readPricing<VariablePriceResponse>(response, "تعذر تسعير الوزن.");
       return {

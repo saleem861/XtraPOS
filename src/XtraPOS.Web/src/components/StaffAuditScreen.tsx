@@ -21,6 +21,7 @@ import {
 } from "../api/staffAudit";
 import { formatDateTime } from "../dateFormat";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { StaffTaskRates } from "./DailyTasksReportScreen";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./staffAudit.css";
@@ -118,7 +119,7 @@ export function StaffAuditScreen({ session, user, onBack }: { session: DeviceSes
       {setup && tab === "overview" ? <Overview client={client} month={month} branchId={branchId} onOpen={openEmployee} /> : null}
       {setup && tab === "employee" ? (
         employeeId
-          ? <EmployeeCard client={client} setup={setup} deviceBranchId={session.branchId ?? ""} employeeId={employeeId} role={role} month={month} branchId={branchId} />
+          ? <EmployeeCard client={client} session={session} setup={setup} deviceBranchId={session.branchId ?? ""} employeeId={employeeId} role={role} month={month} branchId={branchId} />
           : <p className="staff-audit-empty">اختر الموظف وصفته وقت العملية لعرض بطاقته وتسجيل الفحوص.</p>
       ) : null}
     </section>
@@ -211,8 +212,9 @@ function ScoreBadge({ score }: { score: StaffAuditScore }) {
   );
 }
 
-function EmployeeCard({ client, setup, deviceBranchId, employeeId, role, month, branchId }: {
+function EmployeeCard({ client, session, setup, deviceBranchId, employeeId, role, month, branchId }: {
   client: StaffAuditClient;
+  session: DeviceSession;
   setup: StaffAuditSetup;
   deviceBranchId: string;
   employeeId: string;
@@ -293,6 +295,7 @@ function EmployeeCard({ client, setup, deviceBranchId, employeeId, role, month, 
         </div>
       ) : null}
 
+      <StaffTaskRates session={session} employeeId={employeeId} month={month} />
       {score && card ? (
         <div className="staff-audit-table is-items">
           <table>

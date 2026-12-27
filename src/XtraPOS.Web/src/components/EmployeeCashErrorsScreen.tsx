@@ -10,6 +10,7 @@ import {
   monthEnd,
   monthStart,
   nextMonth,
+  offsetProblem,
   selectionNet,
   signedMoney,
   STATUS_TEXT,
@@ -32,7 +33,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import { DateInput } from "./DateInput";
-import { formatDate, formatDateTime, shortDate } from "../dateFormat";
+import { formatDate, formatDateTime, formatTime, shortDate } from "../dateFormat";
 
 function stamp(value: string) {
   const date = new Date(value);
@@ -138,6 +139,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   const [numberSearch, setNumberSearch] = useState("");
   const items = data?.items ?? [];
   const net = selectionNet(selected, items);
+  const offsetBlocked = offsetProblem(items.filter((item) => selected.includes(item.itemId)));
   const isThisMonth = filters.from === monthStart() && filters.to === monthEnd();
   const filtering = !isThisMonth || (!!data?.canManageAll && filters.branchId !== (session.branchId ?? ""))
     || !!filters.stationId || !!filters.employeeId || !!filters.type || !!filters.status;
@@ -148,6 +150,9 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
     filters.status ? FILTER_STATUS_TEXT[filters.status] ?? "" : "",
   ].filter(Boolean).join(" · ");
   const selectedEmployee = items.find((item) => item.itemId === selected[0]);
+  const selectedNames = distinctBy(items.filter((item) => selected.includes(item.itemId)), (item) => item.employeeId).map((item) => item.employeeName);
+  const single = selectedNames.length <= 1;
+  const singleHint = single ? undefined : "لموظف واحد فقط. بين أكثر من موظف استخدم المقاصة";
 
   function change(patch: Partial<CashErrorFilters>) {
     setMessage("");
@@ -156,7 +161,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
   }
 
   function choose(item: CashErrorItem) {
-    const result = toggleSelection(selected, item, items);
+    const result = toggleSelection(selected, item);
     setSelected(result.selected);
     setMessage(result.error);
     setInfo("");
@@ -309,13 +314,13 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
 
       {selected.length > 0 ? (
         <div className="cash-errors-selection" role="region" aria-label="الأخطاء المختارة">
-          <span><b>{selected.length}</b> مختار — {selectedEmployee?.employeeName}</span>
+          <span><b>{selected.length}</b> مختار — {selectedNames.join("، ")}</span>
           <span>الصافي <strong className={amountClass(net)}>{signedMoney(net)}</strong></span>
           <div>
-            <button type="button" disabled={selected.length < 2} title={selected.length < 2 ? "المقاصة تحتاج خطأين على الأقل" : undefined} onClick={() => setDialog({ type: "Offset" })}><Scale aria-hidden="true" />مقاصة</button>
-            <button type="button" onClick={() => setDialog({ type: "Settle" })}><HandCoins aria-hidden="true" />تسوية</button>
-            <button type="button" onClick={() => setDialog({ type: "Defer" })}><CalendarClock aria-hidden="true" />تأجيل</button>
-            <button type="button" onClick={() => setDialog({ type: "Note" })}><StickyNote aria-hidden="true" />ملاحظة</button>
+            <button type="button" disabled={!!offsetBlocked} title={offsetBlocked || undefined} onClick={() => setDialog({ type: "Offset" })}><Scale aria-hidden="true" />مقاصة</button>
+            <button type="button" disabled={!single} title={singleHint} onClick={() => setDialog({ type: "Settle" })}><HandCoins aria-hidden="true" />تسوية</button>
+            <button type="button" disabled={!single} title={singleHint} onClick={() => setDialog({ type: "Defer" })}><CalendarClock aria-hidden="true" />تأجيل</button>
+            <button type="button" disabled={!single} title={singleHint} onClick={() => setDialog({ type: "Note" })}><StickyNote aria-hidden="true" />ملاحظة</button>
             <button type="button" className="is-plain" onClick={() => { setSelected([]); setMessage(""); }}><X aria-hidden="true" />إلغاء الاختيار</button>
           </div>
         </div>
@@ -326,7 +331,7 @@ export function EmployeeCashErrorsScreen({ session, user, onBack }: { session: D
           type={dialog.type}
           count={selected.length}
           net={net}
-          employeeName={selectedEmployee.employeeName}
+          employeeName={selectedNames.join("، ")}
           onCancel={() => setDialog(null)}
           onSubmit={async (extra) => {
             const result = await client.act({ type: dialog.type, employeeId: selectedEmployee.employeeId, itemIds: selected, ...extra });
@@ -373,6 +378,7 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
           <tr>
             {readOnly ? null : <th aria-label="اختيار" />}
             <th>التاريخ</th>
+            <th>الوقت</th>
             <th>رقم الموظف</th>
             <th>الموظف</th>
             <th>الفرع</th>
@@ -385,7 +391,7 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
           </tr>
         </thead>
         <tbody>
-          {items.length === 0 ? <tr><td colSpan={readOnly ? 10 : 11} className="cash-errors-empty">لا توجد أخطاء مطابقة.</td></tr> : items.map((item) => {
+          {items.length === 0 ? <tr><td colSpan={readOnly ? 11 : 12} className="cash-errors-empty">لا توجد أخطاء مطابقة.</td></tr> : items.map((item) => {
             const chosen = selected.includes(item.itemId);
             return (
               <tr key={item.itemId} className={chosen ? "is-chosen" : isOpen(item) ? undefined : "is-closed"} onClick={readOnly ? undefined : () => onToggle(item)}>
@@ -403,8 +409,9 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
                 )}
                 <td>
                   {day(item.effectiveAt)}
-                  {item.deferredTo ? <small className="cash-errors-sub">الأصل {day(item.occurredAt)}</small> : null}
+                  {item.deferredTo ? <small className="cash-errors-sub">الأصل {stamp(item.occurredAt)}</small> : null}
                 </td>
+                <td>{item.deferredTo ? "—" : formatTime(item.effectiveAt)}</td>
                 <td>{item.employeeNumber ?? "—"}</td>
                 <td>
                   {onEmployee ? (
@@ -413,12 +420,14 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
                 </td>
                 <td>{item.branchName ?? "—"}</td>
                 <td>{item.stationNumber != null ? `${item.stationNumber} ${item.stationName ?? ""}` : "—"}</td>
-                <td className={`cash-errors-amount ${amountClass(item.amount)}`}>{signedMoney(item.amount)}</td>
+                <td className={`cash-errors-amount ${amountClass(item.amount)}`}>{signedMoney(item.amount)}
+                  {item.originalAmount != null && item.originalAmount !== item.amount ? <small className="cash-errors-sub">الأصل {signedMoney(item.originalAmount)}</small> : null}
+                </td>
                 <td>{kindText(item)}</td>
                 <td className="cash-errors-reason">{item.justification || "—"}{item.noteCount > 0 ? <small className="cash-errors-sub">{item.noteCount} ملاحظة</small> : null}</td>
                 <td>{decisionText(item.decisionCode)}</td>
                 <td>
-                  <span className={`cash-errors-status is-${item.status.toLowerCase()}`}>{STATUS_TEXT[item.status]}</span>
+                  <span className={`cash-errors-status is-${item.status.toLowerCase()}`}>{item.payrollRequested ? "بانتظار الخصم من الراتب" : STATUS_TEXT[item.status]}</span>
                   {item.closedByName ? <small className="cash-errors-sub">{item.closedMethod ? METHOD_TEXT[item.closedMethod as SettleMethod] ?? "" : ""} {item.closedByName}</small> : null}
                 </td>
               </tr>
@@ -478,7 +487,7 @@ function ActionDialog({ type, count, net, employeeName, onCancel, onSubmit, onDo
         <p className="cash-errors-dialog-who">{employeeName} — {count} {count === 1 ? "خطأ" : "أخطاء"}</p>
         {type === "Offset" ? (
           <p className="cash-errors-dialog-explain">
-            تُغلق الأخطاء المختارة، و{net === 0 ? "لا يبقى على الموظف شيء منها." : <>يبقى على الموظف رصيد واحد بقيمة <strong className={amountClass(net)}>{signedMoney(net)}</strong>.</>}
+            {net === 0 ? "تصفّر الأخطاء المختارة، ولا يبقى على الموظف شيء منها." : <>يصفّر المبلغ الأصغر، ويبقى الفارق <strong className={amountClass(net)}>{signedMoney(net)}</strong> على الخطأ الأكبر.</>}
           </p>
         ) : null}
         {type === "Settle" ? (
@@ -563,8 +572,8 @@ function EmployeeStatement({ session, user, employeeId, from, to, onBack }: {
                     <strong>{ACTION_TEXT[action.type]}</strong>
                     <span>{stamp(action.createdAt)} — {action.actorName ?? ""}</span>
                     <span>
-                      {action.items.length} {action.items.length === 1 ? "خطأ" : "أخطاء"}
-                      {action.type === "Offset" ? <> — المتبقي <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b></> : null}
+                      {action.type === "Offset" && (action.employees?.length ?? 0) > 1 ? `بين ${action.employees?.join("، ")} — ` : ""}{action.items.length} {action.items.length === 1 ? "خطأ" : "أخطاء"}
+                      {action.type === "Offset" ? <>{action.offsetAmount ? <> — قوصص {action.offsetAmount.toFixed(2)}</> : null}{action.amount ? <> — المتبقي <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b></> : null}</> : null}
                       {action.type === "Settle" ? <> — <b className={amountClass(action.amount)}>{signedMoney(action.amount)}</b> {action.method ? METHOD_TEXT[action.method] : ""}</> : null}
                       {action.type === "Defer" && action.deferTo ? <> — إلى {action.deferTo.slice(0, 7)}</> : null}
                     </span>

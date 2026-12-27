@@ -21,6 +21,22 @@ public static class LegacySalesInquiry
         """ + " ";
 
     /// <summary>
+    /// سطور الأرشيف بأعمدة سطور VellPOS نفسها وترتيبها (SalesInquiryEndpoints.LineColumns) لترتيب المصدرين معاً.
+    /// CompletedAt هنا وقت محلي.
+    /// </summary>
+    public const string SortableColumns =
+        """
+        SELECT CAST('00000000-0000-0000-0000-000000000000' AS uniqueidentifier), CAST(legacy.LegacyOrderID AS bigint),
+               COALESCE(legacyLine.ItemNumber, N'') COLLATE DATABASE_DEFAULT, COALESCE(legacyLine.ItemName, N'') COLLATE DATABASE_DEFAULT, legacyLine.Quantity,
+               COALESCE(legacyLine.OriginalPrice, legacyLine.UnitPrice, 0), COALESCE(legacyLine.CustomerPrice, legacyLine.UnitPrice, 0), COALESCE(legacyLine.UnitPrice, 0),
+               legacyLine.UnitCost, legacyLine.LineTotal, legacyLine.LineCost, legacyLine.LineProfit,
+               COALESCE(legacy.SoldAtLocal, DATEADD(second, COALESCE(DATEDIFF(second, CAST('00:00:00' AS time(0)), legacyLine.SaleTime), 0), CAST(legacyLine.SaleDate AS datetime2(0)))),
+               COALESCE(customer.Name, legacy.CustomerName) COLLATE DATABASE_DEFAULT, COALESCE(customer.CustomerNumber, legacy.CustomerPhone) COLLATE DATABASE_DEFAULT,
+               COALESCE(cashier.DisplayName, legacy.CashierName, N'') COLLATE DATABASE_DEFAULT, COALESCE(legacy.LegacyPOSNumber, 0), CAST(COALESCE(legacyLine.IsModified, 0) AS int),
+               COALESCE(legacyLine.UnitPrice, 0) - legacyLine.UnitCost, CAST(1 AS int), CAST(legacyLine.LegacySalesSerial AS bigint)
+        """;
+
+    /// <summary>
     /// مجاميع أرشيف النظام القديم لكل فرع بين تاريخين محليين (لتقرير الربح والخسارة).
     /// الأعمدة: BranchID، عدد الفواتير، المبيعات، المبيعات ذات التكلفة، الربح.
     /// </summary>

@@ -236,7 +236,7 @@ function ProfitLossBody({ report, onFixedCosts }: { report: ProfitLossReport; on
                 {report.wages.map((wage) => (
                   <tr key={`${wage.employeeName}-${wage.type}-${wage.rate}`}>
                     <td>{wage.employeeName}</td>
-                    <td>{payText({ payType: wage.type === "Hourly" ? "Hourly" : "Monthly", amount: wage.rate })}</td>
+                    <td>{payText({ payType: wage.type === "Hourly" || wage.type === "Daily" ? wage.type : "Monthly", amount: wage.rate })}</td>
                     <td>{wage.hours == null ? `${wage.days} يوم` : `${wage.hours} ساعة`}</td>
                     <td>₪ {money(wage.amount)}</td>
                   </tr>

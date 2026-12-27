@@ -1,10 +1,9 @@
-import { ArrowLeftRight, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeftRight, Banknote, CheckCheck, CircleCheck, CirclePlus, Eye, Package, Pencil, Plus, Printer, ReceiptText, RefreshCw, RotateCcw, Save, Scale, Search, Trash2, Wallet, X } from "lucide-react";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScanWrap } from "./ScanButton";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   balanceBefore,
-  costFromTotal,
   createPurchaseClient,
   exactSupplier,
   invoiceTotal,
@@ -20,6 +19,10 @@ import {
   STATUS_TEXT,
   SUPPLIER_PAYMENT_METHOD_TEXT,
   toDraftLines,
+  typedTotal,
+  withCost,
+  withQuantity,
+  withTotal,
   type DraftLine,
   type InvoiceFilters,
   type PaymentMethod,
@@ -71,12 +74,14 @@ import { PurchaseItemSearch } from "./PurchaseItemSearch";
 import { ReturnSourcesDialog } from "./ReturnSourcesDialog";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
+import type { RegisterFilters } from "../api/paymentRegister";
+import { PaymentRegisterScreen } from "./PaymentRegisterScreen";
 import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { ChequeImageButton, PaymentImage } from "./ChequeImage";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
 
-type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View };
+type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View } | { kind: "register"; filters?: RegisterFilters };
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -108,7 +113,7 @@ function message(error: unknown, fallback: string): string {
 
 /** «الفواتير والتجار»: إضافة فاتورة شراء، واستعراض الفواتير، ورصيد التاجر. */
 /** البطاقة الداخلية التي تُفتح مباشرة (من «اختصارات» الرئيسية). */
-export type PurchasesStart = "menu" | "new" | "browse" | "balance" | "payments";
+export type PurchasesStart = "menu" | "new" | "browse" | "balance" | "payments" | "register";
 
 function startView(start: PurchasesStart): View {
   switch (start) {
@@ -116,6 +121,7 @@ function startView(start: PurchasesStart): View {
     case "browse": return { kind: "browse" };
     case "balance": return { kind: "balance", supplier: "" };
     case "payments": return { kind: "payments" };
+    case "register": return { kind: "register" };
     default: return { kind: "menu" };
   }
 }
@@ -192,6 +198,18 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
     );
   }
 
+  if (view.kind === "register") {
+    return (
+      <PaymentRegisterScreen
+        session={session}
+        initialFilters={view.filters}
+        // الرجوع من كشف التاجر يعيد السجل بفلاتره.
+        onOpenSupplier={(supplier, filters) => setView({ kind: "payments", supplier, back: { kind: "register", filters } })}
+        onBack={() => setView({ kind: "menu" })}
+      />
+    );
+  }
+
   if (view.kind === "balance") {
     return (
       <SupplierBalanceView
@@ -233,6 +251,10 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
         <button className="home-nav-card" type="button" data-screen="purchases.payments" onClick={() => setView({ kind: "payments" })}>
           <span className="home-nav-icon" aria-hidden="true"><Wallet /></span>
           <span><strong>دفع التجار</strong><small>دفعة بشيك وتوزيعها على فواتير التاجر</small></span>
+        </button>
+        <button className="home-nav-card" type="button" data-screen="purchases.register" onClick={() => setView({ kind: "register" })}>
+          <span className="home-nav-icon" aria-hidden="true"><Banknote /></span>
+          <span><strong>الدفعات</strong><small>كل ما دُفع للتجار وغيرهم، نقداً وشيكات</small></span>
         </button>
       </div>
     </section>
@@ -307,6 +329,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const [keyboardVisible] = useFullKeyboardVisible();
   const desktopKeyboard = typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine) and (hover: hover)").matches;
   const entryRef = useRef<HTMLInputElement>(null);
+  const phone = isPhoneUi();
   // التركيز المطلوب بعد رسم السطر: الإضافة من خانة رقم الصنف تتم بعد ردّ الخادم، فقد لا يكون السطر مرسوماً بعد.
   const pendingFocus = useRef<{ key: string; field: "quantity" | "cost" } | null>(null);
   const itemClient = useMemo(() => createItemClient(session), [session]);
@@ -426,6 +449,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
         itemId: line.item.itemId,
         quantity: parseAmount(line.quantity) ?? 0,
         unitCost: parseAmount(line.unitCost) ?? 0,
+        lineTotal: typedTotal(line) ?? undefined,
         ...(isReturnLine(line)
           ? {
               links: (line.links ?? []).map((link) => ({
@@ -491,11 +515,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
     });
   }
 
-  // نص خانة الإجمالي كما يكتبه المستخدم أثناء التحرير: لو اشتُقّ من التكلفة المقرّبة لضاعت النقطة والأصفار والمسح.
-  const [totalDraft, setTotalDraft] = useState<{ key: string; text: string } | null>(null);
-
-  function updateLine(key: string, patch: Partial<DraftLine>) {
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
+  function updateLine(key: string, change: (line: DraftLine) => DraftLine) {
+    setLines((current) => current.map((line) => (line.key === key ? change(line) : line)));
     touch();
   }
 
@@ -573,7 +594,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   function applyReturn(key: string, links: ReturnLink[], unitCost: number | null) {
     setReturnFor(null);
     setLines((current) => current.map((line) => (line.key === key
-      ? { ...line, links, unitCost: unitCost !== null ? String(unitCost) : line.unitCost }
+      ? { ...(unitCost !== null ? withCost(line, String(unitCost)) : line), links }
       : line)));
     touch();
     requestLineFocus(key, "cost");
@@ -873,8 +894,9 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
 
             {!approved ? (
               <div className="pos-toolbar purchase-toolbar">
-                <form className="pos-fast" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
-                  <label htmlFor="purchase-entry">رقم الصنف</label>
+                <form className="pos-fast purchase-entry-form" onSubmit={(event) => { event.preventDefault(); void addByEntry(); }}>
+                  {/* على الهاتف لا تسمية خارج الخانة: اسمها بخط فاهي داخلها فتأخذ عرض الشاشة كاملاً. */}
+                  {phone ? null : <label htmlFor="purchase-entry">رقم الصنف</label>}
                   <ScanWrap onScan={(code) => { setEntry(code); setChoices(null); }} then="submit">
                     <input
                       id="purchase-entry"
@@ -884,7 +906,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                       autoComplete="off"
                       aria-label="رقم الصنف"
                       value={entry}
-                      placeholder="أدخل رقم الصنف..."
+                      placeholder={phone ? "رقم الصنف" : "أدخل رقم الصنف..."}
                       onKeyDown={onEnterKey}
                       onChange={(event) => { setEntry(event.target.value); setChoices(null); }}
                     />
@@ -973,7 +995,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 aria-invalid={problem.startsWith("الكمية") || undefined}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { quantity: event.target.value })}
+                                onChange={(event) => updateLine(line.key, (current) => withQuantity(current, event.target.value))}
                               />
                             )}
                           </td>
@@ -989,7 +1011,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 aria-invalid={problem.startsWith("أدخل") || undefined}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
                                 onKeyDown={onEnterKey}
-                                onChange={(event) => updateLine(line.key, { unitCost: event.target.value })}
+                                onChange={(event) => updateLine(line.key, (current) => withCost(current, event.target.value))}
                               />
                             )}
                           </td>
@@ -1000,15 +1022,14 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 data-line={line.key}
                                 data-field="total"
                                 aria-label={`إجمالي ${line.item.itemNumber}`}
-                                value={totalDraft?.key === line.key ? totalDraft.text : line.unitCost === "" ? "" : String(lineTotal(line))}
+                                value={line.total !== undefined ? line.total : line.unitCost === "" ? "" : String(lineTotal(line))}
                                 onFocus={(event) => { event.currentTarget.select(); setHighlight(line.key); }}
-                                onBlur={() => setTotalDraft((current) => (current?.key === line.key ? null : current))}
-                                onKeyDown={onEnterKey}
-                                onChange={(event) => {
-                                  const text = event.target.value;
-                                  setTotalDraft({ key: line.key, text });
-                                  updateLine(line.key, { unitCost: costFromTotal(line.quantity, text) });
+                                onBlur={() => {
+                                  // إجمالي ممسوح أو غير رقمي لا يثبت: تعود الخانة محسوبة من التكلفة.
+                                  if (line.total !== undefined && typedTotal(line) === null) updateLine(line.key, (current) => ({ ...current, total: undefined }));
                                 }}
+                                onKeyDown={onEnterKey}
+                                onChange={(event) => updateLine(line.key, (current) => withTotal(current, event.target.value))}
                               />
                             )}
                           </td>

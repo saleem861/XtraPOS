@@ -64,22 +64,25 @@ public static class EmployeeCashErrorEndpoints
             caller.ManageAll,
             new CashErrorFilter(start, end, employeeId, branchId, stationId, type, status),
             cancellationToken);
+        // التصدير بوقت المحل كالشاشة؛ يوم التأجيل محلي أصلاً (بلا UTC).
+        var zone = SalesInquiryEndpoints.BusinessZone();
+        DateTime Local(DateTime value) => value.Kind == DateTimeKind.Utc ? TimeZoneInfo.ConvertTimeFromUtc(value, zone) : value;
         string Money(decimal value) => value.ToString("0.00", CultureInfo.InvariantCulture);
         var headers = new[] { "التاريخ", "رقم الموظف", "الموظف", "الفرع", "النقطة", "المبلغ", "النوع", "المبرر", "قرار المشرف", "الحالة", "سُوّي بواسطة", "تاريخ التسوية" };
         var rows = items.Select(item => (IReadOnlyList<string>)new[]
         {
-            item.EffectiveAt.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
+            Local(item.EffectiveAt).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
             item.EmployeeNumber ?? "",
             item.EmployeeName,
             item.BranchName ?? "",
             item.StationNumber is int number ? $"{number} {item.StationName}" : "",
             Money(item.Amount),
-            item.Kind == "Residual" ? "رصيد متبقٍ من مقاصة" : item.Amount < 0 ? "نقص" : "زيادة",
+            item.Kind == "Residual" ? "رصيد متبقٍ من مقاصة" : item.Original < 0 ? "نقص" : "زيادة",
             item.Justification ?? "",
             item.DecisionCode switch { "KeepShortage" => "إبقاء النقص", "KeepSurplus" => "إبقاء الزيادة", "Waive" => "إعفاء الموظف", _ => "" },
             StatusText(item.Status),
             item.ClosedByName ?? "",
-            item.ClosedAt?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "",
+            item.ClosedAt is DateTime closed ? Local(closed).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "",
         }).ToList();
         var meta = new List<string>
         {

@@ -24,6 +24,9 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
         public Guid? UserId { get; set; }
         public string? Metric { get; set; }
         public Guid? ItemId { get; set; }
+
+        /// <summary>لهدف «عدد العروض المبيوعة»: عرض واحد، أو فارغ لكل العروض.</summary>
+        public Guid? OfferId { get; set; }
         public decimal? TargetValue { get; set; }
         public DateOnly? StartDate { get; set; }
         public DateOnly? EndDate { get; set; }
@@ -74,9 +77,14 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
         }
 
         var today = DateOnly.FromDateTime(NowLocal);
+        var offers = await XtraPOS.Api.Offers.BundleOfferStore.ReadyAsync(central, cancellationToken)
+            ? await XtraPOS.Api.Offers.BundleOfferStore.ReadAsync(central, actor.BusinessId, cancellationToken)
+            : [];
         return new
         {
             today,
+            offers = offers.Where(row => row.Offer.IsActive && row.Offer.EndDate >= today)
+                .Select(row => new { offerId = row.Offer.OfferId, name = row.Offer.Name, startDate = row.Offer.StartDate, endDate = row.Offer.EndDate }),
             eveningStart = FormatTime(await EveningStartAsync(central, actor.BusinessId, cancellationToken)),
             targets = targets.Select(TargetView),
             employees,
@@ -105,6 +113,18 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
             read.Parameters.Add("@id", SqlDbType.UniqueIdentifier).Value = userId;
             userName = await read.ExecuteScalarAsync(cancellationToken) as string
                 ?? throw new InventoryException("الموظف غير موجود أو موقوف.");
+        }
+
+        if (metric == "OfferCount" && !await XtraPOS.Api.Offers.BundleOfferStore.ReadyAsync(central, cancellationToken))
+        {
+            throw new InventoryException(XtraPOS.Api.Offers.BundleOffersService.MigrationMissing, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        XtraPOS.Api.Offers.BundleOffer? offer = null;
+        if (metric == "OfferCount" && request.OfferId is Guid offerId && offerId != Guid.Empty)
+        {
+            offer = (await XtraPOS.Api.Offers.BundleOfferStore.ReadAsync(central, actor.BusinessId, cancellationToken))
+                .FirstOrDefault(row => row.Offer.OfferId == offerId)?.Offer ?? throw new InventoryException("العرض غير موجود.");
         }
 
         (string Number, string? Name)? item = null;
@@ -150,9 +170,9 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
             save.Parameters.Add("@user", SqlDbType.UniqueIdentifier).Value = userName is null ? DBNull.Value : request.UserId!.Value;
             save.Parameters.Add("@userName", SqlDbType.NVarChar, 200).Value = (object?)userName ?? DBNull.Value;
             save.Parameters.Add("@metric", SqlDbType.NVarChar, 20).Value = metric;
-            save.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = item is null ? DBNull.Value : request.ItemId!.Value;
+            save.Parameters.Add("@item", SqlDbType.UniqueIdentifier).Value = (object?)offer?.OfferId ?? (item is null ? DBNull.Value : request.ItemId!.Value);
             save.Parameters.Add("@itemNumber", SqlDbType.NVarChar, 100).Value = (object?)item?.Number ?? DBNull.Value;
-            save.Parameters.Add("@itemName", SqlDbType.NVarChar, 500).Value = (object?)item?.Name ?? DBNull.Value;
+            save.Parameters.Add("@itemName", SqlDbType.NVarChar, 500).Value = (object?)offer?.Name ?? (object?)item?.Name ?? DBNull.Value;
             var valueParameter = save.Parameters.Add("@value", SqlDbType.Decimal);
             valueParameter.Precision = 19;
             valueParameter.Scale = 4;
@@ -296,7 +316,7 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
     }
 
     /// <summary>«أهداف الموظفين» في التدقيق والمراجعة: نتيجة كل هدف لكل يوم في الفترة.</summary>
-    public async Task<object> ReportAsync(PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken)
+    public async Task<object> ReportAsync(PosDeviceContext actor, DateOnly? from, DateOnly? to, CancellationToken cancellationToken, bool seeProfit = false)
     {
         var today = DateOnly.FromDateTime(NowLocal);
         var start = from ?? today.AddDays(-6);
@@ -342,6 +362,7 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
         {
             from = start,
             to = end,
+            seeProfit,
             eveningStart = FormatTime(evening),
             targets = targets.Select(TargetView),
             rows = rows
@@ -360,16 +381,20 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
                     userName = row.UserId is Guid user && users.TryGetValue(user, out var userName) ? userName : null,
                     target = row.Target,
                     actual = row.Actual,
+                    offerSales = row.Sales,
+                    offerProfit = seeProfit ? row.Profit : null,
                     percent = row.Percent,
                     achieved = row.Achieved,
                 }),
         };
     }
 
-    private static string Label(Target target) =>
-        target.Metric == "ItemQty"
-            ? $"{MetricLabel(target.Metric)}: {target.ItemNumber} {target.ItemName}".Trim()
-            : MetricLabel(target.Metric);
+    private static string Label(Target target) => target.Metric switch
+    {
+        "ItemQty" => $"{MetricLabel(target.Metric)}: {target.ItemNumber} {target.ItemName}".Trim(),
+        "OfferCount" => target.ItemId is null ? "العروض المبيوعة" : $"عرض: {target.ItemName}",
+        _ => MetricLabel(target.Metric),
+    };
 
     private static object TargetView(Target target) => new
     {
@@ -503,6 +528,26 @@ public sealed class SalesTargetsService(InventoryCountService inventory, ILogger
             while (await reader.ReadAsync(cancellationToken))
             {
                 events.Add(new TargetEvent("ItemQty", reader.GetGuid(0), reader.GetGuid(1), Local(reader.GetDateTime(2)), reader.GetDecimal(3), reader.GetString(4)));
+            }
+        }
+
+        if (metrics.Contains("OfferCount") && await HasObjectAsync(central, "dbo.SaleOffers", cancellationToken))
+        {
+            await using var command = Command(
+                """
+                SELECT sale.BranchID, sale.CashierUserID, sale.CompletedAt, entry.OfferCount, entry.OfferID,
+                       entry.RegularTotal - entry.DiscountTotal, entry.CostTotal
+                FROM dbo.SaleOffers AS entry
+                INNER JOIN dbo.Sales AS sale ON sale.SaleID = entry.SaleID
+                WHERE sale.BusinessID = @business AND sale.Status = N'Completed' AND sale.CompletedAt >= @from AND sale.CompletedAt < @to;
+                """);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                var sales = reader.GetDecimal(5);
+                events.Add(new TargetEvent(
+                    "OfferCount", reader.GetGuid(0), reader.GetGuid(1), Local(reader.GetDateTime(2)), reader.GetInt32(3),
+                    OfferId: reader.GetGuid(4), Sales: sales, Profit: reader.IsDBNull(6) ? null : sales - reader.GetDecimal(6)));
             }
         }
 

@@ -222,6 +222,28 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // «طبيعة العمل»: راتب شهري أو أجر ساعة لكل موظف. Same SQL file as central 095. New table.
     public const string StaffPayMigrationId = "092_StaffPay";
     public const string StaffPayMigrationName = "Staff pay (monthly salary or hourly rate)";
+    // «العروض والحزم» وما بيع منها. Same SQL file as central 096. New tables.
+    public const string BundleOffersMigrationId = "093_BundleOffers";
+    public const string BundleOffersMigrationName = "Bundle offers and offers sold per sale";
+    // أرقام واتساب المربوطة بالزبون. Same SQL file as central 097. New table.
+    public const string CustomerWhatsAppNumbersMigrationId = "094_CustomerWhatsAppNumbers";
+    public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
+    // «سجل المهمات اليومية»: للجهاز الواحد بلا مركز. Same SQL file as central 099. New tables.
+    public const string DailyTasksMigrationId = "095_DailyTasks";
+    public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
+    // المرحلة الثانية: الصور والاعتماد والمهمة الطارئة. Same SQL file as central 100.
+    public const string DailyTaskProofMigrationId = "096_DailyTaskProof";
+    public const string DailyTaskProofMigrationName = "Daily task photos, review and exceptions";
+    // المرحلة الثالثة: قرار المسؤول على ملخص الوردية. Same SQL file as central 101.
+    public const string DailyTaskShiftsMigrationId = "097_DailyTaskShifts";
+    public const string DailyTaskShiftsMigrationName = "Daily task shift summary review";
+    // رفع ملف الإثبات على أجزاء. Same SQL file as central 102.
+    public const string DailyTaskFilePartsMigrationId = "098_DailyTaskFileParts";
+    public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
+    public const string PayrollMigrationId = "099_Payroll";
+    public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
+    public const string PayrollPoliciesMigrationId = "100_PayrollPolicies";
+    public const string PayrollPoliciesMigrationName = "Payroll absence and leave rules, legacy payroll archive";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -600,6 +622,38 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             StaffPayMigrationId,
             StaffPayMigrationName,
             "XtraPOS.Api.Data.Shared.StaffPay.sql"),
+        new(
+            BundleOffersMigrationId,
+            BundleOffersMigrationName,
+            "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
+        new(
+            CustomerWhatsAppNumbersMigrationId,
+            CustomerWhatsAppNumbersMigrationName,
+            "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
+        new(
+            DailyTasksMigrationId,
+            DailyTasksMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
+        new(
+            DailyTaskProofMigrationId,
+            DailyTaskProofMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
+        new(
+            DailyTaskShiftsMigrationId,
+            DailyTaskShiftsMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
+        new(
+            DailyTaskFilePartsMigrationId,
+            DailyTaskFilePartsMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
+        new(
+            PayrollMigrationId,
+            PayrollMigrationName,
+            "XtraPOS.Api.Data.Shared.Payroll.sql"),
+        new(
+            PayrollPoliciesMigrationId,
+            PayrollPoliciesMigrationName,
+            "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

@@ -9,6 +9,8 @@ import { addDecimals, compareDecimals, formatPosMoney, isPositiveDecimal, subtra
 export const customerDisplayChannel = "xtrapos-customer-display";
 export const customerDisplayPath = "/customer-display";
 export const THANKS_SECONDS = 20;
+// ترحيب الزبون لحظة مسحه رمز الواتساب: يملأ الشاشة ثم يختفي وحده.
+export const WELCOME_MS = 1500;
 
 export interface DisplayLine {
   id: string;
@@ -27,7 +29,7 @@ export function isSpecialPriceLine(line: CartDraft["lines"][number]) {
 
 export type CustomerDisplayState =
   | { phase: "idle"; business: string; branch: string; memberQr: string }
-  | { phase: "sale"; business: string; branch: string; customerName: string | null; lines: DisplayLine[]; lastLineId: string; pieces: string; beforeDiscount: string; discount: string; total: string }
+  | { phase: "sale"; business: string; branch: string; customerName: string | null; lines: DisplayLine[]; lastLineId: string; pieces: string; beforeDiscount: string; discount: string; total: string; offers?: { name: string; count: number }[] }
   | { phase: "payment"; business: string; branch: string; customerName: string | null; total: string; paid: string; change: string; method: "Cash" | "Card" | "Split" }
   | { phase: "deferred"; business: string; branch: string; customerName: string | null; total: string; deferred: string; paidNow: string }
   | { phase: "thanks"; business: string; branch: string; saleNumber: number; change: string; qr: string; qrLabel: string; at: number };
@@ -46,6 +48,8 @@ export interface DisplayInput {
   receipt: CompletedSale | null;
   receiptAt: number;
   memberQr: string;
+  /** رمز العضوية يفتح واتساب برسالة جاهزة (لا بطاقة). */
+  whatsApp?: boolean;
   invoiceQr: string;
 }
 
@@ -107,6 +111,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       beforeDiscount: money(compareDecimals(before, total) > 0 ? before : total),
       discount: money(discount),
       total: money(total),
+      offers: (cart.offers ?? []).filter((offer) => offer.count > 0).map((offer) => ({ name: offer.name, count: offer.count })),
     };
   }
   if (input.receipt && Date.now() - input.receiptAt < THANKS_SECONDS * 1000) {
@@ -119,7 +124,7 @@ export function buildDisplayState(input: DisplayInput): CustomerDisplayState {
       saleNumber: input.receipt.saleNumber,
       change: money(change),
       qr,
-      qrLabel: input.invoiceQr ? "امسح الرمز لفتح فاتورتك على هاتفك" : input.memberQr ? "امسح الرمز للانضمام إلى عضوية المحل" : "",
+      qrLabel: input.invoiceQr ? "امسح الرمز لفتح فاتورتك على هاتفك" : input.memberQr ? (input.whatsApp ? "امسح الرمز واضغط إرسال للانضمام إلى عضوية المحل" : "امسح الرمز للانضمام إلى عضوية المحل") : "",
       at: input.receiptAt,
     };
   }
@@ -171,6 +176,17 @@ export function isCustomerDisplayOpen(timeoutMs = 800): Promise<boolean> {
   });
 }
 
+/**
+ * «تحديث التطبيق» يغلق شاشة الزبون كي لا تبقى على النسخة القديمة، وشاشة البيع تفتحها من جديد عند فتحها.
+ * reload: النسخة الجديدة جاهزة، فالنافذة التي لا يسمح المتصفح بإغلاقها تعيد تحميل نفسها.
+ */
+export function closeCustomerDisplay(reload = false) {
+  if (typeof BroadcastChannel !== "function") return;
+  const channel = new BroadcastChannel(customerDisplayChannel);
+  channel.postMessage({ type: "close", reload });
+  channel.close();
+}
+
 interface ScreenArea {
   availLeft: number;
   availTop: number;
@@ -185,6 +201,18 @@ export function wifiQrText(ssid: string, password: string, security: string): st
   const pass = type === "nopass" ? "" : `P:${escape(password)};`;
   return `WIFI:T:${type};S:${escape(ssid)};${pass};`;
 }
+
+/**
+ * رمز واتساب لتحقق زبون يُضاف أو يُعدَّل (قرار المالك 26 ديسمبر 2026): يظهر كبيراً على شاشة الزبون أيضاً. qr فارغ = إخفاء.
+ * نافذة التحقق تعيد إرساله مع كل «hello» من شاشة الزبون (كل 5 ثوانٍ).
+ */
+export interface CustomerVerifyMessage {
+  type: "verify";
+  qr: string;
+}
+
+/** إن أُغلقت نافذة البرنامج فجأة ولم يعد أحد يرسل الرمز، تُخفيه شاشة الزبون بعد هذه المدة. */
+export const VERIFY_STALE_MS = 16_000;
 
 /** رسالة رمز الشبكة على قناة شاشة الزبون: qr فارغ = إخفاء. */
 export interface CustomerWifiMessage {

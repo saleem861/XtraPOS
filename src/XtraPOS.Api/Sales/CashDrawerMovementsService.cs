@@ -492,11 +492,12 @@ public sealed class CashDrawerMovementsService(
 
     /// <summary>
     /// سطور CashExpenses: دفعات التجار النقدية (وجهة «دفع تاجر») نوع مستقل «SupplierPayment» لا يُرفض من هنا
-    /// (يُلغى من «رصيد التاجر»)، والباقي نفقات. الأثر على الجرار واحد.
+    /// (يُلغى من «رصيد التاجر»)، ودفعة مستحقات الموظف تُعكس من «الرواتب والمستحقات» فقط، والباقي نفقات. الأثر على الجرار واحد.
     /// </summary>
     public static string ExpenseRowsSql(string? kind, string? reversalColumn)
     {
         var supplier = "N'" + CashExpenseService.SupplierPaymentDestinationId.ToString("D").ToUpperInvariant() + "'";
+        var wages = "N'" + CashExpenseService.EmployeeWagesDestinationId.ToString("D").ToUpperInvariant() + "'";
         var kindLiteral = $"CASE WHEN e.DestinationID = {supplier} THEN N'{KindSupplierPayment}' ELSE N'{KindExpense}' END";
         var only = kind switch
         {
@@ -504,7 +505,7 @@ public sealed class CashDrawerMovementsService(
             KindSupplierPayment => $"e.DestinationID = {supplier}",
             _ => null,
         };
-        return CashRowsSql("CashExpenses", "ExpenseID", "SpentAt", kindLiteral, reversalColumn, extraWhere: only, notRejectableWhen: $"e.DestinationID = {supplier}");
+        return CashRowsSql("CashExpenses", "ExpenseID", "SpentAt", kindLiteral, reversalColumn, extraWhere: only, notRejectableWhen: $"e.DestinationID IN ({supplier}, {wages})");
     }
 
     /// <summary>سطور النفقات أو الميزانيات: المبلغ يخرج من الجرار (قيد العكس سالب فيعيده).</summary>

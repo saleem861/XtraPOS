@@ -502,6 +502,150 @@ describe("POS cashier screen", () => {
     expect(bodies[0]).toMatch(/"method":"Cash","amount":-10,"tenderedAmount":-10/);
   });
 
+  it("prints the open sale from «إيصال», and the previous sale only while the cart is empty", async () => {
+    installFakeIndexedDb();
+    localStorage.clear();
+    const cashier = userEvent.setup();
+    const printed: { saleNumber: number | null; lines: { name: string }[] }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/device-settings/current")) return json({ settings: [{ key: "receiptPrinter.enabled", value: true }] });
+      if (path.includes("/api/local-printer/print-receipt")) {
+        printed.push(JSON.parse(String(init?.body)));
+        return json({ ok: true, message: "" });
+      }
+      if (path.includes("/api/local-printer/")) return json({ ok: true, message: "" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/pricing/items/")) {
+        const id = path.includes("id-301") ? "id-301" : "id-224";
+        return json({ itemId: id, priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض"), item("301", "صنف 301")], totalCount: 2, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        return json({ saleId: "sale-p", saleNumber: 12, total: 10, payments: [{ method: "Cash", amount: 10, tenderedAmount: 10, changeAmount: 0 }], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await cashier.clear(await screen.findByLabelText("المبلغ المستلم"));
+    await cashier.type(screen.getByLabelText("المبلغ المستلم"), "10");
+    await cashier.click(await screen.findByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "كمية صنف منخفض" })).toBeNull());
+
+    await cashier.click(screen.getByRole("button", { name: "إيصال" }));
+    await waitFor(() => expect(printed).toHaveLength(1));
+    expect(printed[0].saleNumber).toBe(12);
+    expect(printed[0].lines.map((line) => line.name)).toEqual(["صنف منخفض"]);
+
+    await cashier.type(screen.getByLabelText("رقم الصنف"), "#301{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف 301" });
+    await cashier.click(screen.getByRole("button", { name: "إيصال" }));
+    await waitFor(() => expect(printed).toHaveLength(2));
+    expect(printed[1].saleNumber).toBeNull();
+    expect(printed[1].lines.map((line) => line.name)).toEqual(["صنف 301"]);
+  });
+
+  it("closes payment after an exchange is sold even when the browser cannot save the draft", async () => {
+    installFakeIndexedDb();
+    localStorage.clear();
+    const cashier = userEvent.setup();
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/pricing/items/")) {
+        const id = path.includes("id-301") ? "id-301" : "id-224";
+        return json({ itemId: id, priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 10, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض"), item("301", "صنف 301")], totalCount: 2, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        bodies.push(String(init?.body ?? ""));
+        // من هنا تتعطل ذاكرة المتصفح، كما حدث على كاونتر الفرع.
+        vi.stubGlobal("indexedDB", { open: () => { throw new Error("storage down"); } });
+        return json({ saleId: "sale-x", saleNumber: 9, total: 0, payments: [], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    const view = render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    const field = await screen.findByLabelText("رقم الصنف");
+    await cashier.type(field, "#224{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف منخفض" });
+    await cashier.pointer({ keys: "[TouchA]", target: screen.getByRole("button", { name: "إنقاص صنف منخفض" }) });
+    await waitFor(() => expect(screen.getByRole("button", { name: "كمية صنف منخفض" }).textContent).toBe("-1"));
+    await cashier.type(field, "#301{Enter}");
+    await screen.findByRole("button", { name: "كمية صنف 301" });
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await screen.findByText("الإجمالي صفر: تبديل أصناف بلا دفع.");
+    const stored = indexedDB;
+    await cashier.click(screen.getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "إتمام البيع" })).toBeNull());
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('"payments":[]');
+    expect(screen.queryByText(/تعذر إتمام البيع/)).toBeNull();
+
+    // المسودة القديمة بقيت في المتصفح: السلة المباعة لا تعود بعد إعادة فتح الشاشة.
+    view.unmount();
+    vi.stubGlobal("indexedDB", stored);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await screen.findByLabelText("رقم الصنف");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("button", { name: "كمية صنف 301" })).toBeNull();
+  });
+
+  it("applies «three for ten» by itself, hints what is missing, and refreshes offers the server refused", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const bodies: string[] = [];
+    let price = 10;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return new Response("ok");
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: openSession("0"), expectedCashPreview: null });
+      if (path.includes("/api/offers/current")) {
+        return json({ now: new Date().toISOString(), offers: [{ offerId: "o1", name: "الثلاثة بعشرة", price, components: [{ quantity: 3, items: [{ itemId: "id-224", itemNumber: "224", itemName: "صنف منخفض" }] }], maxPerSale: null, startDate: "2020-01-01", endDate: "2099-01-01" }] });
+      }
+      if (path.includes("/api/pricing/items/")) {
+        return json({ itemId: "id-224", priceTypeId: "price", priceTypeCode: "Price0", resolvedPrice: 4, priceSource: "CentralDefault" });
+      }
+      if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
+      if (path.includes("/api/pos/checkout")) {
+        bodies.push(String(init?.body ?? ""));
+        if (bodies.length === 1) {
+          price = 11;
+          return new Response(JSON.stringify({ code: "OFFERS_CHANGED", message: "تغيّر العرض" }), { status: 409 });
+        }
+        return json({ saleId: "sale-o", saleNumber: 8, total: 11, payments: [{ method: "Cash", amount: 11, tenderedAmount: 11, changeAmount: 0 }], idempotentReplay: false });
+      }
+      return new Response("missing", { status: 404 });
+    }));
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    // السلة فارغة: عروض اليوم ظاهرة للبائع.
+    expect((await screen.findByLabelText("عروض اليوم")).textContent).toContain("الثلاثة بعشرة");
+    await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
+    // بقي اثنان: تنبيه وزر يضيفهما.
+    expect((await screen.findByText(/ينقص:/)).textContent).toContain("2");
+    await cashier.click(screen.getByRole("button", { name: "أضف" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "كمية صنف منخفض" }).textContent).toBe("3"));
+    const applied = await screen.findByText("الثلاثة بعشرة");
+    expect(applied.closest(".pos-offer-row")!.textContent).toMatch(/-2/);
+    expect(screen.queryByText(/ينقص:/)).toBeNull();
+
+    await cashier.click(screen.getByRole("button", { name: "إتمام البيع" }));
+    await cashier.clear(await screen.findByLabelText("المبلغ المستلم"));
+    await cashier.type(screen.getByLabelText("المبلغ المستلم"), "10");
+    await cashier.click(screen.getByRole("button", { name: "تأكيد الدفع" }));
+    await waitFor(() => expect(bodies.length).toBe(1));
+    expect(bodies[0]).toContain('"offers":[{"offerId":"o1","count":1,"discount":2}]');
+    expect(bodies[0]).toMatch(/"method":"Cash","amount":10,/);
+    // تغيّر العرض: السلة بالسعر الجديد، والبائع يعيد التأكيد.
+    await waitFor(() => expect(document.querySelector(".pos-offer-row")!.textContent).toMatch(/-1/));
+  });
+
   it("enables selling even when the cash session cannot be read", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
@@ -925,10 +1069,12 @@ describe("POS cashier screen", () => {
     expect(screen.queryByLabelText("رفض التحقق: تسعير أدنى")).toBeNull();
   });
 
-  it("treats «إتمام البيع» after «متابعة البيع» on a required check as a refusal and opens payment at one tier lower", async () => {
+  it("steps the price down at «متابعة البيع», and «إتمام البيع» keeps manual and shown prices unchanged", async () => {
     installFakeIndexedDb();
     const cashier = userEvent.setup();
     const pricingCalls: string[] = [];
+    let releaseLower = () => {};
+    const lowerReady = new Promise<void>((resolve) => { releaseLower = resolve; });
     const events: { outcome: string }[] = [];
     const customer = { customerId: "c1", customerNumber: "1", name: "أحمد", phone: "059", classificationName: "محل تجاري", priceCode: "Dealer", variableValueDiscountPercent: 30, isActive: true };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -944,6 +1090,7 @@ describe("POS cashier screen", () => {
         pricingCalls.push(path);
         const itemId = path.split("/api/pricing/items/")[1]?.split("/")[0] ?? "";
         const lower = path.includes("stepDown=true");
+        if (lower) await lowerReady;
         return json({ itemId, priceTypeId: lower ? "p2" : "p1", priceTypeCode: lower ? "MajorCustomer" : "Dealer", resolvedPrice: lower ? 18 : 15, basePrice: 20, priceSource: "CentralDefault" });
       }
       if (path.includes("/api/items")) return json({ items: [item("224", "صنف منخفض")], totalCount: 1, page: 1, pageSize: 25 });
@@ -964,10 +1111,27 @@ describe("POS cashier screen", () => {
     await cashier.click(within(dialog).getByRole("button", { name: "متابعة البيع" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull());
 
+    // البائع يعدّل السعر يدوياً والتسعير الأدنى ما زال جارياً: التعديل لا يضيع.
+    await waitFor(() => expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true));
+    const total = () => document.querySelector(".pos-col-total .pos-money-value, .pos-col-total button")?.textContent ?? "";
+    await cashier.click(document.querySelector<HTMLElement>(".pos-col-price button")!);
+    const editor = await screen.findByRole("dialog", { name: /سعر/ });
+    expect(editor).toBeTruthy();
+    await cashier.keyboard("12{Enter}");
+    await waitFor(() => expect(total()).toContain("12"));
+    releaseLower();
+    expect(await screen.findByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
+    expect(total()).toContain("12");
+    await cashier.type(screen.getByLabelText("رقم الصنف"), "#224{Enter}");
+    await waitFor(() => expect(document.querySelectorAll(".pos-col-total button")).toHaveLength(2));
+    expect(document.querySelectorAll(".pos-col-total button")[1]?.textContent).toContain("18");
+
+    const callsBefore = pricingCalls.length;
     await cashier.click(screen.getByRole("button", { name: /إتمام البيع/ }));
-    expect(await screen.findByRole("dialog", { name: "إتمام البيع" })).toBeTruthy();
+    const payment = await screen.findByRole("dialog", { name: "إتمام البيع" });
+    expect(payment.querySelector(".pos-checkout-total")?.textContent).toContain("30");
+    expect(pricingCalls).toHaveLength(callsBefore);
     expect(screen.queryByRole("dialog", { name: "توجيه التحقق" })).toBeNull();
-    expect(pricingCalls.some((call) => call.includes("stepDown=true"))).toBe(true);
     expect(screen.getByLabelText("رفض التحقق: تسعير أدنى")).toBeTruthy();
     await waitFor(() => expect(events.map((event) => event.outcome)).toEqual(["Shown", "Refused"]));
   });
@@ -1202,6 +1366,103 @@ function openSession(opening: string) {
     closedAt: null,
   };
 }
+
+describe("دخول الزبون برسالة واتساب", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function whatsAppServer(result: Record<string, unknown>, customer: Record<string, unknown>) {
+    const linkCalls: string[] = [];
+    let codes = 0;
+    let answered = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith("/health")) return json({ status: "Healthy" });
+      if (path.includes("/api/pos/cash-session/current")) return json({ session: null });
+      if (path.includes("/api/pos/membership-routing/")) return json({ action: "None", required: false, hasMembership: false });
+      if (init?.method === "POST" && path.endsWith("/api/pos/whatsapp-entry")) {
+        codes += 1;
+        return json({ id: `code-${codes}`, code: "VP-ABCD2345", link: "https://wa.me/972500000000?text=VP-ABCD2345" });
+      }
+      if (init?.method === "POST" && path.includes("/api/pos/whatsapp-entry/")) {
+        linkCalls.push(`${path} ${String(init.body)}`);
+        if (path.endsWith("/otp")) {
+          return String(init.body).includes("931454") ? json({ status: "Customer", customerId: customer.customerId }) : new Response(JSON.stringify({ message: "الرمز غير صحيح" }), { status: 404 });
+        }
+        return json({ customer });
+      }
+      if (path.includes("/api/pos/whatsapp-entry/")) {
+        if (answered || !path.includes("code-1")) return json({ status: "Pending" });
+        answered = true;
+        return json(result);
+      }
+      if (path.includes(`/api/customers/${customer.customerId}/membership`)) return json({ display: null });
+      if (path.includes(`/api/customers/${customer.customerId}`)) return json(customer);
+      if (path.includes("/api/customers")) return json({ customers: [customer], totalCount: 1, syncState: "Current" });
+      return new Response("missing", { status: 404 });
+    }));
+    return { linkCalls, codes: () => codes };
+  }
+
+  const customer = { customerId: "c9", customerNumber: "056", name: "رانيا", phone: "056", classificationName: "ذهبي", priceCode: "Price1", variableValueDiscountPercent: 22, isActive: true };
+
+  it("enters a registered customer into the sale as verified and shows a new code", async () => {
+    installFakeIndexedDb();
+    const server = whatsAppServer({ status: "Customer", customerId: "c9", phoneE164: "+970561111111" }, customer);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("رانيا");
+    expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
+    await waitFor(() => expect(server.codes()).toBe(2));
+    expect(server.linkCalls).toEqual([]);
+  });
+
+  it("enters the customer by the OTP of the VELLPOS app", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Pending" }, customer);
+    render(<PosScreen session={session} user={user} onBack={() => undefined} />);
+    await cashier.click(await screen.findByRole("button", { name: "إدخال OTP" }));
+    expect(screen.getByLabelText("الخانات الست في تطبيق الزبون")).toBeTruthy();
+    await cashier.keyboard("111111{Enter}");
+    expect(await screen.findByText("الرمز غير صحيح")).toBeTruthy();
+    await cashier.keyboard("{Delete}931454{Enter}");
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /اسم الزبون/ }).textContent).toContain("رانيا");
+    expect(server.linkCalls).toEqual(['/api/pos/whatsapp-entry/otp {"code":"111111"}', '/api/pos/whatsapp-entry/otp {"code":"931454"}']);
+  });
+
+  it("offers linking or registering for a number that is not registered, and links it to the chosen customer", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Unknown", phoneE164: "+970561111111", verificationId: "code-1" }, customer);
+    render(<PosScreen session={session} user={{ ...user, permissions: [...user.permissions, "Customers.Create"] }} onBack={() => undefined} />);
+    const link = await screen.findByRole("button", { name: "ربط بزبون موجود" }, { timeout: 5000 });
+    expect(screen.getByRole("button", { name: "تسجيل زبون جديد" })).toBeTruthy();
+    expect(screen.getByText("رقم واتساب غير مسجل")).toBeTruthy();
+    await cashier.click(link);
+    expect(screen.getByRole("heading", { name: "ربط رقم الواتساب بزبون" })).toBeTruthy();
+    await cashier.type(screen.getByRole("textbox", { name: "بحث عن زبون" }), "ران");
+    await cashier.click(screen.getByRole("button", { name: "عرض النتائج" }));
+    await cashier.click(await screen.findByText("رانيا"));
+    expect(await screen.findByText("نجح التحقق", {}, { timeout: 4000 })).toBeTruthy();
+    expect(server.linkCalls).toEqual(['/api/pos/whatsapp-entry/code-1/link {"customerId":"c9","routing":false}']);
+    expect(screen.queryByRole("button", { name: "ربط بزبون موجود" })).toBeNull();
+  });
+
+  it("lets the cashier continue the sale for a number that is not registered, without linking it", async () => {
+    installFakeIndexedDb();
+    const cashier = userEvent.setup();
+    const server = whatsAppServer({ status: "Unknown", phoneE164: "+970561111111", verificationId: "code-1" }, customer);
+    render(<PosScreen session={session} user={{ ...user, permissions: [...user.permissions, "Customers.Create"] }} onBack={() => undefined} />);
+    await cashier.click(await screen.findByRole("button", { name: "متابعة البيع" }, { timeout: 5000 }));
+    expect(screen.queryByText("رقم واتساب غير مسجل")).toBeNull();
+    expect(screen.getByText(/أي زبون يُدخل في هذه الفاتورة يُسعَّر أقل بدرجتين/)).toBeTruthy();
+    expect(server.linkCalls).toEqual([]);
+  });
+});
 
 function json(body: unknown) {
   return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });

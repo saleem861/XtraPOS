@@ -23,6 +23,19 @@ public static class CustomerEndpoints
         group.MapPost("/{id:guid}/activation", ActivationAsync);
         group.MapPost("/phone-verification/send", SendRegistrationAsync);
         group.MapPost("/phone-verification/verify", VerifyRegistrationAsync);
+        group.MapGet("/whatsapp-verification", WhatsAppAvailableAsync);
+        group.MapPost("/whatsapp-verification", StartWhatsAppAsync);
+        group.MapGet("/whatsapp-verification/{id:guid}", ReadWhatsAppAsync);
+        group.MapGet("/{id:guid}/whatsapp-numbers", WhatsAppNumbersAsync);
+        group.MapPost("/{id:guid}/whatsapp-numbers", AddWhatsAppNumberAsync);
+        group.MapDelete("/{id:guid}/whatsapp-numbers/{numberId:long}", RemoveWhatsAppNumberAsync);
+        group.MapGet("/whatsapp-inbox", WhatsAppInboxAsync);
+        group.MapPost("/whatsapp-inbox/read", WhatsAppInboxReadAsync);
+        group.MapPost("/whatsapp-inbox/reply", WhatsAppInboxReplyAsync);
+        app.MapPost("/api/pos/whatsapp-entry", StartWhatsAppEntryAsync);
+        app.MapGet("/api/pos/whatsapp-entry/{id:guid}", ReadWhatsAppEntryAsync);
+        app.MapPost("/api/pos/whatsapp-entry/{id:guid}/link", LinkWhatsAppEntryAsync);
+        app.MapPost("/api/pos/whatsapp-entry/otp", EnterWhatsAppOtpAsync);
         group.MapPost("/{id:guid}/phone-verification/send", SendVerificationAsync);
         group.MapPost("/{id:guid}/phone-verification/verify", VerifyPhoneAsync);
         group.MapGet("/{id:guid}/special-prices", ListSpecialPricesAsync);
@@ -328,6 +341,223 @@ public static class CustomerEndpoints
         {
             await verification.VerifyRegistrationAsync(verificationId, request.DestinationE164, request.Otp, cancellationToken);
             return Results.Ok(new { status = "Verified", verificationId });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> WhatsAppAvailableAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        return caller.Result ?? Results.Ok(new { available = await verification.AvailableAsync(cancellationToken) });
+    }
+
+    // رسائل واتساب الواردة لرقم VellPOS: للمدير (إدارة الزبائن أو إدارة النظام).
+    private static async Task<IResult> WhatsAppInboxAsync(HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        return await agent.WhatsAppInboxAsync(200, cancellationToken) is { } page
+            ? Results.Ok(page)
+            : Results.Json(new { message = "تعذر قراءة رسائل واتساب. تأكد من الإنترنت وحاول مرة أخرى." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+
+    private static async Task<IResult> WhatsAppInboxReadAsync(XtraPOS.Api.Platform.WhatsAppInboxReadRequest request, HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (request.UpTo is not > 0) return Results.BadRequest();
+        return await agent.MarkWhatsAppInboxReadAsync(request.UpTo.Value, cancellationToken) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    /// <summary>رد المدير على رسالة واتساب: يرسله الموقع العام إلى الزبون ويحفظه في الصندوق باسم من أرسله.</summary>
+    private static async Task<IResult> WhatsAppInboxReplyAsync(XtraPOS.Api.Platform.WhatsAppInboxReplyRequest request, HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        var text = (request.Text ?? "").Trim();
+        if (request.InboxId is not > 0 || text.Length == 0) return Results.BadRequest(new { message = "اكتب نص الرد أولاً." });
+        var sender = await auth.GetCurrentAsync(http, cancellationToken);
+        var result = await agent.ReplyWhatsAppInboxAsync(request.InboxId.Value, text, sender?.DisplayName, cancellationToken);
+        if (result is null) return Results.Json(new { message = "تعذر إرسال الرد. تأكد من الإنترنت وحاول مرة أخرى." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        return result.Sent ? Results.Ok(result) : Results.Json(new { code = result.Code, message = result.Message ?? "تعذر إرسال الرد." }, statusCode: StatusCodes.Status409Conflict);
+    }
+
+    private static async Task<IResult> StartWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.StartAsync(cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> ReadWhatsAppAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, Guid id, int? wait, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.ReadAsync(id, cancellationToken, waitSeconds: WhatsAppWait(wait)));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static readonly string[] WhatsAppEntryPermissions = [PermissionCodes.PosSell, PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage];
+
+    /// <summary>شاشة البيع (قرار المالك 25 ديسمبر 2026): رمز واتساب يظهر للزبون بدل رمز البطاقة.</summary>
+    private static async Task<IResult> StartWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await verification.StartAsync(cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    /// <summary>
+    /// Customer: الرقم لزبون مسجل فيدخل البيع. Unknown: غير مسجل، ومعه الرقم وطلب تحقق محفوظ للربط أو التسجيل.
+    /// غير ذلك كحالات التحقق (Pending، Offline، Expired، NoNumber).
+    /// </summary>
+    private static async Task<IResult> ReadWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, Guid id, int? wait, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            var state = await verification.ReadAsync(id, cancellationToken, save: false, waitSeconds: WhatsAppWait(wait));
+            if (state.Status != "Verified" || state.PhoneE164 is not string phone) return Results.Ok(new { status = state.Status });
+            if (await customers.FindByWhatsAppAsync(phone, cancellationToken) is Guid customerId)
+            {
+                // زبون مسجل عُرف بهاتفه أو رقمه: رسالته هذه تحقق رقمه، فيُحفظ له واتساب محققاً دون سؤال الكاشير.
+                // تعذر الحفظ لا يمنع دخوله البيع.
+                try
+                {
+                    if (await customers.NeedsWhatsAppConfirmAsync(customerId, phone, cancellationToken))
+                    {
+                        await verification.ReadAsync(id, cancellationToken);
+                        await customers.LinkVerifiedPhoneAsync(caller.UserId, customerId, id, cancellationToken);
+                    }
+                }
+                catch (CustomerMasterException)
+                {
+                }
+
+                return Results.Ok(new { status = "Customer", customerId, phoneE164 = phone });
+            }
+
+            await verification.ReadAsync(id, cancellationToken);
+            return Results.Ok(new { status = "Unknown", phoneE164 = phone, verificationId = id });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> WhatsAppNumbersAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersView, PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        return Results.Ok(await customers.ListWhatsAppNumbersAsync(id, cancellationToken));
+    }
+
+    private static async Task<IResult> AddWhatsAppNumberAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, CustomerWhatsAppNumberBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.CustomersManage, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await customers.AddWhatsAppNumberAsync(caller.UserId, id, request?.Phone, request?.CountryCode, cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> RemoveWhatsAppNumberAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, long numberId, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAsync(http, auth, permissions, PermissionCodes.CustomersManage, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        try
+        {
+            return Results.Ok(await customers.RemoveWhatsAppNumberAsync(caller.UserId, id, numberId, cancellationToken));
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    /// <summary>مهلة انتظار الرسالة التي تطلبها الشاشة: أقصر من مهلة الموقع، كي يجيب البرنامج قبل أن يملّ المتصفح.</summary>
+    private static int WhatsAppWait(int? wait) => Math.Clamp(wait ?? 0, 0, 6);
+
+    /// <summary>
+    /// رمز OTP من تطبيق VELLPOS على هاتف زبون بلا إنترنت (المالك 25 ديسمبر 2026): يُعرف به رقمه، فيدخل البيع كأنه أرسل رسالة واتساب.
+    /// التحقق على هذا الجهاز وحده، فيعمل والمحل بلا إنترنت أيضاً.
+    /// </summary>
+    private static async Task<IResult> EnterWhatsAppOtpAsync(HttpContext http, AuthService auth, PermissionService permissions, WhatsAppCustomerVerification verification, CustomerMasterService customers, XtraPOS.Api.Membership.MembershipCodeSecrets secrets, WhatsAppOtpGuard guard, WhatsAppOtpBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, WhatsAppEntryPermissions, cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (WhatsAppAppOtp.Normalize(request?.Code) is not string code) return Results.BadRequest(new { message = "اكتب الخانات الست الظاهرة في تطبيق الزبون." });
+        var now = DateTime.UtcNow;
+        if (guard.Blocked(caller.UserId, now)) return Results.Json(new { message = "محاولات كثيرة خاطئة. انتظر خمس دقائق، أو ابحث عن الزبون برقمه." }, statusCode: StatusCodes.Status429TooManyRequests);
+        try
+        {
+            var business = await verification.BusinessAsync(cancellationToken);
+            if (secrets.Find(business) is not { } secret)
+            {
+                return Results.Json(new { message = "هذا الجهاز لم يستلم مفتاح الشركة بعد. افتح شاشة البيع مرة والإنترنت متاح، ثم حاول." }, statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+
+            var matches = WhatsAppAppOtp.Match(secret, code, await customers.MemberPhonesAsync(cancellationToken), now);
+            if (matches.Count == 0)
+            {
+                guard.Wrong(caller.UserId, now);
+                return Results.NotFound(new { message = "الرمز غير صحيح أو انتهت دقيقته، أو أن رقم الزبون غير مسجل عندنا." });
+            }
+
+            if (matches.Count > 1) return Results.Conflict(new { message = "انتظر حتى يتغير الرمز في هاتف الزبون، ثم اكتب الرمز الجديد." });
+            var (phone, step) = matches[0];
+            if (await customers.FindByWhatsAppAsync(WhatsAppAppOtp.E164(phone), cancellationToken) is not Guid customerId)
+            {
+                return Results.Conflict(new { message = "رقم هذا الهاتف مسجل لأكثر من زبون. ابحث عن الزبون برقمه أو اسمه." });
+            }
+
+            if (!guard.Use(business, phone, step, now)) return Results.Conflict(new { message = "هذا الرمز استُعمل. انتظر الرمز التالي في هاتف الزبون." });
+            return Results.Ok(new { status = "Customer", customerId });
+        }
+        catch (CustomerMasterException exception)
+        {
+            return Fail(exception);
+        }
+    }
+
+    private static async Task<IResult> LinkWhatsAppEntryAsync(HttpContext http, AuthService auth, PermissionService permissions, CustomerMasterService customers, Guid id, WhatsAppLinkBody? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersCreate, PermissionCodes.CustomersManage], cancellationToken);
+        if (caller.Result is not null) return caller.Result;
+        if (request is null || request.CustomerId == Guid.Empty) return Results.BadRequest(new { message = "اختر الزبون." });
+        try
+        {
+            return Results.Ok(await customers.LinkVerifiedPhoneAsync(caller.UserId, request.CustomerId, id, cancellationToken));
         }
         catch (CustomerMasterException exception)
         {

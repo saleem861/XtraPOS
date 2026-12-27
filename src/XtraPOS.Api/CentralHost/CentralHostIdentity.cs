@@ -40,10 +40,11 @@ public sealed class CentralHostException(string message, int status = StatusCode
 /// <summary>طلبات ربط موبايل قصيرة العمر (10 دقائق) بعد دخول مدير على المركز.</summary>
 public sealed class CentralHostPairings
 {
-    private readonly ConcurrentDictionary<string, (Guid UserId, bool Admin, Guid? CompanyId, DateTime ExpiresAt)> grants = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (Guid UserId, bool Admin, Guid? CompanyId, bool PhoneOnly, DateTime ExpiresAt)> grants = new(StringComparer.Ordinal);
 
     /// <param name="companyId">الموقع العام: شركة المدير (من رمز الشركة)، فلا يُستعمل الرمز مع شركة أخرى.</param>
-    public string Issue(Guid userId, bool admin, Guid? companyId = null)
+    /// <param name="phoneOnly">موظف أثبت رقم موبايله: يربط موبايلاً فقط.</param>
+    public string Issue(Guid userId, bool admin, Guid? companyId = null, bool phoneOnly = false)
     {
         var now = DateTime.UtcNow;
         foreach (var stale in grants.Where(item => item.Value.ExpiresAt <= now).Select(item => item.Key).ToList())
@@ -52,11 +53,11 @@ public sealed class CentralHostPairings
         }
 
         var token = CentralHostRules.NewToken(32);
-        grants[token] = (userId, admin, companyId, now.AddMinutes(CentralHostRules.PairingMinutes));
+        grants[token] = (userId, admin, companyId, phoneOnly, now.AddMinutes(CentralHostRules.PairingMinutes));
         return token;
     }
 
-    public (Guid UserId, bool Admin, Guid? CompanyId)? Peek(string? token)
+    public (Guid UserId, bool Admin, Guid? CompanyId, bool PhoneOnly)? Peek(string? token)
     {
         if (string.IsNullOrWhiteSpace(token) || !grants.TryGetValue(token, out var grant)) return null;
         if (grant.ExpiresAt <= DateTime.UtcNow)
@@ -65,7 +66,7 @@ public sealed class CentralHostPairings
             return null;
         }
 
-        return (grant.UserId, grant.Admin, grant.CompanyId);
+        return (grant.UserId, grant.Admin, grant.CompanyId, grant.PhoneOnly);
     }
 
     public void Consume(string? token)
@@ -261,7 +262,11 @@ public sealed class CentralHostIdentity(
     public static async Task<HostDevice?> ReadDeviceAsync(SqlConnection central, HttpRequest request, CancellationToken cancellationToken)
     {
         if (!Guid.TryParse(request.Headers["X-Device-Id"], out var deviceId)) return null;
-        var token = request.Headers["X-Device-Token"].ToString();
+        return await ReadDeviceAsync(central, deviceId, request.Headers["X-Device-Token"].ToString(), cancellationToken);
+    }
+
+    public static async Task<HostDevice?> ReadDeviceAsync(SqlConnection central, Guid deviceId, string token, CancellationToken cancellationToken)
+    {
         if (string.IsNullOrWhiteSpace(token)) return null;
         if (!await TableExistsAsync(central, "dbo.CentralMobileDevices", cancellationToken)) return null;
         await using var command = new SqlCommand(
@@ -615,7 +620,7 @@ public sealed class CentralHostIdentity(
                 new Claim(AuthClaimTypes.DeviceId, device.DeviceId.ToString()),
             ],
             CookieAuthenticationDefaults.AuthenticationScheme));
-        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal, CentralHostRules.SignInProperties(device.Platform, DateTimeOffset.UtcNow));
     }
 
     private sealed record Session(HostUser User, HostDevice Device, IReadOnlyList<string> Permissions);

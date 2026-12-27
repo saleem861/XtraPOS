@@ -273,6 +273,40 @@ public sealed class CentralMigrationRunner
     // «طبيعة العمل»: راتب شهري أو أجر ساعة لكل موظف. Same SQL file as branch 092. New table.
     public const string StaffPayMigrationId = "095_CentralStaffPay";
     public const string StaffPayMigrationName = "Staff pay (monthly salary or hourly rate)";
+    // «العروض والحزم» وما بيع منها، ومقياس «عدد العروض المبيوعة». Same SQL file as branch 093.
+    public const string BundleOffersMigrationId = "096_CentralBundleOffers";
+    public const string BundleOffersMigrationName = "Bundle offers, offers sold per sale, and the offer-count seller target";
+    // أرقام واتساب المربوطة بالزبون. Same SQL file as branch 094. New table.
+    public const string CustomerWhatsAppNumbersMigrationId = "097_CentralCustomerWhatsAppNumbers";
+    public const string CustomerWhatsAppNumbersMigrationName = "Customer WhatsApp numbers";
+    // موبايل الموظف لدخوله برسالة واتساب. على المركز وحده.
+    public const string UserMobilePhonesMigrationId = "098_CentralUserMobilePhones";
+    public const string UserMobilePhonesMigrationName = "Employee mobile numbers for WhatsApp sign-in";
+    // «سجل المهمات اليومية». Same SQL file as branch 095. New tables.
+    public const string DailyTasksMigrationId = "099_CentralDailyTasks";
+    public const string DailyTasksMigrationName = "Daily tasks (templates, daily items, events)";
+    // المرحلة الثانية: الصور والاعتماد والمهمة الطارئة. Same SQL file as branch 096.
+    public const string DailyTaskProofMigrationId = "100_CentralDailyTaskProof";
+    public const string DailyTaskProofMigrationName = "Daily task photos, review and exceptions";
+    // المرحلة الثالثة: قرار المسؤول على ملخص الوردية. Same SQL file as branch 097.
+    public const string DailyTaskShiftsMigrationId = "101_CentralDailyTaskShifts";
+    public const string DailyTaskShiftsMigrationName = "Daily task shift summary review";
+    // رفع ملف الإثبات على أجزاء. Same SQL file as branch 098.
+    public const string DailyTaskFilePartsMigrationId = "102_CentralDailyTaskFileParts";
+    public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
+    // «جعفر»: محادثات المدير وذاكرته والسقف الشهري (المالك 27 ديسمبر 2026). Central only. Additive.
+    public const string JaafarChatMigrationId = "103_CentralJaafarChat";
+    public const string JaafarChatMigrationName = "Jaafar assistant chats, memory and monthly cap";
+    public const string PayrollMigrationId = "104_CentralPayroll";
+    public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
+    // أوامر «جعفر» بموافقة المدير، وسجلها والتراجع عنها. Central only. Additive.
+    public const string JaafarCommandsMigrationId = "105_CentralJaafarCommands";
+    public const string JaafarCommandsMigrationName = "Jaafar assistant approved commands";
+    public const string PayrollPoliciesMigrationId = "106_CentralPayrollPolicies";
+    public const string PayrollPoliciesMigrationName = "Payroll absence and leave rules, legacy payroll archive";
+    // «جعفر» للموظفين: من يستعمله ورصيده ومدته، وطلباتهم التي تنتظر المدير. Central only. Additive.
+    public const string JaafarStaffMigrationId = "107_CentralJaafarStaff";
+    public const string JaafarStaffMigrationName = "Jaafar assistant staff access and requests";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -372,6 +406,18 @@ public sealed class CentralMigrationRunner
         (AttendancePoliciesMigrationId, AttendancePoliciesMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendancePolicies.sql"),
         (AttendanceChecksMigrationId, AttendanceChecksMigrationName, "XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql"),
         (StaffPayMigrationId, StaffPayMigrationName, "XtraPOS.Api.Data.Shared.StaffPay.sql"),
+        (BundleOffersMigrationId, BundleOffersMigrationName, "XtraPOS.Api.Data.Shared.BundleOffers.sql"),
+        (CustomerWhatsAppNumbersMigrationId, CustomerWhatsAppNumbersMigrationName, "XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql"),
+        (UserMobilePhonesMigrationId, UserMobilePhonesMigrationName, "XtraPOS.Api.Data.Shared.UserMobilePhones.sql"),
+        (DailyTasksMigrationId, DailyTasksMigrationName, "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
+        (DailyTaskProofMigrationId, DailyTaskProofMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
+        (DailyTaskShiftsMigrationId, DailyTaskShiftsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
+        (DailyTaskFilePartsMigrationId, DailyTaskFilePartsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
+        (JaafarChatMigrationId, JaafarChatMigrationName, "XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql"),
+        (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
+        (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
+        (PayrollPoliciesMigrationId, PayrollPoliciesMigrationName, "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
+        (JaafarStaffMigrationId, JaafarStaffMigrationName, "XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql"),
     ];
 
     private static readonly string ApplicationVersion =

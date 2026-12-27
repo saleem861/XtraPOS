@@ -640,4 +640,5 @@ public sealed record CreditSaleRequest(
     decimal InvoiceTotal,
     decimal ImmediatePayment,
     decimal DeferredAmount,
-    IReadOnlyList<CreditSaleLine> Lines);
+    IReadOnlyList<CreditSaleLine> Lines,
+    IReadOnlyList<XtraPOS.Api.Offers.CheckoutOfferInput>? Offers = null);

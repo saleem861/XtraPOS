@@ -1,5 +1,6 @@
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
+import type { LinkedUnit, UnitPrice } from "./linkedUnits";
 import { parseAmount, supplierKey } from "./purchases";
 
 // «إضافة صنف»: القوائم، تركيب الاسم، سلّم الأسعار، والطلب إلى الخادم.
@@ -366,6 +367,9 @@ export interface ItemCreateClient {
   addValue(kind: AttributeKind, value: string): Promise<AttributeValue>;
   loadFull?(itemId: string): Promise<ItemFullView>;
   saveFull?(itemId: string, input: UpdateItemFullInput): Promise<{ rowVersion: string }>;
+  /** الصنف ووحداته المرتبطة من الأصغر؛ فارغة إن لم تكن له وحدات أخرى. */
+  loadLinkedUnits?(itemId: string): Promise<LinkedUnit[]>;
+  saveLinkedPrices?(itemId: string, units: { itemId: string; prices: UnitPrice[] }[]): Promise<void>;
   /** زر «اقترح»: أول رقم متاح من 400، أو أول رقم متاح بعد after. */
   nextNumber?(after?: string): Promise<string>;
   saveImage?(itemId: string, body: ItemImageRequest): Promise<void>;
@@ -398,6 +402,13 @@ export function createItemCreateClient(session: DeviceSession): ItemCreateClient
         await send(`/api/items/${itemId}/full`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify(input) }),
         "تعذر حفظ الصنف.",
       );
+    },
+    async loadLinkedUnits(itemId) {
+      return readJson<LinkedUnit[]>(await send(`/api/items/${itemId}/linked-units`, { credentials: "include", headers }), "تعذر تحميل الوحدات المرتبطة.");
+    },
+    async saveLinkedPrices(itemId, units) {
+      const response = await send(`/api/items/${itemId}/linked-units/prices`, { method: "PUT", credentials: "include", headers: json, body: JSON.stringify({ units }) });
+      if (!response.ok) throw new SetupClientError(await failureText(response, "تعذر حفظ الأسعار."));
     },
     async nextNumber(after) {
       const query = after && /^\d{1,18}$/.test(after) ? `?after=${after}` : "";

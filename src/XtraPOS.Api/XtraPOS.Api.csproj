@@ -456,6 +456,15 @@
     <EmbeddedResource Include="Data\Central\Migrations\063_CentralAiAssistant.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\103_CentralJaafarChat.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\105_CentralJaafarCommands.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\107_CentralJaafarStaff.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\070_CentralLegacySupplierImport.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql</LogicalName>
     </EmbeddedResource>
@@ -492,6 +501,33 @@
     <EmbeddedResource Include="Data\Shared\StaffAttendanceChecks.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StaffAttendanceChecks.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\BundleOffers.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.BundleOffers.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\UserMobilePhones.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.UserMobilePhones.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\CustomerWhatsAppNumbers.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.CustomerWhatsAppNumbers.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTasks.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTasks.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTaskProof.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTaskProof.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTaskShifts.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTaskShifts.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTaskFileParts.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\Payroll.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.Payroll.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\PayrollPolicies.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.PayrollPolicies.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\StaffPay.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StaffPay.sql</LogicalName>
     </EmbeddedResource>
@@ -504,11 +540,17 @@
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\006_WhatsAppInboxReplies.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.006_WhatsAppInboxReplies.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\005_WhatsAppInbox.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.005_WhatsAppInbox.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\001_PlatformFoundation.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.001_PlatformFoundation.sql</LogicalName>
     </EmbeddedResource>
-    <EmbeddedResource Include="Platform\Migrations\005_Subscriptions.sql">
-      <LogicalName>XtraPOS.Api.Platform.Migrations.005_Subscriptions.sql</LogicalName>
+    <EmbeddedResource Include="Platform\Migrations\007_Subscriptions.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.007_Subscriptions.sql</LogicalName>
     </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\004_DeviceSlots.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.004_DeviceSlots.sql</LogicalName>

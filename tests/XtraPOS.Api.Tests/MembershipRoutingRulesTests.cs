@@ -133,6 +133,14 @@ public sealed class MembershipRoutingRulesTests
         Assert.Equal(lower, PricingStepDown.LowerCode(code));
     }
 
+    [Fact]
+    public void StepDownLevelsAreOneOrTwo()
+    {
+        // «متابعة البيع» برقم واتساب غير مسجل تنزل درجتين، ورفض التحقق درجة.
+        Assert.Equal([1, 1, 2, 2], new[] { 0, 1, 2, 5 }.Select(PricingStepDown.Levels));
+        Assert.Equal("Price2", PricingStepDown.LowerCode(PricingStepDown.LowerCode("MajorCustomer")));
+    }
+
     [Theory]
     [InlineData("/api/customers/membership-routing", "GET")]
     [InlineData("/api/customers/membership-routing", "PUT")]

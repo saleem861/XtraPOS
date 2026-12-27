@@ -108,7 +108,12 @@ describe("ItemCreateScreen", () => {
     expect(input.prices).toContainEqual({ priceCode: "Dealer", price: 6 });
     expect(input.prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
     expect(input.requestId).toBeTruthy();
-    expect(await screen.findByText("تم حفظ الصنف: 4521 — معسل الضحى تفاحتين")).toBeTruthy();
+    const toast = (await screen.findByText("تم حفظ الصنف بنجاح")).closest('[role="status"]')!;
+    expect(toast.textContent).toContain("4521 — معسل الضحى تفاحتين");
+    // على الحاسوب يعود المؤشر إلى رقم الصنف للصنف التالي.
+    await waitFor(() => expect(document.activeElement).toBe(field(/رقم الصنف/)));
+    fireEvent.click(screen.getByText("تم حفظ الصنف بنجاح"));
+    expect(screen.queryByText("تم حفظ الصنف بنجاح")).toBeNull();
     // الحفظ لا يعيد تحميل القوائم كلها: نموذج فارغ فوراً.
     expect(client.setup).toHaveBeenCalledTimes(1);
     expect(field(/رقم الصنف/).value).toBe("");
@@ -385,6 +390,72 @@ describe("ItemCreateScreen", () => {
     expect(saved[0]).toMatchObject({ rowVersion: "rv1", itemName: "معسل الضحى", unitCost: null, inventoryPage: 3, internalUnitItemNumber: "4521" });
     expect(saved[0].prices).toContainEqual({ priceCode: "Price0", price: 13 });
     expect(saved[0].prices).toContainEqual({ priceCode: "SpecialCustomer", price: 11 });
+    expect(await screen.findByText("تم حفظ الصنف بنجاح")).toBeTruthy();
+  });
+
+  it("offers to price the linked units after a price change and opens another unit", async () => {
+    const { client } = fakeClient();
+    const view: ItemFullView = {
+      itemId: "piece", itemNumber: "10", itemName: "حبة", nameIsManual: true,
+      itemType: "معسل", classification: "معسلات",
+      isActive: true, isProhibited: false, isPublishedOnline: false, rowVersion: "rv1",
+      prices: [{ priceCode: "Price0", priceName: "العادي", price: 10 }, { priceCode: "Dealer", priceName: "الجملة", price: 8 }],
+      unitsPerPackage: 1, internalUnitItemNumber: "10", costVisible: true, unitCost: 6,
+      inventoryImportant: false, inventoryPage: 3, canEdit: true, readOnly: false,
+    };
+    const inputs: UpdateItemFullInput[] = [];
+    client.loadFull = vi.fn(async () => view);
+    client.saveFull = vi.fn(async (_id: string, input: UpdateItemFullInput) => { inputs.push(input); return { rowVersion: "rv2" }; });
+    client.loadLinkedUnits = vi.fn(async () => [
+      { itemId: "piece", itemNumber: "10", itemName: "حبة", pieces: 1, isActive: true, unitCost: 6, prices: [{ priceCode: "Price0", price: inputs.length ? 12 : 10 }, { priceCode: "Dealer", price: 8 }] },
+      { itemId: "carton", itemNumber: "11", itemName: "كرتونة", pieces: 10, isActive: true, unitCost: 60, prices: [{ priceCode: "Price0", price: 95 }, { priceCode: "Dealer", price: 70 }] },
+    ]);
+    client.saveLinkedPrices = vi.fn(async () => undefined);
+    const catalog = { loadInventory: vi.fn(), loadEditForm: vi.fn(), loadMovements: vi.fn(async () => []) } as unknown as ItemCatalogClient;
+    const open = vi.fn();
+    render(<ItemCreateScreen mode="edit" itemId="piece" client={client} catalog={catalog} onBack={() => undefined} onOpenItem={open} />);
+
+    const card = await screen.findByRole("region", { name: "الوحدات المرتبطة" });
+    fireEvent.click(within(card).getByRole("button", { name: /كرتونة/ }));
+    expect(open).toHaveBeenCalledWith("carton");
+
+    // حفظ بلا تغيير سعر ولا تكلفة: لا نافذة، والتكلفة لا تُرسل.
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    expect(await screen.findByText("تم حفظ الصنف بنجاح")).toBeTruthy();
+    expect(inputs[0].unitCost).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "تسعير الوحدات المرتبطة" })).toBeNull();
+
+    fireEvent.change(field(/^العادي/), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    const dialog = await screen.findByRole("dialog", { name: "تسعير الوحدات المرتبطة" });
+    const retail = within(dialog).getByLabelText("العادي للصنف 11") as HTMLInputElement;
+    expect(retail.value).toBe("114");
+    fireEvent.change(retail, { target: { value: "125" } });
+    expect(dialog.textContent).toContain("العادي أغلى من شراء وحداتها منفردة");
+    fireEvent.change(retail, { target: { value: "110" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "حفظ الأسعار المحددة" }));
+    expect(await screen.findByText("تم حفظ أسعار الوحدات")).toBeTruthy();
+    expect(client.saveLinkedPrices).toHaveBeenCalledWith("piece", [{ itemId: "carton", prices: expect.arrayContaining([{ priceCode: "Price0", price: 110 }, { priceCode: "Dealer", price: 70 }]) }]);
+    expect(screen.getByRole("region", { name: "الوحدات المرتبطة" }).textContent).toContain("110");
+  });
+
+  it("does not open the phone keypad after saving", async () => {
+    const agent = vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14)");
+    try {
+      const { client } = fakeClient();
+      render(<ItemCreateScreen session={session} client={client} onBack={() => undefined} />);
+      await waitFor(() => expect(document.activeElement).toBe(field(/رقم الصنف/)));
+      fireEvent.change(field(/رقم الصنف/), { target: { value: "4521" } });
+      fireEvent.change(field(/^النوع/), { target: { value: "معسل" } });
+      fireEvent.change(field(/^التصنيف \*$/), { target: { value: "معسلات" } });
+      fireEvent.change(field(/^العادي/), { target: { value: "10" } });
+      fireEvent.click(screen.getByRole("button", { name: "حفظ الصنف" }));
+      expect(await screen.findByText("تم حفظ الصنف بنجاح")).toBeTruthy();
+      expect(field(/رقم الصنف/).value).toBe("");
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      agent.mockRestore();
+    }
   });
 
   it("shows why the edits were not saved in a popup", async () => {

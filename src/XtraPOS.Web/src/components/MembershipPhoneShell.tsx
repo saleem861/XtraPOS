@@ -8,7 +8,7 @@ export type MembershipTone = "welcome" | "wait" | "success" | "info" | "error";
 export type MembershipShop = { name: string; branch?: string | null };
 
 /** إطار صفحات العضوية على موبايل الزبون: علامة VellPOS، بطاقة في الوسط، ورمز الحالة. */
-export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضويتك لدى", children }: { tone: MembershipTone; title: string; shop?: MembershipShop | null; shopLabel?: string; children?: ReactNode }) {
+export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضويتك لدى", foot = "عضوية آمنة · VellPOS", children }: { tone: MembershipTone; title: string; shop?: MembershipShop | null; shopLabel?: string; foot?: string; children?: ReactNode }) {
   return (
     <main className="mp-page" dir="rtl" aria-label="عضوية VellPOS">
       <header className="mp-brand" aria-hidden="true">
@@ -21,7 +21,7 @@ export function MembershipPhoneShell({ tone, title, shop, shopLabel = "عضوي�
         {shop ? <MembershipShopPlate shop={shop} label={shopLabel} /> : null}
         {children}
       </section>
-      <footer className="mp-foot">عضوية آمنة · VellPOS</footer>
+      <footer className="mp-foot">{foot}</footer>
     </main>
   );
 }

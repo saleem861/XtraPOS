@@ -24,14 +24,18 @@ import {
   orUnreachable,
   readFollowerDevice,
   registerFollower,
+  restoreFollowerDevice,
+  returnToPoint,
   saveCentralHostSetup,
   saveFollowerDevice,
   startPairing,
   startPairingByLink,
   type CentralHostStatus,
   type Pairing,
+  type PreviousPoint,
 } from "../api/centralHost";
 import { SetupClientError } from "../api/client";
+import { staffEntryFromUrl, staffEntryPending } from "../api/staffEntry";
 import { isMobileDevice, isPhoneUi, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import { isOnline, reportUnreachable } from "../offline/connection";
 import { FollowerOfflineStrip } from "../offline/FollowerOfflineStrip";
@@ -59,9 +63,11 @@ import { InstallAppButton } from "./InstallAppButton";
 import { InventoryScreen } from "./InventoryScreen";
 import { PosScreen } from "./PosScreen";
 import { RefreshButton } from "./RefreshButton";
+import { PreviousPointPicker, previousPoints } from "./PreviousPointPicker";
 import { ScreenHeader } from "./ScreenHeader";
 import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { prepareAppleInstall, takeInstalledLink } from "../pwa/iosInstall";
+import { StaffPhoneEntryScreen } from "./StaffPhoneEntryScreen";
 import { StatusScreen } from "./StatusScreen";
 
 type View =
@@ -72,6 +78,7 @@ type View =
   | { kind: "choice" }
   | { kind: "follower" }
   | { kind: "pair" }
+  | { kind: "staff"; session: DeviceSession | null }
   | { kind: "choose"; pairing: Pairing }
   | { kind: "login"; session: DeviceSession; notice?: string }
   | { kind: "fingerprint"; session: DeviceSession; user: CurrentUser }
@@ -116,6 +123,7 @@ export function CentralHostApp({
   const homeView = (session: DeviceSession, user: CurrentUser): View =>
     ({ kind: "home", session, user, inventory: !sells && !phoneHome, pos: sells });
   const [status, setStatus] = useState<CentralHostStatus | null>(null);
+  const staffPhone = Boolean(status?.staffEntry) && mobilePlatform() !== null;
 
   useEffect(() => {
     void refresh();
@@ -152,6 +160,11 @@ export function CentralHostApp({
       }
       // أيقونة iPhone المثبتة: تخزينها منفصل عن Safari، فتأخذ ربط الجهاز من رمز التثبيت عند أول فتح.
       await takeInstalledLink(Boolean(readFollowerDevice()), saveFollowerDevice);
+      // ضاع الربط من تخزين المتصفح: يعود الجهاز لنقطته نفسها بلا إعداد.
+      if (!readFollowerDevice()) {
+        const restored = await restoreFollowerDevice();
+        if (restored?.deviceId) saveFollowerDevice({ ...restored, follower: true });
+      }
       const stored = readFollowerDevice();
       const linkTicket = linkTicketFromUrl();
       if (linkTicket) clearLinkTicketFromUrl();
@@ -159,6 +172,11 @@ export function CentralHostApp({
         // QR ربط جهاز من صفحة البائع (‎/?link=‎): بلا رمز شركة ولا مدير، اختيار الفرع فقط.
         if (next.companyJoin && linkTicket) {
           setView({ kind: "choose", pairing: await startPairingByLink(linkTicket) });
+          return;
+        }
+        // دخول الموظف برسالة واتساب: من تطبيق VELLPOS (‎/?staff=1‎)، أو عودة من واتساب بعد إرسال الرسالة.
+        if (phone && mobilePlatform() !== null && (staffEntryFromUrl() || staffEntryPending())) {
+          setView({ kind: "staff", session: null });
           return;
         }
         // رابط QR من حاسوب الشركة (‎/?join=‎): مباشرة إلى ربط الجهاز برمز الشركة.
@@ -182,7 +200,7 @@ export function CentralHostApp({
       const user = await limit(followerMe(session));
       if (user) await confirmUserOnline(session.deviceId, user).catch(() => undefined);
       await saveSignedIn(session.deviceId, user?.userId ?? null).catch(() => undefined);
-      setView(user ? homeView(session, user) : { kind: "login", session });
+      setView(user ? homeView(session, user) : { kind: next.staffEntry && staffEntryPending() ? "staff" : "login", session });
     } catch (error) {
       if (linked && error instanceof CentralUnreachableError) {
         await openOffline(linked);
@@ -190,6 +208,16 @@ export function CentralHostApp({
       }
       setView({ kind: "error", message: errorText(error, "تعذر الاتصال بخادم المركز.") });
     }
+  }
+
+  /** كما في التطبيق القديم: بعد الدخول بكلمة المرور (أو برسالة واتساب) يُعرض تفعيل البصمة مرة، إن دعمها الجهاز. */
+  function offerFingerprint(session: DeviceSession, signedInUser: CurrentUser) {
+    const home = () => setView(homeView(session, signedInUser));
+    if (fingerprintOwner(session.deviceId) || fingerprintDismissed(session.deviceId)) { home(); return; }
+    void fingerprintSupported().then((supported) => {
+      if (supported) setView({ kind: "fingerprint", session, user: signedInUser });
+      else home();
+    });
   }
 
   async function logout(session: DeviceSession) {
@@ -284,14 +312,30 @@ export function CentralHostApp({
             centralOrigin={status?.publicOrigin ?? window.location.origin}
             onSameCentral={() => setView({ kind: "pair" })}
             onNavigate={onNavigate}
+            onStaffPhone={staffPhone ? () => setView({ kind: "staff", session: null }) : undefined}
             onCentralSettings={phone ? undefined : () => setView({ kind: "landing" })}
           />
         ) : null}
         {view.kind === "pair" ? (
           <PairScreen
             companyJoin={Boolean(status?.companyJoin)}
+            onStaffPhone={staffPhone ? () => setView({ kind: "staff", session: null }) : undefined}
             onBack={() => setView({ kind: "follower" })}
             onPaired={(pairing) => setView({ kind: "choose", pairing })}
+          />
+        ) : null}
+        {view.kind === "staff" ? (
+          <StaffPhoneEntryScreen
+            session={view.session}
+            onBack={() => {
+              if (view.session) setView({ kind: "login", session: view.session });
+              else if (staffEntryFromUrl()) onNavigate("/");
+              else setView({ kind: "follower" });
+            }}
+            onSignedIn={(session, signedIn) => {
+              void prepareAppleInstall(session);
+              offerFingerprint(session, signedIn);
+            }}
           />
         ) : null}
         {view.kind === "choose" ? (
@@ -310,15 +354,10 @@ export function CentralHostApp({
           <FollowerLoginScreen
             session={view.session}
             notice={view.notice}
+            onStaffPhone={staffPhone ? () => setView({ kind: "staff", session: view.session }) : undefined}
             onSignedIn={(signedIn, withPassword) => {
-              const session = view.session;
-              const home = () => setView(homeView(session, signedIn));
-              // كما في التطبيق القديم: بعد الدخول بكلمة المرور يُعرض تفعيل البصمة مرة، إن دعمها الجهاز.
-              if (!withPassword || fingerprintOwner(session.deviceId) || fingerprintDismissed(session.deviceId)) { home(); return; }
-              void fingerprintSupported().then((supported) => {
-                if (supported) setView({ kind: "fingerprint", session, user: signedIn });
-                else home();
-              });
+              if (withPassword) offerFingerprint(view.session, signedIn);
+              else setView(homeView(view.session, signedIn));
             }}
           />
         ) : null}
@@ -494,10 +533,11 @@ function CentralHostLanding({ status, onReconfigure, onFollower }: {
   );
 }
 
-function PairScreen({ companyJoin, onBack, onPaired }: {
+function PairScreen({ companyJoin, onBack, onPaired, onStaffPhone }: {
   companyJoin: boolean;
   onBack: () => void;
   onPaired: (pairing: Pairing) => void;
+  onStaffPhone?: () => void;
 }) {
   const [joinCode, setJoinCode] = useState(() => joinCodeFromUrl());
   const [company, setCompany] = useState("");
@@ -558,6 +598,7 @@ function PairScreen({ companyJoin, onBack, onPaired }: {
               {pending ? "جاري التحقق..." : "متابعة"}
             </button>
           </div>
+          {onStaffPhone ? <button className="ghost-button" type="button" disabled={pending} onClick={onStaffPhone}>ما عندي رمز: الدخول برسالة واتساب</button> : null}
         </form>
       </section>
     );
@@ -588,6 +629,8 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   onRegistered: (session: DeviceSession) => void;
 }) {
   const [branchId, setBranchId] = useState(pairing.branches.length === 1 ? pairing.branches[0].branchId : "");
+  const previous = previousPoints(pairing.previous, !mobilePlatform());
+  const [fresh, setFresh] = useState(previous.length === 0);
   const [name, setName] = useState(`${mobilePlatform() ? "موبايل" : "حاسوب"} ${pairing.nextPosNumber}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -608,9 +651,31 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
     }
   }
 
+  async function goBackTo(point: PreviousPoint) {
+    setPending(true);
+    setError("");
+    try {
+      onRegistered(await returnToPoint(pairing.pairingToken, point, mobilePlatform() ?? "desktop", pairing.joinCode));
+    } catch (failure) {
+      setError(errorText(failure, "تعذر الرجوع إلى هذه النقطة."));
+      setPending(false);
+    }
+  }
+
+  if (!fresh) {
+    return (
+      <section className="card">
+        <ScreenHeader title="نقطة هذا الجهاز" onBack={onBack} />
+        {pairing.companyName ? <header className="card-header"><p className="follower-company">{pairing.companyName}</p></header> : null}
+        {error ? <p className="form-error" role="alert">{error}</p> : null}
+        <PreviousPointPicker points={previous} pending={pending} onPick={(point) => void goBackTo(point)} onNew={() => { setError(""); setFresh(true); }} />
+      </section>
+    );
+  }
+
   return (
     <section className="card">
-      <ScreenHeader title="الفرع الأصيل" onBack={onBack} />
+      <ScreenHeader title="الفرع الأصيل" onBack={previous.length ? () => setFresh(false) : onBack} />
       {pairing.companyName ? <header className="card-header"><p className="follower-company">{pairing.companyName}</p></header> : null}
       <form className="form" onSubmit={(event) => void submit(event)}>
         <BranchCardPicker
@@ -630,7 +695,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   );
 }
 
-function FollowerLoginScreen({ session, notice = "", onSignedIn }: { session: DeviceSession; notice?: string; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
+function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }: { session: DeviceSession; notice?: string; onStaffPhone?: () => void; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
@@ -721,6 +786,7 @@ function FollowerLoginScreen({ session, notice = "", onSignedIn }: { session: De
             الدخول بالبصمة ({fingerprint})
           </button>
         ) : null}
+        {onStaffPhone ? <button className="ghost-button" type="button" disabled={pending} onClick={onStaffPhone}>الدخول برسالة واتساب</button> : null}
         <InstallAppButton />
       </form>
     </section>

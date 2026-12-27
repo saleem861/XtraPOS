@@ -8,6 +8,18 @@ public sealed class PurchaseRulesTests
     private static readonly Guid Piece = Guid.NewGuid();
     private static readonly Guid Other = Guid.NewGuid();
 
+    [Theory]
+    [InlineData(7, 21.4286, 150, 150)]      // 7 × 21.4286 = 150.0002، والمستخدم كتب 150
+    [InlineData(-7, 21.4286, -150, -150)]
+    [InlineData(1200, 0.0833, 100, 100)]
+    [InlineData(10, 11, 999, 110)]          // لا يطابق الكمية × التكلفة: يُحسب منهما
+    [InlineData(7, 21.4286, -150, 150.0002)]
+    public void Typed_line_total_is_kept_when_it_only_differs_by_cost_rounding(double quantity, double cost, double typed, double expected)
+    {
+        Assert.Equal((decimal)expected, PurchaseRules.LineTotal((decimal)quantity, (decimal)cost, (decimal)typed));
+        Assert.Equal(PurchaseRules.LineTotal((decimal)quantity, (decimal)cost), PurchaseRules.LineTotal((decimal)quantity, (decimal)cost, null));
+    }
+
     [Fact]
     public void Company_cost_blends_all_branches_with_the_invoice()
     {

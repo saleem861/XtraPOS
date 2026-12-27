@@ -65,6 +65,8 @@ public sealed partial class PurchaseService(
         public Guid? ItemId { get; set; }
         public decimal? Quantity { get; set; }
         public decimal? UnitCost { get; set; }
+        /// <summary>الإجمالي كما كتبه المستخدم (اختياري): يُحفظ كما هو ولا يُعاد حسابه من التكلفة المقرّبة.</summary>
+        public decimal? LineTotal { get; set; }
         /// <summary>سطر بكمية سالبة (مرتجع للتاجر): الفواتير التي دخل فيها الصنف والكمية من كل واحدة.</summary>
         public List<ReturnLinkRequest>? Links { get; set; }
     }
@@ -524,7 +526,7 @@ public sealed partial class PurchaseService(
                 var resolution = Resolve(itemId, links, item.Number);
                 var quantity = PurchaseRules.Round4(line.Quantity!.Value);
                 var cost = PurchaseRules.Round4(line.UnitCost!.Value);
-                prepared.Add((itemId, item.Number, item.Name, quantity, cost, PurchaseRules.LineTotal(quantity, cost)));
+                prepared.Add((itemId, item.Number, item.Name, quantity, cost, PurchaseRules.LineTotal(quantity, cost, line.LineTotal)));
                 directions.Add((resolution.StockOwnerItemId, quantity, item.Number));
                 if (quantity < 0)
                 {

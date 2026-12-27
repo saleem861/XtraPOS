@@ -61,7 +61,7 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
         var reversible = ready && await CashExpenseService.HasReversalColumnAsync(connection, cancellationToken);
         var items = ready ? await ReadItemsAsync(connection, actor, manageAll, filter, reversible, cancellationToken) : [];
         var destinations = ready
-            ? (await CashExpenseService.ReadDestinationsAsync(connection, cancellationToken)).Where(row => row.DestinationId != CashExpenseService.SupplierPaymentDestinationId).Select(row => new { id = row.DestinationId, name = row.Name }).ToArray()
+            ? (await CashExpenseService.ReadDestinationsAsync(connection, cancellationToken)).Where(row => !CashExpenseService.HasOwnScreen(row.DestinationId)).Select(row => new { id = row.DestinationId, name = row.Name }).ToArray()
             : [];
         return new
         {
@@ -105,13 +105,19 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
     /// وإلا على المركز مُرحَّلاً، ويسحبه فرع النفقة في المزامنة التالية فيرتفع المتوقع في جراره.
     /// </summary>
     public Task<object> ReverseAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, CancellationToken cancellationToken) =>
-        ReverseCoreAsync(actor, manageAll, expenseId, reason, supplierPayment: false, cancellationToken);
+        ReverseCoreAsync(actor, manageAll, expenseId, reason, PaymentKind.Expense, cancellationToken);
 
     /// <summary>من إلغاء دفعة تاجر نقدية: يعكس صف «دفع تاجر» في الجرار (لا يُعكس من شاشة النفقات وحدها).</summary>
     public Task<object> ReverseSupplierPaymentAsync(PosDeviceContext actor, Guid expenseId, string? reason, CancellationToken cancellationToken) =>
-        ReverseCoreAsync(actor, manageAll: true, expenseId, reason, supplierPayment: true, cancellationToken);
+        ReverseCoreAsync(actor, manageAll: true, expenseId, reason, PaymentKind.Supplier, cancellationToken);
 
-    private async Task<object> ReverseCoreAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, bool supplierPayment, CancellationToken cancellationToken)
+    /// <summary>من عكس دفعة موظف في «الرواتب والمستحقات»: يعيد النقد للجرار الذي خرج منه.</summary>
+    public Task<object> ReverseEmployeePaymentAsync(PosDeviceContext actor, Guid expenseId, string? reason, CancellationToken cancellationToken) =>
+        ReverseCoreAsync(actor, manageAll: true, expenseId, reason, PaymentKind.Employee, cancellationToken);
+
+    private enum PaymentKind { Expense, Supplier, Employee }
+
+    private async Task<object> ReverseCoreAsync(PosDeviceContext actor, bool manageAll, Guid expenseId, string? reason, PaymentKind kind, CancellationToken cancellationToken)
     {
         if (expenseId == Guid.Empty)
         {
@@ -142,7 +148,13 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
                 throw new CashExpenseException("المشرف يعكس نفقات فرعه فقط.", StatusCodes.Status403Forbidden);
             }
 
-            if (!supplierPayment && original["DestinationID"] is Guid destination && destination == CashExpenseService.SupplierPaymentDestinationId)
+            var destination = original["DestinationID"] as Guid?;
+            if (kind != PaymentKind.Employee && destination == CashExpenseService.EmployeeWagesDestinationId)
+            {
+                throw new CashExpenseException("هذه دفعة مستحقات موظف. اعكسها من «الرواتب والمستحقات» فيعود المبلغ للجرار ولحسابه.", StatusCodes.Status409Conflict);
+            }
+
+            if (kind != PaymentKind.Supplier && destination == CashExpenseService.SupplierPaymentDestinationId)
             {
                 throw new CashExpenseException("هذه دفعة نقدية لتاجر. ألغِها من شاشة «دفع التجار» فيعود المبلغ للجرار.", StatusCodes.Status409Conflict);
             }
@@ -287,7 +299,9 @@ public sealed class CashExpenseReviewService(SqlConnectionFactory connections, S
     {
         await using var command = new SqlCommand { Connection = connection };
         // دفعات التجار النقدية (وجهة «دفع تاجر») ليست نفقات: تظهر في «حركات الجرار» ورصيد التاجر فقط.
-        var where = new List<string> { "e.SpentAt >= @start", "e.SpentAt < @end", "e.DestinationID <> @supplierPayment" };
+        var where = new List<string> { "e.SpentAt >= @start", "e.SpentAt < @end", "e.DestinationID NOT IN (@supplierPayment, @wages)" };
+        // دفعات مستحقات الموظفين مبالغ خاصة: تظهر لمن له صلاحية «الرواتب والمستحقات» فقط.
+        command.Parameters.Add("@wages", SqlDbType.UniqueIdentifier).Value = CashExpenseService.EmployeeWagesDestinationId;
         command.Parameters.Add("@supplierPayment", SqlDbType.UniqueIdentifier).Value = CashExpenseService.SupplierPaymentDestinationId;
         command.Parameters.Add("@start", SqlDbType.DateTime2).Value = filter.StartUtc;
         command.Parameters.Add("@end", SqlDbType.DateTime2).Value = filter.EndUtc;

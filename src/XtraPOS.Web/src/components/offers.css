@@ -1,0 +1,60 @@
+/* «العروض والحزم»: شاشة الضبط والأداء (فوق أنماط st- لأهداف البائعين) وما يظهر منها في شاشة البيع. */
+
+.of-tabs { width: min(420px, 100%); }
+.of-components { display: flex; flex-direction: column; gap: 10px; }
+.of-component { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px; border: 1px solid var(--xp-border, #c9d7e8); border-radius: 12px; background: #f7fbff; }
+.of-qty { display: grid; grid-template-columns: 40px 58px 40px; gap: 4px; }
+.of-qty button { min-height: 44px; padding: 0; border: 1px solid var(--xp-border, #c9d7e8); border-radius: 10px; background: #fff; color: #0b3f6b; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.of-qty button svg { width: 18px; height: 18px; }
+.of-qty input { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border: 1px solid var(--xp-border, #c9d7e8); border-radius: 10px; font: inherit; font-size: 18px; font-weight: 800; text-align: center; }
+.of-items { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.of-item { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 36px; }
+.of-item em { font-style: normal; font-weight: 800; color: #b45309; }
+.of-item span { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.of-item b { color: var(--xp-primary, #0d63d8); }
+.of-item small { color: #5b6f89; }
+.of-item button { width: 36px; height: 36px; padding: 0; border: 0; background: transparent; color: #5b6f89; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.of-item button svg { width: 18px; height: 18px; }
+.of-note { color: #5b6f89; font-size: 12px; }
+.of-group { align-self: start; display: inline-flex; align-items: center; gap: 4px; min-height: 34px; padding: 0 8px; border: 1px dashed #9db4cf; border-radius: 9px; background: transparent; color: #33506f; font: inherit; font-size: 13px; cursor: pointer; }
+.of-group.is-on { border-color: var(--xp-primary, #0d63d8); background: #e3eeff; color: #0b3f6b; font-weight: 700; }
+.of-group svg { width: 15px; height: 15px; }
+.of-search-title { font-weight: 700; color: #33506f; font-size: 14px; }
+.of-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 8px; }
+.of-figures div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: #eaf1f8; color: #0b3f6b; }
+.of-figures div.is-good { background: #d8f5e8; color: #065f46; }
+.of-figures div.is-bad { background: #fde8e8; color: #b91c1c; }
+.of-figures small { font-size: 12px; }
+.of-figures b { font-size: 18px; text-align: right; }
+.of-warning { margin: 0; padding: 8px 10px; border-radius: 10px; background: #fff3d6; color: #92400e; font-weight: 700; font-size: 14px; }
+.of-price { color: #047857; font-size: 16px; }
+.of-report h3 small { margin-inline-start: auto; color: #047857; font-size: 16px; }
+.st-row.of-row { grid-template-columns: minmax(0, 1.6fr) 80px minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr); }
+
+/* ---------------------------------------------------------------- شاشة البيع */
+.pos-offer-badge { justify-self: start; width: fit-content; display: inline-flex; align-items: center; margin-inline-start: 6px; padding: 1px 10px; border-radius: 999px; background: #047857; color: #fff; font-size: 13px; font-weight: 800; line-height: 1.5; white-space: nowrap; }
+.pos-offers { direction: rtl; display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.pos-offer-row, .pos-offer-hint { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border-radius: 12px; }
+.pos-offer-row { background: #d8f5e8; border: 1px solid #34d399; color: #065f46; }
+.pos-offer-row svg, .pos-offer-hint svg, .pos-offers-today svg { width: 20px; height: 20px; flex: 0 0 auto; }
+.pos-offer-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 800; }
+.pos-offer-row strong { font-size: 19px; white-space: nowrap; }
+.pos-offer-hint { background: #fff7e0; border: 1px dashed #f59e0b; color: #7c3f00; }
+.pos-offer-hint > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow-wrap: anywhere; }
+.pos-offer-hint small { font-size: 14px; }
+.pos-offer-hint button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px; min-height: 42px; padding: 0 14px; border: 0; border-radius: 10px; background: #b45309; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+.pos-offers-today { direction: rtl; width: min(620px, calc(100% - 24px)); margin: 4px auto 12px; padding: 10px 14px; box-sizing: border-box; border: 1px solid #a7e3c9; border-radius: 14px; background: #f1fcf7; color: #065f46; }
+.pos-offers-today h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 16px; }
+.pos-offers-today ul { list-style: none; margin: 0; padding: 0; }
+.pos-offers-today li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; padding: 6px 0; border-top: 1px solid #d3f0e2; }
+.pos-offers-today li b, .pos-offers-today li span { min-width: 0; overflow-wrap: anywhere; }
+.pos-offers-today li span { grid-column: 1; color: #33506f; font-size: 14px; }
+.pos-offers-today li strong { grid-column: 2; grid-row: 1 / span 2; align-self: center; font-size: 19px; white-space: nowrap; }
+
+@media (max-width: 480px) {
+  .of-component { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .st-row.of-row { grid-template-columns: 1fr 1fr; }
+  .of-report .st-summary { grid-template-columns: 1fr 1fr; }
+}

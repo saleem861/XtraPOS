@@ -274,15 +274,78 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         return await ForCompanyAsync(match.CompanyId, cancellationToken);
     }
 
-    /// <summary>قبل ربط موبايل جديد: هل بقي مكان في حد الأجهزة؟</summary>
-    public async Task EnsureDeviceRoomAsync(CompanyCentral company, CancellationToken cancellationToken)
+    /// <summary>كل الشركات العاملة، كل مركز مرة واحدة (أحدث شركة عليه)، للبحث عن موظف أثبت رقم موبايله.</summary>
+    public async Task<IReadOnlyList<CompanyCentral>> CentralCompaniesAsync(CancellationToken cancellationToken)
     {
+        var ids = new List<Guid>();
+        try
+        {
+            await using var connection = await platform.OpenAsync(cancellationToken);
+            await using var command = new SqlCommand(
+                """
+                SELECT company.CompanyID
+                FROM dbo.Companies AS company
+                JOIN dbo.Licenses AS license ON license.LicenseID = company.LicenseID
+                WHERE license.Kind = N'Central' AND license.CentralServer IS NOT NULL
+                ORDER BY company.CreatedAt DESC;
+                """,
+                connection);
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) ids.Add(reader.GetGuid(0));
+        }
+        catch (PlatformException exception)
+        {
+            throw new CentralHostException(exception.Message, StatusCodes.Status503ServiceUnavailable);
+        }
+        catch (SqlException)
+        {
+            throw new CentralHostException(PlatformDatabase.Unavailable, StatusCodes.Status503ServiceUnavailable);
+        }
+
+        var companies = new List<CompanyCentral>();
+        foreach (var id in ids)
+        {
+            try
+            {
+                var company = await ForCompanyAsync(id, cancellationToken);
+                if (!companies.Any(other => PlatformRules.SameCentral(
+                        other.Central.Server, other.Central.Port, other.Central.DatabaseName,
+                        company.Central.Server, company.Central.Port, company.Central.DatabaseName)))
+                {
+                    companies.Add(company);
+                }
+            }
+            catch (CentralHostException exception) when (exception.Status != StatusCodes.Status503ServiceUnavailable)
+            {
+                // ترخيص منتهٍ أو موقوف: لا دخول لشركته.
+            }
+        }
+
+        return companies;
+    }
+
+    /// <summary>قبل ربط موبايل جديد: هل بقي مكان في حد الأجهزة؟</summary>
+    /// <param name="returning">جهاز يعود إلى نقطته السابقة: إن كان محسوباً من قبل فلا يحتاج مكاناً جديداً.</param>
+    public async Task EnsureDeviceRoomAsync(CompanyCentral company, CancellationToken cancellationToken, Guid? returning = null)
+    {
+        if (returning is Guid counted && await IsCountedAsync(company.CompanyId, counted, cancellationToken)) return;
         if (await UsedDevicesAsync(company.CompanyId, cancellationToken) < company.MaxDevices) return;
         await SyncSlotsAsync(company.CompanyId, cancellationToken, force: true);
         if (await UsedDevicesAsync(company.CompanyId, cancellationToken) >= company.MaxDevices)
         {
             throw new CentralHostException(DeviceLimitReached, StatusCodes.Status409Conflict);
         }
+    }
+
+    private async Task<bool> IsCountedAsync(Guid companyId, Guid deviceId, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = new SqlCommand(
+            $"SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = @company AND DeviceID = @device AND {LicenseSlots.CountedSql};",
+            connection);
+        command.Parameters.Add("@company", SqlDbType.UniqueIdentifier).Value = companyId;
+        command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = deviceId;
+        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) > 0;
     }
 
     private async Task<int> UsedDevicesAsync(Guid companyId, CancellationToken cancellationToken)
@@ -459,6 +522,12 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyDevices WHERE DeviceID = @device)
                 INSERT INTO dbo.CompanyDevices (DeviceID, CompanyID, BranchID, Kind, PosNumber, Name, LastSeenAt, LastSeenIp, SlotState)
                 VALUES (@device, @company, @branch, @kind, @pos, @name, SYSUTCDATETIME(), @address, N'Pending');
+            ELSE
+                -- عاد إلى نقطته السابقة (FollowerRelink): ما كان ملغى يُحسب من جديد عند أول دخول.
+                UPDATE dbo.CompanyDevices
+                SET IsActive = 1, LastSeenAt = SYSUTCDATETIME(), LastSeenIp = @address,
+                    SlotState = CASE WHEN IsActive = 1 AND SlotState = N'Used' THEN SlotState ELSE N'Pending' END
+                WHERE DeviceID = @device AND CompanyID = @company;
             IF NOT EXISTS (SELECT 1 FROM dbo.CompanyBranches WHERE CompanyID = @company AND BranchID = @branch)
                 INSERT INTO dbo.CompanyBranches (CompanyID, BranchID, Name) VALUES (@company, @branch, @branchName);
             """,

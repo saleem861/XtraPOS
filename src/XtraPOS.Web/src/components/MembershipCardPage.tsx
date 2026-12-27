@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { CardBarcode, MembershipCardFace, type WalletCardFace } from "./MembershipCardFace";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
 import { markCustomerPhone } from "../membership/customerApp";
-import { androidScanPath, androidStaffPath, inAndroidApp } from "../membership/androidApp";
+import { inAndroidApp } from "../membership/androidApp";
 import { createPasskey, passkeysSupported, readPasskey, walletOpenedKey } from "../membership/passkey";
 import { spacedCardNumber, walletCardLength } from "../membership/walletCard";
 import { cacheCardShell, checkOfflinePin, confirmOwner, makeOfflinePin, newCardSecret, offlineCode, offlineCodeSeconds, readCardPasswordId, readCardSecret, readOfflineCard, saveCardPasswordId, saveCardSecret, saveOfflineCard, type OfflinePin } from "../membership/offlineCard";
@@ -682,10 +682,7 @@ export function MembershipCardPage({ pathname }: { pathname: string }) {
       {hasApp ? (
         <button type="button" className="mcp-back" onClick={() => window.location.assign("/")}>العودة إلى التطبيق</button>
       ) : (
-        <>
-          {view.kind === "card" ? null : <button type="button" className="mcp-back" onClick={() => window.location.assign(androidScanPath)}>مسح رمز شاشة المحل</button>}
-          <button type="button" className="mcp-switch mcp-staff" onClick={() => window.location.assign(androidStaffPath)}>دخول الموظفين</button>
-        </>
+        <button type="button" className="mcp-switch mcp-staff" onClick={() => window.location.assign("/?apk=1")}>دخول الموظفين</button>
       )}
     </div>
   ) : null;

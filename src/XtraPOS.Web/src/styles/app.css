@@ -1276,6 +1276,30 @@ html.pos-pro-shell .topbar {
   }
 }
 
+/* شاشات البطاقات داخل الإعدادات (الإعدادات، التدقيق، المواقع، القيم الأولية): على الشاشات العريضة تملأ العرض
+   بأعمدة حسب المساحة بدل لوحة ضيقة بعمودين (.card أعلاه يحدّها بـ640px). الهاتف يبقى على phone.css. */
+html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav) {
+  width: 100%;
+}
+
+@media (min-width: 900px) {
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav {
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  }
+
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav > .home-nav-card {
+    height: auto;
+    max-height: none;
+    min-height: 140px;
+    padding: 20px;
+  }
+
+  html:not(.is-phone) .card:is(.settings-screen, .device-settings) > .home-nav strong {
+    font-size: 24px;
+    line-height: 1.35;
+  }
+}
+
 .app:has(.customers-menu) .topbar,
 .app:has(.home-menu) .topbar {
   position: relative;
@@ -6675,6 +6699,32 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 /* العناوين تلتف على سطرين لتضييق الأعمدة؛ اسم الصنف يأخذ باقي العرض ويلتف إذا طال. */
 .sales-review-table th { width: 1%; white-space: normal; line-height: 1.25; vertical-align: middle; }
 .sales-review-table th.is-name { width: auto; }
+/* رأس العمود زر ترتيب: الخلية كلها قابلة للضغط، والسهم ظاهر في العمود المرتَّب وخافت في غيره. */
+.sales-review-table th:has(> .sales-review-sort) { padding: 0; }
+.sales-review-sort {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 5px 6px 11px;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+  text-align: right;
+  cursor: pointer;
+}
+/* السهم في هامش الخلية حتى لا يعرّض الجدول (كان يخرج عن شاشة 1600). */
+.sales-review-sort svg { position: absolute; left: -3px; top: 50%; width: 15px; height: 15px; transform: translateY(-50%); stroke-width: 2.5; opacity: 0.6; }
+.sales-review-table th:has(> .sales-review-sort:hover) { background: #14558c; }
+.sales-review-sort:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.sales-review-table th:has(> .sales-review-sort.is-active),
+.sales-review-table th:has(> .sales-review-sort.is-active:hover) { background: #175cd3; }
+.sales-review-sort:hover svg,
+.sales-review-sort.is-active svg { opacity: 1; }
 .sales-review-table .is-name { min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 .sales-review-datetime span { display: block; line-height: 1.25; }
 .sales-review-datetime span + span { color: #475467; font-size: 0.9em; }
@@ -7179,7 +7229,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .drawer-grid article.drawer-card.is-focus { border-color: #0b3f6b; }
 .drawer-grid article.drawer-card input { background: #e3eefc; }
 .drawer-done { display: grid; place-items: center; gap: 12px; flex: 1; }
-.drawer-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.drawer-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .drawer-detail { padding: 16px; overflow: auto; }
 .drawer-detail > div { display: grid; gap: 12px; background: #fff; border-radius: 16px; padding: 16px; }
 .drawer-view { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(280px, 30%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 8px; padding: 8px; overflow: hidden; }
@@ -7772,6 +7822,8 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 }
 /* ربط موبايل برمز الشركة: اسم الشركة فوق دخول المدير */
 .follower-company { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+/* رابط بشكل زر («فتح واتساب» في دخول الموظف). */
+a.primary-button { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 
 /* الموبايل (الجهاز التابع وشاشة الدخول): شريط علوي واحد مضغوط، بلا رقم النسخة ولا التفاف. */
 @media (max-width: 600px) {
@@ -8537,7 +8589,7 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 .cash-expenses-add { flex: none; min-height: 52px; white-space: nowrap; font-size: 17px; font-weight: 800; }
 .cash-expenses-search { flex: 1 1 0; min-width: 0; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; background: #fff; font: inherit; font-size: 18px; }
 .cash-expenses-new { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
-.cash-expenses-new input, .cash-expenses-form input { width: 100%; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; font: inherit; font-size: 20px; }
+.cash-expenses-new input, .cash-expenses-form input, .cash-expenses-form select { width: 100%; box-sizing: border-box; min-height: 52px; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px 12px; font: inherit; font-size: 20px; }
 .cash-expenses-new .primary-button { min-height: 52px; min-width: 110px; font-size: 18px; font-weight: 800; }
 .cash-expenses-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; overflow: auto; align-content: start; padding: 2px; }
 .cash-expenses-tile { min-height: 60px; padding: 6px 10px; border: 2px solid #d5e1ee; border-radius: 14px; background: #fff; font: inherit; font-size: 17px; font-weight: 800; color: #14365c; cursor: pointer; }
@@ -8587,7 +8639,7 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 .profit-loss-figure strong { font-size: 24px; color: #14365c; }
 .profit-loss-figure small, .profit-loss-muted, .profit-loss-notes { color: #5b6b7f; }
 .staff-pay-missing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; background: #fff7e6; border: 1px solid #f0c36d; border-radius: 12px; }
-.staff-pay-types { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
+.staff-pay-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; border: 0; }
 .staff-pay-types legend { margin-bottom: 6px; font-weight: 700; }
 .staff-pay-types button { min-height: 48px; padding: 6px; background: #fff; border: 2px solid var(--line); border-radius: 12px; font: inherit; font-weight: 700; color: inherit; }
 .staff-pay-types button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
@@ -8661,7 +8713,6 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
 }
 
 .ai-warning,
-.ai-write,
 .ai-answer {
   display: grid;
   gap: 8px;
@@ -8671,25 +8722,10 @@ html.pos-fit-smart .pos-sidebar.pos-pro > .st-gauge .st-gauge-value { font-size:
   background: #fbfcfc;
 }
 
-.ai-write {
-  border-color: #e0b84a;
-  background: #fffaf0;
-}
-
 .ai-answer-text {
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.7;
-}
-
-.ai-write code {
-  display: block;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 13px;
-  background: #f1f3f3;
-  border-radius: 8px;
-  padding: 8px;
 }
 
 /* 14 ديسمبر: «مؤشر النمو» (اليوم والوردية) في الفراغ بين أزرار الإجراءات ولوحة الأرقام.
@@ -9459,3 +9495,28 @@ td .cash-transfer-split { display: block; font-size: 12px; font-weight: 600; }
   justify-content: flex-end;
 }
 .new-customer-actions.is-save-only .save-button { width: 220px; }
+
+/* تحقق الزبون برسالة واتساب منه (25 ديسمبر 2026). */
+.customer-whatsapp-button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; align-self: flex-start; height: 40px; margin-top: 8px; padding: 0 16px; border: 0; border-radius: 10px; background: #0f7a45; color: #fff; font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.customer-whatsapp-button svg { width: 18px; height: 18px; }
+.customer-whatsapp-dialog { align-items: center; max-height: calc(100dvh - 24px); overflow-y: auto; text-align: center; }
+.customer-whatsapp-dialog img { width: min(260px, 70vw, 45dvh); height: auto; }
+.customer-whatsapp-dialog .customer-whatsapp-code { font-size: 20px; font-weight: 800; letter-spacing: 1px; }
+.customer-whatsapp-status { color: #0b3f6b; font-weight: 700; }
+.customer-whatsapp-dialog .purchase-dialog-actions { align-self: stretch; }
+html.is-phone .customer-whatsapp-button { width: 100%; height: 48px; }
+
+/* «رسائل واتساب»: قائمة رسائل تلتف على الهاتف والشاشة العريضة. */
+.whatsapp-inbox-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.whatsapp-inbox-bar > span { flex: 1 1 140px; font-weight: 700; }
+.whatsapp-inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.whatsapp-inbox-list li { border: 1px solid #d9dee5; border-radius: 10px; padding: 10px 12px; background: #fff; min-width: 0; }
+.whatsapp-inbox-list li.is-new { border-color: #16a34a; background: #f0fdf4; }
+.whatsapp-inbox-list li.is-reply { border-color: #bfdbfe; background: #eff6ff; margin-inline-start: 24px; }
+.whatsapp-inbox-reply-open { margin-top: 8px; }
+.whatsapp-inbox-reply { display: grid; gap: 8px; margin-top: 8px; }
+.whatsapp-inbox-reply textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; border: 1px solid #cbd5e1; border-radius: 8px; resize: vertical; }
+.whatsapp-inbox-reply > div { display: flex; flex-wrap: wrap; gap: 8px; }
+.whatsapp-inbox-who { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.whatsapp-inbox-who time { margin-inline-start: auto; color: #64748b; font-size: 0.85em; }
+.whatsapp-inbox-list p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

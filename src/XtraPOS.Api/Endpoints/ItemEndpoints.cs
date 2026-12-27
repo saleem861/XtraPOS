@@ -19,6 +19,8 @@ public static class ItemEndpoints
         group.MapGet("/{id:guid}/edit-form", EditFormAsync);
         group.MapGet("/{id:guid}/full", FullAsync);
         group.MapPut("/{id:guid}/full", UpdateFullAsync);
+        group.MapGet("/{id:guid}/linked-units", LinkedUnitsAsync);
+        group.MapPut("/{id:guid}/linked-units/prices", SaveLinkedUnitPricesAsync);
         group.MapGet("/{id:guid}/image", ImageAsync);
         group.MapPut("/{id:guid}/image", SaveImageAsync);
         group.MapDelete("/{id:guid}/image", DeleteImageAsync);
@@ -135,6 +137,40 @@ public static class ItemEndpoints
 
         var name = string.IsNullOrWhiteSpace(user.FullName) ? user.DisplayName : user.FullName;
         return await ExecuteAsync(async () => Results.Ok(await edits.UpdateFullAsync(caller.Caller!, name, id, request, CanSeeCost(user), cancellationToken)));
+    }
+
+    private static async Task<IResult> LinkedUnitsAsync(HttpContext http, Guid id, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        var user = await auth.GetCurrentAsync(http, cancellationToken);
+        return user is null
+            ? Results.Unauthorized()
+            : await ExecuteAsync(async () => Results.Ok(await edits.ReadLinkedUnitsAsync(caller.Caller!, id, CanSeeCost(user), cancellationToken)));
+    }
+
+    private static async Task<IResult> SaveLinkedUnitPricesAsync(HttpContext http, Guid id, AuthService auth, ItemEditService edits, SaveLinkedUnitPricesRequest? request, CancellationToken cancellationToken)
+    {
+        var caller = await RequireViewAsync(http, auth, cancellationToken);
+        if (caller.Result is not null)
+        {
+            return caller.Result;
+        }
+
+        if (request is null)
+        {
+            return Results.BadRequest(new { message = "بيانات الأسعار غير مكتملة." });
+        }
+
+        return await ExecuteAsync(async () =>
+        {
+            await edits.SaveLinkedUnitPricesAsync(caller.Caller!, id, request, cancellationToken);
+            return Results.NoContent();
+        });
     }
 
     private static async Task<IResult> StockBranchesAsync(HttpContext http, AuthService auth, ItemEditService edits, CancellationToken cancellationToken)

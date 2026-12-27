@@ -60,6 +60,8 @@ public static class SalesInquiryEndpoints
         bool? modifiedOnly,
         int? skip,
         int? take,
+        string? sortBy,
+        bool? sortDescending,
         CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(http, auth, permissions, cancellationToken);
@@ -67,6 +69,7 @@ public static class SalesInquiryEndpoints
         var connectionString = connections.TryCreateBranchConnectionString();
         if (connectionString is null) return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         var seeEarns = CanSeeEarns(actor.User!);
+        var sort = SalesInquirySort.Parse(sortBy, sortDescending, seeEarns);
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         var options = await SafeOptionsAsync(http, connection, actor.Context!.BusinessId, cancellationToken);
@@ -92,7 +95,7 @@ public static class SalesInquiryEndpoints
                 {
                     try
                     {
-                        return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, selectedCode, cancellationToken);
+                        return await InquiryResultAsync(central, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, sort, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, true, branchName, selectedCode, cancellationToken);
                     }
                     catch (SqlException exception) when (!otherBranch)
                     {
@@ -119,7 +122,7 @@ public static class SalesInquiryEndpoints
 
         try
         {
-            return await InquiryResultAsync(connection, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, false, null, null, cancellationToken);
+            return await InquiryResultAsync(connection, actor.Context!, seeEarns, optionPayload, sumsOnly, skip, take, sort, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, false, null, null, cancellationToken);
         }
         catch (SqlException exception)
         {
@@ -127,7 +130,8 @@ public static class SalesInquiryEndpoints
         }
     }
 
-    private static async Task<IResult> InquiryResultAsync(
+    /// <summary>نتيجة البحث من قاعدة واحدة (الفرع أو المركز). عامة ليختبرها SalesInquirySortTests على قاعدة حقيقية.</summary>
+    public static async Task<IResult> InquiryResultAsync(
         SqlConnection connection,
         PosDeviceContext context,
         bool seeEarns,
@@ -135,6 +139,7 @@ public static class SalesInquiryEndpoints
         bool? sumsOnly,
         int? skip,
         int? take,
+        SalesInquirySort? sort,
         bool? useDate, string? dateFrom, string? dateTo,
         bool? useTime, string? timeFrom, string? timeTo,
         bool? useStation, int? stationNumber,
@@ -181,6 +186,11 @@ public static class SalesInquiryEndpoints
         if (sumsOnly == true)
         {
             lines = [];
+        }
+        else if (sort is not null)
+        {
+            // الترتيب على كل النتائج معاً (VellPOS والأرشيف القديم)، لا على الصفحة الظاهرة وحدها.
+            lines = await SortedLinesAsync(connection, filter, legacyTotal > 0 ? legacyFilter : null, sort, seeEarns, shape, pageSkip, pageTake, cancellationToken);
         }
         else
         {
@@ -244,6 +254,8 @@ public static class SalesInquiryEndpoints
         bool? useClass,
         string? classifications,
         bool? modifiedOnly,
+        string? sortBy,
+        bool? sortDescending,
         CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(http, auth, permissions, cancellationToken);
@@ -256,6 +268,7 @@ public static class SalesInquiryEndpoints
         }
 
         var seeEarns = CanSeeEarns(actor.User!);
+        var sort = SalesInquirySort.Parse(sortBy, sortDescending, seeEarns);
         await using var connection = new SqlConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         var options = await SafeOptionsAsync(http, connection, actor.Context!.BusinessId, cancellationToken);
@@ -283,7 +296,9 @@ public static class SalesInquiryEndpoints
             var shape = await LoadShapeAsync(source, cancellationToken);
             filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, centralScope ? branchName : null, centralScope ? exportCode : null);
             (total, _, _) = await SummariesAsync(source, filter, false, shape, cancellationToken);
-            lines = await LinesAsync(source, filter, seeEarns, shape, 0, ExportCap, cancellationToken);
+            lines = sort is null
+                ? await LinesAsync(source, filter, seeEarns, shape, 0, ExportCap, cancellationToken)
+                : await SortedLinesAsync(source, filter, null, sort, seeEarns, shape, 0, ExportCap, cancellationToken);
         }
         catch (SqlException exception)
         {
@@ -507,7 +522,8 @@ public static class SalesInquiryEndpoints
         return (reader.GetInt32(0), reader.GetDecimal(1), seeEarns && !reader.IsDBNull(2) ? reader.GetDecimal(2) : null);
     }
 
-    private static async Task<List<InquiryLine>> LinesAsync(SqlConnection connection, Filter filter, bool seeEarns, SaleShape shape, int skip, int take, CancellationToken cancellationToken)
+    /// <summary>أعمدة سطر البيع بلا ترقيم ولا مصدر، مشتركة بين العرض العادي والعرض المرتَّب.</summary>
+    private static string LineColumns(SaleShape shape)
     {
         var original = shape.ReferenceBase ? "COALESCE(line.ReferenceBasePrice, line.UnitPrice)" : "line.UnitPrice";
         var customer = shape.FinalPrice ? "COALESCE(line.FinalSellingPrice, line.UnitPrice)" : "line.UnitPrice";
@@ -525,22 +541,60 @@ public static class SalesInquiryEndpoints
         var modified = shape.PriceOverride
             ? "CASE WHEN line.PriceOverrideMode <> N'None' THEN 1 ELSE 0 END"
             : "CAST(0 AS int)";
-        await using var rows = new SqlCommand(SalesInquiryLocal.Page(
-            "SELECT sale.SaleID, sale.SaleNumber, line.ItemNumberSnapshot, line.ItemNameSnapshot, line.Quantity, "
+        return "SELECT sale.SaleID, sale.SaleNumber, line.ItemNumberSnapshot, line.ItemNameSnapshot, line.Quantity, "
             + original + " AS OriginalPrice, " + customer + " AS CustomerPrice, line.UnitPrice, "
             + unitCost + " AS UnitCost, line.LineTotal, " + lineCost + " AS LineCost, " + earn + " AS LineEarn, "
             + "sale.CompletedAt, customer.Name, customer.CustomerNumber, COALESCE(cashier.DisplayName, N'') AS CashierName, COALESCE(station.StationNumber, 0) AS StationNumber, "
-            + modified + " AS PriceModified, " + unitProfit + " AS UnitProfit, ROW_NUMBER() OVER (ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC, line.LineNumber) AS RowNum "
+            + modified + " AS PriceModified, " + unitProfit + " AS UnitProfit";
+    }
+
+    private static async Task<List<InquiryLine>> LinesAsync(SqlConnection connection, Filter filter, bool seeEarns, SaleShape shape, int skip, int take, CancellationToken cancellationToken)
+    {
+        await using var rows = new SqlCommand(SalesInquiryLocal.Page(
+            LineColumns(shape) + ", ROW_NUMBER() OVER (ORDER BY sale.CompletedAt DESC, sale.SaleNumber DESC, line.LineNumber) AS RowNum "
             + Source(shape) + filter.Where), connection);
         rows.Parameters.Add(new SqlParameter("@skip", SqlDbType.Int) { Value = skip });
         rows.Parameters.Add(new SqlParameter("@take", SqlDbType.Int) { Value = take });
         foreach (var parameter in Clone(filter.Parameters)) rows.Parameters.Add(parameter);
+        return await ReadLinesAsync(rows, seeEarns, cancellationToken);
+    }
+
+    /// <summary>
+    /// صفحة مرتَّبة بعمود اختاره المستخدم. مع الأرشيف القديم يُجمع المصدران ثم يُرتَّبان معاً.
+    /// </summary>
+    private static async Task<List<InquiryLine>> SortedLinesAsync(SqlConnection connection, Filter filter, (string Where, List<SqlParameter> Parameters)? legacy, SalesInquirySort sort, bool seeEarns, SaleShape shape, int skip, int take, CancellationToken cancellationToken)
+    {
+        var source = LineColumns(shape) + ", CAST(0 AS int) AS IsLegacy, CAST(line.LineNumber AS bigint) AS LineOrder " + Source(shape) + filter.Where;
+        if (legacy is { } archive) source += "\nUNION ALL\n" + LegacySalesInquiry.SortableColumns + "\n" + LegacySalesInquiry.From + archive.Where;
+        await using var rows = new SqlCommand(SalesInquiryLocal.Page(
+            "SELECT merged.*, ROW_NUMBER() OVER (ORDER BY " + sort.OrderBy("merged") + ") AS RowNum FROM (" + source + ") AS merged"), connection)
+        {
+            CommandTimeout = 120,
+        };
+        rows.Parameters.Add(new SqlParameter("@skip", SqlDbType.Int) { Value = skip });
+        rows.Parameters.Add(new SqlParameter("@take", SqlDbType.Int) { Value = take });
+        foreach (var parameter in Clone(filter.Parameters)) rows.Parameters.Add(parameter);
+        if (legacy is { } used)
+        {
+            foreach (var parameter in Clone(used.Parameters)) rows.Parameters.Add(parameter);
+        }
+
+        var lines = await ReadLinesAsync(rows, seeEarns, cancellationToken, legacyFlag: 19);
+        // أوقات الأرشيف محلية؛ تُحوَّل هنا كما في العرض العادي.
+        var zone = BusinessZone();
+        foreach (var line in lines.Where(line => line.legacy)) line.completedAt = LegacySalesInquiry.LocalToUtc(line.completedAt, zone);
+        return lines;
+    }
+
+    private static async Task<List<InquiryLine>> ReadLinesAsync(SqlCommand rows, bool seeEarns, CancellationToken cancellationToken, int? legacyFlag = null)
+    {
         var lines = new List<InquiryLine>();
         await using var reader = await rows.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             lines.Add(new InquiryLine
             {
+                legacy = legacyFlag is int flag && reader.GetInt32(flag) == 1,
                 saleId = reader.GetGuid(0),
                 saleNumber = reader.GetInt64(1),
                 itemNumber = reader.GetString(2),
@@ -1307,7 +1361,7 @@ public static class SalesInquiryEndpoints
         public decimal? cost { get; init; }
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public decimal? earn { get; init; }
-        public DateTime? completedAt { get; init; }
+        public DateTime? completedAt { get; set; }
         public string? customerName { get; init; }
         public string? customerNumber { get; init; }
         public string cashier { get; init; } = "";

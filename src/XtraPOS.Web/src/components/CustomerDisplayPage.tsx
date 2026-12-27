@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { customerDisplayChannel, THANKS_SECONDS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
+import { customerDisplayChannel, THANKS_SECONDS, VERIFY_STALE_MS, WELCOME_MS, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
 import { fillCustomerScreen } from "../customerDisplay/posWindowPlacement";
 import { membershipDisplayUpdate } from "../membership/membershipDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
@@ -17,20 +17,37 @@ export function CustomerDisplayPage() {
   const [wifi, setWifi] = useState<{ qr: string; ssid: string } | null>(null);
   // رمز بطاقة العضوية لنقطة البيع (قرار المالك 19 ديسمبر 2026: البطاقة فقط، ولا رمز لحساب Google/Apple):
   // يبقى ظاهراً في كل المراحل إلا شاشة الشكر، ويتجدد كل دقيقة، وتظهر عليه علامة النجاح عند التحقق.
-  const [member, setMember] = useState<{ qr: string; verified: boolean } | null>(null);
+  const [member, setMember] = useState<{ qr: string; verified: boolean; whatsApp?: boolean } | null>(null);
   // الرمز نفسه بحجم أكبر لعرض «ربط الحساب».
   const [cardQr, setCardQr] = useState("");
   // «ربط الحساب»: البائع ضغط الزر لزبون بلا عضوية، فيظهر رمز الربط كبيراً مع عبارة تشجيع حتى يربط أو يخفيه البائع.
   const [linkOffer, setLinkOffer] = useState(false);
+  // ترحيب كبير لحظة وصول رسالة الزبون (قرار المالك 25 ديسمبر 2026): يظهر لحظات ويختفي وحده.
+  const [welcome, setWelcome] = useState<{ name: string; at: number } | null>(null);
+
+  // رمز واتساب لتحقق زبون جديد أو زبون يُعدَّل: يملأ الشاشة حتى يتحقق الزبون أو يغلق الموظف النافذة.
+  const [verify, setVerify] = useState<{ qr: string; at: number } | null>(null);
 
   useEffect(() => {
     document.title = "شاشة الزبون";
     const channel = new BroadcastChannel(customerDisplayChannel);
-    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean }>) => {
+    channel.onmessage = (event: MessageEvent<{ type?: string; state?: CustomerDisplayState; qr?: string; ssid?: string; verified?: boolean; card?: string; link?: boolean; whatsApp?: boolean; name?: string; reload?: boolean }>) => {
+      if (event.data?.type === "close") {
+        window.close();
+        // ما زلنا هنا بعد لحظة: المتصفح رفض الإغلاق (نافذة فتحها المستخدم بنفسه).
+        if (event.data.reload) window.setTimeout(() => window.location.reload(), 500);
+        return;
+      }
       if (event.data?.type === "member") {
-        setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified) } : null);
+        setMember(event.data.qr ? { qr: event.data.qr, verified: Boolean(event.data.verified), whatsApp: Boolean(event.data.whatsApp) } : null);
         setCardQr(event.data.card ?? "");
         setLinkOffer(Boolean(event.data.link));
+      }
+      if (event.data?.type === "verify") setVerify(event.data.qr ? { qr: event.data.qr, at: Date.now() } : null);
+      if (event.data?.type === "welcome") {
+        const name = (event.data.name ?? "").trim();
+        // الاسم يصل بعد الترحيب بلحظة: يُكمَّل على الترحيب الظاهر ولا تبدأ مدته من جديد.
+        setWelcome((current) => current && Date.now() - current.at < WELCOME_MS ? { name: name || current.name, at: current.at } : { name, at: Date.now() });
       }
       if (event.data?.type === "state" && event.data.state) setState(event.data.state);
       if (event.data?.type === "wifi") setWifi(event.data.qr ? { qr: event.data.qr, ssid: event.data.ssid ?? "" } : null);
@@ -118,6 +135,18 @@ export function CustomerDisplayPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!welcome) return;
+    const timer = window.setTimeout(() => setWelcome(null), Math.max(0, welcome.at + WELCOME_MS - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [welcome]);
+
+  useEffect(() => {
+    if (!verify) return;
+    const timer = window.setTimeout(() => setVerify(null), VERIFY_STALE_MS);
+    return () => window.clearTimeout(timer);
+  }, [verify]);
+
   const shown: CustomerDisplayState = state.phase === "thanks" && now - state.at > THANKS_SECONDS * 1000
     ? { phase: "idle", business: state.business, branch: state.branch, memberQr: "" }
     : state;
@@ -132,6 +161,13 @@ export function CustomerDisplayPage() {
       {shown.phase === "payment" ? <Payment state={shown} codes={codes} /> : null}
       {shown.phase === "deferred" ? <Deferred state={shown} codes={codes} /> : null}
       {shown.phase === "thanks" ? <Thanks state={shown} /> : null}
+      {welcome ? (
+        <div className="cd-welcome" role="status" aria-label="ترحيب بالزبون">
+          <span className="cd-welcome-mark" aria-hidden="true">✓</span>
+          <h2>أهلًا وسهلًا</h2>
+          {welcome.name ? <strong>{welcome.name}</strong> : null}
+        </div>
+      ) : null}
       {membership ? (
         <div className="cd-member" role="dialog" aria-label="رمز العضوية">
           {membership.status === "Verified"
@@ -148,8 +184,8 @@ export function CustomerDisplayPage() {
             <img src={cardQr} alt="رمز ربط العضوية" width={360} height={360} />
             <span className="cd-link-arrow is-right" aria-hidden="true">◀</span>
           </div>
-          <p>امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة</p>
-          <p className="cd-link-cheer">بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار</p>
+          <p>{member?.whatsApp ? "امسح الرمز بكاميرا هاتفك ثم اضغط إرسال في واتساب" : "امسح الرمز بكاميرا هاتفك وفعّل بطاقتك بلمسة بصمة"}</p>
+          <p className="cd-link-cheer">{member?.whatsApp ? "رسالة واحدة: خصمك وعروضك في كل زيارة، بلا انتظار" : "بطاقتك على هاتفك: خصمك وعروضك في كل زيارة، بلا انتظار"}</p>
           {/* رمز الإنترنت يبقى ظاهراً: الزبون قد يحتاجه ليتصل ثم يمسح رمز الربط. */}
           {wifi ? (
             <div className="cd-code is-wifi cd-link-wifi">
@@ -161,6 +197,17 @@ export function CustomerDisplayPage() {
               </div>
             </div>
           ) : null}
+        </div>
+      ) : null}
+      {verify ? (
+        <div className="cd-member cd-link cd-verify" role="dialog" aria-label="التحقق بالواتساب">
+          <h2>تحقق من رقمك بالواتساب</h2>
+          <div className="cd-link-target">
+            <span className="cd-link-arrow is-left" aria-hidden="true">▶</span>
+            <img src={verify.qr} alt="رمز التحقق بالواتساب للزبون" />
+            <span className="cd-link-arrow is-right" aria-hidden="true">◀</span>
+          </div>
+          <p>امسح الرمز بكاميرا هاتفك، ثم اضغط إرسال في واتساب</p>
         </div>
       ) : null}
       {!fullscreen ? (
@@ -185,7 +232,7 @@ function Bar({ business, branch, customerName }: { business: string; branch: str
 }
 
 interface DisplayCodes {
-  member: { qr: string; verified: boolean } | null;
+  member: { qr: string; verified: boolean; whatsApp?: boolean } | null;
   wifi: { qr: string; ssid: string } | null;
 }
 
@@ -196,10 +243,10 @@ function Codes({ codes, large = false }: { codes: DisplayCodes; large?: boolean 
     <div className={large ? "cd-codes is-large" : "cd-codes"}>
       {codes.member ? (
         <div className={codes.member.verified ? "cd-code is-verified" : "cd-code"}>
-          <img src={codes.member.qr} alt="رمز بطاقة العضوية" />
+          <img src={codes.member.qr} alt={codes.member.whatsApp ? "رمز التحقق بالواتساب" : "رمز بطاقة العضوية"} />
           <div>
-            <strong>{codes.member.verified ? "تم التحقق ✓" : "بطاقة العضوية"}</strong>
-            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : "امسح الرمز وابصم لفتح بطاقتك"}</span>
+            <strong>{codes.member.verified ? "تم التحقق ✓" : codes.member.whatsApp ? "عضويتك بالواتساب" : "بطاقة العضوية"}</strong>
+            <span>{codes.member.verified ? "أسعار عضويتك مفعّلة" : codes.member.whatsApp ? "امسح الرمز واضغط إرسال" : "امسح الرمز وابصم لفتح بطاقتك"}</span>
           </div>
         </div>
       ) : null}
@@ -261,6 +308,9 @@ function Sale({ state, codes }: { state: Extract<CustomerDisplayState, { phase: 
           <dl className="cd-facts">
             <div><dt>عدد القطع</dt><dd>{state.pieces}</dd></div>
             {hasDiscount ? <div className="cd-discount-row"><dt>الخصم</dt><dd className="cd-discount">− {state.discount} ₪</dd></div> : null}
+            {(state.offers ?? []).map((offer) => (
+              <div key={offer.name} className="cd-offer-row"><dt>عرض</dt><dd>{offer.name}{offer.count > 1 ? ` × ${offer.count}` : ""}</dd></div>
+            ))}
           </dl>
           <div className="cd-due">
             <span>المطلوب</span>

@@ -3,7 +3,7 @@
 العميل: `https://app.vellpos.com/account` · المالك وموظفو المبيعات: `https://app.vellpos.com/vendor`
 
 البوابة مغلقة افتراضياً (`Subscriptions__Enabled=false`): لا تسجيل ولا دفع ولا مهام خلفية. التراخيص الحالية تعمل كما هي.
-كل البيانات في قاعدة المنصّة `XtraPOS_Platform` (ترحيل `005_Subscriptions`، إضافة فقط). لا تتغير قواعد المحلات.
+كل البيانات في قاعدة المنصّة `XtraPOS_Platform` (ترحيل `007_Subscriptions`، إضافة فقط). لا تتغير قواعد المحلات.
 
 ## ما يلزم من كل خدمة
 

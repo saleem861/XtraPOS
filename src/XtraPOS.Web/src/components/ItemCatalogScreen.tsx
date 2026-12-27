@@ -84,12 +84,14 @@ export function ItemCatalogScreen({ client, onHome, debounceMs = 300, onQuickIte
   if (selectedId && formClient) {
     return (
       <ItemCreateScreen
+        key={selectedId}
         mode="edit"
         itemId={selectedId}
         client={formClient}
         catalog={client}
         canManageLists={canManageLists}
         canCorrectQuantity={canCorrectQuantity}
+        onOpenItem={setSelectedId}
         onBack={() => setSelectedId(null)}
       />
     );

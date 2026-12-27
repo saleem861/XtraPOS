@@ -151,8 +151,14 @@ public sealed record CentralFollowerRoute(
             "/api/staff-audit",
             // «الدوام»: دخول الموظف وخروجه على المركز (الترحيل 092).
             "/api/attendance",
+            // «مهامي اليومية»: على المركز (الترحيل 099).
+            "/api/daily-tasks",
+            // «الرواتب والمستحقات» و«مستحقاتي»: على المركز (الترحيل 103).
+            "/api/payroll",
             // «أهداف البائعين» و«ملاحظات الزبائن»: على المركز أصلاً (الترحيل 088).
             "/api/seller-targets",
+            // «العروض والحزم»: على المركز (الترحيل 096).
+            "/api/offers",
             "/api/customer-feedback",
             // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
             "/api/pos/credit-sales",
@@ -164,6 +170,8 @@ public sealed record CentralFollowerRoute(
             // التحقق من العضوية بالـQR أثناء البيع: الطلب على مركز الشركة، وصفحة الزبون تكمله عليه.
             "/api/pos/membership-verifications",
             "/api/pos/membership-counter",
+            // دخول الزبون برسالة واتساب: البحث عنه وربط رقمه على مركز الشركة.
+            "/api/pos/whatsapp-entry",
             // «تحديث الأسعار»: الحاسوب التابع يقرأ أسعار المركز مباشرة، فلا شيء يُسحب (جواب فوري).
             "/api/central/refresh-prices",
         ];

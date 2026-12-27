@@ -63,6 +63,22 @@ public static class PurchaseRules
 
     public static decimal LineTotal(decimal quantity, decimal unitCost) => Round4(quantity * unitCost);
 
+    /// <summary>
+    /// إجمالي السطر: ما كتبه المستخدم يثبت كما هو (150 لا 149.9999)، والتكلفة هي المقرّبة منه.
+    /// يُقبل فقط إن طابق الكمية × التكلفة ضمن فرق تقريب التكلفة إلى 4 خانات، وإلا يُحسب منهما.
+    /// </summary>
+    public static decimal LineTotal(decimal quantity, decimal unitCost, decimal? typedTotal)
+    {
+        var computed = LineTotal(quantity, unitCost);
+        if (typedTotal is not decimal typed || Math.Abs(typed) > MaxQuantity * MaxCost)
+        {
+            return computed;
+        }
+
+        var total = Round4(typed);
+        return Math.Abs(total - computed) <= (Math.Abs(quantity) + 1m) * 0.0001m ? total : computed;
+    }
+
     public static void ValidateLine(decimal? quantity, decimal? unitCost, string itemNumber)
     {
         // الكمية السالبة = مرتجع للتاجر (كما في النظام القديم، قرار المالك 19 ديسمبر 2026). الصفر وحده ممنوع.

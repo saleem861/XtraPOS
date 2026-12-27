@@ -52,7 +52,8 @@ public static class SalesTargetEndpoints
         SellerAsync(http, auth, permissions, actor => targets.ProgressAsync(actor, cancellationToken), cancellationToken);
 
     private static Task<IResult> ReportAsync(DateOnly? from, DateOnly? to, HttpContext http, AuthService auth, PermissionService permissions, SalesTargetsService targets, CancellationToken cancellationToken) =>
-        LeadAsync(http, auth, permissions, (actor, _) => targets.ReportAsync(actor, from, to, cancellationToken), cancellationToken);
+        LeadAsync(http, auth, permissions, async (actor, _) => await targets.ReportAsync(
+            actor, from, to, cancellationToken, EffectivePermissions.CanSeeProfit(await permissions.GetPermissionCodesAsync(actor.UserId, cancellationToken))), cancellationToken);
 
     private static Task<IResult> CreateFeedbackAsync(SalesTargetsService.FeedbackRequest? body, HttpContext http, AuthService auth, PermissionService permissions, SalesTargetsService targets, CancellationToken cancellationToken) =>
         SellerAsync(http, auth, permissions, actor => targets.CreateFeedbackAsync(actor, body ?? new(), cancellationToken), cancellationToken);
@@ -98,7 +99,7 @@ public static class SalesTargetEndpoints
         return LeadKind(codes, current.Roles.Select(role => (role.RoleCode, role.RoleName)));
     }
 
-    private static async Task<IResult> LeadAsync(
+    internal static async Task<IResult> LeadAsync(
         HttpContext http, AuthService auth, PermissionService permissions, Func<PosDeviceContext, bool, Task<object>> action, CancellationToken cancellationToken)
     {
         var current = await auth.GetCurrentAsync(http, cancellationToken);
@@ -110,7 +111,7 @@ public static class SalesTargetEndpoints
         return await RunAsync(() => action(actor, lead.Value));
     }
 
-    private static async Task<IResult> SellerAsync(
+    internal static async Task<IResult> SellerAsync(
         HttpContext http, AuthService auth, PermissionService permissions, Func<PosDeviceContext, Task<object>> action, CancellationToken cancellationToken)
     {
         var current = await auth.GetCurrentAsync(http, cancellationToken);

@@ -121,6 +121,8 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
   const loadToken = useRef(0);
 
   const invoices = useMemo(() => statement?.invoices ?? [], [statement]);
+  // العرض من الأحدث إلى الأقدم، أما التوزيع التلقائي فيبقى على ترتيب الخادم (الأقدم أولاً).
+  const newestInvoices = useMemo(() => [...invoices].reverse(), [invoices]);
   const allocNumbers = useMemo(() => {
     const result: Record<string, number> = {};
     for (const [id, text] of Object.entries(alloc)) result[id] = parseAmount(text) ?? 0;
@@ -610,7 +612,7 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
                         </tr>
                       </thead>
                       <tbody>
-                        {statement.invoices.map((invoice) => {
+                        {newestInvoices.map((invoice) => {
                           const text = alloc[invoice.invoiceId];
                           const checked = text !== undefined;
                           const problem = checked && text.trim() ? allocationError(text, invoice.remaining) : "";

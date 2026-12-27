@@ -1,0 +1,91 @@
+/* «الدفعات» (الفواتير والتجار): جدول على الشاشات العريضة، وبطاقات على الموبايل. الهيكل من employeeCashErrors.css. */
+.payment-register .cash-errors-cards { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.payment-register .cash-errors-cards article.is-upcoming strong { color: #b54708; }
+.payment-register .cash-errors-cards article.is-outside { background: #f8fafc; box-shadow: none; }
+.payment-register .cash-errors-cards article.is-outside strong { color: #475467; }
+.payment-register .cash-errors-filters input:disabled { opacity: 0.6; }
+.payment-register .payment-register-amount input { min-width: 0; width: 110px; }
+
+.payment-register-kind,
+.payment-register-state {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: #eef4fb;
+  color: #14365c;
+}
+.payment-register-kind.is-supplier { background: #f0f9ff; color: #026aa2; }
+.payment-register-kind.is-expense { background: #fff4e5; color: #8a4b00; }
+.payment-register-kind.is-refund { background: #fdecea; color: #b42318; }
+.payment-register-kind.is-budget,
+.payment-register-kind.is-transfer { background: #f2f4f7; color: #475467; }
+.payment-register-state.is-paid,
+.payment-register-state.is-due { background: #dcfae6; color: #067647; }
+.payment-register-state.is-upcoming { background: #fef0c7; color: #93370d; }
+.payment-register-state.is-cancelled { background: #fee4e2; color: #b42318; }
+
+.payment-register-date { white-space: nowrap; }
+.payment-register-party { font-weight: 700; color: #14365c; overflow-wrap: anywhere; }
+.payment-register-party small { font-weight: 400; }
+.payment-register-table tr.is-internal td { background: #f8fafc; }
+.payment-register tr.is-cancelled .cash-errors-amount,
+.payment-register-item.is-cancelled .cash-errors-amount { color: #667085; text-decoration: line-through; }
+
+.payment-register-list { display: none; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.payment-register-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #d5e1ee;
+  border-inline-start: 5px solid #98a2b3;
+  border-radius: 12px;
+  background: #fff;
+  color: #14365c;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.payment-register-item.is-supplier { border-inline-start-color: #0086c9; }
+.payment-register-item.is-expense { border-inline-start-color: #f79009; }
+.payment-register-item.is-refund { border-inline-start-color: #d92d20; }
+.payment-register-item.is-internal { background: #f8fafc; }
+.payment-register-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.payment-register-line b:first-child { min-width: 0; overflow-wrap: anywhere; }
+.payment-register-line .cash-errors-amount { font-size: 19px; }
+.payment-register-cheque { font-weight: 700; overflow-wrap: anywhere; }
+.payment-register-item small { color: #5c6d7c; }
+.payment-register-empty { padding: 16px; border: 1px solid #d5e1ee; border-radius: 12px; background: #fff; text-align: center; color: #5c6d7c; }
+
+@media (max-width: 1100px) {
+  .payment-register .cash-errors-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .payment-register-table { display: none; }
+  .payment-register-list { display: flex; }
+  .payment-register .cash-errors-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .payment-register .cash-errors-cards article.is-net { grid-column: 1 / -1; }
+  .payment-register .cash-errors-filters label { flex: 1 1 100%; justify-content: space-between; }
+  .payment-register .cash-errors-filters label.payment-register-half { flex: 1 1 40%; }
+  .payment-register .cash-errors-filters input,
+  .payment-register .cash-errors-filters select,
+  .payment-register .payment-register-half .date-input { flex: 1 1 auto; width: 100%; min-width: 0; }
+  .payment-register .cash-errors-presets,
+  .payment-register .cash-errors-tools { flex-wrap: wrap; margin-inline-start: 0; }
+}
+html.is-phone .payment-register-table { display: none; }
+html.is-phone .payment-register-list { display: flex; }
+html.is-phone .payment-register .cash-errors-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+html.is-phone .payment-register .cash-errors-cards article.is-net { grid-column: 1 / -1; }
+html.is-phone .payment-register .cash-errors-presets,
+html.is-phone .payment-register .cash-errors-tools { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
+html.is-phone .payment-register .cash-errors-presets button,
+html.is-phone .payment-register .cash-errors-tools button { flex: 1 1 40%; justify-content: center; min-height: 44px; }
+/* تفاصيل الدفعة على الموبايل: الاسم والقيمة في سطر واحد، فتظهر الأزرار بلا تمرير طويل. */
+html.is-phone .payment-register .ledger-entry-details > div { grid-template-columns: 105px minmax(0, 1fr); }
+html.is-phone .payment-register .ledger-entry-details dd { overflow-wrap: anywhere; }

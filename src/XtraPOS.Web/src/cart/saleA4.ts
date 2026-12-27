@@ -1,5 +1,6 @@
 import { multiplyDecimals, subtractDecimals } from "./decimal";
 import type { CartDraft, CartLine } from "./model";
+import { offerReceiptLines } from "./offers";
 import { cartTotals, originalCartTotal } from "./model";
 
 export interface A4Line {
@@ -48,7 +49,10 @@ export function buildA4Document(input: {
     customerName: input.customerName || "زبون عادي",
     when: (input.when ?? new Date()).toLocaleString("ar-EG", { timeZone: "Asia/Hebron" }),
     reference: input.cart.heldSaleId ? `مسودة ${input.cart.heldSaleId.slice(0, 8)}` : null,
-    lines: input.cart.lines.map(toLine),
+    lines: [
+      ...input.cart.lines.map(toLine),
+      ...offerReceiptLines(input.cart).map((line) => ({ ...line, number: "", discount: "" })),
+    ],
     itemCount: totals.lineCount,
     discountTotal: discount,
     total: totals.total,

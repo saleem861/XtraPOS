@@ -3,7 +3,7 @@ import { deviceHeaders, SetupClientError } from "./client";
 import { BACKGROUND_HEADER } from "../components/waitingActivity";
 
 /** «أهداف البائعين» و«ملاحظات الزبائن» (المالك 19 ديسمبر 2026). */
-export type TargetMetric = "ItemQty" | "SalesTotal" | "MemberLink" | "MemberRegister" | "CustomerNotes" | "DrawerMatch";
+export type TargetMetric = "ItemQty" | "SalesTotal" | "MemberLink" | "MemberRegister" | "CustomerNotes" | "DrawerMatch" | "OfferCount";
 export type TargetScope = "Shift" | "Employee";
 export type TargetShift = "Morning" | "Evening" | "All";
 
@@ -14,6 +14,7 @@ export const METRICS: { id: TargetMetric; label: string; hint: string }[] = [
   { id: "MemberRegister", label: "تسجيل عضوية زبائن", hint: "عدد الزبائن الجدد المسجلين بعضوية" },
   { id: "CustomerNotes", label: "تسجيل ملاحظات من الزبائن", hint: "عدد الملاحظات المطلوب تقييدها" },
   { id: "DrawerMatch", label: "صحة عد الجرار", hint: "عدد مرات صحة العد" },
+  { id: "OfferCount", label: "عدد العروض المبيوعة", hint: "عدد الحزم المبيوعة (بعد خصم المرتجع)" },
 ];
 
 export const SHIFTS: { id: TargetShift; label: string }[] = [
@@ -53,6 +54,8 @@ export interface TargetsConfig {
   eveningStart: string;
   targets: SalesTarget[];
   employees: TargetEmployee[];
+  /** العروض العاملة أو القادمة، لهدف «عدد العروض المبيوعة». */
+  offers?: { offerId: string; name: string; startDate: string; endDate: string }[];
 }
 
 export interface TargetDraft {
@@ -62,6 +65,7 @@ export interface TargetDraft {
   userId: string | null;
   metric: TargetMetric;
   itemId: string | null;
+  offerId?: string | null;
   targetValue: number;
   startDate: string;
   endDate: string;
@@ -101,6 +105,9 @@ export interface ReportRow {
   userName: string | null;
   target: number;
   actual: number;
+  /** لهدف العروض فقط: مبيعات العروض وربحها (الربح مع صلاحية «مشاهدة الأرباح»). */
+  offerSales?: number | null;
+  offerProfit?: number | null;
   percent: number;
   achieved: boolean;
 }

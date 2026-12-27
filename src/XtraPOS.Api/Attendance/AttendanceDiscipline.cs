@@ -42,9 +42,10 @@ public static class AttendanceDiscipline
         int? actual = completed.Count == 0 ? (int?)null
             : Math.Max(0, completed.Sum(period => AttendanceRules.MinutesBetween(Rounded(period.InAt, settings), Rounded(period.OutAt!.Value, settings))) - rested);
 
+        var bound = settings.On(AttendanceSettings.MustPunch);
         var late = 0;
         var early = 0;
-        if (periods.Count > 0 && start is DateTime opening && end is DateTime closing)
+        if (bound && periods.Count > 0 && start is DateTime opening && end is DateTime closing)
         {
             var arrived = Rounded(periods.Min(period => period.InAt), settings);
             // ضمن السماح: لا تأخير. بعده: التأخير من بداية الدوام كاملاً.
@@ -57,8 +58,8 @@ public static class AttendanceDiscipline
         return new(
             employee, name, branch, date, required, actual, late, early,
             settings.On("overtime") && difference > 0 ? difference : 0,
-            settings.On("shortage") && difference < 0 ? -difference : 0,
-            settings.On("absence") && !off && !open && periods.Count == 0 && date < today && required > 0,
+            bound && settings.On("shortage") && difference < 0 ? -difference : 0,
+            bound && settings.On("absence") && !off && !open && periods.Count == 0 && date < today && required > 0,
             off, open);
     }
 

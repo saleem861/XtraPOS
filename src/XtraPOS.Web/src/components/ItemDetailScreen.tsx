@@ -7,6 +7,7 @@ import { ItemImageField, ItemPhoto } from "./ItemImageField";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./itemDetail.css";
+import { SuccessToast, type SuccessNotice } from "./SuccessToast";
 
 type DetailTab = "profile" | "prices" | "units" | "inventory" | "movements";
 
@@ -37,7 +38,8 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
   const [movements, setMovements] = useState<ItemMovement[] | null>(null);
   const [form, setForm] = useState<ItemEditForm | null>(null);
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<SuccessNotice | null>(null);
+  const showSaved = (title: string) => setNotice((current) => ({ id: (current?.id ?? 0) + 1, title }));
 
   useEffect(() => {
     let cancelled = false;
@@ -154,12 +156,12 @@ export function ItemDetailScreen({ client, itemId, onBack }: ItemDetailScreenPro
         ))}
       </div>
       {error ? <p className="form-error">{error}</p> : null}
-      {notice ? <p className="catalog-status">{notice}</p> : null}
+      <SuccessToast notice={notice} onClose={() => setNotice(null)} />
       {!detail && !error ? <Waiting label="جاري تحميل تفاصيل الصنف…" /> : null}
       <div className="item-panel" role="tabpanel" aria-label={activeTab.label}>
-        {detail && tab === "profile" ? <ProfileTab detail={detail} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
-        {prices && tab === "prices" ? <PricesTab prices={prices} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
-        {units && tab === "units" ? <UnitsTab units={units} form={form} client={client} itemId={itemId} onSaved={setNotice} onError={setError} /> : null}
+        {detail && tab === "profile" ? <ProfileTab detail={detail} form={form} client={client} itemId={itemId} onSaved={showSaved} onError={setError} /> : null}
+        {prices && tab === "prices" ? <PricesTab prices={prices} form={form} client={client} itemId={itemId} onSaved={showSaved} onError={setError} /> : null}
+        {units && tab === "units" ? <UnitsTab units={units} form={form} client={client} itemId={itemId} onSaved={showSaved} onError={setError} /> : null}
         {inventory && tab === "inventory" ? <InventoryTab inventory={inventory} /> : null}
         {movements && tab === "movements" ? <MovementsTab movements={movements} /> : null}
       </div>

@@ -13,7 +13,7 @@ export const DEFAULT_ONLINE_REASON = "لا اتصال بالإنترنت أو ب
 const EVENT = "vellpos-online-required";
 
 /**
- * مسارات لها عمل دون اتصال (البيع، الأصناف، التسعير، الزبائن، الجرد، التحويلات، توجيه التحقق):
+ * مسارات لها عمل دون اتصال (البيع، الأصناف، التسعير، الزبائن، الجرد، التحويلات، المهام اليومية، الرواتب، توجيه التحقق):
  * شاشاتها تحفظ على الجهاز أو تُظهر النافذة بنفسها بسبب محدد، فلا تُظهرها المراقبة العامة مرة ثانية.
  */
 const HANDLED_OFFLINE = [
@@ -23,6 +23,8 @@ const HANDLED_OFFLINE = [
   "/api/customers",
   "/api/inventory",
   "/api/transfers",
+  "/api/daily-tasks",
+  "/api/payroll",
   "/api/pos/membership-routing",
 ];
 
@@ -40,6 +42,7 @@ const QUIET_OFFLINE = new Set([
   "GET /api/device-settings/current",
   "GET /api/license-gate",
   "GET /api/membership/config",
+  "GET /api/payroll/mine/summary",
   "GET /api/pos/cash-session/current",
   "GET /api/pos/credit-collections/enabled",
   "GET /api/pos/credit-reversals/enabled",

@@ -10,6 +10,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Stage names with the time, so a slow deploy shows which stage was slow.
+function Write-Stage([string]$name) { Write-Host "--- $name  ($(Get-Date -Format 'HH:mm:ss'))" -ForegroundColor Cyan }
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 # Deploy key: $env:XTRAPOS_DEPLOY_KEY, else the repo .ssh folder, else %USERPROFILE%\.ssh
 # (a PC whose repo sits in a cloud-synced folder keeps its own key out of the repo).
@@ -38,6 +40,16 @@ if ($builtSha -ne $sha) {
     throw "The device package was built from $builtText, but the code is now at $($sha.Substring(0, 7)). Run pull-test-publish.ps1 again until it prints ALL STEPS PASSED, then run this script."
 }
 Write-Host "Device package: $built" -ForegroundColor Green
+# Every run leaves a full build and its archive here. Keep the newest 3 of each, so the disk does not fill up.
+$stagingRoot = Join-Path $root "artifacts\staging"
+if (Test-Path $stagingRoot) {
+    foreach ($old in @(
+        Get-ChildItem $stagingRoot -Directory -Filter "app-*" | Sort-Object Name -Descending | Select-Object -Skip 3
+        Get-ChildItem $stagingRoot -File -Filter "app-*.tar.gz" | Sort-Object Name -Descending | Select-Object -Skip 3
+    )) {
+        Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 $version = "app-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$($sha.Substring(0, 7))"
 $release = Join-Path $root "artifacts\staging\$version"
 $apiOut = Join-Path $release "api"
@@ -47,13 +59,21 @@ New-Item -ItemType Directory -Force -Path $apiOut, $webOut | Out-Null
 $env:VITE_RELEASE_SERIAL = $version
 Push-Location (Join-Path $root "src\XtraPOS.Web")
 try {
-    npm ci
-    if ($LASTEXITCODE -ne 0) { throw "npm ci failed." }
+    # npm ci deletes and rewrites node_modules (2 to 6 minutes on the deploy PC), so run it only when
+    # package-lock.json is newer than the last install. pull-test-publish.ps1 uses the same rule.
+    $installed = "node_modules\.package-lock.json"
+    if (-not (Test-Path $installed) -or (Get-Item "package-lock.json").LastWriteTimeUtc -gt (Get-Item $installed -Force).LastWriteTimeUtc) {
+        Write-Stage "npm ci (web packages changed)"
+        npm ci --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed." }
+    }
+    Write-Stage "Web build"
     npm run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend build failed." }
 }
 finally { Pop-Location }
 
+Write-Stage "API publish"
 Copy-Item (Join-Path $root "src\XtraPOS.Web\dist\*") $webOut -Recurse -Force
 dotnet publish (Join-Path $root "src\XtraPOS.Api\XtraPOS.Api.csproj") -c Release -o $apiOut --no-self-contained
 if ($LASTEXITCODE -ne 0) { throw "API publish failed." }
@@ -101,6 +121,7 @@ function Invoke-Remote([string]$exe, [string]$arguments, [int]$timeoutSec, [stri
     return 1
 }
 
+Write-Stage "Pack and copy to the server"
 $archive = Join-Path (Split-Path $release -Parent) "$version.tar.gz"
 tar -czf $archive -C $release api web
 if ($LASTEXITCODE -ne 0) { throw "Packing the release failed." }
@@ -118,6 +139,7 @@ if ((Invoke-Remote "scp" "`"$setupScript`" ${target}:/tmp/xtrapos-app/setup-auto
 Write-Host ""
 Write-Host "Copied $version to /tmp/xtrapos-app on $Server." -ForegroundColor Green
 if ($Update) {
+    Write-Stage "Update the site"
     # After setup-auto-update.sh ran once on the server, the deploy user may run this one command without a password.
     Write-Host "Updating the site (sudo -n /usr/local/sbin/xtrapos-app-update)..." -ForegroundColor Cyan
     # One try only: the update itself is not repeated automatically.

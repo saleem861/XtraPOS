@@ -49,8 +49,12 @@ public static class ReceiptLayout
         {
             // الكمية السالبة = صنف مُرجع داخل الفاتورة.
             var returned = line.Quantity.StartsWith('-');
+            var quantity = returned ? line.Quantity[1..] : line.Quantity;
             rows.Add(new ReceiptRow(returned ? $"{line.Name} (مرتجع)" : line.Name, Bold: true));
-            rows.Add(new ReceiptRow($"{(returned ? line.Quantity[1..] : line.Quantity)} × {line.UnitPrice}", Signed(line.Total)));
+            rows.Add(new ReceiptRow(
+                // سطر العرض (خصم الحزمة) بلا سعر وحدة: العدد وحده.
+                string.IsNullOrWhiteSpace(line.UnitPrice) ? $"العدد {quantity}" : $"{quantity} × {line.UnitPrice}",
+                Signed(line.Total)));
         }
 
         rows.Add(new ReceiptRow("", Rule: true));

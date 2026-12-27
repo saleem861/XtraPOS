@@ -37,7 +37,8 @@ public sealed record ManagedUser(
     bool IsActive,
     bool MustChangePassword,
     DateTime? LastLoginAt,
-    IReadOnlyList<ManagedBranch> Branches);
+    IReadOnlyList<ManagedBranch> Branches,
+    string? MobilePhone = null);
 
 public sealed record ManagedUserPage(string Authority, int Count, IReadOnlyList<ManagedUser> Users);
 
@@ -55,6 +56,7 @@ public sealed class CreateManagedUserRequest
     public string? FullName { get; set; }
     public string? EmployeeNumber { get; set; }
     public string? Username { get; set; }
+    public string? MobilePhone { get; set; }
     public string? RoleCode { get; set; }
     public Guid[]? BranchIds { get; set; }
     public bool IsActive { get; set; } = true;
@@ -67,6 +69,8 @@ public sealed class UpdateManagedUserRequest
     public string? FullName { get; set; }
     public string? EmployeeNumber { get; set; }
     public string? Username { get; set; }
+    /// <summary>null: لا يتغير (برنامج أقدم لا يرسله). فارغ: يُحذف.</summary>
+    public string? MobilePhone { get; set; }
 }
 
 public sealed class UserAdministrationService(
@@ -181,6 +185,7 @@ public sealed class UserAdministrationService(
 
                 await EnsureBranchesAsync(connection, transaction, everyBranch, cancellationToken);
                 await InsertUserAsync(connection, transaction, branchSchema, userId, username, fullName, employeeNumber, hash, request?.IsActive ?? true, cancellationToken);
+                await SaveMobileAsync(connection, transaction, branchSchema, actorUserId, userId, request?.MobilePhone, cancellationToken);
                 await ReplaceRoleAsync(connection, transaction, userId, roleCode, cancellationToken);
                 await ReplaceBranchesAsync(connection, transaction, userId, everyBranch, cancellationToken);
                 await BranchAccessGrant.ApplyAsync(connection, transaction, cancellationToken);
@@ -204,7 +209,7 @@ public sealed class UserAdministrationService(
             actorUserId,
             userId,
             clearLockout: false,
-            async (connection, transaction, _) =>
+            async (connection, transaction, branchSchema) =>
             {
                 await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
                 await RequireUserAsync(connection, transaction, userId, cancellationToken);
@@ -224,6 +229,7 @@ public sealed class UserAdministrationService(
                     """);
                 AddIdentity(command, userId, username, fullName, employeeNumber);
                 await command.ExecuteNonQueryAsync(cancellationToken);
+                await SaveMobileAsync(connection, transaction, branchSchema, actorUserId, userId, request?.MobilePhone, cancellationToken);
                 await AuditAsync(connection, transaction, actorUserId, userId, UserAdminActions.Updated, cancellationToken);
             },
             cancellationToken);
@@ -828,7 +834,66 @@ public sealed class UserAdministrationService(
         }
 
         var access = await ReadAccessAsync(connection, cancellationToken);
-        return users.Select(user => user with { Branches = access.GetValueOrDefault(user.UserId) ?? [] }).ToArray();
+        var mobiles = branchSchema ? [] : await ReadMobilesAsync(connection, cancellationToken);
+        return users.Select(user => user with { Branches = access.GetValueOrDefault(user.UserId) ?? [], MobilePhone = mobiles.GetValueOrDefault(user.UserId) }).ToArray();
+    }
+
+    private static async Task<Dictionary<Guid, string>> ReadMobilesAsync(SqlConnection connection, CancellationToken cancellationToken)
+    {
+        var mobiles = new Dictionary<Guid, string>();
+        if (!await XtraPOS.Api.CentralHost.CentralHostIdentity.TableExistsAsync(connection, "dbo.UserMobilePhones", cancellationToken)) return mobiles;
+        await using var command = new SqlCommand("SELECT UserID, Phone FROM dbo.UserMobilePhones;", connection);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) mobiles[reader.GetGuid(0)] = reader.GetString(1);
+        return mobiles;
+    }
+
+    /// <summary>موبايل الموظف على المركز، لدخوله برسالة واتساب. رقم موظف متوقف ينتقل للموظف الجديد.</summary>
+    private static async Task SaveMobileAsync(
+        SqlConnection connection, SqlTransaction transaction, bool branchSchema, Guid actorUserId, Guid userId, string? typed, CancellationToken cancellationToken)
+    {
+        if (branchSchema || typed is null) return;
+        string? phone = null;
+        if (!string.IsNullOrWhiteSpace(typed))
+        {
+            phone = XtraPOS.Api.Customers.WhatsAppAppOtp.LocalPhone(typed)
+                ?? throw new UserAdministrationException("رقم الموبايل غير صالح. اكتبه كاملاً، مثل 0591234567.");
+        }
+
+        await using (var ready = Command(connection, transaction, "SELECT CASE WHEN OBJECT_ID(N'dbo.UserMobilePhones', N'U') IS NULL THEN 0 ELSE 1 END;"))
+        {
+            if (Convert.ToInt32(await ready.ExecuteScalarAsync(cancellationToken)) == 0)
+            {
+                if (phone is null) return;
+                throw new UserAdministrationException("حفظ رقم الموبايل يحتاج تحديث الإدارة المركزية.", StatusCodes.Status503ServiceUnavailable);
+            }
+        }
+
+        await using var command = Command(
+            connection,
+            transaction,
+            """
+            IF @phone IS NOT NULL AND EXISTS (
+                SELECT 1 FROM dbo.UserMobilePhones AS p JOIN dbo.Users AS u ON u.UserID = p.UserID
+                WHERE p.Phone = @phone AND p.UserID <> @id AND u.IsActive = 1)
+                SELECT 0;
+            ELSE
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM dbo.UserMobilePhones WHERE UserID = @id AND Phone = @phone)
+                BEGIN
+                    DELETE FROM dbo.UserMobilePhones WHERE UserID = @id OR Phone = @phone;
+                    IF @phone IS NOT NULL INSERT INTO dbo.UserMobilePhones (UserID, Phone, UpdatedByID) VALUES (@id, @phone, @actor);
+                END;
+                SELECT 1;
+            END;
+            """);
+        command.Parameters.AddWithValue("@id", userId);
+        command.Parameters.AddWithValue("@actor", actorUserId);
+        command.Parameters.Add("@phone", System.Data.SqlDbType.NVarChar, 20).Value = (object?)phone ?? DBNull.Value;
+        if (Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 0)
+        {
+            throw new UserAdministrationException("رقم الموبايل مسجل لموظف آخر.");
+        }
     }
 
     private async Task<Dictionary<Guid, DateTime?>> ReadLastLoginsAsync(CancellationToken cancellationToken)

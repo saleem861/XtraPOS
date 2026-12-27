@@ -59,6 +59,15 @@ public sealed record CustomerDuplicateWarning(
     IReadOnlyList<string> NormalizedPhones,
     IReadOnlyList<CustomerDuplicateMatch> Customers);
 
+/// <summary>رقم واتساب مربوط بالزبون: Source = WhatsApp (برسالة منه) أو Manual (أضافه موظف).</summary>
+public sealed record CustomerWhatsAppNumber(long NumberId, string PhoneE164, string Local, string Source, DateTime AddedAtUtc, string? AddedBy);
+
+public sealed class CustomerWhatsAppNumberBody
+{
+    public string? Phone { get; set; }
+    public string? CountryCode { get; set; }
+}
+
 public sealed record CustomerMutationResult(CustomerRecord Customer, CustomerDuplicateWarning? DuplicatePhoneWarning);
 
 public sealed record CustomerPage(

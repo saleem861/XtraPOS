@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using XtraPOS.Api.Diagnostics;
+using XtraPOS.Api.Customers;
 using XtraPOS.Api.Membership;
 
 namespace XtraPOS.Api.Setup;
@@ -519,6 +520,64 @@ public sealed class BranchAgentWorker(
         using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/member", face, cancellationToken);
     }
 
+    /// <summary>هل ضُبط استقبال رسائل واتساب على الموقع العام. false أيضاً إن لم يُطَل الموقع.</summary>
+    public async Task<bool> WhatsAppAvailableAsync(CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, "api/branch-agent/membership/whatsapp", null, cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    /// <summary>رسائل واتساب الواردة لرقم VellPOS من الموقع العام. null إن لم يُطَل الموقع أو لم يُضبط الصندوق.</summary>
+    public async Task<XtraPOS.Api.Platform.WhatsAppInboxPage?> WhatsAppInboxAsync(int take, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Get, $"api/branch-agent/membership/whatsapp/inbox?take={take}", null, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<XtraPOS.Api.Platform.WhatsAppInboxPage>(Json, cancellationToken);
+    }
+
+    /// <summary>null: الموقع لا يُطال الآن (أو موقع أقدم بلا رد).</summary>
+    public async Task<XtraPOS.Api.Platform.WhatsAppInboxReplyResult?> ReplyWhatsAppInboxAsync(long inboxId, string text, string? sentBy, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(
+            HttpMethod.Post,
+            "api/branch-agent/membership/whatsapp/inbox/reply",
+            new XtraPOS.Api.Platform.WhatsAppInboxReplyRequest(inboxId, text, sentBy),
+            cancellationToken,
+            TimeSpan.FromSeconds(15));
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<XtraPOS.Api.Platform.WhatsAppInboxReplyResult>(Json, cancellationToken);
+    }
+
+    public async Task<bool> MarkWhatsAppInboxReadAsync(long upTo, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp/inbox/read", new XtraPOS.Api.Platform.WhatsAppInboxReadRequest(upTo), cancellationToken);
+        return response is { IsSuccessStatusCode: true };
+    }
+
+    public async Task<WhatsAppCodeStarted?> StartWhatsAppCodeAsync(Guid businessId, CancellationToken cancellationToken)
+    {
+        using var response = await SendMembershipAsync(HttpMethod.Post, "api/branch-agent/membership/whatsapp", new SharedWhatsAppStart { BusinessId = businessId }, cancellationToken);
+        if (response is null || !response.IsSuccessStatusCode) return null;
+        return await response.Content.ReadFromJsonAsync<WhatsAppCodeStarted>(Json, cancellationToken);
+    }
+
+    /// <summary>Reached=false: الموقع لا يُطال الآن فيُعاد السؤال. Reached=true و View=null: الكود انتهى.</summary>
+    /// <param name="waitSeconds">الموقع ينتظر وصول الرسالة هذه المدة قبل أن يجيب «لم تصل»؛ موقع أقدم يتجاهلها ويجيب فوراً.</param>
+    public async Task<(bool Reached, WhatsAppCodeView? View)> ReadWhatsAppCodeAsync(Guid id, Guid businessId, CancellationToken cancellationToken, int waitSeconds = 0)
+    {
+        waitSeconds = Math.Clamp(waitSeconds, 0, WhatsAppCodeStore.MaxWaitSeconds);
+        using var response = await SendMembershipAsync(
+            HttpMethod.Get,
+            $"api/branch-agent/membership/whatsapp/{id:D}?business={businessId:D}" + (waitSeconds > 0 ? $"&wait={waitSeconds}" : ""),
+            null,
+            cancellationToken,
+            MembershipCallTimeout + TimeSpan.FromSeconds(waitSeconds));
+        if (response is null) return (false, null);
+        if (response.StatusCode == HttpStatusCode.NotFound) return (true, null);
+        if (!response.IsSuccessStatusCode) return (false, null);
+        return (true, await response.Content.ReadFromJsonAsync<WhatsAppCodeView>(Json, cancellationToken));
+    }
+
     public async Task<bool> PublishCardIconAsync(Guid businessId, MembershipCardIcon icon, CancellationToken cancellationToken)
     {
         using var response = await SendMembershipAsync(
@@ -607,7 +666,7 @@ public sealed class BranchAgentWorker(
     private void MarkMembershipServerDown(DateTime utcNow) =>
         Interlocked.Exchange(ref _membershipDownUntil, utcNow.Add(MembershipBackoff).Ticks);
 
-    private async Task<HttpResponseMessage?> SendMembershipAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    private async Task<HttpResponseMessage?> SendMembershipAsync(HttpMethod method, string path, object? body, CancellationToken cancellationToken, TimeSpan? timeout = null)
     {
         var http = _client;
         var bearer = _bearer;
@@ -624,7 +683,7 @@ public sealed class BranchAgentWorker(
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(MembershipCallTimeout);
+        limit.CancelAfter(timeout ?? MembershipCallTimeout);
         try
         {
             return await http.SendAsync(request, limit.Token);

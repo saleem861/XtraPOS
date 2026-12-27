@@ -143,7 +143,7 @@ export function AttendanceSettingsScreen({ session, onBack }: { session: DeviceS
                     return (
                       <div key={item.key} className="attendance-setting">
                         <label>
-                          <span>{item.label}{needs ? <small>يحتاج تفعيل {needs}</small> : null}</span>
+                          <span>{item.label}{item.hint ? <small>{item.hint}</small> : null}{needs ? <small>يحتاج تفعيل {needs}</small> : null}</span>
                           <input type="checkbox" role="switch" aria-label={item.label} checked={value.on} disabled={!!needs && !value.on} onChange={(event) => change(item, { on: event.target.checked })} />
                         </label>
                         {item.valueKind && value.on ? <AttendanceSettingInput item={item} data={data} client={client} value={value.value ?? ""} onChange={(next) => change(item, { value: next })} /> : null}

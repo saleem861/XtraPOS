@@ -11,6 +11,8 @@ export interface ExpenseDestination {
   destinationId: string;
   name: string;
   isDefault: boolean;
+  /** سلفة أو مكافأة أو عمل إضافي: لا تُصرف بلا اسم الموظف، وتدخل حسابه في الرواتب. */
+  needsEmployee?: boolean;
 }
 
 interface ExpenseRow {
@@ -18,6 +20,7 @@ interface ExpenseRow {
   destination: string;
   amount: number;
   note: string | null;
+  employeeName?: string | null;
   userName: string;
   spentAt: string;
 }
@@ -54,6 +57,8 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
   const [destinations, setDestinations] = useState<ExpenseDestination[] | null>(null);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
   const [destinationId, setDestinationId] = useState("");
+  const [employees, setEmployees] = useState<{ employeeId: string; name: string }[]>([]);
+  const [employeeId, setEmployeeId] = useState("");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [search, setSearch] = useState("");
@@ -69,10 +74,11 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
   async function load(selectDefault: boolean) {
     try {
       const response = await fetch("/api/cash-expenses", { headers: deviceHeaders(session) });
-      const payload = await readJson<{ destinations?: ExpenseDestination[]; expenses?: ExpenseRow[]; canAddDestination?: boolean }>(response);
+      const payload = await readJson<{ destinations?: ExpenseDestination[]; expenses?: ExpenseRow[]; canAddDestination?: boolean; employees?: { employeeId: string; name: string }[] }>(response);
       if (!response.ok) throw new Error(payload.message || "تعذر تحميل النفقات.");
       const list = Array.isArray(payload.destinations) ? payload.destinations : [];
       setDestinations(list);
+      setEmployees(Array.isArray(payload.employees) ? payload.employees : []);
       setCanAdd(payload.canAddDestination === true);
       setExpenses(Array.isArray(payload.expenses) ? payload.expenses : []);
       if (selectDefault) setDestinationId((current) => current || list.find((item) => item.isDefault)?.destinationId || "");
@@ -97,6 +103,10 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       setMessage("اختر وجهة الإنفاق.");
       return;
     }
+    if (target.needsEmployee && !employeeId) {
+      setMessage("اختر الموظف.");
+      return;
+    }
     if (problem) {
       setMessage(problem);
       return;
@@ -106,7 +116,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       const response = await fetch("/api/cash-expenses", {
         method: "POST",
         headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId, destinationId: target.destinationId, amount: Number(amount), note: note.trim() || null }),
+        body: JSON.stringify({ requestId, destinationId: target.destinationId, amount: Number(amount), note: note.trim() || null, employeeId: target.needsEmployee ? employeeId : undefined }),
       });
       const payload = await readJson<{ expenseId?: string }>(response);
       if (!response.ok || !payload.expenseId) {
@@ -115,6 +125,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
       }
       setSuccess(`تم تسجيل ₪ ${money(Number(amount))} على «${target.name}» وخُصم من الجرار.`);
       setAmount("");
+      setEmployeeId("");
       setSearch("");
       setNote("");
       setRequestId(newRequestId());
@@ -211,6 +222,14 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
               <span>الوجهة</span>
               <strong>{target ? target.name : "اختر وجهة"}</strong>
             </div>
+            {target?.needsEmployee ? (
+              <label>الموظف
+                <select aria-label="الموظف" value={employeeId} onChange={(event) => setEmployeeId(event.target.value)}>
+                  <option value="">اختر الموظف</option>
+                  {employees.map((person) => <option key={person.employeeId} value={person.employeeId}>{person.name}</option>)}
+                </select>
+              </label>
+            ) : null}
             <label>المبلغ
               <input inputMode="decimal" autoComplete="off" aria-label="مبلغ النفقة" value={amount} onChange={(event) => setAmount(cleanAmount(event.target.value))} />
             </label>
@@ -219,7 +238,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
             </label>
             {message ? <p className="form-error">{message}</p> : null}
             {success ? <p className="cash-expenses-success" role="status">{success}</p> : null}
-            <button className="primary-button drawer-action" type="submit" disabled={pending || !target || problem !== null}>{pending ? "جاري الحفظ…" : "حفظ النفقة"}</button>
+            <button className="primary-button drawer-action" type="submit" disabled={pending || !target || problem !== null || (target.needsEmployee === true && !employeeId)}>{pending ? "جاري الحفظ…" : "حفظ النفقة"}</button>
           </form>
           <div className="cash-expenses-list">
             <div className="cash-expenses-title"><strong>نفقات الجرار</strong><span>₪ {money(total)}</span></div>
@@ -227,7 +246,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
               <ul>
                 {expenses.map((item) => (
                   <li key={item.expenseId}>
-                    <span>{item.destination}{item.note ? ` — ${item.note}` : ""}</span>
+                    <span>{item.destination}{item.employeeName ? `: ${item.employeeName}` : ""}{item.note ? ` — ${item.note}` : ""}</span>
                     <b>₪ {money(Number(item.amount))}</b>
                   </li>
                 ))}
