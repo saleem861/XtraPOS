@@ -99,6 +99,22 @@ describe("my daily tasks", () => {
 
 describe("photo proof", () => {
   const photo = { key: "p", kind: "photo" as const, label: "صورة الرف", required: true, min: 1, max: 2 };
+  it("keeps the camera button and adds the gallery beside it when the gallery is allowed", async () => {
+    api(() => ({ body: mine([task({ title: "الرف", fields: [{ ...photo, gallery: true }] }), task({ id: "t8", title: "الباب", fields: [photo] })]) }));
+    render(<Mine />);
+    await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: الرف" }));
+    let dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "التقاط صورة" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "من المعرض" })).toBeTruthy();
+    // المعرض بلا capture، فيفتح صور الجهاز لا الكاميرا.
+    expect(within(dialog).getByLabelText("صورة الرف من المعرض").hasAttribute("capture")).toBe(false);
+    await userEvent.click(within(dialog).getByRole("button", { name: "إغلاق" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تم التنفيذ: الباب" }));
+    dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "التقاط صورة" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "من المعرض" })).toBeNull();
+  });
+
   it("asks for the photo, and shows it only on a problem when set so", async () => {
     const calls = api((call) => (call.method === "GET" ? { body: mine([task({ title: "الرف", fields: [glass.fields[0], { ...photo, onlyIssue: true }] })]) } : { body: mine([]) }));
     render(<Mine />);
