@@ -1,5 +1,3 @@
-using Microsoft.AspNetCore.Identity;
-using XtraPOS.Api.Data;
 using XtraPOS.Api.Sales;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Setup;
@@ -48,12 +46,15 @@ public sealed class PublishedReleaseTests
     }
 
     [Fact]
-    public void Restored_cashier_password_matches_the_requested_password()
+    public void Startup_repair_never_writes_a_password()
     {
-        var passwords = new PasswordService();
-        var user = new AppUser();
-        var hash = passwords.Hash(user, AccountAccessRepair.Password);
-        Assert.Equal(PasswordVerificationResult.Success, passwords.Verify(user, hash, AccountAccessRepair.Password));
+        string[] statements = [AccountAccessRepair.ClearLockoutsSql, AccountAccessRepair.KeepOwnerActiveSql, AccountAccessRepair.ActivateAccessSql];
+        foreach (var sql in statements)
+        {
+            Assert.DoesNotContain("Password", sql, StringComparison.OrdinalIgnoreCase);
+        }
+
+        Assert.Null(typeof(AccountAccessRepair).GetField("Password"));
         Assert.Equal("905017083", AccountIdentity.NormalizeUsername(AccountAccessRepair.Username));
     }
 
@@ -61,6 +62,6 @@ public sealed class PublishedReleaseTests
     public void Startup_repair_does_not_reactivate_deactivated_employees()
     {
         Assert.DoesNotContain("IsActive", AccountAccessRepair.ClearLockoutsSql, StringComparison.Ordinal);
-        Assert.Contains("EmployeeNumber = @name", AccountAccessRepair.RestoreAccountSql, StringComparison.Ordinal);
+        Assert.Contains("EmployeeNumber = @name", AccountAccessRepair.KeepOwnerActiveSql, StringComparison.Ordinal);
     }
 }
