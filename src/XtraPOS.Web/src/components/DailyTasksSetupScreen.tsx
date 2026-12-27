@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, Pencil, Plus, Power, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, ListChecks, Pencil, Plus, Power, Settings2, Sparkles, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSettings, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
@@ -32,6 +32,8 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
   const [setup, setSetup] = useState<TaskSetup | null>(null);
   const [form, setForm] = useState<TaskSettings | null>(null);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
+  // المالك 27 ديسمبر 2026: الشاشة ثلاث بطاقات، وكل بطاقة تفتح قسمها.
+  const [view, setView] = useState<"settings" | "templates" | "new" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<SuccessNotice | null>(null);
@@ -62,7 +64,7 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
       <TemplateEditor client={client} setup={setup} initial={draft} busy={busy} onCancel={() => setDraft(null)}
         onSave={async (value, tomorrow) => {
           const problem = await run(() => client.saveTemplate(value, tomorrow), tomorrow ? "حُفظ النموذج ويسري من الغد" : "حُفظ النموذج");
-          if (!problem) setDraft(null);
+          if (!problem) { setDraft(null); setView("templates"); }
           return problem;
         }} />
     );
@@ -74,7 +76,7 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
   const card = (template: TaskTemplate) => (
     <article key={template.id} className={`daily-template${template.state === "Active" ? "" : " is-off"}`}>
       <div>
-        <strong>{template.name}{template.state === "Stopped" ? <em>موقوف</em> : null}</strong>
+        <strong>{template.name}<em className={template.state === "Active" ? "is-on" : undefined}>{template.state === "Active" ? "فعّال" : template.state === "Stopped" ? "غير فعّال" : "مؤرشف"}</em></strong>
         <span>{audienceText(template.definition.audience, setup!)}</span>
         <span>{template.definition.tasks.filter((task) => !task.hidden).length} مهمة: {template.definition.tasks.filter((task) => !task.hidden).slice(0, 3).map((task) => task.title).join("، ")}{template.definition.tasks.length > 3 ? "…" : ""}</span>
         <small>الإصدار {template.version} · يسري من {shortDate(template.effectiveFrom)} · {template.updatedBy}</small>
@@ -88,32 +90,70 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
     </article>
   );
 
+  const active = live.filter((template) => template.state === "Active").length;
+  const titles = { settings: "الإعدادات العامة", templates: "النماذج الحالية", new: "نموذج جديد" };
+  const tile = (key: keyof typeof titles, Icon: typeof Plus, detail: string) => (
+    <button type="button" className="daily-setup-card" aria-label={titles[key]} onClick={() => { setError(""); setView(key); }}>
+      <span className="daily-setup-icon"><Icon aria-hidden="true" /></span>
+      <strong>{titles[key]}</strong>
+      <small>{detail}</small>
+    </button>
+  );
+
   return (
     <section className="card settings-screen daily-screen daily-setup" dir="rtl">
-      <ScreenHeader title="إعدادات المهمات والنماذج" onBack={onBack} />
+      <ScreenHeader title={view ? titles[view] : "إعدادات المهمات والنماذج"} onBack={view ? () => { setError(""); setView(null); } : onBack} />
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {!setup && !error ? <Waiting label="جاري تحميل النماذج…" /> : null}
-      {setup ? (
+      {setup && !view ? (
         <>
-          <section className={`daily-panel daily-switch${setup.settings.enabled ? " is-on" : ""}`}>
-            <div>
-              <strong>{setup.settings.enabled ? "سجل المهمات يعمل" : "سجل المهمات متوقف"}</strong>
-              <p>{setup.settings.enabled ? "البطاقة ظاهرة لكل موظف له مهام اليوم." : "جهّز النماذج أولاً. لا يرى الموظفون شيئاً حتى تفعّله."}</p>
+          {setup.warnings.map((warning) => <p key={warning} className="attendance-notice is-waiting">{warning}</p>)}
+          <fieldset className={`daily-panel daily-onoff${setup.settings.enabled ? " is-on" : ""}`} disabled={busy}>
+            <legend>سجل المهمات اليومية</legend>
+            <div className="daily-onoff-options" role="radiogroup" aria-label="سجل المهمات اليومية">
+              {([[true, "مفعّل"], [false, "غير مفعّل"]] as const).map(([value, label]) => (
+                <label key={label} className={setup.settings.enabled === value ? "is-chosen" : undefined}>
+                  <input type="radio" name="daily-enabled" checked={setup.settings.enabled === value}
+                    onChange={() => void change(() => client.saveSettings({ ...setup.settings, enabled: value }), value ? "بدأ سجل المهمات" : "توقف سجل المهمات")} />
+                  <span>{label}</span>
+                </label>
+              ))}
             </div>
-            <button type="button" className={setup.settings.enabled ? "ghost-button" : "primary-button"} disabled={busy}
-              onClick={() => void change(() => client.saveSettings({ ...setup.settings, enabled: !setup.settings.enabled }), setup.settings.enabled ? "توقف سجل المهمات" : "بدأ سجل المهمات")}>{setup.settings.enabled ? "إيقاف" : "تفعيل"}</button>
-          </section>
+            <p>{setup.settings.enabled ? "المهام تُوزَّع على الموظفين حسب النماذج الفعّالة." : "لا مهام على أي موظف، ولا تظهر لهم البطاقة حتى تفعّله."}</p>
+          </fieldset>
+          <div className="daily-setup-cards">
+            {tile("settings", Settings2, "التذكير والتنبيه والبدلاء")}
+            {tile("templates", ListChecks, live.length ? `${live.length} نموذج، الفعّال منها ${active}` : "لا توجد نماذج بعد")}
+            {tile("new", Plus, "نموذج فارغ أو مثال جاهز")}
+          </div>
+        </>
+      ) : null}
+      {setup && view === "settings" ? (
+        <>
           {form ? <SettingsPanel setup={setup} form={form} busy={busy} onChange={setForm}
             onSave={() => void change(() => client.saveSettings({ ...form, enabled: setup.settings.enabled, substitutes: Object.fromEntries(Object.entries(form.substitutes).filter(([, to]) => to)) }), "حُفظت الإعدادات")} /> : null}
-          {setup.warnings.map((warning) => <p key={warning} className="attendance-notice is-waiting">{warning}</p>)}
-          <div className="daily-setup-new">
-            <button type="button" className="primary-button" disabled={busy} onClick={() => setDraft({ id: null, name: "", version: 0, definition: blankDefinition() })}><Plus aria-hidden="true" />نموذج جديد</button>
-            <button type="button" className="ghost-button" disabled={busy} onClick={() => setDraft({ id: null, name: "المهام اليومية", version: 0, definition: exampleDefinition() })}>ابدأ من مثال جاهز</button>
-          </div>
-          {!live.length ? <p className="daily-empty">لا توجد نماذج بعد. ابدأ من المثال الجاهز وعدّل عليه، أو أنشئ نموذجاً جديداً.</p> : null}
+        </>
+      ) : null}
+      {setup && view === "templates" ? (
+        <>
+          {!live.length ? <p className="daily-empty">لا توجد نماذج بعد. أنشئ نموذجاً من بطاقة «نموذج جديد».</p> : null}
           <div className="daily-templates">{live.map(card)}</div>
           {archived.length ? <details className="daily-archive"><summary>الأرشيف ({archived.length})</summary><div className="daily-templates">{archived.map(card)}</div></details> : null}
         </>
+      ) : null}
+      {setup && view === "new" ? (
+        <div className="daily-setup-cards is-two">
+          <button type="button" className="daily-setup-card" disabled={busy} aria-label="نموذج جديد فارغ" onClick={() => setDraft({ id: null, name: "", version: 0, definition: blankDefinition() })}>
+            <span className="daily-setup-icon"><Plus aria-hidden="true" /></span>
+            <strong>نموذج جديد</strong>
+            <small>يبدأ فارغاً وتضيف مهامه بنفسك</small>
+          </button>
+          <button type="button" className="daily-setup-card" disabled={busy} aria-label="ابدأ من مثال جاهز" onClick={() => setDraft({ id: null, name: "المهام اليومية", version: 0, definition: exampleDefinition() })}>
+            <span className="daily-setup-icon"><Sparkles aria-hidden="true" /></span>
+            <strong>ابدأ من مثال جاهز</strong>
+            <small>مهام يومية جاهزة تعدّل عليها</small>
+          </button>
+        </div>
       ) : null}
       <SuccessToast notice={toast} onClose={() => setToast(null)} />
     </section>

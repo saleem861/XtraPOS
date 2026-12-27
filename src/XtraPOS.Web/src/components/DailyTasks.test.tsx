@@ -313,6 +313,7 @@ describe("alerts, absence and the shift summary", () => {
   it("saves reminder times and who covers a leave", async () => {
     const calls = api((call) => ({ body: setup(call.method === "PUT" ? { settings: { ...setup().settings, ...call.body } } : {}) }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "الإعدادات العامة" }));
     const remind = await screen.findByLabelText("تذكير الموظف قبل الموعد");
     expect(screen.queryByRole("button", { name: "حفظ الإعدادات" })).toBeNull();
     await userEvent.clear(remind);
@@ -401,10 +402,47 @@ describe("reports and links", () => {
 });
 
 describe("templates", () => {
+  it("opens on three cards, and each card opens its own part", async () => {
+    const template = (id: string, name: string, state: string) => ({ id, name, state, version: 1, effectiveFrom: "2026-12-26", definition: { audience: { mode: "Each", branches: [], employees: [], roles: [], groups: [], shift: "all" }, sections: [], tasks: [] }, updatedAt: "2026-12-26T08:00:00Z", updatedBy: "سليم" });
+    api(() => ({ body: setup({ templates: [template("m1", "مهام الصباح", "Active"), template("m2", "مهام المساء", "Stopped")] as TaskSetup["templates"] }) }));
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    const cards = await screen.findAllByRole("button", { name: /^(الإعدادات العامة|النماذج الحالية|نموذج جديد)$/ });
+    expect(cards.map((card) => card.getAttribute("aria-label"))).toEqual(["الإعدادات العامة", "النماذج الحالية", "نموذج جديد"]);
+    expect(cards[1].textContent).toContain("2 نموذج، الفعّال منها 1");
+    expect(screen.queryByText("مهام الصباح")).toBeNull();
+
+    await userEvent.click(cards[1]);
+    expect(screen.getByRole("heading", { name: "النماذج الحالية" })).toBeTruthy();
+    expect(screen.getByText("مهام الصباح").closest("strong")!.textContent).toContain("فعّال");
+    expect(screen.getByText("مهام المساء").closest("strong")!.textContent).toContain("غير فعّال");
+    await userEvent.click(screen.getByRole("button", { name: /رجوع/ }));
+
+    await userEvent.click(screen.getByRole("button", { name: "نموذج جديد" }));
+    expect(screen.getByRole("button", { name: "نموذج جديد فارغ" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "ابدأ من مثال جاهز" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /رجوع/ }));
+    expect(screen.getByRole("button", { name: "الإعدادات العامة" })).toBeTruthy();
+  });
+
+  it("turns the whole log on and off from the radio at the top", async () => {
+    const calls = api((call) => ({ body: setup(call.method === "PUT" ? { settings: { ...setup().settings, ...call.body } } : {}) }));
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    const on = await screen.findByRole("radio", { name: "مفعّل" }) as HTMLInputElement;
+    const off = screen.getByRole("radio", { name: "غير مفعّل" }) as HTMLInputElement;
+    expect([on.checked, off.checked]).toEqual([false, true]);
+    await userEvent.click(on);
+    await vi.waitFor(() => expect((screen.getByRole("radio", { name: "مفعّل" }) as HTMLInputElement).checked).toBe(true));
+    expect(calls.find((call) => call.method === "PUT")!.body).toMatchObject({ enabled: true });
+    await userEvent.click(screen.getByRole("radio", { name: "غير مفعّل" }));
+    await vi.waitFor(() => expect((screen.getByRole("radio", { name: "غير مفعّل" }) as HTMLInputElement).checked).toBe(true));
+    expect(calls.filter((call) => call.method === "PUT")[1].body).toMatchObject({ enabled: false });
+  });
+
   it("builds a template, and asks before losing it", async () => {
     const calls = api((call) => ({ body: setup(call.method === "PUT" ? { templates: [{ id: "m1", name: call.body.name, state: "Active", version: 1, effectiveFrom: "2026-12-26", definition: call.body.definition, updatedAt: "2026-12-26T08:00:00Z", updatedBy: "سليم" }] } : {}) }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
     await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "نموذج جديد فارغ" }));
     await userEvent.type(screen.getByLabelText("اسم النموذج"), "مهام الكاشير");
     await userEvent.click(screen.getByRole("button", { name: "إضافة مهمة" }));
     let dialog = screen.getByRole("dialog");
@@ -426,7 +464,8 @@ describe("templates", () => {
   it("moves a task up and down with the buttons and by dragging its row", async () => {
     api(() => ({ body: setup() }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
-    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "ابدأ من مثال جاهز" }));
     const first = () => screen.getAllByRole("button", { name: /^ترتيب/ })[0].getAttribute("aria-label");
     expect((screen.getByRole("button", { name: "رفع تنظيف الأرضية والكاونتر والرصيف" }) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "إنزال تنظيف الأرضية والكاونتر والرصيف" }));
@@ -453,7 +492,8 @@ describe("templates", () => {
   it("copies a task with a mark on its button, and pastes it after a task and into another template", async () => {
     api(() => ({ body: setup() }));
     const view = render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
-    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "ابدأ من مثال جاهز" }));
     expect(screen.queryByRole("button", { name: /^لصق/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "نسخ تفقد الزجاج" }));
     // الإشارة على الزر نفسه: يصير علامة صح لثوانٍ، بلا رسالة.
@@ -467,6 +507,7 @@ describe("templates", () => {
     view.unmount();
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
     await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "نموذج جديد فارغ" }));
     await userEvent.click(screen.getByRole("button", { name: "لصق «تفقد الزجاج»" }));
     expect(labels()).toEqual(["تفقد الزجاج"]);
     expect(screen.getByText(/^الفحص · كل يوم/)).toBeTruthy();
@@ -475,7 +516,8 @@ describe("templates", () => {
   it("lists the tasks in one order with the section in the details, and sets the section on the task", async () => {
     api(() => ({ body: setup() }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
-    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "ابدأ من مثال جاهز" }));
     expect(screen.getAllByRole("list")).toHaveLength(1);
     expect(screen.queryByLabelText("اسم القسم")).toBeNull();
     expect(screen.getByText(/^التنظيف والترتيب · كل يوم · أول 60 دقيقة/)).toBeTruthy();
@@ -494,7 +536,8 @@ describe("templates", () => {
   it("reorders tasks from the keyboard", async () => {
     api(() => ({ body: setup() }));
     render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
-    await userEvent.click(await screen.findByRole("button", { name: "ابدأ من مثال جاهز" }));
+    await userEvent.click(await screen.findByRole("button", { name: "نموذج جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "ابدأ من مثال جاهز" }));
     fireEvent.keyDown(screen.getByRole("button", { name: /^ترتيب تنظيف الرفوف/ }), { key: "ArrowUp" });
     const grips = screen.getAllByRole("button", { name: /^ترتيب/ });
     expect(grips[0].getAttribute("aria-label")).toContain("تنظيف الرفوف");
