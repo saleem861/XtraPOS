@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
 using System.Text;
@@ -13,32 +12,22 @@ namespace XtraPOS.Api.Ai;
 /// <summary>من يسأل: المدير والمنشأة.</summary>
 public sealed record AiCaller(Guid UserId, string UserName, Guid BusinessId);
 
-/// <summary>تعديل اقترحه المساعد وينتظر موافقة المدير. لا يُنفَّذ شيء قبل الموافقة.</summary>
-public sealed record AiPendingWrite(Guid Id, Guid BusinessId, Guid UserId, string Description, string Sql, string Table, int AffectedRows, DateTime ExpiresAt);
-
 public sealed record AiUsage(long InputTokens, long OutputTokens, decimal CostUsd);
 
 public sealed record AiAnalysis(string ProfessionalQuestion, string Note, AiCostEstimator.Estimate Original, AiCostEstimator.Estimate Professional, AiUsage Usage);
 
-public sealed record AiAnswer(string Answer, IReadOnlyList<AiPendingWriteView> PendingWrites, AiUsage Usage, bool Truncated);
-
-public sealed record AiPendingWriteView(Guid Id, string Description, string Sql, string Table, int AffectedRows);
+public sealed record AiAnswer(string Answer, AiUsage Usage, bool Truncated);
 
 public sealed class AiAssistantException(string message) : Exception(message);
 
 /// <summary>
-/// «المساعد الذكي»: يحلل السؤال ويعيد صياغته، ثم يجيب بقراءة قاعدة المركز (SELECT فقط، داخل معاملة تُلغى)،
-/// ويقترح تعديلات تنتظر موافقة المدير. الخيار الاقتصادي: Claude Haiku 5.5، جهد منخفض، 50 صفاً لكل استعلام.
+/// «المساعد الذكي»: يحلل السؤال ويعيد صياغته، ثم يجيب بقراءة قاعدة المركز (SELECT فقط، داخل معاملة تُلغى).
+/// قراءة بلا تعديل (المالك 27 ديسمبر 2026): كانت تعديلاته تُكتب على المركز مباشرة وقد لا تصل الفروع، فالأوامر صارت لـ«جعفر» وحده. الخيار الاقتصادي: Claude Haiku 5.5، جهد منخفض، 50 صفاً لكل استعلام.
 /// </summary>
 public static class AiAssistantService
 {
     public const int MaxSteps = 6;
     public const int MaxCellLength = 120;
-    public const int MaxWriteRows = 200;
-    public static readonly TimeSpan PendingLifetime = TimeSpan.FromMinutes(15);
-
-    private static readonly ConcurrentDictionary<Guid, AiPendingWrite> Pending = new();
-
     /// <summary>جداول المركز المهمة (أسماء فقط لتوفير الرموز؛ الأعمدة عند الحاجة بأداة describe_table).</summary>
     public const string TableHint =
         "Businesses, Branches, POSStations, Users, Items, ItemUnits, ItemPrices, PriceTypes, ItemPriceHistory, ItemBranchInventory, " +
@@ -54,13 +43,12 @@ public static class AiAssistantService
         المنشأة الحالية BusinessID = '{caller.BusinessId}'. صفِّ بها حين يوجد العمود. التواريخ مخزنة بتوقيت UTC.
         الجداول المهمة: {TableHint}.
         - كمية صنف في الفروع (المخزون): استعمل أداة item_stock مباشرة (برقم الصنف أو اسمه، واسم الفرع إن ذُكر). رصيد الفروع على المركز في BranchStockSnapshots (OnHandQuantity)، و BranchStockBalances فارغ على المركز. الصنف بلا رصيد في فرع = صفر.
-        - المبيعات نوعان: مبيعات VellPOS (Sales + SaleItems، من 2026-12-11) ومبيعات النظام القديم المرحلة (2018-11 حتى 2026-12-10) في LegacySalesInvoices (فاتورة: BranchID, SaleDate محلي, SaleTime, CashierName, CustomerName, CustomerPhone, PaymentMethod, ItemsTotal, CostTotal, ProfitTotal, LineCount) و LegacySalesLines (سطر: LegacyInvoiceID, BranchID, SaleDate, ItemNumber, ItemName, Quantity, UnitPrice, LineTotal, LineCost, LineProfit). كلاهما مبيعات حقيقية: أي سؤال عن فترة قبل 2026-12-11 أو عن «كل الوقت» يشمل الأرشيف القديم.
+        - المبيعات نوعان: مبيعات VellPOS (Sales + SaleItems، من 2026-12-11) ومبيعات النظام القديم المرحلة (2018-11 حتى 2026-12-10) في LegacySalesInvoices (فاتورة: BranchID, SaleDate محلي, SaleTime, CashierName, CustomerName, PaymentMethod, ItemsTotal, CostTotal, ProfitTotal, LineCount) و LegacySalesLines (سطر: LegacyInvoiceID, BranchID, SaleDate, ItemNumber, ItemName, Quantity, UnitPrice, LineTotal, LineCost, LineProfit). كلاهما مبيعات حقيقية: أي سؤال عن فترة قبل 2026-12-11 أو عن «كل الوقت» يشمل الأرشيف القديم.
         - مجموع المبيعات والربح لفترة (لكل فرع، القديم والجديد معاً): استعمل أداة sales_totals مباشرة. لغير ذلك (صنف، زبون، كاشير، شهر) استعمل run_select على الجداول أعلاه مع GROUP BY وفلتر SaleDate (الأرشيف كبير: صفِّ دائماً بالتاريخ أو BranchID).
         - الصنف: Items.ItemNumber (رقم الصنف) و Items.ItemName. الفرع: Branches.BranchName.
         - اعرف الأعمدة بأداة describe_table قبل كتابة الاستعلام. لا تخمن أسماء الأعمدة.
-        - اقرأ بأداة run_select (جملة SELECT واحدة). كل نتيجة تُقص عند 50 صفاً: اجمع بـ SUM/COUNT/GROUP BY و TOP بدل جلب صفوف كثيرة.
-        - للتعديل استعمل propose_change فقط (جملة UPDATE/INSERT/DELETE واحدة مع وصف عربي). لا يُنفَّذ شيء قبل موافقة المدير على الشاشة. لا تقل إن التعديل تم.
-        - الجداول القابلة للتعديل: {string.Join(", ", AiSqlGuard.WritableTables)}.
+        - اقرأ بأداة run_select (جملة SELECT واحدة، بأسماء الأعمدة لا «*»). أرقام الهواتف وكلمات المرور لا تُقرأ. كل نتيجة تُقص عند 50 صفاً: اجمع بـ SUM/COUNT/GROUP BY و TOP بدل جلب صفوف كثيرة.
+        - قراءة فقط: لا تستطيع تعديل أي شيء. إن طُلب تعديل فقل إنه يتم من شاشته في البرنامج.
         - وفّر: أقل عدد من الاستعلامات، ولا تكرر استعلاماً.
         """;
 
@@ -117,7 +105,7 @@ public static class AiAssistantService
             throw new AiAssistantException("تعذر تحليل السؤال. حاول مرة أخرى.");
         }
 
-        var usage = UsageOf(response.Usage);
+        var usage = AiPricing.UsageOf(model, response.Usage);
         return new AiAnalysis(
             Str(root, "professionalQuestion").Trim(),
             Str(root, "note").Trim(),
@@ -128,7 +116,7 @@ public static class AiAssistantService
 
     // ---------- الإجابة ----------
 
-    private static readonly Tool DescribeTable = new()
+    internal static readonly Tool DescribeTable = new()
     {
         Name = "describe_table",
         Description = "أعمدة جدول في قاعدة المركز وأنواعها.",
@@ -142,7 +130,7 @@ public static class AiAssistantService
         },
     };
 
-    private static readonly Tool ItemStock = new()
+    internal static readonly Tool ItemStock = new()
     {
         Name = "item_stock",
         Description = "كمية صنف في كل فرع (من رصيد المركز). ابحث برقم الصنف أو جزء من اسمه، ويمكن تحديد اسم الفرع.",
@@ -157,7 +145,7 @@ public static class AiAssistantService
         },
     };
 
-    private static readonly Tool SalesTotals = new()
+    internal static readonly Tool SalesTotals = new()
     {
         Name = "sales_totals",
         Description = "مجموع المبيعات وعدد الفواتير والربح لكل فرع في فترة (أيام محلية)، يشمل مبيعات VellPOS ومبيعات النظام القديم المرحلة.",
@@ -172,7 +160,7 @@ public static class AiAssistantService
         },
     };
 
-    private static readonly Tool RunSelect = new()
+    internal static readonly Tool RunSelect = new()
     {
         Name = "run_select",
         Description = "ينفذ جملة SELECT واحدة للقراءة فقط ويعيد حتى 50 صفاً.",
@@ -186,21 +174,6 @@ public static class AiAssistantService
         },
     };
 
-    private static readonly Tool ProposeChange = new()
-    {
-        Name = "propose_change",
-        Description = "يقترح تعديلاً واحداً (UPDATE/INSERT/DELETE) يظهر للمدير ليوافق عليه أو يلغيه. لا يُنفَّذ الآن.",
-        InputSchema = new()
-        {
-            Properties = new Dictionary<string, JsonElement>
-            {
-                ["description"] = JsonSerializer.SerializeToElement(new { type = "string", description = "وصف عربي قصير لما سيتغير" }),
-                ["sql"] = JsonSerializer.SerializeToElement(new { type = "string" }),
-            },
-            Required = ["description", "sql"],
-        },
-    };
-
     public static async Task<AiAnswer> AnswerAsync(
         AnthropicClient client,
         string model,
@@ -210,7 +183,6 @@ public static class AiAssistantService
         CancellationToken cancellationToken)
     {
         List<MessageParam> messages = [new UserMessageParam { Content = question }];
-        var proposals = new List<AiPendingWriteView>();
         long input = 0, output = 0;
         var answer = new StringBuilder();
         var truncated = false;
@@ -223,7 +195,9 @@ public static class AiAssistantService
                 Model = model,
                 MaxTokens = 1500,
                 System = SystemPrompt(caller),
-                Tools = finalStep ? null : [ItemStock, SalesTotals, DescribeTable, RunSelect, ProposeChange],
+                // الأدوات تبقى نفسها في كل خطوة: تغييرها يُبطل كتل التفكير المعادة (خطأ 400).
+                Tools = [ItemStock, SalesTotals, DescribeTable, RunSelect],
+                ToolChoice = finalStep ? new ToolChoiceNone() : new ToolChoiceAuto(),
                 Messages = messages,
                 OutputConfig = new OutputConfig { Effort = Effort.Low },
             }, cancellationToken: cancellationToken);
@@ -249,7 +223,7 @@ public static class AiAssistantService
                     var isError = false;
                     try
                     {
-                        result = await RunToolAsync(caller, use.Name, use.Input, openCentral, proposals, cancellationToken);
+                        result = await RunToolAsync(caller, use.Name, use.Input, openCentral, cancellationToken);
                     }
                     catch (AiAssistantException error)
                     {
@@ -278,16 +252,15 @@ public static class AiAssistantService
         }
 
         var reply = answer.ToString().Trim();
-        if (reply.Length == 0) reply = proposals.Count > 0 ? "اقترحت التعديل أدناه. راجعه ثم وافق أو ألغِ." : "لم أصل إلى إجابة. جرّب «حلل السؤال» ثم أجب عن السؤال الاحترافي.";
-        return new AiAnswer(reply, proposals, new AiUsage(input, output, AiCostEstimator.Cost(input, output)), truncated);
+        if (reply.Length == 0) reply = "لم أصل إلى إجابة. جرّب «حلل السؤال» ثم أجب عن السؤال الاحترافي.";
+        return new AiAnswer(reply, new AiUsage(input, output, AiPricing.Cost(model, input, output, 0, 0)), truncated);
     }
 
-    private static async Task<string> RunToolAsync(
+    public static async Task<string> RunToolAsync(
         AiCaller caller,
         string name,
         IReadOnlyDictionary<string, JsonElement> input,
         Func<CancellationToken, Task<SqlConnection>> openCentral,
-        List<AiPendingWriteView> proposals,
         CancellationToken cancellationToken)
     {
         switch (name)
@@ -335,29 +308,12 @@ public static class AiAssistantService
                 await using var central = await openCentral(cancellationToken);
                 return await SelectAsync(central, sql, cancellationToken);
             }
-            case "propose_change":
-            {
-                var sql = Arg(input, "sql").Trim().TrimEnd(';');
-                var description = Arg(input, "description").Trim();
-                if (description.Length == 0) throw new AiAssistantException("اكتب وصفاً للتعديل.");
-                var problem = AiSqlGuard.CheckWrite(sql, out var table);
-                if (problem is not null) throw new AiAssistantException(problem);
-                await using var central = await openCentral(cancellationToken);
-                var rows = await DryRunAsync(central, sql, cancellationToken);
-                if (rows == 0) throw new AiAssistantException("هذا التعديل لا يغير أي صف. تحقق من الشرط.");
-                if (rows > MaxWriteRows) throw new AiAssistantException($"التعديل يغير {rows} صفاً. الحد {MaxWriteRows} صف في المرة.");
-                Sweep();
-                var pending = new AiPendingWrite(Guid.NewGuid(), caller.BusinessId, caller.UserId, description, sql, table, rows, DateTime.UtcNow + PendingLifetime);
-                Pending[pending.Id] = pending;
-                proposals.Add(new AiPendingWriteView(pending.Id, description, sql, table, rows));
-                return $"اقتُرح التعديل ({rows} صف) وينتظر موافقة المدير على الشاشة. لم يُنفَّذ بعد.";
-            }
             default:
                 throw new AiAssistantException("أداة غير معروفة.");
         }
     }
 
-    private static string Arg(IReadOnlyDictionary<string, JsonElement> input, string key) =>
+    internal static string Arg(IReadOnlyDictionary<string, JsonElement> input, string key) =>
         input.TryGetValue(key, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
 
     /// <summary>
@@ -429,6 +385,7 @@ public static class AiAssistantService
 
     private static async Task<string> DescribeAsync(SqlConnection central, string table, CancellationToken cancellationToken)
     {
+        if (AiSqlGuard.IsPrivateName(table)) throw new AiAssistantException($"{table} بيانات خاصة لا يقرؤها المساعد.");
         await using var command = new SqlCommand(
             """
             SELECT c.name, t.name, c.max_length, c.is_nullable
@@ -443,6 +400,7 @@ public static class AiAssistantService
         {
             while (await reader.ReadAsync(cancellationToken))
             {
+                if (AiSqlGuard.IsPrivateName(reader.GetString(0))) continue;
                 columns.Add($"{reader.GetString(0)} {reader.GetString(1)}{(reader.GetBoolean(3) ? "?" : "")}");
             }
         }
@@ -470,7 +428,7 @@ public static class AiAssistantService
                     break;
                 }
 
-                builder.AppendJoin('|', Enumerable.Range(0, reader.FieldCount).Select(index => Cell(reader.GetValue(index)))).Append('\n');
+                builder.AppendJoin('|', Enumerable.Range(0, reader.FieldCount).Select(index => AiSqlGuard.IsPrivateName(reader.GetName(index)) ? "[مخفي]" : Cell(reader.GetValue(index)))).Append('\n');
                 count++;
             }
 
@@ -488,7 +446,7 @@ public static class AiAssistantService
         }
     }
 
-    private static string Cell(object value) => value switch
+    internal static string Cell(object value) => value switch
     {
         DBNull => "",
         DateTime date => date.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
@@ -503,75 +461,7 @@ public static class AiAssistantService
         return text.Length > MaxCellLength ? text[..MaxCellLength] + "…" : text;
     }
 
-    /// <summary>تجربة التعديل داخل معاملة تُلغى: كم صفاً سيتغير.</summary>
-    private static async Task<int> DryRunAsync(SqlConnection central, string sql, CancellationToken cancellationToken)
-    {
-        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            await using var command = new SqlCommand(sql, central, transaction) { CommandTimeout = 20 };
-            return await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-        catch (SqlException error)
-        {
-            throw new AiAssistantException("خطأ SQL: " + error.Message);
-        }
-        finally
-        {
-            try { await transaction.RollbackAsync(CancellationToken.None); } catch (InvalidOperationException) { }
-        }
-    }
-
-    // ---------- الموافقة على التعديل ----------
-
-    public static AiPendingWrite? Take(Guid id, AiCaller caller)
-    {
-        Sweep();
-        if (!Pending.TryGetValue(id, out var pending) || pending.BusinessId != caller.BusinessId || pending.UserId != caller.UserId) return null;
-        return Pending.TryRemove(id, out pending) ? pending : null;
-    }
-
-    /// <summary>ينفذ التعديل الموافق عليه. يُلغى إذا تغير عدد الصفوف عن المعاينة.</summary>
-    public static async Task<int> ApplyAsync(SqlConnection central, AiPendingWrite pending, CancellationToken cancellationToken)
-    {
-        var problem = AiSqlGuard.CheckWrite(pending.Sql, out _);
-        if (problem is not null) throw new AiAssistantException(problem);
-        await using var transaction = (SqlTransaction)await central.BeginTransactionAsync(cancellationToken);
-        int rows;
-        try
-        {
-            await using var command = new SqlCommand(pending.Sql, central, transaction) { CommandTimeout = 30 };
-            rows = await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-        catch (SqlException error)
-        {
-            await transaction.RollbackAsync(CancellationToken.None);
-            throw new AiAssistantException("خطأ SQL: " + error.Message);
-        }
-
-        if (rows != pending.AffectedRows)
-        {
-            await transaction.RollbackAsync(CancellationToken.None);
-            throw new AiAssistantException($"تغيرت البيانات منذ الاقتراح ({rows} صف بدل {pending.AffectedRows}). لم يُنفَّذ شيء. اسأل مرة أخرى.");
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-        return rows;
-    }
-
-    private static void Sweep()
-    {
-        var now = DateTime.UtcNow;
-        foreach (var entry in Pending.Where(entry => entry.Value.ExpiresAt < now).ToList())
-        {
-            Pending.TryRemove(entry.Key, out _);
-        }
-    }
-
     // ---------- أدوات ----------
-
-    private static AiUsage UsageOf(Usage usage) =>
-        new(usage.InputTokens, usage.OutputTokens, AiCostEstimator.Cost(usage.InputTokens, usage.OutputTokens));
 
     private static string Str(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";

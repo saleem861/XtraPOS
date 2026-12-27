@@ -456,6 +456,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\063_CentralAiAssistant.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.063_CentralAiAssistant.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\103_CentralJaafarChat.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.103_CentralJaafarChat.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\070_CentralLegacySupplierImport.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.070_CentralLegacySupplierImport.sql</LogicalName>
     </EmbeddedResource>

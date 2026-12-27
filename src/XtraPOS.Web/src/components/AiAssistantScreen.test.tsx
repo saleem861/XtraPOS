@@ -32,7 +32,7 @@ function routes(handlers: Record<string, unknown>) {
   return fetchMock;
 }
 
-const ready = { ready: true, configured: true, keyHint: "…abcd", model: "claude-haiku-5-5", canSetKey: true };
+const ready = { ready: true, configured: true };
 
 afterEach(() => {
   cleanup();
@@ -44,7 +44,7 @@ describe("AI assistant screen", () => {
     const fetchMock = routes({
       "/api/ai/status": ready,
       "/api/ai/analyze": { professionalQuestion: "ما أعلى 10 أصناف مبيعاً في آخر 30 يوماً؟", note: "حددت الفترة", original: costly, professional: cheap, usage: { inputTokens: 300, outputTokens: 80, costUsd: 0.0001 } },
-      "/api/ai/ask": { answer: "القهوة أولاً.", pendingWrites: [], usage: { inputTokens: 5000, outputTokens: 200, costUsd: 0.0006 }, truncated: false },
+      "/api/ai/ask": { answer: "القهوة أولاً.", usage: { inputTokens: 5000, outputTokens: 200, costUsd: 0.0006 }, truncated: false },
     });
     render(<AiAssistantScreen session={session} onBack={() => undefined} />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/ai/status", expect.anything()));
@@ -76,25 +76,6 @@ describe("AI assistant screen", () => {
     expect(await screen.findByText(/تنبيه: هذا السؤال مكلف/)).toBeTruthy();
     expect(fetchMock.mock.calls.some(([url]) => url === "/api/ai/ask")).toBe(false);
     expect(screen.getByRole("button", { name: "متابعة رغم التكلفة" })).toBeTruthy();
-  });
-
-  it("shows a proposed change and sends the approval", async () => {
-    const write = { id: "w1", description: "إيقاف الصنف 125", sql: "UPDATE Items SET IsActive = 0 WHERE ItemCode = 125", table: "Items", affectedRows: 1 };
-    const fetchMock = routes({
-      "/api/ai/status": ready,
-      "/api/ai/estimate": { estimate: cheap },
-      "/api/ai/ask": { answer: "", pendingWrites: [write], usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 }, truncated: false },
-      "/api/ai/actions/w1/confirm": { message: "تم التعديل: إيقاف الصنف 125 (1 صف)." },
-    });
-    render(<AiAssistantScreen session={session} onBack={() => undefined} />);
-    fireEvent.change(screen.getByLabelText("سؤال المستخدم"), { target: { value: "أوقف الصنف 125" } });
-    const original = screen.getByRole("button", { name: "إجابة سؤالي بدون تعديل" }) as HTMLButtonElement;
-    await waitFor(() => expect(original.disabled).toBe(false));
-    fireEvent.click(original);
-    expect(await screen.findByText("إيقاف الصنف 125")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "موافقة وتنفيذ" }));
-    expect(await screen.findByText("تم التعديل: إيقاف الصنف 125 (1 صف).")).toBeTruthy();
-    expect(fetchMock.mock.calls.some(([url]) => url === "/api/ai/actions/w1/confirm")).toBe(true);
   });
 
   it("describes the estimate in Arabic", () => {
