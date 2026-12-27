@@ -291,6 +291,9 @@ public sealed class CentralMigrationRunner
     // المرحلة الثالثة: قرار المسؤول على ملخص الوردية. Same SQL file as branch 097.
     public const string DailyTaskShiftsMigrationId = "101_CentralDailyTaskShifts";
     public const string DailyTaskShiftsMigrationName = "Daily task shift summary review";
+    // رفع ملف الإثبات على أجزاء. Same SQL file as branch 098.
+    public const string DailyTaskFilePartsMigrationId = "102_CentralDailyTaskFileParts";
+    public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -396,6 +399,7 @@ public sealed class CentralMigrationRunner
         (DailyTasksMigrationId, DailyTasksMigrationName, "XtraPOS.Api.Data.Shared.DailyTasks.sql"),
         (DailyTaskProofMigrationId, DailyTaskProofMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
         (DailyTaskShiftsMigrationId, DailyTaskShiftsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
+        (DailyTaskFilePartsMigrationId, DailyTaskFilePartsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
     ];
 
     private static readonly string ApplicationVersion =

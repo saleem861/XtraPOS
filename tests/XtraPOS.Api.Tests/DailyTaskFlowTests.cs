@@ -229,6 +229,39 @@ public sealed class DailyTaskFlowTests
         Assert.Equal(count, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskItems;"));
     }
 
+    [Fact]
+    public async Task A_video_arrives_in_parts_and_is_joined_once_all_are_there()
+    {
+        if (await OpenAsync("TasksParts") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller]), Line("تصوير المحل", new TaskField("v", "video", "فيديو الواجهة", true))));
+        var task = Assert.Single(await desk.TasksAsync(SellerActor));
+        var id = task.GetProperty("id").GetGuid();
+        byte[] bytes = [0, 0, 0, 24, .. "ftypmp42"u8, .. Enumerable.Range(0, 5000).Select(index => (byte)(index % 251))];
+        var text = Convert.ToBase64String(bytes);
+        string[] parts = [text[..2000], text[2000..4000], text[4000..]];
+        var key = Guid.NewGuid();
+        Task<JsonElement> PartAsync(PosDeviceContext actor, int part, string data, int count = 3) =>
+            desk.RunAsync(service => service.UploadAsync(actor, id, new(key, "v", data, null, null, part, count), CancellationToken.None));
+
+        Assert.False((await PartAsync(SellerActor, 0, parts[0])).GetProperty("done").GetBoolean());
+        // إعادة الجزء بعد انقطاع لا تكرره، وجزء من غير صاحب المهمة مرفوض.
+        Assert.False((await PartAsync(SellerActor, 0, parts[0])).GetProperty("done").GetBoolean());
+        Assert.Equal(404, (await desk.FailsAsync(() => PartAsync(OtherActor, 1, parts[1]))).StatusCode);
+        Assert.Equal(400, (await desk.FailsAsync(() => PartAsync(SellerActor, 3, parts[1]))).StatusCode);
+        Assert.Equal(400, (await desk.FailsAsync(() => PartAsync(SellerActor, 1, "<script>"))).StatusCode);
+        Assert.False((await PartAsync(SellerActor, 2, parts[2])).GetProperty("done").GetBoolean());
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskFiles;"));
+        Assert.True((await PartAsync(SellerActor, 1, parts[1])).GetProperty("done").GetBoolean());
+        Assert.Equal(1, await central.CountAsync($"SELECT COUNT(*) FROM dbo.DailyTaskFiles WHERE FileID = '{key}' AND ContentType = N'video/mp4' AND Size = {bytes.Length};"));
+        Assert.Equal(0, await central.CountAsync("SELECT COUNT(*) FROM dbo.DailyTaskFileParts;"));
+        var saved = await central.AsFollowerAsync(() => desk.Service.FileAsync(SellerActor, null, key, false, CancellationToken.None));
+        Assert.Equal(bytes, saved.Bytes);
+        // إعادة آخر جزء بعد اكتمال الملف: تم، بلا نسخة ثانية.
+        Assert.True((await PartAsync(SellerActor, 1, parts[1])).GetProperty("done").GetBoolean());
+        await desk.ActAsync(SellerActor, task, "done", new() { ["v"] = new(List: [key.ToString()]) });
+    }
+
     private static string Photo(byte seed) => Convert.ToBase64String([0xFF, 0xD8, 0xFF, .. Enumerable.Repeat(seed, 40)]);
 
     private static Task<JsonElement> DecideAsync(Desk desk, PosDeviceContext actor, bool all, JsonElement task, string action, string? note = null, Guid? employee = null, string? time = null) =>

@@ -510,6 +510,9 @@
     <EmbeddedResource Include="Data\Shared\DailyTaskShifts.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.DailyTaskShifts.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\DailyTaskFileParts.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\StaffPay.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StaffPay.sql</LogicalName>
     </EmbeddedResource>

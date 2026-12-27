@@ -206,6 +206,15 @@ export class DailyTaskError extends Error {
   }
 }
 
+/** حروف base64 في الجزء: من مضاعفات 4 حتى يُجمع النص كما هو، والطلب كله دون 1 ميغابايت. نفس حد الخادم (MaxPartChars). */
+export const FILE_PART_CHARS = 600_000;
+export function fileParts(data: string, size = FILE_PART_CHARS): string[] {
+  if (data.length <= size) return [data];
+  const parts: string[] = [];
+  for (let start = 0; start < data.length; start += size) parts.push(data.slice(start, start + size));
+  return parts;
+}
+
 const OFFLINE_TEXT = "تعذر الاتصال. تحقق من الإنترنت.";
 
 export function createDailyTasksClient(session: DeviceSession) {
@@ -234,7 +243,16 @@ export function createDailyTasksClient(session: DeviceSession) {
     mine: (day?: string, background = false) => call<MyTasks>(`/mine${day ? `?day=${day}` : ""}`, "GET", undefined, background),
     act: (id: string, input: TaskAct) => call<MyTasks>(`/items/${id}`, "POST", input, true),
     // في الخلفية: شبكة معلقة تُقطع بعد ثوانٍ فتبقى الحركة على الجهاز، وإعادتها بالمعرّف نفسه آمنة.
-    upload: (id: string, file: TaskFileInput) => call<{ id: string }>(`/items/${id}/files`, "POST", file, true),
+    // خادم الويب يرفض الطلب فوق 1 ميغابايت: الملف الكبير (الفيديو) يُرسل أجزاء بالترتيب، وإعادة جزء بالمعرّف نفسه آمنة.
+    async upload(id: string, file: TaskFileInput): Promise<{ id: string }> {
+      const parts = fileParts(file.data);
+      if (parts.length === 1) return call<{ id: string }>(`/items/${id}/files`, "POST", file, true);
+      let reply = { id: file.key };
+      for (const [part, data] of parts.entries()) {
+        reply = await call<{ id: string }>(`/items/${id}/files`, "POST", { ...file, data, thumb: part === parts.length - 1 ? file.thumb : null, part, parts: parts.length }, true);
+      }
+      return reply;
+    },
     file: async (id: string, thumb: boolean, manage = false) => (await send(`${manage ? "/manage" : ""}/files/${id}${thumb ? "?thumb=true" : ""}`, "GET", undefined, true)).blob(),
     decide: (id: string, decision: TaskDecision) => call<FollowedDay>(`/manage/items/${id}`, "POST", decision),
     alerts: () => call<LeadAlerts>("/manage/alerts", "GET", undefined, true),

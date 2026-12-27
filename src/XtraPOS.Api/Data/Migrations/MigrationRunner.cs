@@ -237,6 +237,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // المرحلة الثالثة: قرار المسؤول على ملخص الوردية. Same SQL file as central 101.
     public const string DailyTaskShiftsMigrationId = "097_DailyTaskShifts";
     public const string DailyTaskShiftsMigrationName = "Daily task shift summary review";
+    // رفع ملف الإثبات على أجزاء. Same SQL file as central 102.
+    public const string DailyTaskFilePartsMigrationId = "098_DailyTaskFileParts";
+    public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -635,6 +638,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             DailyTaskShiftsMigrationId,
             DailyTaskShiftsMigrationName,
             "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
+        new(
+            DailyTaskFilePartsMigrationId,
+            DailyTaskFilePartsMigrationName,
+            "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)
