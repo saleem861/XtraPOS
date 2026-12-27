@@ -8,6 +8,15 @@ public static class DailyTaskFileRules
     public const int MaxVideoBytes = 6 * 1024 * 1024;
     public const int MaxThumbBytes = 100 * 1024;
     public const int MaxPerItem = 60;
+    /// <summary>حروف base64 في الجزء الواحد: 450 كيلوبايت من الملف، والطلب كله دون 1 ميغابايت.</summary>
+    public const int MaxPartChars = 600_000;
+    public const int MaxParts = 24;
+
+    /// <summary>جزء من ملف يُرفع على أجزاء: رقمه ضمن العدد، وطوله ضمن الحد ومن مضاعفات 4 حتى يُجمع النص كما هو.</summary>
+    public static bool ValidPart(int? part, int parts, string? data) =>
+        parts is >= 1 and <= MaxParts && part is int index && index >= 0 && index < parts
+        && data is { Length: > 0 and <= MaxPartChars } && (index == parts - 1 || data.Length % 4 == 0)
+        && data.All(letter => letter is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '+' or '/' or '=');
 
     public static (byte[] Bytes, string Type)? Read(string? base64, bool video)
     {

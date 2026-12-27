@@ -178,6 +178,25 @@ public sealed class DailyTaskRulesTests
     }
 
     [Fact]
+    public void A_file_part_must_be_in_range_plain_base64_and_small_enough_for_the_web_server()
+    {
+        Assert.True(DailyTaskFileRules.ValidPart(0, 3, "AAAA"));
+        Assert.True(DailyTaskFileRules.ValidPart(2, 3, "AAA="));
+        Assert.True(DailyTaskFileRules.ValidPart(0, 1, new string('A', DailyTaskFileRules.MaxPartChars)));
+        Assert.False(DailyTaskFileRules.ValidPart(null, 3, "AAAA"));
+        Assert.False(DailyTaskFileRules.ValidPart(3, 3, "AAAA"));
+        Assert.False(DailyTaskFileRules.ValidPart(-1, 3, "AAAA"));
+        Assert.False(DailyTaskFileRules.ValidPart(0, DailyTaskFileRules.MaxParts + 1, "AAAA"));
+        Assert.False(DailyTaskFileRules.ValidPart(0, 3, ""));
+        // جزء في الوسط ليس من مضاعفات 4 يفسد الجمع.
+        Assert.False(DailyTaskFileRules.ValidPart(0, 3, "AAA"));
+        Assert.False(DailyTaskFileRules.ValidPart(0, 3, "AA<>"));
+        Assert.False(DailyTaskFileRules.ValidPart(0, 1, new string('A', DailyTaskFileRules.MaxPartChars + 4)));
+        // أكبر فيديو مسموح يدخل ضمن عدد الأجزاء.
+        Assert.True((long)DailyTaskFileRules.MaxParts * DailyTaskFileRules.MaxPartChars >= DailyTaskFileRules.MaxVideoBytes * 4L / 3 + 8);
+    }
+
+    [Fact]
     public void An_urgent_task_does_not_replace_the_daily_one_of_the_same_name_and_reaches_someone_on_leave()
     {
         var person = Person("سامي", Shop1, off: true);
