@@ -698,7 +698,7 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
     /// <summary>
     /// قاعدة الدوام: المركز إن كان الجهاز مربوطاً به (حتى لو انقطع: لا تُكتب نسخة محلية تضيع)، وإلا قاعدة الجهاز الواحد.
     /// </summary>
-    private async Task<SqlConnection> OpenDatabaseAsync(CancellationToken cancellationToken)
+    internal async Task<SqlConnection> OpenDatabaseAsync(CancellationToken cancellationToken)
     {
         var settings = CentralFollowerRoute.Current?.Central ?? await endpoints.ReadSettingsAsync(DatabaseRole.Central, cancellationToken);
         if (settings is not null && CentralReachability.IsOffline) throw new AttendanceException(CentralRequired, StatusCodes.Status503ServiceUnavailable);

@@ -294,6 +294,8 @@ public sealed class CentralMigrationRunner
     // رفع ملف الإثبات على أجزاء. Same SQL file as branch 098.
     public const string DailyTaskFilePartsMigrationId = "102_CentralDailyTaskFileParts";
     public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
+    public const string PayrollMigrationId = "103_CentralPayroll";
+    public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -400,6 +402,7 @@ public sealed class CentralMigrationRunner
         (DailyTaskProofMigrationId, DailyTaskProofMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskProof.sql"),
         (DailyTaskShiftsMigrationId, DailyTaskShiftsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskShifts.sql"),
         (DailyTaskFilePartsMigrationId, DailyTaskFilePartsMigrationName, "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
+        (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
     ];
 
     private static readonly string ApplicationVersion =

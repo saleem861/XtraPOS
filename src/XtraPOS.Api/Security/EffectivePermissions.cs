@@ -10,6 +10,13 @@ public static class EffectivePermissions
     public static readonly IReadOnlyList<(string Code, string Name)> Toggleable =
     [
         (PermissionCodes.SalesViewProfit, "مشاهدة الأرباح"),
+        (PermissionCodes.PayrollView, "الرواتب: عرض"),
+        (PermissionCodes.PayrollPrepare, "الرواتب: إعداد الإضافات والخصميات"),
+        (PermissionCodes.PayrollApprove, "الرواتب: اعتماد المستحقات"),
+        (PermissionCodes.PayrollPay, "الرواتب: دفع الموظفين"),
+        (PermissionCodes.PayrollAdvances, "الرواتب: السلف"),
+        (PermissionCodes.PayrollSettings, "الرواتب: الإعدادات"),
+        (PermissionCodes.PayrollAudit, "الرواتب: التواقيع والتدقيق"),
     ];
 
     public static bool IsToggleable(string? code) =>

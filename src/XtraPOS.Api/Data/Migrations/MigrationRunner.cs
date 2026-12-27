@@ -240,6 +240,8 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // رفع ملف الإثبات على أجزاء. Same SQL file as central 102.
     public const string DailyTaskFilePartsMigrationId = "098_DailyTaskFileParts";
     public const string DailyTaskFilePartsMigrationName = "Daily task proof upload in parts";
+    public const string PayrollMigrationId = "099_Payroll";
+    public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -642,6 +644,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             DailyTaskFilePartsMigrationId,
             DailyTaskFilePartsMigrationName,
             "XtraPOS.Api.Data.Shared.DailyTaskFileParts.sql"),
+        new(
+            PayrollMigrationId,
+            PayrollMigrationName,
+            "XtraPOS.Api.Data.Shared.Payroll.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

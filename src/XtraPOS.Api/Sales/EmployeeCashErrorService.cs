@@ -24,6 +24,7 @@ public sealed record CashErrorFilter(
 public sealed class EmployeeCashErrorService(
     SqlConnectionFactory connections,
     SyncEndpointStore endpoints,
+    XtraPOS.Api.Payroll.PayrollService payroll,
     ILogger<EmployeeCashErrorService> logger)
 {
     public const string OperationType = "EmployeeCashErrorAction";
@@ -109,6 +110,17 @@ public sealed class EmployeeCashErrorService(
         }
 
         var draft = EmployeeCashErrorRules.Validate(request, known);
+        // خطأ عليه طلب خصم من الراتب: لا يُسوّى ولا يُقوصص مرة ثانية حتى يُخصم أو يُلغى الطلب.
+        if (draft.Type is EmployeeCashErrorRules.Offset or EmployeeCashErrorRules.Settle && draft.Items.Any(item => known.GetValueOrDefault(item.ItemId)?.PayrollRequested == true))
+        {
+            throw new CashErrorException("بعض هذه الأخطاء بانتظار الخصم من الراتب. ألغِ الطلب من «الرواتب والمستحقات» أولاً.", StatusCodes.Status409Conflict);
+        }
+
+        if (draft is { Type: EmployeeCashErrorRules.Settle, Method: "Payroll" })
+        {
+            return await RequestPayrollAsync(actor, draft, known, cancellationToken);
+        }
+
         var names = known.Values.Select(item => item.EmployeeName).Distinct().ToArray();
         var employeeName = string.Join("، ", names.Take(3)) + (names.Length > 3 ? " وآخرون" : "");
         var actionId = Guid.NewGuid();
@@ -172,6 +184,37 @@ public sealed class EmployeeCashErrorService(
                 : "تم الحفظ على هذا الفرع، ويُرحَّل إلى الإدارة المركزية عند عودة الاتصال.",
         };
     }
+
+    /// <summary>
+    /// «خصم من الراتب» لا يغلق الخطأ: يصل طلباً إلى «الرواتب والمستحقات»، ويُغلق حين يُخصم فعلاً في قسيمة معتمدة.
+    /// </summary>
+    private async Task<object> RequestPayrollAsync(PosDeviceContext actor, CashErrorActionDraft draft, Dictionary<Guid, CashErrorItem> known, CancellationToken cancellationToken)
+    {
+        if (draft.Items.Any(item => known[item.ItemId].Amount >= 0))
+        {
+            throw new CashErrorException("الخصم من الراتب للنقص فقط. اعمل مقاصة مع الزيادة أولاً ثم اخصم الباقي.", StatusCodes.Status409Conflict);
+        }
+
+        try
+        {
+            var message = await payroll.RequestErrorDeductionsAsync(actor, draft.EmployeeId, draft.Items.Select(item => (item.ItemId, -known[item.ItemId].Amount)).ToList(), draft.Note, cancellationToken);
+            return new { actionId = Guid.Empty, type = draft.Type, amount = draft.Net, relayed = true, message };
+        }
+        catch (XtraPOS.Api.Attendance.AttendanceException exception)
+        {
+            throw new CashErrorException(exception.Message, exception.StatusCode);
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException)
+        {
+            throw new CashErrorException("الخصم من الراتب يحتاج اتصالاً بالإدارة المركزية. لم يُحفظ شيء.", StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
+    /// <summary>من قسيمة معتمدة استوفت خطأ الجرار: يُغلق «مسوّى من الراتب» داخل معاملة القسيمة نفسها.</summary>
+    internal static Task SettleFromPayrollAsync(
+        SqlConnection connection, SqlTransaction transaction, PosDeviceContext actor, Guid employee, Guid errorId, decimal amount, string note, CancellationToken cancellationToken) =>
+        InsertActionAsync(connection, transaction, Guid.NewGuid(),
+            new CashErrorActionDraft(EmployeeCashErrorRules.Settle, employee, [(errorId, -amount)], -amount, "Payroll", null, note), actor, relayed: true, cancellationToken);
 
     /// <summary>يرحّل أول عملية «EmployeeCashErrorAction» معلّقة في سجل الترحيل.</summary>
     public static async Task<string?> RelayLoggedAsync(SqlConnection central, SqlConnection branch, CancellationToken cancellationToken)
@@ -501,7 +544,9 @@ public sealed class EmployeeCashErrorService(
                 original));
         }
 
-        return result;
+        await reader.DisposeAsync();
+        var requested = await XtraPOS.Api.Payroll.PayrollService.PendingErrorsAsync(connection, null, cancellationToken);
+        return requested.Count == 0 ? result : result.ConvertAll(item => requested.Contains(item.ItemId) && EmployeeCashErrorRules.IsOpen(item.Status) ? item with { PayrollRequested = true } : item);
     }
 
     /// <summary>الأوقات محفوظة UTC؛ بلا هذا التعليم تعرضها الشاشة متأخرة ساعتين أو ثلاثاً.</summary>

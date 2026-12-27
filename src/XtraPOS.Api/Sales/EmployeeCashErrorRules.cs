@@ -27,7 +27,8 @@ public sealed record CashErrorItem(
     DateTime? DeferredTo,
     int NoteCount,
     string? EmployeeNumber = null,
-    decimal? OriginalAmount = null)
+    decimal? OriginalAmount = null,
+    bool PayrollRequested = false)
 {
     public decimal Original => OriginalAmount ?? Amount;
 }
