@@ -29,29 +29,30 @@ public static class JaafarExecutor
 {
     private const string Reason = "بأمر المدير من جعفر";
 
+    /// <summary>caller هو من وافق (وباسمه التنفيذ والسجل)، وقد تكون البطاقة طلب موظف.</summary>
     public static async Task<JaafarDecision> ConfirmAsync(JaafarHand hand, SqlConnection central, AiCaller caller, JaafarStoredCommand stored, CancellationToken cancellationToken)
     {
         var id = stored.View.Id;
-        if (!await JaafarCommands.MoveAsync(central, caller, id, "Pending", "Running", cancellationToken)) return new(false, "قُرِّر في هذه البطاقة من قبل.");
+        if (!await JaafarCommands.MoveAsync(central, stored.Owner, id, "Pending", "Running", cancellationToken)) return new(false, "قُرِّر في هذه البطاقة من قبل.");
         // من هنا يكتمل الأمر وتُحفظ نتيجته حتى لو أُغلقت الشاشة.
         try
         {
             var plan = await JaafarOrders.PlanAsync(central, caller, stored.Order, CancellationToken.None);
             if (plan.Before != stored.Before)
             {
-                await JaafarCommands.ReviseAsync(central, caller, id, plan, CancellationToken.None);
+                await JaafarCommands.ReviseAsync(central, stored.Owner, id, plan, CancellationToken.None);
                 return new(false, "تغيّر الرقم منذ الاقتراح، فلم يُنفَّذ شيء. راجع البطاقة بالرقم الجديد ثم وافق.", Changed: true);
             }
 
             var (message, undo) = await ExecuteAsync(hand, central, id, plan.Order);
-            await JaafarCommands.MoveAsync(central, caller, id, "Running", "Done", CancellationToken.None, message, undo);
-            await AiAssistantEndpoints.LogAsync(central, caller, "Command", null, $"{stored.View.Title}: {message}", null, null, null, CancellationToken.None);
+            await JaafarCommands.MoveAsync(central, stored.Owner, id, "Running", "Done", CancellationToken.None, message, undo);
+            await AiAssistantEndpoints.LogAsync(central, caller, "Command", null, $"{Title(stored)}: {message}", null, null, null, CancellationToken.None);
             return new(true, message);
         }
         catch (Exception error)
         {
             var text = Explain(hand, error);
-            await JaafarCommands.MoveAsync(central, caller, id, "Running", "Failed", CancellationToken.None, text);
+            await JaafarCommands.MoveAsync(central, stored.Owner, id, "Running", "Failed", CancellationToken.None, text);
             return new(false, text);
         }
     }
@@ -60,17 +61,17 @@ public static class JaafarExecutor
     {
         var id = stored.View.Id;
         if (stored.Undo is not { } undo) return new(false, "لا تراجع عن هذا الأمر.");
-        if (!await JaafarCommands.MoveAsync(central, caller, id, "Done", "Undoing", cancellationToken)) return new(false, "تراجعت عن هذا الأمر من قبل.");
+        if (!await JaafarCommands.MoveAsync(central, stored.Owner, id, "Done", "Undoing", cancellationToken)) return new(false, "تراجعت عن هذا الأمر من قبل.");
         try
         {
             var message = await UndoAsync(hand, central, id, stored.Order, undo);
-            await JaafarCommands.MoveAsync(central, caller, id, "Undoing", "Undone", CancellationToken.None, message);
-            await AiAssistantEndpoints.LogAsync(central, caller, "CommandUndo", null, $"{stored.View.Title}: {message}", null, null, null, CancellationToken.None);
+            await JaafarCommands.MoveAsync(central, stored.Owner, id, "Undoing", "Undone", CancellationToken.None, message);
+            await AiAssistantEndpoints.LogAsync(central, caller, "CommandUndo", null, $"{Title(stored)}: {message}", null, null, null, CancellationToken.None);
             return new(true, message);
         }
         catch (Exception error)
         {
-            await JaafarCommands.MoveAsync(central, caller, id, "Undoing", "Done", CancellationToken.None);
+            await JaafarCommands.MoveAsync(central, stored.Owner, id, "Undoing", "Done", CancellationToken.None);
             return new(false, Explain(hand, error));
         }
     }
@@ -230,6 +231,8 @@ public static class JaafarExecutor
 
         return "أُعفي الموظف من المهمة.";
     }
+
+    private static string Title(JaafarStoredCommand stored) => stored.View.RequestedBy is { } employee ? $"{stored.View.Title} (طلب {employee})" : stored.View.Title;
 
     private static string Note(string? reason) => string.IsNullOrWhiteSpace(reason) ? Reason : $"{reason.Trim()} ({Reason})";
 

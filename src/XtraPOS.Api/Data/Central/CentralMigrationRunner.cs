@@ -304,6 +304,9 @@ public sealed class CentralMigrationRunner
     public const string JaafarCommandsMigrationName = "Jaafar assistant approved commands";
     public const string PayrollPoliciesMigrationId = "106_CentralPayrollPolicies";
     public const string PayrollPoliciesMigrationName = "Payroll absence and leave rules, legacy payroll archive";
+    // «جعفر» للموظفين: من يستعمله ورصيده ومدته، وطلباتهم التي تنتظر المدير. Central only. Additive.
+    public const string JaafarStaffMigrationId = "107_CentralJaafarStaff";
+    public const string JaafarStaffMigrationName = "Jaafar assistant staff access and requests";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -414,6 +417,7 @@ public sealed class CentralMigrationRunner
         (PayrollMigrationId, PayrollMigrationName, "XtraPOS.Api.Data.Shared.Payroll.sql"),
         (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
         (PayrollPoliciesMigrationId, PayrollPoliciesMigrationName, "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
+        (JaafarStaffMigrationId, JaafarStaffMigrationName, "XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql"),
     ];
 
     private static readonly string ApplicationVersion =

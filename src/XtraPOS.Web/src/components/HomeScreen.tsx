@@ -12,6 +12,7 @@ import { clearPersistedDevice } from "../storage/deviceConfig";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { AiAssistantScreen } from "./AiAssistantScreen";
 import { JaafarScreen } from "./JaafarScreen";
+import { useJaafarMine } from "./useJaafarMine";
 import { alertsOn, useAttendanceAlerts } from "./AttendanceChecks";
 import { AttendanceCard, useMyAttendance } from "./AttendanceCard";
 import { AttendanceLogScreen } from "./AttendanceLogScreen";
@@ -122,6 +123,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showPurchases, setShowPurchases] = useState(false);
   const [showTransfers, setShowTransfers] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [showJaafar, setShowJaafar] = useState(false);
   const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
   const attendance = useMyAttendance(session, user.userId);
@@ -145,6 +147,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const formClient = useMemo(() => createItemCreateClient(session), [session]);
   const roleNames = user.roles.map((role) => role.roleName).join("، ");
   const isAdmin = user.permissions.includes("System.Administer");
+  const jaafar = useJaafarMine(session);
   const canViewPayroll = isAdmin || user.permissions.includes("Payroll.View");
   const canViewItems = isAdmin || user.permissions.includes("Items.View");
   const canViewUsers = isAdmin || user.permissions.includes("Users.View");
@@ -235,6 +238,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canOpenCustomers ? [{ id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") }] : []),
     ...(canManageCustomers ? [{ id: "home.whatsapp", group: HOME_GROUP, title: "رسائل واتساب", description: "ما يصل رقم واتساب من رسائل", icon: MessageCircle, open: () => setShowWhatsApp(true) }] : []),
     ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: isAdmin ? "جعفر" : "الذكاء الاصطناعي", description: isAdmin ? "اسأله عن المحلات والموظفين" : "اسأل عن بياناتك", icon: Sparkles, open: () => setShowAi(true) }] : []),
+    ...(jaafar.allowed && !isAdmin ? [{ id: "home.jaafar", group: HOME_GROUP, title: "جعفر", description: "اسأله عن فرعك ومهامك", icon: Sparkles, open: () => setShowJaafar(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
     ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
@@ -359,6 +363,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowPurchases(false);
       setShowTransfers(false);
       setShowAi(false);
+      setShowJaafar(false);
       setShowWhatsApp(false);
       setAttendanceView(null);
       setTasksView(null);
@@ -501,9 +506,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <WhatsAppInboxScreen session={session} onBack={() => setShowWhatsApp(false)} />;
   }
 
-  // «جعفر» لمدير النظام وحده؛ باقي المديرين على شاشة الأسئلة.
-  if (showAi && isAdmin) {
-    return <JaafarScreen session={session} onBack={() => setShowAi(false)} />;
+  // «جعفر» لمدير النظام ولمن سمح له من الموظفين؛ ويبقى لباقي المديرين شاشة الأسئلة.
+  if (showJaafar || (showAi && isAdmin)) {
+    return <JaafarScreen session={session} onBack={() => { setShowAi(false); setShowJaafar(false); void jaafar.load(); }} />;
   }
 
   if (showAi && isManager) {
@@ -1143,7 +1148,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
             <span>
               <strong>{isAdmin ? "جعفر" : "الذكاء الاصطناعي"}</strong>
-              <small>{isAdmin ? "اسأله عن المحلات والموظفين" : "اسأل عن بياناتك"}</small>
+              <small>{!isAdmin ? "اسأل عن بياناتك" : jaafar.waiting > 0 ? `طلبات تنتظر موافقتك: ${jaafar.waiting}` : "اسأله عن المحلات والموظفين"}</small>
+            </span>
+          </button>
+        ) : null}
+        {jaafar.allowed && !isAdmin ? (
+          <button className="home-nav-card" type="button" data-screen="home.jaafar" onClick={() => setShowJaafar(true)}>
+            <span className="home-nav-icon" aria-hidden="true"><Sparkles /></span>
+            <span>
+              <strong>جعفر</strong>
+              <small>اسأله عن فرعك ومهامك</small>
             </span>
           </button>
         ) : null}

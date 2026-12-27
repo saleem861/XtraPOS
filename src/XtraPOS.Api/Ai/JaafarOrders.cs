@@ -247,7 +247,7 @@ public static class JaafarOrders
     }
 
     /// <summary>الاسم بلا فروق الهمزات والتاء المربوطة والمسافات.</summary>
-    private static string Plain(string value) =>
+    internal static string Plain(string value) =>
         $"REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({value}, N'أ', N'ا'), N'إ', N'ا'), N'آ', N'ا'), N'ة', N'ه'), N'ى', N'ي'), N' ', N'')";
 
     // ---------- القيم الآن على المركز ----------

@@ -121,6 +121,7 @@ public sealed class JaafarRulesTests
     [Theory]
     [InlineData("103_CentralJaafarChat.sql", "dbo.AiMemories")]
     [InlineData("105_CentralJaafarCommands.sql", "dbo.AiCommands")]
+    [InlineData("107_CentralJaafarStaff.sql", "dbo.AiStaffAccess")]
     public void CentralMigrations_AreAdditive(string name, string table)
     {
         using var stream = typeof(CentralMigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations." + name);

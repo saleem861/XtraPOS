@@ -45,12 +45,14 @@ public static class JaafarTools
     ];
 
     /// <summary>يحفظ البطاقة ويعيد ما يُقال للنموذج عنها.</summary>
-    public static async Task<string> ProposeAsync(SqlConnection central, AiCaller caller, Guid conversationId, string tool, IReadOnlyDictionary<string, JsonElement> input, Action<Guid> proposed, CancellationToken cancellationToken)
+    public static async Task<string> ProposeAsync(SqlConnection central, AiCaller caller, Guid conversationId, string tool, IReadOnlyDictionary<string, JsonElement> input, Action<Guid> proposed, CancellationToken cancellationToken, JaafarStaff? staff = null)
     {
         try
         {
-            var plan = await JaafarOrders.PlanAsync(central, caller, await OrderAsync(central, caller, tool, input, cancellationToken), cancellationToken);
-            proposed(await JaafarCommands.ProposeAsync(central, caller, conversationId, plan, cancellationToken));
+            var order = await OrderAsync(central, caller, tool, input, cancellationToken);
+            staff?.CheckOrder(order);
+            var plan = await JaafarOrders.PlanAsync(central, caller, order, cancellationToken);
+            proposed(await JaafarCommands.ProposeAsync(central, caller, conversationId, plan, cancellationToken, staff is not null));
             var rows = string.Join("، ", plan.Rows.Select(row => row.Before is null ? $"{row.Label}: {row.After}" : $"{row.Label}: من {row.Before} إلى {row.After}"));
             return $"ظهرت بطاقة «{plan.Title}» ({rows}). {plan.Note} لم يُنفَّذ شيء بعد: تنتظر موافقة المدير من البطاقة.";
         }

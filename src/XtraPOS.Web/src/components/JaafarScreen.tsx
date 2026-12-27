@@ -2,9 +2,10 @@ import { ArrowUp, Brain, History, List, Plus, Settings, Trash2 } from "lucide-re
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jaafarApi, JaafarError, type JaafarCommand, type JaafarConversation, type JaafarMemory, type JaafarMessage, type JaafarSpending, type JaafarStatus } from "../api/jaafar";
 import { isPhoneUi } from "../centralHost/mobile";
-import { formatDateTime } from "../dateFormat";
+import { displayIsoDate, formatDateTime } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { JaafarCard } from "./JaafarCard";
+import { JaafarStaffSettings } from "./JaafarStaffSettings";
 import { ScreenHeader } from "./ScreenHeader";
 import "./jaafarScreen.css";
 
@@ -21,12 +22,20 @@ const examples = [
   "بدي أغيّر سعر صنف",
 ];
 
+const staffExamples = ["كم باع فرعنا اليوم؟", "قديش سعر صنف وكم باقي منه عنا؟", "شو أكثر أصناف انباعت هذا الأسبوع؟", "شو مهامي اليوم؟"];
+
 export function spendingText(spending: JaafarSpending): string {
   return `استهلاك الشهر: $${spending.spentUsd.toFixed(2)} من $${spending.capUsd}`;
 }
 
+function staffBalance(status: JaafarStatus): string {
+  const { spentUsd, capUsd } = status.spending;
+  return `رصيدك هذا الشهر: صرفت $${spentUsd.toFixed(2)} من $${capUsd}${status.endsOn ? `، ومدتك لغاية ${displayIsoDate(status.endsOn)}` : ""}`;
+}
+
 /**
  * «جعفر»: محادثة مدير النظام مع بيانات محلاته (قرار المالك 27 ديسمبر 2026).
+ * والموظف الذي سمح له المدير يسأل عن فرعه ضمن رصيد ومدة، وأوامره طلبات يوافق عليها المدير.
  * الجواب يُحضَّر على الخادم وتسأل عنه الشاشة، فإغلاقها أو انقطاع الشبكة لا يضيّعه.
  */
 export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: DeviceSession; onBack: () => void; pollMs?: number }) {
@@ -50,7 +59,8 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
   const shown = useRef<string | null>(null);
 
   const busy = sending || turn !== null;
-  const stopped = status?.spending.level === "stopped";
+  const staff = status?.staff === true;
+  const stopped = staff ? !!status.blocked : status?.spending.level === "stopped";
   const answering = turn !== null && turn.conversationId === conversationId;
   const unanswered = !busy && !loading && conversationId !== null && messages.at(-1)?.author === "user";
 
@@ -204,6 +214,8 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
     const swap = (current: JaafarCommand[]) => current.map((item) => item.id === command.id ? command : item);
     setCommands(swap);
     setLog((current) => current && swap(current));
+    // طلب موظف قُرِّر فيه: يقل عدد ما ينتظر.
+    if (command.requestedBy && !staff) void api.status().then(setStatus).catch(() => undefined);
   }
 
   async function removeMemory(memory: JaafarMemory) {
@@ -238,16 +250,24 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
         <button type="button" className="jaafar-tool jaafar-only-narrow" aria-pressed={view === "list"} onClick={() => show("list")}><List aria-hidden="true" /><span>المحادثات</span></button>
         <button type="button" className="jaafar-tool" onClick={() => void open(null)}><Plus aria-hidden="true" /><span>محادثة جديدة</span></button>
         <button type="button" className="jaafar-tool" aria-pressed={view === "memory"} onClick={() => show("memory")}><Brain aria-hidden="true" /><span>الذاكرة</span></button>
-        <button type="button" className="jaafar-tool" aria-pressed={view === "log"} onClick={() => show("log")}><History aria-hidden="true" /><span>السجل</span></button>
-        <button type="button" className="jaafar-tool" aria-pressed={view === "settings"} onClick={() => show("settings")}><Settings aria-hidden="true" /><span>الإعدادات</span></button>
+        {staff && !status.canCommand ? null : (
+          <button type="button" className="jaafar-tool" aria-pressed={view === "log"} onClick={() => show("log")}><History aria-hidden="true" /><span>{staff ? "طلباتي" : "السجل"}</span></button>
+        )}
+        {staff ? null : (
+          <button type="button" className="jaafar-tool" aria-pressed={view === "settings"} onClick={() => show("settings")}><Settings aria-hidden="true" /><span>الإعدادات</span></button>
+        )}
       </nav>
 
       <div className="jaafar-body">
         <aside className="jaafar-side" aria-label="المحادثات">{list}</aside>
 
         <div className="jaafar-main">
-          {status && !status.configured ? <p className="form-notice">اضبط مفتاح Claude أولاً من «الإعدادات».</p> : null}
-          {status && status.spending.level !== "ok" ? (
+          {staff ? <p className={stopped ? "form-notice" : "jaafar-hint"}>{status.blocked ?? staffBalance(status)}</p> : null}
+          {status && status.waiting > 0 && view !== "log" ? (
+            <button type="button" className="jaafar-waiting" onClick={() => show("log")}>{status.waiting === 1 ? "طلب موظف ينتظر موافقتك" : `طلبات موظفين تنتظر موافقتك: ${status.waiting}`}</button>
+          ) : null}
+          {status && !staff && !status.configured ? <p className="form-notice">اضبط مفتاح Claude أولاً من «الإعدادات».</p> : null}
+          {status && !staff && status.spending.level !== "ok" ? (
             <p className={stopped ? "form-error" : "form-notice"}>
               {spendingText(status.spending)}. {stopped ? "توقف جعفر حتى ترفع السقف من «الإعدادات» أو يبدأ شهر جديد." : "اقترب من السقف."}
             </p>
@@ -275,22 +295,22 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
 
           {view === "log" ? (
             <div className="jaafar-panel">
-              <h2>سجل الأوامر</h2>
+              <h2>{staff ? "طلباتي" : "سجل الأوامر"}</h2>
               {log === null ? (error ? null : <p className="jaafar-hint">جاري القراءة…</p>) : null}
-              {log?.map((command) => <JaafarCard key={command.id} api={api} session={session} command={command} onChange={changed} dated />)}
-              {log?.length === 0 ? <p className="jaafar-hint">لا أوامر بعد. اطلب من جعفر تعديلاً، فيعرض عليك بطاقة قبل وبعد لتوافق عليها.</p> : null}
+              {log?.map((command) => <JaafarCard key={command.id} api={api} session={session} command={command} onChange={changed} staff={staff} dated />)}
+              {log?.length === 0 ? <p className="jaafar-hint">{staff ? "لا طلبات بعد. اطلب من جعفر تعديلاً، فيصل للمدير ليوافق عليه." : "لا أوامر بعد. اطلب من جعفر تعديلاً، فيعرض عليك بطاقة قبل وبعد لتوافق عليها."}</p> : null}
             </div>
           ) : null}
 
-          {view === "settings" && status ? <JaafarSettings api={api} status={status} onSaved={setStatus} /> : null}
+          {view === "settings" && status && !staff ? <JaafarSettings api={api} status={status} onSaved={setStatus} /> : null}
 
           {view === "chat" ? (
             <div className="jaafar-messages" aria-live="polite">
-              {messages.length === 0 && !loading && !answering ? (
+              {messages.length === 0 && !loading && !answering && status ? (
                 <div className="jaafar-welcome">
                   <strong>أهلاً، أنا جعفر</strong>
-                  <p>اسألني عن المحلات والموظفين والمبيعات، أو اطلب تعديلاً وأنت توافق عليه.</p>
-                  {examples.map((example) => <button key={example} type="button" onClick={() => setDraft(example)}>{example}</button>)}
+                  <p>{!staff ? "اسألني عن المحلات والموظفين والمبيعات، أو اطلب تعديلاً وأنت توافق عليه." : status.canCommand ? "اسألني عن فرعك ومهامك، أو اطلب تعديلاً والمدير يوافق عليه." : "اسألني عن فرعك ومهامك."}</p>
+                  {(staff ? staffExamples : examples).map((example) => <button key={example} type="button" onClick={() => setDraft(example)}>{example}</button>)}
                 </div>
               ) : null}
               {messages.map((message) => (
@@ -300,7 +320,7 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
                     <time dateTime={message.createdAt}>{formatDateTime(message.createdAt)}</time>
                   </article>
                   {commands.filter((command) => command.messageId === message.id).map((command) => (
-                    <JaafarCard key={command.id} api={api} session={session} command={command} onChange={changed} />
+                    <JaafarCard key={command.id} api={api} session={session} command={command} onChange={changed} staff={staff} />
                   ))}
                 </Fragment>
               ))}
@@ -375,6 +395,8 @@ function JaafarSettings({ api, status, onSaved }: { api: ReturnType<typeof jaafa
         <button className="primary-button" type="submit" disabled={saving}>حفظ السقف</button>
       </form>
       <p className="jaafar-hint">ينبهك عند 80%، ويتوقف عند السقف حتى ترفعه أو يبدأ شهر جديد.</p>
+
+      <JaafarStaffSettings api={api} capUsd={status.spending.capUsd} />
 
       <h2>مفتاح Claude</h2>
       <form className="jaafar-setting" onSubmit={(event) => { event.preventDefault(); void save(async () => { const saved = await api.saveKey(key.trim()); setKey(""); return { ...status, configured: true, keyHint: saved.keyHint }; }, "حُفظ المفتاح."); }}>

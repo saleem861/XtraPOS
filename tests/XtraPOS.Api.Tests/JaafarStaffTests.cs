@@ -1,0 +1,200 @@
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection;
+using XtraPOS.Api.Ai;
+using XtraPOS.Api.Catalog;
+using XtraPOS.Api.Inventory;
+using XtraPOS.Api.Security;
+using Xunit;
+
+namespace XtraPOS.Api.Tests;
+
+/// <summary>«جعفر» للموظفين: التفعيل والرصيد والمدة، وحصر ما يقرؤه الموظف ويطلبه.</summary>
+public sealed class JaafarStaffRulesTests
+{
+    private static readonly DateOnly Today = new(2026, 12, 27);
+    private static readonly JaafarStaff Cashier = new(Guid.NewGuid(), "الأول", false, [PermissionCodes.PosSell]);
+
+    [Theory]
+    [InlineData(false, 0, 0, null, "off")]
+    [InlineData(true, 0, 1, null, "waiting")]
+    [InlineData(true, 0, 0, 0, "active")]
+    [InlineData(true, 0, -5, -1, "expired")]
+    [InlineData(true, 4.99, -5, null, "active")]
+    [InlineData(true, 5, -5, null, "spent")]
+    public void State_FollowsSwitchPeriodAndBalance(bool enabled, double spent, int starts, int? ends, string state)
+    {
+        var grant = new JaafarGrant(enabled, 5m, Today.AddDays(starts), ends is { } last ? Today.AddDays(last) : null, false);
+        Assert.Equal(state, JaafarAccess.State(grant, (decimal)spent, Today));
+        Assert.Equal(state == "active", JaafarAccess.Blocked(state, grant) is null);
+    }
+
+    [Fact]
+    public void NoGrant_IsOff() => Assert.Equal("off", JaafarAccess.State(null, 0m, Today));
+
+    [Theory]
+    [InlineData(5, 0, true)]
+    [InlineData(0.1, 0, false)]
+    [InlineData(101, 0, false)]
+    [InlineData(5, -1, false)]
+    public void Check_LimitsTheBalanceAndPeriod(double limit, int ends, bool accepted) =>
+        Assert.Equal(accepted, JaafarAccess.Check(new(true, (decimal)limit, Today, Today.AddDays(ends), false), 100m) is null);
+
+    [Fact]
+    public void Tools_FollowPermissions_AndNeverIncludeFreeQueries()
+    {
+        string[] Names(JaafarStaff staff) => JaafarStaffTools.For(staff).Select(tool => tool.Name).ToArray();
+        Assert.Equal(["item_info", "branch_sales", "my_attendance", "my_tasks"], Names(Cashier));
+        Assert.Equal(["item_info", "branch_sales", "my_attendance", "my_tasks", "propose_quantity", "propose_price"], Names(Cashier with { CanCommand = true }));
+        var lead = Names(new(Guid.NewGuid(), "الأول", true, [PermissionCodes.PosSell, PermissionCodes.ItemsView, PermissionCodes.CustomersView, PermissionCodes.CreditView, "Transfers.Manage", PermissionCodes.SalesViewProfit]));
+        Assert.Contains("propose_credit_limit", lead);
+        foreach (var hidden in new[] { "run_select", "describe_table", "sales_totals", "item_stock", "propose_reverse", "propose_task" }) Assert.DoesNotContain(hidden, lead);
+    }
+
+    [Fact]
+    public void Orders_StayInTheBranch()
+    {
+        var other = Guid.NewGuid();
+        Cashier.CheckOrder(new(JaafarKinds.Quantity) { BranchId = Cashier.BranchId });
+        Cashier.CheckOrder(new(JaafarKinds.Transfer) { BranchId = other, ToBranchId = Cashier.BranchId });
+        Assert.Throws<AiAssistantException>(() => Cashier.CheckOrder(new(JaafarKinds.Quantity) { BranchId = other }));
+        Assert.Throws<AiAssistantException>(() => Cashier.CheckOrder(new(JaafarKinds.Transfer) { BranchId = other, ToBranchId = Guid.NewGuid() }));
+    }
+}
+
+/// <summary>على قاعدة مركز حقيقية (تُتخطى بلا SQL Server).</summary>
+public sealed class JaafarStaffStoreTests
+{
+    private static readonly Guid Item = Guid.Parse("60000000-0000-4000-8000-0000000000b1");
+    private static readonly Guid Employee = Guid.Parse("50000000-0000-4000-8000-0000000000b1");
+    private static readonly AiCaller Manager = new(FollowerCentralDatabase.User, "المدير", FollowerCentralDatabase.Business);
+    private static readonly AiCaller Staff = new(Employee, "أحمد", FollowerCentralDatabase.Business);
+    private static readonly JaafarStaff Cashier = new(FollowerCentralDatabase.Branch, "Shop1", true, [PermissionCodes.PosSell, PermissionCodes.ItemsView, "Transfers.Manage"]);
+    private static readonly CancellationToken None = CancellationToken.None;
+
+    [Fact]
+    public async Task Grant_IsSavedForStaffOnly_AndSpendingIsTheirs()
+    {
+        await using var database = await OpenAsync("JaafarGrant");
+        if (database is null) return;
+        await using var central = await database.OpenAsync();
+        var today = JaafarAccess.Today();
+
+        var before = Assert.Single(await JaafarAccess.ListAsync(central, Manager.BusinessId, None));
+        Assert.Equal((Employee, "off", "Shop1", (decimal?)null), (before.UserId, before.State, before.Branches, before.LimitUsd));
+        Assert.Null(await JaafarAccess.ReadAsync(central, Staff, None));
+
+        var grant = new JaafarGrant(true, 5m, today, today.AddDays(30), true);
+        Assert.False(await JaafarAccess.SaveAsync(central, Manager, Manager.UserId, grant, None));
+        Assert.True(await JaafarAccess.SaveAsync(central, Manager, Employee, grant with { LimitUsd = 3m, EndsOn = null }, None));
+        Assert.True(await JaafarAccess.SaveAsync(central, Manager, Employee, grant, None));
+        Assert.Equal(grant, await JaafarAccess.ReadAsync(central, Staff, None));
+
+        await AiAssistantEndpoints.LogAsync(central, Staff, "Jaafar", null, null, null, null, new AiUsage(1, 1, 5.25m), None);
+        await AiAssistantEndpoints.LogAsync(central, Staff, "AskOriginal", null, null, null, null, new AiUsage(1, 1, 2m), None);
+        await AiAssistantEndpoints.LogAsync(central, Manager, "Jaafar", null, null, null, null, new AiUsage(1, 1, 7m), None);
+        Assert.Equal(5.25m, await JaafarAccess.SpentAsync(central, Staff, None));
+        var after = Assert.Single(await JaafarAccess.ListAsync(central, Manager.BusinessId, None));
+        Assert.Equal(("spent", 5.25m, true), (after.State, after.SpentUsd, after.CanCommand));
+        Assert.Equal(14.25m, (await JaafarStore.SpendingAsync(central, Manager.BusinessId, None)).SpentUsd);
+    }
+
+    [Fact]
+    public async Task Tools_ReadOnlyTheirBranch_AndThemselves()
+    {
+        await using var database = await OpenAsync("JaafarStaffTools");
+        if (database is null) return;
+        await using var central = await database.OpenAsync();
+        var today = JaafarAccess.Today().ToString("yyyy-MM-dd");
+        Task<string> Run(string tool, object input) => JaafarStaffTools.RunAsync(central, Staff, Cashier, tool, Fields(input), None);
+
+        Assert.Equal("ItemNumber|ItemName|Price|Quantity\n1300|معسل كيلو|180|10", await Run("item_info", new { item = "1300" }));
+        Assert.Contains("1300|معسل كيلو|180|10", await Run("item_info", new { item = "معسل" }));
+
+        // فرعه باع 2 بـ360، والفرع الآخر 5 بـ900.
+        Assert.EndsWith("المجموع|1|360", await Run("branch_sales", new { from = today, to = today, by = "total" }));
+        Assert.Contains($"{today}|1|360", await Run("branch_sales", new { from = today, to = today, by = "day" }));
+        Assert.Equal("Item|Invoices|Quantity|Sales\nمعسل كيلو (1300)|1|2|360", await Run("branch_sales", new { from = today, to = today, by = "item", item = "معسل" }));
+        Assert.Equal("Employee|Invoices|Sales\nأحمد|1|360", await Run("branch_sales", new { from = today, to = today, by = "employee" }));
+        Assert.Contains("(لا شيء)", await Run("branch_transfers", new { from = today, to = today }));
+        await Assert.ThrowsAsync<AiAssistantException>(() => Run("branch_sales", new { from = "2020-01-01", to = today, by = "total" }));
+        await Assert.ThrowsAsync<AiAssistantException>(() => Run("run_select", new { sql = "SELECT 1" }));
+
+        await database.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.StaffAttendance (AttendanceID, BusinessID, EmployeeID, EmployeeName, BranchID, BranchName, WorkDate, InAt, InSource, CreatedByID, CreatedByName)
+             VALUES (NEWID(), '{Staff.BusinessId}', '{Employee}', N'أحمد', '{FollowerCentralDatabase.Branch}', N'Shop1', '{today}', SYSUTCDATETIME(), N'Phone', '{Employee}', N'أحمد'),
+                    (NEWID(), '{Staff.BusinessId}', '{Manager.UserId}', N'زميله', '{FollowerCentralDatabase.Branch}', N'Shop1', '{today}', SYSUTCDATETIME(), N'Phone', '{Employee}', N'أحمد');
+             """);
+        Assert.Equal(2, (await Run("my_attendance", new { from = today, to = today })).Split('\n').Length);
+        Assert.Contains("(لا شيء)", await Run("my_tasks", new { day = today }));
+    }
+
+    [Fact]
+    public async Task Request_WaitsForTheManager_WhoExecutesIt()
+    {
+        await using var database = await OpenAsync("JaafarRequest");
+        if (database is null) return;
+        await using var central = await database.OpenAsync();
+        var conversation = await JaafarStore.CreateConversationAsync(central, Staff, "طلب", None);
+        async Task<Guid> AskAsync(decimal quantity)
+        {
+            var ids = new List<Guid>();
+            await JaafarTools.ProposeAsync(central, Staff, conversation, "propose_quantity", Fields(new { item = "1300", branch = "Shop1", quantity }), ids.Add, None, Cashier);
+            var message = await JaafarStore.AddMessageAsync(central, conversation, "jaafar", "وصل الطلب للمدير.", None);
+            await JaafarCommands.AttachAsync(central, Staff, ids, message, None);
+            return ids[0];
+        }
+
+        await Assert.ThrowsAsync<AiAssistantException>(() => JaafarTools.ProposeAsync(central, Staff, conversation, "propose_quantity", Fields(new { item = "1300", branch = "Shop2", quantity = 3 }), _ => { }, None, Cashier));
+        var id = await AskAsync(12m);
+        Assert.Equal(1, await JaafarCommands.WaitingAsync(central, Manager.BusinessId, None));
+        Assert.Equal("أحمد", Assert.Single(await JaafarCommands.ManagerLogAsync(central, Manager, None)).RequestedBy);
+        // من ليس مديراً ولا صاحبها لا يجدها.
+        Assert.Null(await JaafarCommands.FindAsync(central, Manager, id, None));
+
+        var stored = (await JaafarCommands.FindForManagerAsync(central, Manager, id, None))!;
+        var services = new ServiceCollection().AddLogging().AddSingleton(database.Connections).AddSingleton(FollowerCentralFlowTests.Endpoints(database))
+            .AddSingleton<StockPostingService>().AddSingleton<InventoryFinalizeSignal>().AddSingleton<InventoryCountService>().AddSingleton<InventoryReviewService>().BuildServiceProvider();
+        var hand = new JaafarHand(services, FollowerCentralDatabase.Actor, new CatalogCaller(Manager.UserId, FollowerCentralDatabase.Branch, true, true, true, true));
+        var decision = await database.AsFollowerAsync(() => JaafarExecutor.ConfirmAsync(hand, central, Manager, stored, None));
+        Assert.True(decision.Ok, decision.Message);
+        Assert.Equal(12, await database.CountAsync($"SELECT CAST(OnHandQuantity AS int) FROM dbo.BranchStockSnapshots WHERE BranchID = '{FollowerCentralDatabase.Branch}' AND ItemID = '{Item}';"));
+        // الموظف يرى أن طلبه نُفّذ، والسجل باسم المدير ومعه من طلب.
+        Assert.Equal("Done", Assert.Single(await JaafarCommands.OfConversationAsync(central, Staff, conversation, None)).Status);
+        Assert.Equal(1, await database.CountAsync($"SELECT COUNT(*) FROM dbo.AiActivityLog WHERE Kind = N'Command' AND UserID = '{Manager.UserId}' AND Detail LIKE N'%طلب أحمد%';"));
+
+        await AskAsync(20m);
+        Assert.Equal("Pending", (await JaafarCommands.ManagerLogAsync(central, Manager, None))[0].Status);
+        await JaafarStore.DeleteConversationAsync(central, Staff, conversation, None);
+        Assert.Equal(0, await JaafarCommands.WaitingAsync(central, Manager.BusinessId, None));
+    }
+
+    private static Dictionary<string, JsonElement> Fields(object input) =>
+        JsonSerializer.SerializeToElement(input).EnumerateObject().ToDictionary(field => field.Name, field => field.Value);
+
+    private static async Task<FollowerCentralDatabase?> OpenAsync(string suffix)
+    {
+        var database = await FollowerCentralDatabase.CreateAsync(suffix);
+        if (database is null) return null;
+        await database.ExecuteAsync(
+            $"""
+             INSERT INTO dbo.Users (UserID, Username, NormalizedUsername, DisplayName, PasswordHash, IsActive, MustChangePassword, CreatedAt)
+             VALUES ('{Employee}', N'ahmad', N'AHMAD', N'أحمد', N'x', 1, 0, SYSUTCDATETIME());
+             INSERT INTO dbo.UserBranchAccess (UserID, BranchID, IsActive, GrantedAt) VALUES ('{Employee}', '{FollowerCentralDatabase.Branch}', 1, SYSUTCDATETIME());
+             INSERT INTO dbo.Items (ItemID, ItemNumber, ItemName, IsActive, IsProhibited, IsPublishedOnline, CreatedAt, UpdatedAt) VALUES ('{Item}', N'1300', N'معسل كيلو', 1, 0, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+             INSERT INTO dbo.ItemPrices (ItemPriceID, ItemID, PriceTypeID, BranchID, Price, IsActive, CreatedAt, UpdatedAt)
+             SELECT NEWID(), '{Item}', PriceTypeID, NULL, 180, 1, SYSUTCDATETIME(), SYSUTCDATETIME() FROM dbo.PriceTypes WHERE PriceCode = N'Price0';
+             INSERT INTO dbo.BranchStockSnapshots (BranchID, ItemID, ItemNumber, OnHandQuantity, IsQuantityInitialized, BalanceUpdatedAt)
+             VALUES ('{FollowerCentralDatabase.Branch}', '{Item}', N'1300', 10, 1, SYSUTCDATETIME()), ('{FollowerCentralDatabase.OtherBranch}', '{Item}', N'1300', 77, 1, SYSUTCDATETIME());
+             INSERT INTO dbo.BranchStockBalances (BranchID, ItemID, OnHandQuantity, IsQuantityInitialized, UnitCost) VALUES ('{FollowerCentralDatabase.Branch}', '{Item}', 10, 1, 20);
+             DECLARE @here uniqueidentifier = NEWID(), @there uniqueidentifier = NEWID(), @station uniqueidentifier = (SELECT TOP (1) StationID FROM dbo.POSStations), @device uniqueidentifier = (SELECT TOP (1) DeviceID FROM dbo.Devices);
+             INSERT INTO dbo.Sales (SaleID, BusinessID, BranchID, POSStationID, DeviceID, CartID, CashierUserID, SaleNumber, Status, Subtotal, Total, CompletedAt)
+             VALUES (@here, '{FollowerCentralDatabase.Business}', '{FollowerCentralDatabase.Branch}', @station, @device, NEWID(), '{Employee}', 1, N'Completed', 360, 360, SYSUTCDATETIME()),
+                    (@there, '{FollowerCentralDatabase.Business}', '{FollowerCentralDatabase.OtherBranch}', @station, @device, NEWID(), '{Employee}', 2, N'Completed', 900, 900, SYSUTCDATETIME());
+             INSERT INTO dbo.SaleItems (SaleItemID, SaleID, LineNumber, PricingMode, ItemID, ItemNumberSnapshot, ItemNameSnapshot, Quantity, UnitPrice, ResolvedUnitPrice, LineTotal, PriceSource, ResolvedPriceSource, PricingResolvedAt, StockOwnerItemID, StockOwnerItemNumberSnapshot, StockOwnerConversionFactor, StockOwnerQuantity, CreatedAt)
+             VALUES (NEWID(), @here, 1, N'Fixed', '{Item}', N'1300', N'معسل كيلو', 2, 180, 180, 360, N'Test', N'Test', SYSUTCDATETIME(), '{Item}', N'1300', 1, 2, SYSUTCDATETIME()), (NEWID(), @there, 1, N'Fixed', '{Item}', N'1300', N'معسل كيلو', 5, 180, 180, 900, N'Test', N'Test', SYSUTCDATETIME(), '{Item}', N'1300', 1, 5, SYSUTCDATETIME());
+             """);
+        return database;
+    }
+}

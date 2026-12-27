@@ -22,12 +22,14 @@ const statusText: Record<JaafarCommand["status"], string> = {
  * بطاقة أمر: قبل وبعد، ثم موافقة أو إلغاء، ثم تراجع. أوامر المال تطلب بصمة الهاتف،
  * وكلمة المرور على جهاز لم تُفعَّل عليه البصمة أو إذا لم تُقرأ.
  */
-export function JaafarCard({ api, session, command, onChange, dated = false }: {
+export function JaafarCard({ api, session, command, onChange, dated = false, staff = false }: {
   api: ReturnType<typeof jaafarApi>;
   session: DeviceSession;
   command: JaafarCommand;
   onChange: (command: JaafarCommand) => void;
   dated?: boolean;
+  /** صاحب الشاشة موظف: بطاقته طلب يوافق عليه المدير، وله أن يلغيه فقط. */
+  staff?: boolean;
 }) {
   const [working, setWorking] = useState(false);
   const [asking, setAsking] = useState<Action | null>(null);
@@ -72,8 +74,9 @@ export function JaafarCard({ api, session, command, onChange, dated = false }: {
     <section className={`jaafar-card is-${command.status.toLowerCase()}`} aria-label={command.title}>
       <header>
         <strong>{command.title}</strong>
-        <span className="jaafar-card-status">{statusText[command.status]}</span>
+        <span className="jaafar-card-status">{staff && command.status === "Pending" ? "بانتظار موافقة المدير" : staff && command.status === "Undone" ? "تراجع عنه المدير" : statusText[command.status]}</span>
       </header>
+      {!staff && command.requestedBy ? <p className="jaafar-card-from">طلب من {command.requestedBy}</p> : null}
       <dl>
         {command.rows.map((row, index) => (
           <div key={index}>
@@ -99,10 +102,16 @@ export function JaafarCard({ api, session, command, onChange, dated = false }: {
             <button type="button" className="ghost-button" disabled={working} onClick={() => { setAsking(null); setPassword(""); setProblem(""); }}>رجوع</button>
           </div>
         </form>
+      ) : staff ? (
+        command.status === "Pending" ? (
+          <div className="jaafar-card-actions">
+            <button type="button" className="ghost-button" disabled={working} onClick={() => decide("cancel")}>إلغاء الطلب</button>
+          </div>
+        ) : null
       ) : command.status === "Pending" ? (
         <div className="jaafar-card-actions">
           <button type="button" className="primary-button" disabled={working} onClick={() => decide("confirm")}>{working ? "لحظة…" : "موافق"}</button>
-          <button type="button" className="ghost-button" disabled={working} onClick={() => decide("cancel")}>إلغاء</button>
+          <button type="button" className="ghost-button" disabled={working} onClick={() => decide("cancel")}>{command.requestedBy ? "رفض" : "إلغاء"}</button>
         </div>
       ) : command.canUndo ? (
         <div className="jaafar-card-actions">
