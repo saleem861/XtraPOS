@@ -491,10 +491,10 @@ public sealed partial class AttendanceService(SqlConnectionFactory connections, 
 
     private const int SummaryDays = 7;
 
-    /// <summary>بداية دوام اليوم ونهايته للتذكير. null: عطلة أو لا جدول.</summary>
+    /// <summary>بداية دوام اليوم ونهايته للتذكير. null: عطلة أو لا جدول أو غير مقيد بالتسجيل.</summary>
     private static object? Shift(AttendanceSettings settings, DateOnly day)
     {
-        if (settings.IsDayOff(day) || settings.ScheduleOn(day) is not var (from, to)) return null;
+        if (!settings.On(AttendanceSettings.MustPunch) || settings.IsDayOff(day) || settings.ScheduleOn(day) is not var (from, to)) return null;
         return new { startAt = AttendanceRules.ToUtc(day, from.ToString("HH:mm"), Zone), endAt = AttendanceRules.ToUtc(to <= from ? day.AddDays(1) : day, to.ToString("HH:mm"), Zone) };
     }
 

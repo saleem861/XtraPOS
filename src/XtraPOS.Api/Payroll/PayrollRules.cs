@@ -52,8 +52,6 @@ public sealed record PayrollSettings
     /// <summary>بعد السماح: يُخصم التأخير كله، أو ما زاد عن السماح فقط.</summary>
     public bool LateWhole { get; init; } = true;
     public decimal LateFactor { get; init; } = 1m;
-    /// <summary>موظفون لا يُخصم عليهم غياب ولا تأخير.</summary>
-    public Guid[] Exempt { get; init; } = [];
 
     public PayrollAllowanceType[] AllowanceTypes { get; init; } = [];
     public PayrollLeaveType[] LeaveTypes { get; init; } = [new("إجازة سنوية", true, 14), new("إجازة مرضية", true, 14), new("إجازة بلا راتب", false, null)];
@@ -80,7 +78,6 @@ public sealed record PayrollSettings
         : AbsenceFactor is < 0.25m or > 3 ? "خصم يوم الغياب بين ربع يوم و3 أيام."
         : LateGrace is < 0 or > 240 ? "دقائق السماح بين 0 و240."
         : LateFactor is < 0.25m or > 3 ? "معامل خصم التأخير بين 0.25 و3."
-        : Exempt is null ? "قائمة المستثنين غير مكتملة."
         : AllowanceTypes is null || AllowanceTypes.Length > 30 || AllowanceTypes.Any(type => !Named(type?.Label, 100) || !PayrollAllowance.Valid(type!.Unit, type.Amount)) ? "أكمل اسم كل علاوة وقيمتها."
         : LeaveTypes is null || LeaveTypes.Length > 20 || LeaveTypes.Any(type => !Named(type?.Label, 60) || type!.Days is < 0 or > 366) ? "أكمل اسم كل إجازة وأيامها."
         : LeaveTypes.GroupBy(type => type.Label!.Trim()).Any(group => group.Count() > 1) ? "اسم الإجازة مكرر."
@@ -112,8 +109,8 @@ public sealed record PayrollAllowance(string Label, decimal MonthlyAmount, DateO
     }
 }
 
-/// <summary>يوم في «إعدادات الدوام». Off: عطلة. FixedRest: أيام الراحة محددة هناك. Late وRequired دقائق، والتأخير قبل السماح.</summary>
-public sealed record PayrollDayPlan(bool Off, bool FixedRest, int Late = 0, int Required = 0);
+/// <summary>يوم في «إعدادات الدوام». Off: عطلة. FixedRest: أيام الراحة محددة هناك. Late وRequired دقائق، والتأخير قبل السماح. Free: غير مقيد بتسجيل الدوام، فلا غياب ولا تأخير.</summary>
+public sealed record PayrollDayPlan(bool Off, bool FixedRest, int Late = 0, int Required = 0, bool Free = false);
 
 public sealed record PayrollLeave(bool Paid, DateOnly From, DateOnly To, decimal? HoursPerDay);
 
@@ -332,7 +329,7 @@ public static class PayrollRules
         for (var day = input.Start; day <= last; day = day.AddDays(1))
         {
             var settings = input.SettingsOn(day);
-            if (!settings.AbsenceCut || settings.Exempt.Contains(input.EmployeeId) || present.Contains(day) || input.Excused.Contains(day) || !Employed(input, day)) continue;
+            if (!settings.AbsenceCut || input.Plans.GetValueOrDefault(day) is { Free: true } || present.Contains(day) || input.Excused.Contains(day) || !Employed(input, day)) continue;
             if (WageCostRules.RateOn(input.Rates, day)?.Type != WageCostRules.Monthly || LeaveOn(input, day) is not null || input.Plans.GetValueOrDefault(day) is { Off: true }) continue;
             missed.Add(day);
         }
@@ -395,7 +392,7 @@ public static class PayrollRules
             if (cut > 0) yield return new(day, AbsentDay, "", $"غياب يوم {Text(day)}", cut, 1, -cut, 0, []);
         }
 
-        if (settings.LateCut && rate.Type is WageCostRules.Monthly or WageCostRules.Daily && minutes > 0 && leave is null && !settings.Exempt.Contains(input.EmployeeId) && !(day < input.CutsFrom)
+        if (settings.LateCut && rate.Type is WageCostRules.Monthly or WageCostRules.Daily && minutes > 0 && leave is null && !(day < input.CutsFrom)
             && !input.Excused.Contains(day) && !input.Unsettled.Contains(day) && input.Plans.GetValueOrDefault(day) is { Off: false } plan && plan.Late > settings.LateGrace)
         {
             var wage = rate.Type == WageCostRules.Daily ? rate.Amount : DayShare(rate.Amount, day, basis);

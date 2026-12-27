@@ -94,9 +94,7 @@ export function PayrollSettingsForm({ client, data, disabled, onSaved }: { clien
           </>
         ) : null}
         {cuts ? (
-          <details className="staff-pay-more"><summary>موظفون لا يُخصم عليهم غياب ولا تأخير{form.exempt.length ? ` (${form.exempt.length})` : ""}</summary>
-            <div className="payroll-flags">{data.people.map((person) => <label key={person.id}><input type="checkbox" disabled={disabled} checked={form.exempt.includes(person.id)} onChange={(event) => setForm({ ...form, exempt: toggle(form.exempt, person.id, event.target.checked) })} /><span><strong>{person.name}</strong></span></label>)}</div>
-          </details>
+          <p className="payroll-note">موظف لا يُحاسب على تسجيل دوامه؟ أوقف له «التقيد بتسجيل الدوام» من «دوامي» ← «إعدادات الدوام» ← اختر الموظف.</p>
         ) : null}
         <p className="payroll-note">كل خصم يظهر بيومه في المستحق قبل الاعتماد، ومعه زر «قبول العذر». من لم يسجل أي دوام طوال الشهر لا يُخصم عليه، بل يظهر تنبيه.</p>
       </section>

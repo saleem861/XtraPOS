@@ -98,6 +98,8 @@ export interface SettingDefinition {
   general: boolean;
   /** لا يعمل إلا مع أحد هذه. */
   needs: string[] | null;
+  /** سطر يوضح أثره. */
+  hint?: string | null;
 }
 
 export type SettingScope = "General" | "Branch" | "Group" | "Employee";
