@@ -377,3 +377,31 @@ html.is-phone .daily-line .daily-grip { touch-action: none; }
 /* التصوير والمعرض جنباً إلى جنب حين يُسمح بالمعرض. */
 .daily-capture-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .daily-capture-row .daily-capture { flex: 1 1 150px; }
+
+/* «إعدادات المهمات والنماذج» (المالك 27 ديسمبر 2026): ثلاث بطاقات، وكل بطاقة تفتح قسمها. */
+.daily-setup-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.daily-setup-cards.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.daily-setup-card { display: grid; justify-items: center; align-content: center; gap: 8px; min-width: 0; min-height: 170px; padding: 20px 14px; border: 1px solid var(--xp-border); border-radius: 18px; background: #fff; color: #14365c; font: inherit; text-align: center; cursor: pointer; box-shadow: 0 2px 8px rgb(16 42 76 / 6%); }
+.daily-setup-card:hover:not(:disabled), .daily-setup-card:focus-visible { border-color: #0f7a51; box-shadow: 0 4px 14px rgb(15 122 81 / 16%); }
+.daily-setup-card:disabled { opacity: .6; cursor: default; }
+.daily-setup-icon { display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #e6f4ee; color: #0f7a51; }
+.daily-setup-icon svg { width: 30px; height: 30px; }
+.daily-setup-card strong { font-size: 21px; overflow-wrap: anywhere; }
+.daily-setup-card small { color: #5b6f89; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.daily-template em.is-on { background: #d9f2e6; color: #0b5e3e; }
+@media (max-width: 720px) {
+  .daily-setup-cards, .daily-setup-cards.is-two { grid-template-columns: 1fr; }
+  .daily-setup-card { grid-template-columns: auto 1fr; justify-items: start; text-align: start; column-gap: 14px; min-height: 96px; padding: 14px 16px; }
+  .daily-setup-card .daily-setup-icon { grid-row: span 2; width: 52px; height: 52px; }
+  .daily-setup-card strong { align-self: end; }
+  .daily-setup-card small { align-self: start; }
+}
+.daily-onoff { display: grid; gap: 10px; margin: 0; min-width: 0; border-inline-start: 6px solid #a3b5cc; }
+.daily-onoff.is-on { border-inline-start-color: #0f7a51; }
+.daily-onoff legend { float: inline-start; width: 100%; padding: 0; font-size: 19px; font-weight: 800; }
+.daily-onoff-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 460px; clear: both; }
+.daily-onoff-options label { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 16px; border: 2px solid var(--xp-border); border-radius: 12px; background: #fff; font-size: 18px; font-weight: 700; cursor: pointer; }
+.daily-onoff-options label.is-chosen { border-color: #7a8ba3; background: #f1f4f8; }
+.daily-onoff.is-on .daily-onoff-options label.is-chosen { border-color: #0f7a51; background: #e6f4ee; color: #0b5e3e; }
+.daily-onoff-options input { width: 22px; height: 22px; margin: 0; accent-color: #0f7a51; flex: none; }
+.daily-onoff p { margin: 0; color: #475467; font-weight: 600; }
