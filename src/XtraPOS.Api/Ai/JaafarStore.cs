@@ -26,7 +26,7 @@ public static class JaafarStore
     {
         await using var command = new SqlCommand(
             """
-            SELECT CASE WHEN OBJECT_ID(N'dbo.AiMessages', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiMemories', N'U') IS NOT NULL
+            SELECT CASE WHEN OBJECT_ID(N'dbo.AiMessages', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiMemories', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiCommands', N'U') IS NOT NULL
                          AND COL_LENGTH(N'dbo.AiSettings', N'MonthlyCapUsd') IS NOT NULL THEN 1 ELSE 0 END;
             """,
             central);
@@ -138,6 +138,9 @@ public static class JaafarStore
             """
             SET XACT_ABORT ON;
             BEGIN TRANSACTION;
+            -- السجل يبقى؛ البطاقات التي تنتظر تُلغى مع محادثتها.
+            UPDATE dbo.AiCommands SET Status = N'Cancelled', ResultText = N'حُذفت المحادثة.', DecidedAt = SYSUTCDATETIME()
+            WHERE ConversationID = @id AND UserID = @user AND BusinessID = @business AND Status = N'Pending';
             DELETE m FROM dbo.AiMessages m JOIN dbo.AiConversations c ON c.ConversationID = m.ConversationID
             WHERE c.ConversationID = @id AND c.UserID = @user AND c.BusinessID = @business;
             DELETE FROM dbo.AiConversations WHERE ConversationID = @id AND UserID = @user AND BusinessID = @business;
