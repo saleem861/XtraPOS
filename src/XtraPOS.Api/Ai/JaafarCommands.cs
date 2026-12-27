@@ -17,7 +17,7 @@ public sealed record JaafarUndo(decimal? Old = null, decimal? New = null, decima
 
 public sealed record JaafarStoredCommand(JaafarCommand View, JaafarOrder Order, string Before, JaafarUndo? Undo);
 
-/// <summary>بطاقات أوامر «جعفر» وسجلها (الترحيل 104). كل انتقال بين الحالات بشرط الحالة السابقة، فلا يُنفَّذ أمر مرتين.</summary>
+/// <summary>بطاقات أوامر «جعفر» وسجلها (الترحيل 105). كل انتقال بين الحالات بشرط الحالة السابقة، فلا يُنفَّذ أمر مرتين.</summary>
 public static class JaafarCommands
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };

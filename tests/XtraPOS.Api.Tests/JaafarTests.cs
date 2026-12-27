@@ -120,7 +120,7 @@ public sealed class JaafarRulesTests
 
     [Theory]
     [InlineData("103_CentralJaafarChat.sql", "dbo.AiMemories")]
-    [InlineData("104_CentralJaafarCommands.sql", "dbo.AiCommands")]
+    [InlineData("105_CentralJaafarCommands.sql", "dbo.AiCommands")]
     public void CentralMigrations_AreAdditive(string name, string table)
     {
         using var stream = typeof(CentralMigrationRunner).Assembly.GetManifestResourceStream("XtraPOS.Api.Data.Central.Migrations." + name);
