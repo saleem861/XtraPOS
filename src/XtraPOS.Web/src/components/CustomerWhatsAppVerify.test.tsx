@@ -78,7 +78,8 @@ describe("تحقق الزبون برسالة واتساب", () => {
     render(<CustomerWhatsAppVerify session={session} onVerified={() => undefined} />);
     fireEvent.click(await screen.findByRole("button", { name: "تحقق بالواتساب" }));
     expect(await screen.findByRole("status", { name: "ترحيب بالزبون" }, { timeout: 4000 })).toBeTruthy();
-    expect(screen.queryByAltText("رمز التحقق بالواتساب للزبون")).toBeNull();
+    // الترحيب وإزالة الرمز رسالتان منفصلتان إلى شاشة الزبون، فتصل الثانية بعد الأولى بلحظة.
+    await vi.waitFor(() => expect(screen.queryByAltText("رمز التحقق بالواتساب للزبون")).toBeNull());
   }, 10_000);
 
   it("offers a new code when the old one expires and survives a lost connection", async () => {
