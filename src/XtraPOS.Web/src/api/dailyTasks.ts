@@ -222,6 +222,8 @@ export function createDailyTasksClient(session: DeviceSession) {
     }
     if (response.ok) return response;
     if (response.status === 401) throw new DailyTaskError("انتهت الجلسة. سجّل الدخول مرة أخرى.", 401);
+    // يرفضه الخادم قبل أن يصل البرنامج، فلا رسالة منه.
+    if (response.status === 413) throw new DailyTaskError("الملف أكبر مما يقبله الخادم. صوّر من جديد أو قصّر الفيديو.", 413);
     const failure = (await response.json().catch(() => null)) as { message?: string } | null;
     const unanswered = !failure?.message && response.status >= 502;
     throw new DailyTaskError(failure?.message?.trim() || (unanswered ? OFFLINE_TEXT : "تعذر تنفيذ الطلب."), unanswered ? 0 : response.status);
