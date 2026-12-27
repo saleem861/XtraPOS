@@ -42,7 +42,7 @@ public static class PayrollEndpoints
         manage.MapPut("/advances/{id:guid}", (Guid id, PayrollService.AdvancePlanRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollAdvances, (actor, _) => service.PlanAdvanceAsync(actor, id, body, token), token));
         manage.MapPost("/advances/{id:guid}/repay", (Guid id, PayrollService.RepayRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollAdvances, (actor, _) => service.RepayAdvanceAsync(actor, id, body, token), token));
 
-        manage.MapGet("/jobs", (HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollSettings, (actor, _) => service.JobsAsync(actor, token), token));
+        manage.MapGet("/jobs", (HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollSettings, (actor, _) => service.JobsAsync(actor, token), token, PermissionCodes.PayrollPay));
         manage.MapPut("/jobs/{id:guid}", (Guid id, PayrollService.Employment body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollSettings, (actor, _) => service.SaveJobAsync(actor, id, body, token), token));
         manage.MapPost("/allowances", (PayrollService.AllowanceRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollApprove, (actor, _) => service.AddAllowanceAsync(actor, body, token), token));
         manage.MapPost("/allowances/{id:guid}/end", (Guid id, PayrollService.EndRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollApprove, (actor, _) => service.EndAllowanceAsync(actor, id, body, token), token));
@@ -54,7 +54,7 @@ public static class PayrollEndpoints
         manage.MapGet("/documents", (DateOnly? from, DateOnly? to, Guid? employee, string? kind, string? ack, int? number, HttpContext http, PayrollService service, CancellationToken token) =>
             LeadAsync(http, PermissionCodes.PayrollView, (actor, _) => service.ArchiveAsync(actor, new(from, to, employee, kind, ack, number), token), token));
         manage.MapGet("/documents/{id:guid}", (Guid id, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollView, (actor, _) => service.ReadDocumentAsync(actor, id, false, token), token));
-        manage.MapPost("/documents/{id:guid}/link", (Guid id, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollPay, (actor, _) => service.LinkAsync(actor, id, token), token));
+        manage.MapPost("/documents/{id:guid}/link", (Guid id, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollPay, (actor, _) => service.LinkAsync(actor, id, PageUrl(http), token), token));
         manage.MapPost("/documents/{id:guid}/paper", (Guid id, PayrollService.ReasonRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollPay, (actor, _) => service.PaperAsync(actor, id, body, token), token));
         manage.MapPost("/documents/{id:guid}/verify", (Guid id, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollAudit, (actor, _) => service.VerifyAsync(actor, id, token), token));
         manage.MapPost("/objections/{id:guid}/reply", (Guid id, PayrollService.ReasonRequest body, HttpContext http, PayrollService service, CancellationToken token) => LeadAsync(http, PermissionCodes.PayrollApprove, (actor, _) => service.ReplyAsync(actor, id, body, token), token));
@@ -73,6 +73,10 @@ public static class PayrollEndpoints
             ? (await passkeys.KeysAsync(actor.DeviceId, actor.UserId, cancellationToken)).Select(key => new PayrollService.SigningKey(key.Credential, key.X, key.Y)).ToList()
             : null;
 
+    /// <summary>عنوان الموقع الذي يصله هاتف الموظف، أو null إن كان النظام على هذا الجهاز وحده بلا موقع آمن.</summary>
+    private static string? PageUrl(HttpContext http) =>
+        http.RequestServices.GetService<XtraPOS.Api.Membership.MembershipService>() is { } membership && MembershipEndpoints.PhonePage(http, membership, "/?payslip=") is { } url && url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? url : null;
+
     private static async Task<IResult> SelfAsync(HttpContext http, Func<PosDeviceContext, Task<object>> action, CancellationToken cancellationToken)
     {
         var auth = http.RequestServices.GetRequiredService<AuthService>();
@@ -82,13 +86,13 @@ public static class PayrollEndpoints
         return actor is null ? Results.Unauthorized() : await RunAsync(() => action(actor));
     }
 
-    private static async Task<IResult> LeadAsync(HttpContext http, string permission, Func<PosDeviceContext, IReadOnlyList<string>, Task<object>> action, CancellationToken cancellationToken)
+    private static async Task<IResult> LeadAsync(HttpContext http, string permission, Func<PosDeviceContext, IReadOnlyList<string>, Task<object>> action, CancellationToken cancellationToken, string? orPermission = null)
     {
         var auth = http.RequestServices.GetRequiredService<AuthService>();
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         if (current is null || current.MustChangePassword) return Results.Unauthorized();
         var codes = await http.RequestServices.GetRequiredService<PermissionService>().GetPermissionCodesAsync(current.UserId, cancellationToken);
-        if (!Has(codes, permission)) return Results.Json(new { message = "ليست لك صلاحية هذا الإجراء في الرواتب." }, statusCode: StatusCodes.Status403Forbidden);
+        if (!Has(codes, permission) && (orPermission is null || !Has(codes, orPermission))) return Results.Json(new { message = "ليست لك صلاحية هذا الإجراء في الرواتب." }, statusCode: StatusCodes.Status403Forbidden);
         var actor = await auth.GetPosDeviceContextAsync(http, cancellationToken);
         return actor is null ? Results.Unauthorized() : await RunAsync(() => action(actor, codes));
     }

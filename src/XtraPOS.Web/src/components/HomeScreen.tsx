@@ -3,6 +3,7 @@ import { smartMembership } from "../membership/smartMembership";
 import { createPortal } from "react-dom";
 import { MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, ListChecks, ListTodo, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
+import { createPayrollClient } from "../api/payroll";
 import { createItemCreateClient } from "../api/itemCreate";
 import { createItemClient } from "../api/items";
 import { getLicenseGate, refreshLicenseGate, type LicenseGate } from "../api/license";
@@ -23,6 +24,8 @@ import { CustomersMenuScreen, type CustomersMenuView } from "./CustomersMenuScre
 import { HOME_GROUP, HomeShortcutsDock, HomeShortcutsSettingsScreen, useHomeShortcutIds, type HomeShortcut } from "./HomeShortcuts";
 import { ScreenHeader } from "./ScreenHeader";
 import { takeRequestedScreen } from "./OpenInNewWindow";
+import { MyPayScreen, takePayslipToken, useMyPay } from "./MyPayScreen";
+import { PayrollScreen } from "./PayrollScreen";
 import { CentralSetupScreen } from "./CentralSetupScreen";
 import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { ItemCreateScreen } from "./ItemCreateScreen";
@@ -123,6 +126,11 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const attendance = useMyAttendance(session, user.userId);
   const [tasksView, setTasksView] = useState<"mine" | "follow" | "setup" | null>(null);
   const dailyTasks = useMyTasks(session, user.userId);
+  // رمز سند مسحه الموظف بهاتفه يفتح «مستحقاتي» عليه بعد دخوله.
+  const [payslip, setPayslip] = useState(takePayslipToken);
+  const [payView, setPayView] = useState<"mine" | "manage" | null>(payslip ? "mine" : null);
+  const payClient = useMemo(() => createPayrollClient(session), [session]);
+  const myPay = useMyPay(payClient);
   const [showTargets, setShowTargets] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
@@ -136,6 +144,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const formClient = useMemo(() => createItemCreateClient(session), [session]);
   const roleNames = user.roles.map((role) => role.roleName).join("، ");
   const isAdmin = user.permissions.includes("System.Administer");
+  const canViewPayroll = isAdmin || user.permissions.includes("Payroll.View");
   const canViewItems = isAdmin || user.permissions.includes("Items.View");
   const canViewUsers = isAdmin || user.permissions.includes("Users.View");
   const canReviewDrawer = isAdmin || user.permissions.includes("CashDrawer.Review") || user.roles.some((role) => role.roleCode === "Supervisor" || role.roleCode === "Admin");
@@ -213,6 +222,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(onInventory ? [{ id: "home.inventory", group: HOME_GROUP, title: "الجرد", description: "جرد الأصناف والنواقص", icon: ClipboardCheck, open: onInventory }] : []),
     ...(attendance.mine?.enabled ? [{ id: "home.attendanceLog", group: HOME_GROUP, title: "سجل دوامي", description: "حضوري وانصرافي وطلباتي", icon: CalendarClock, open: () => setAttendanceView("log") }] : []),
     ...(dailyTasks.mine ? [{ id: "home.tasks", group: HOME_GROUP, title: dailyTasks.mine.title, description: "المطلوب مني في هذه الوردية", icon: ListTodo, open: () => setTasksView("mine") }] : []),
+    ...(myPay.summary?.shown ? [{ id: "home.myPay", group: HOME_GROUP, title: "مستحقاتي", description: "أجري وقسائمي وتوقيع الاستلام", icon: ReceiptText, open: () => setPayView("mine") }] : []),
+    ...(canViewPayroll ? [{ id: "home.payroll", group: HOME_GROUP, title: "الرواتب والمستحقات", description: "الاعتماد والدفع والقسائم والتوقيعات", icon: HandCoins, open: () => setPayView("manage") }] : []),
     ...(canViewItems ? [
       { id: "home.pos", group: HOME_GROUP, title: "نقطة البيع", icon: ShoppingCart, open: () => openPos() },
       { id: "home.items", group: HOME_GROUP, title: "الأصناف", icon: Package, open: () => setShowItems(true) },
@@ -350,6 +361,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowWhatsApp(false);
       setAttendanceView(null);
       setTasksView(null);
+      setPayView(null);
+      setPayslip(null);
       setShowTargets(false);
       setShowOffers(false);
       setShowTargetsReport(false);
@@ -460,6 +473,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     if (attendanceView === "manage" && managesAttendance) return <AttendanceManageScreen session={session} user={user} onBack={back} />;
     if (attendanceView === "settings" && isLead) return <AttendanceSettingsScreen session={session} onBack={back} />;
     return <AttendanceLogScreen session={session} user={user} onBack={back} />;
+  }
+
+  if (payView) {
+    const back = () => {
+      setPayView(null);
+      setPayslip(null);
+      void myPay.load();
+    };
+    if (payView === "manage" && canViewPayroll) return <PayrollScreen session={session} user={user} onBack={back} />;
+    return <MyPayScreen session={session} client={payClient} token={payslip} onBack={back} />;
   }
 
   if (tasksView) {
@@ -987,6 +1010,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
         {/* «دوامي» لكل المستخدمين، بعد «الجرد» مباشرة على الموبايل. */}
         <AttendanceCard attendance={attendance} onLog={() => setAttendanceView("log")} />
         {dailyTasks.mine ? <DailyTasksCard mine={dailyTasks.mine} onOpen={() => setTasksView("mine")} /> : null}
+        {myPay.summary?.shown ? (
+          <button className="home-nav-card" type="button" data-screen="home.myPay" onClick={() => setPayView("mine")}>
+            <span className="home-nav-icon" aria-hidden="true"><ReceiptText /></span>
+            <span>
+              <strong>مستحقاتي</strong>
+              <small>{myPay.summary.pending ? `سندات تنتظر توقيعك: ${myPay.summary.pending}` : "أجري وقسائمي ودفعاتي"}</small>
+            </span>
+          </button>
+        ) : null}
         {canViewItems ? (
           <button className="home-nav-card" type="button" data-screen="home.pos" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
@@ -1061,6 +1093,15 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             <span>
               <strong>متابعة المهمات</strong>
               <small>المنجز والمتأخر وما تعذر</small>
+            </span>
+          </button>
+        ) : null}
+        {canViewPayroll ? (
+          <button className="home-nav-card" type="button" data-screen="home.payroll" onClick={() => setPayView("manage")}>
+            <span className="home-nav-icon" aria-hidden="true"><HandCoins /></span>
+            <span>
+              <strong>الرواتب والمستحقات</strong>
+              <small>الاعتماد والدفع والقسائم والتوقيعات</small>
             </span>
           </button>
         ) : null}

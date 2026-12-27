@@ -103,7 +103,7 @@ public sealed class CashDrawerMovementsTests
     {
         var all = CashDrawerMovementsService.ExpenseRowsSql(null, "ReversalOfExpenseID");
         Assert.Contains("CASE WHEN e.DestinationID = N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10' THEN N'SupplierPayment' ELSE N'Expense' END", all);
-        Assert.Contains("NOT (e.DestinationID = N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10') AND e.Amount > 0", all);
+        Assert.Contains("NOT (e.DestinationID IN (N'5E1A7C3D-2B9F-5C1E-9A44-7D0F3B6E2A10', N'7B2D9E41-6C08-5F3A-8D17-2E9A4C5B7F60')) AND e.Amount > 0", all);
         Assert.DoesNotContain("AND e.DestinationID <>", all);
 
         var expenses = CashDrawerMovementsService.ExpenseRowsSql(CashDrawerMovementsService.KindExpense, "ReversalOfExpenseID");

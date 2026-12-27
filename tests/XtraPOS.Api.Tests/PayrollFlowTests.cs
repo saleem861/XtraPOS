@@ -341,8 +341,8 @@ public sealed class PayrollFlowTests
         Assert.False(tampered.GetProperty("intact").GetBoolean() || tampered.GetProperty("valid").GetBoolean());
 
         // الرمز: لصاحب السند وحده، والجديد يبطل القديم.
-        var old = (await desk.RunAsync(target => target.Payroll.LinkAsync(ManagerActor, second, default))).GetProperty("token").GetString()!;
-        var token = (await desk.RunAsync(target => target.Payroll.LinkAsync(ManagerActor, second, default))).GetProperty("token").GetString()!;
+        var old = (await desk.RunAsync(target => target.Payroll.LinkAsync(ManagerActor, second, "https://pos.example/?payslip=", default))).GetProperty("url").GetString()!.Split('=')[1];
+        var token = (await desk.RunAsync(target => target.Payroll.LinkAsync(ManagerActor, second, "https://pos.example/?payslip=", default))).GetProperty("url").GetString()!.Split('=')[1];
         Assert.Equal(404, await desk.FailsAsync(target => target.Payroll.OpenLinkAsync(Employee, old, default)));
         Assert.Equal(404, await desk.FailsAsync(target => target.Payroll.OpenLinkAsync(ManagerActor, token, default)));
         Assert.Equal(second, (await desk.RunAsync(target => target.Payroll.OpenLinkAsync(Employee, token, default))).GetProperty("documentId").GetGuid());

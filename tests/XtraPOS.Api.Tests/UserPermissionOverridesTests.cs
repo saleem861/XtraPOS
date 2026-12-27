@@ -51,7 +51,7 @@ public sealed class UserPermissionOverridesTests
 
             await users.SetPermissionAsync(Admin, Cashier, PermissionCodes.SalesViewProfit, true, CancellationToken.None);
             Assert.True(await SeesAsync(Cashier));
-            var row = Assert.Single((await users.GetPermissionsAsync(Cashier, CancellationToken.None))!.Permissions);
+            var row = Assert.Single((await users.GetPermissionsAsync(Cashier, CancellationToken.None))!.Permissions, row => row.PermissionCode == PermissionCodes.SalesViewProfit);
             Assert.True(row.Granted);
             Assert.False(row.RoleDefault);
 
@@ -66,7 +66,13 @@ public sealed class UserPermissionOverridesTests
 
             await Assert.ThrowsAsync<UserAdministrationException>(() => users.SetPermissionAsync(Admin, Admin, PermissionCodes.SalesViewProfit, false, CancellationToken.None));
             await Assert.ThrowsAsync<UserAdministrationException>(() => users.SetPermissionAsync(Admin, Cashier, PermissionCodes.SystemAdminister, true, CancellationToken.None));
-            Assert.True((await users.GetPermissionsAsync(Admin, CancellationToken.None))!.Permissions.Single().Locked);
+            Assert.True((await users.GetPermissionsAsync(Admin, CancellationToken.None))!.Permissions.All(row => row.Locked));
+
+            // «الرواتب»: للمدير، ولغيره بمنح صريح لكل صلاحية وحدها.
+            await users.SetPermissionAsync(Admin, Supervisor, PermissionCodes.PayrollPay, true, CancellationToken.None);
+            var codes = await permissions.GetPermissionCodesAsync(Supervisor, CancellationToken.None);
+            Assert.Contains(PermissionCodes.PayrollPay, codes);
+            Assert.DoesNotContain(PermissionCodes.PayrollApprove, codes);
         }
         finally
         {

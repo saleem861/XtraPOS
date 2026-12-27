@@ -427,7 +427,7 @@ function ErrorsTable({ items, selected, onToggle, onEmployee, readOnly = false }
                 <td className="cash-errors-reason">{item.justification || "—"}{item.noteCount > 0 ? <small className="cash-errors-sub">{item.noteCount} ملاحظة</small> : null}</td>
                 <td>{decisionText(item.decisionCode)}</td>
                 <td>
-                  <span className={`cash-errors-status is-${item.status.toLowerCase()}`}>{STATUS_TEXT[item.status]}</span>
+                  <span className={`cash-errors-status is-${item.status.toLowerCase()}`}>{item.payrollRequested ? "بانتظار الخصم من الراتب" : STATUS_TEXT[item.status]}</span>
                   {item.closedByName ? <small className="cash-errors-sub">{item.closedMethod ? METHOD_TEXT[item.closedMethod as SettleMethod] ?? "" : ""} {item.closedByName}</small> : null}
                 </td>
               </tr>

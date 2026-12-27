@@ -352,8 +352,9 @@ public sealed partial class PayrollService
     }
 
     /// <summary>رمز مؤقت يفتح السند على هاتف الموظف. لا اسم فيه ولا مبلغ، ولا يفتح شيئاً لغير صاحبه.</summary>
-    public async Task<object> LinkAsync(PosDeviceContext actor, Guid id, CancellationToken cancellationToken)
+    public async Task<object> LinkAsync(PosDeviceContext actor, Guid id, string? page, CancellationToken cancellationToken)
     {
+        if (page is null) throw new PayrollException("التوقيع ببصمة الهاتف يحتاج موقع الشركة على الإنترنت، وهو غير معد على هذا الجهاز. وثّق الاستلام بورقة موقعة.", StatusCodes.Status409Conflict);
         await using var connection = await OpenAsync(cancellationToken);
         var row = await DocumentAsync(connection, null, actor.BusinessId, id, cancellationToken);
         if (row.Kind != "Receipt" || row.SourceStatus != "Confirmed" || row.Ack is not ("Pending" or "Declined" or "Objection")) throw new PayrollException("هذا السند ليس بانتظار التوقيع.", StatusCodes.Status409Conflict);
@@ -365,7 +366,7 @@ public sealed partial class PayrollService
             INSERT INTO dbo.PayrollSignLinks (TokenHash, BusinessID, DocumentID, VersionNumber, ExpiresAt, CreatedByName) VALUES (@hash, @business, @document, @version, DATEADD(MINUTE, @minutes, SYSUTCDATETIME()), @by);
             """, ("@hash", PasskeyCeremony.Hash(System.Text.Encoding.UTF8.GetBytes(token))), ("@business", actor.BusinessId), ("@document", id), ("@version", row.Version), ("@minutes", LinkMinutes), ("@by", NameOf(actor))), cancellationToken);
         await LogAsync(connection, null, actor, "SignLinkCreated", row.Employee, id, null, cancellationToken);
-        return new { token, minutes = LinkMinutes };
+        return new { url = page + token, minutes = LinkMinutes };
     }
 
     public async Task<object> OpenLinkAsync(PosDeviceContext actor, string token, CancellationToken cancellationToken)
