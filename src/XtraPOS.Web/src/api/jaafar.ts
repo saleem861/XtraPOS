@@ -13,6 +13,41 @@ export interface JaafarStatus {
   keyHint: string;
   spending: JaafarSpending;
   running: { turnId: string; conversationId: string } | null;
+  /** موظف سمح له المدير: spending رصيده هو، ولا إعدادات له. */
+  staff: boolean;
+  /** سبب توقفه عند الموظف (رصيد أو مدة)، أو null. */
+  blocked: string | null;
+  endsOn: string | null;
+  canCommand: boolean;
+  /** طلبات موظفين تنتظر مدير النظام. */
+  waiting: number;
+}
+
+/** off: مطفي، waiting: لم تبدأ مدته، expired: انتهت، spent: خلص رصيد الشهر. */
+export type JaafarStaffState = "off" | "waiting" | "active" | "expired" | "spent";
+
+export interface JaafarGrant {
+  enabled: boolean;
+  limitUsd: number;
+  startsOn: string;
+  /** آخر يوم، أو null = مفتوحة. */
+  endsOn: string | null;
+  canCommand: boolean;
+}
+
+export interface JaafarStaffMember extends Omit<JaafarGrant, "limitUsd" | "startsOn"> {
+  userId: string;
+  name: string;
+  branches: string;
+  limitUsd: number | null;
+  startsOn: string | null;
+  spentUsd: number;
+  state: JaafarStaffState;
+}
+
+export interface JaafarStaffList {
+  today: string;
+  staff: JaafarStaffMember[];
 }
 
 export interface JaafarConversation {
@@ -49,6 +84,8 @@ export interface JaafarCommand {
   canUndo: boolean;
   result: string | null;
   createdAt: string;
+  /** الموظف الذي طلبه، أو null لأمر المدير نفسه. */
+  requestedBy?: string | null;
 }
 
 /** ما حصل للأمر. ok = false مع البطاقة كما هي الآن: لم يُنفَّذ، والسبب في message. */
@@ -98,9 +135,12 @@ async function call<T>(session: DeviceSession, method: string, path: string, bod
   return payload;
 }
 
-/** طلبات شاشة «جعفر» (مدير النظام فقط). */
+/** طلبات شاشة «جعفر»: مدير النظام، ومن سمح له من الموظفين. */
 export function jaafarApi(session: DeviceSession) {
   return {
+    mine: () => call<{ allowed: boolean; waiting: number }>(session, "GET", "jaafar/mine"),
+    staff: () => call<JaafarStaffList>(session, "GET", "jaafar/staff"),
+    saveStaff: (userId: string, grant: JaafarGrant) => call<JaafarStaffList>(session, "PUT", `jaafar/staff/${userId}`, grant),
     status: () => call<JaafarStatus>(session, "GET", "jaafar/status"),
     conversations: async () => (await call<{ conversations: JaafarConversation[] }>(session, "GET", "jaafar/conversations")).conversations,
     messages: (id: string) => call<{ messages: JaafarMessage[]; commands: JaafarCommand[] }>(session, "GET", `jaafar/conversations/${id}`),

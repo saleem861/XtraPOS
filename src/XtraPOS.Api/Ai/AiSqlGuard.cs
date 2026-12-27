@@ -35,7 +35,7 @@ public static partial class AiSqlGuard
     /// <summary>جداول لا يقرؤها المساعد: محادثات المديرين ومفتاحه، وإعدادات النظام، ونسخ المزامنة.</summary>
     private static readonly string[] PrivateTables =
     [
-        "AISETTINGS", "AICONVERSATIONS", "AIMESSAGES", "AIMEMORIES", "AICOMMANDS", "AIACTIVITYLOG", "SYSTEMSETTINGS", "SYNCCHANGELOG", "SYNCINBOX", "SYNCOUTBOX",
+        "AISETTINGS", "AICONVERSATIONS", "AIMESSAGES", "AIMEMORIES", "AICOMMANDS", "AISTAFFACCESS", "AIACTIVITYLOG", "SYSTEMSETTINGS", "SYNCCHANGELOG", "SYNCINBOX", "SYNCOUTBOX",
         "SYNCENDPOINTS", "BRANCHSQLENDPOINTS",
     ];
 

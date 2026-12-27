@@ -1035,7 +1035,7 @@ html.is-phone .ai-actions > button {
 /* «جعفر» على الموبايل: المحادثة بعرض الشاشة، وأزرارها أيقونات بأسماء قصيرة في صف واحد. */
 html.is-phone .card.jaafar-screen { width: 100%; padding: 8px 10px; }
 html.is-phone .jaafar-screen > .xp-screen-bar { margin: calc(-8px - var(--phone-pad)) calc(-10px - var(--phone-pad)) 12px; }
-html.is-phone .jaafar-bar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+html.is-phone .jaafar-bar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 10px; }
 html.is-phone .jaafar-tool { flex-direction: column; justify-content: center; gap: 2px; min-height: 54px; padding: 4px 2px; font-size: 12px; }
 html.is-phone .jaafar-main { min-height: calc(100dvh - 190px); }
 html.is-phone .jaafar-message { max-width: 92%; }

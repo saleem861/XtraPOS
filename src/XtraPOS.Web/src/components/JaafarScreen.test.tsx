@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
 import { JaafarScreen } from "./JaafarScreen";
+import { monthLater } from "./JaafarStaffSettings";
 
 const session = { deviceId: "device", deviceToken: "token", branchName: "الفرع" } as DeviceSession;
 const spending = { capUsd: 100, spentUsd: 12.5, level: "ok" };
@@ -35,6 +36,7 @@ beforeEach(() => {
   replies = {
     "GET /api/ai/jaafar/status": { body: status },
     "GET /api/ai/jaafar/conversations": { body: { conversations: [] } },
+    "GET /api/ai/jaafar/staff": { body: { today: "2026-12-27", staff: [] } },
   };
   fetchMock = vi.fn(async (url: string, init: RequestInit) => {
     const reply = take(`${init.method} ${url}`);
@@ -162,6 +164,71 @@ describe("شاشة جعفر", () => {
     fireEvent.click(screen.getByRole("button", { name: "الإعدادات" }));
     expect(composer().value).toBe("مرحبا");
     expect((screen.getByRole("button", { name: "إرسال" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  describe("الموظفين المسموح لهم", () => {
+    const off = { userId: "u1", name: "أحمد", branches: "الأول", enabled: false, limitUsd: null, spentUsd: 0, startsOn: null, endsOn: null, canCommand: false, state: "off" };
+    const on = { ...off, enabled: true, limitUsd: 8, spentUsd: 1.25, startsOn: "2026-12-27", endsOn: "2027-01-27", state: "active" };
+
+    it("يختار المدير موظفاً برصيد ومدة، ثم يوقفه", async () => {
+      replies["GET /api/ai/jaafar/staff"] = { body: { today: "2026-12-27", staff: [off] } };
+      replies["PUT /api/ai/jaafar/staff/u1"] = [{ body: { today: "2026-12-27", staff: [on] } }, { body: { today: "2026-12-27", staff: [{ ...on, enabled: false, state: "off" }] } }];
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "الإعدادات" }));
+      fireEvent.change(await screen.findByLabelText("أضف موظفاً"), { target: { value: "u1" } });
+      fireEvent.change(screen.getByLabelText("الرصيد بالدولار كل شهر"), { target: { value: "8" } });
+      fireEvent.click(screen.getByRole("button", { name: "تفعيل" }));
+      fireEvent.click(await screen.findByRole("button", { name: /أحمد/ }));
+      expect(screen.getByText("صرف $1.25 من $8 · لغاية 27/01/2027 · سؤال فقط")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "إيقاف" }));
+      expect(await screen.findByText("لا أحد حتى الآن.")).toBeTruthy();
+      const grant = { enabled: true, limitUsd: 8, startsOn: "2026-12-27", endsOn: "2027-01-27", canCommand: false };
+      expect(sent("PUT /api/ai/jaafar/staff/u1")).toEqual([grant, { ...grant, enabled: false }]);
+    });
+
+    it("شهر بعد اليوم لا يتجاوز آخر الشهر", () => {
+      expect(monthLater("2026-12-27")).toBe("2027-01-27");
+      expect(monthLater("2027-01-31")).toBe("2027-02-28");
+    });
+
+    it("طلب الموظف يظهر للمدير باسمه ويرفضه", async () => {
+      const request = { ...command, requestedBy: "أحمد" };
+      replies["GET /api/ai/jaafar/status"] = [{ body: { ...status, waiting: 1 } }, { body: { ...status, waiting: 0 } }];
+      replies["GET /api/ai/jaafar/commands"] = { body: { commands: [request] } };
+      replies["POST /api/ai/jaafar/commands/k1/cancel"] = { body: { ok: true, message: "رُفض الطلب.", command: { ...request, status: "Cancelled", result: "رفضه المدير." } } };
+      show();
+      fireEvent.click(await screen.findByRole("button", { name: "طلب موظف ينتظر موافقتك" }));
+      expect(await screen.findByText("طلب من أحمد")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "موافق" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "رفض" }));
+      expect(await screen.findByText("رفضه المدير.")).toBeTruthy();
+    });
+  });
+
+  describe("شاشة الموظف", () => {
+    const staffStatus = { ...status, keyHint: "", staff: true, blocked: null, endsOn: "2027-01-27", canCommand: true, waiting: 0, spending: { capUsd: 5, spentUsd: 1, level: "ok" } };
+
+    it("يرى رصيده ومدته، ولا إعدادات له، وطلبه ينتظر المدير", async () => {
+      replies["GET /api/ai/jaafar/status"] = { body: staffStatus };
+      replies["GET /api/ai/jaafar/conversations"] = { body: { conversations: [{ id: "c1", title: "طلب", updatedAt: question.createdAt }] } };
+      replies["GET /api/ai/jaafar/conversations/c1"] = { body: { messages: [question, answer], commands: [{ ...command, requestedBy: "أحمد" }] } };
+      show();
+      expect(await screen.findByText("رصيدك هذا الشهر: صرفت $1.00 من $5، ومدتك لغاية 27/01/2027")).toBeTruthy();
+      expect(await screen.findByText("بانتظار موافقة المدير")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "موافق" })).toBeNull();
+      expect(screen.getByRole("button", { name: "إلغاء الطلب" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "الإعدادات" })).toBeNull();
+      expect(screen.getByRole("button", { name: "طلباتي" })).toBeTruthy();
+    });
+
+    it("يتوقف عند انتهاء الرصيد", async () => {
+      replies["GET /api/ai/jaafar/status"] = { body: { ...staffStatus, canCommand: false, blocked: "خلص رصيدك من جعفر هذا الشهر." } };
+      show();
+      expect(await screen.findByText("خلص رصيدك من جعفر هذا الشهر.")).toBeTruthy();
+      fireEvent.change(composer(), { target: { value: "مرحبا" } });
+      expect((screen.getByRole("button", { name: "إرسال" }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByRole("button", { name: "طلباتي" })).toBeNull();
+    });
   });
 
   it("يعرض الذاكرة ويمسح منها", async () => {
