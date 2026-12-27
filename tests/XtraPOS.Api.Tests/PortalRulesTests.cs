@@ -79,18 +79,31 @@ public sealed class PortalRulesTests
     public void Payment_is_accepted_only_when_everything_matches()
     {
         Assert.Equal(PaymentVerdict.Paid, PaymentRules.Decide(Expected, Good, "live").Verdict);
+        Assert.Equal(PaymentVerdict.Paid, PaymentRules.Decide(Expected, Good with { Domain = null }, "live").Verdict);
         foreach (var bad in new[]
         {
             Good with { AmountMinor = 1_200 }, Good with { AmountMinor = 119_999 }, Good with { AmountMinor = null }, Good with { Currency = "USD" }, Good with { Currency = null },
-            Good with { Reference = "VP-1002-AB" }, Good with { Reference = "vp-1001-ab" }, Good with { Domain = "test" }, Good with { Domain = null }, Good with { TransactionId = null },
+            Good with { Reference = "VP-1002-AB" }, Good with { Reference = "vp-1001-ab" }, Good with { Domain = "test" }, Good with { TransactionId = null },
             Good with { OrderId = Guid.NewGuid().ToString() },
         })
         {
             Assert.Equal(PaymentVerdict.Review, PaymentRules.Decide(Expected, bad, "live").Verdict);
         }
 
-        foreach (var status in new[] { "pending", "processing", "ongoing", "", null, "SUCCESSFUL?" }) Assert.Equal(PaymentVerdict.Pending, PaymentRules.Decide(Expected, Good with { Status = status }, "live").Verdict);
-        foreach (var status in new[] { "failed", "abandoned", "reversed" }) Assert.Equal(PaymentVerdict.Failed, PaymentRules.Decide(Expected, Good with { Status = status }, "live").Verdict);
+        foreach (var status in new[] { "pending", "processing", "ongoing", "abandoned", "", null, "SUCCESSFUL?" }) Assert.Equal(PaymentVerdict.Pending, PaymentRules.Decide(Expected, Good with { Status = status }, "live").Verdict);
+        foreach (var status in new[] { "failed", "expired", "reversed" }) Assert.Equal(PaymentVerdict.Failed, PaymentRules.Decide(Expected, Good with { Status = status }, "live").Verdict);
+    }
+
+    /// <summary>شكل الجواب كما أعادته api.lahza.io فعلاً بمفتاح التجربة (27 ديسمبر 2026).</summary>
+    [Fact]
+    public void Real_lahza_answer_is_read_correctly()
+    {
+        using var answer = System.Text.Json.JsonDocument.Parse("""
+            {"amount":"100","channel":"card","currency":"ILS","id":"783596923270492026863889","metadata":["{\"order_id\":\"11111111-1111-4111-8111-111111111111\",\"order_number\":1001}"],"reference":"VP-1001-AB","status":"abandoned"}
+            """);
+        var read = LahzaPaymentProvider.Read(answer.RootElement);
+        Assert.Equal(new ProviderTransaction("783596923270492026863889", "VP-1001-AB", "abandoned", 100, "ILS", null, "11111111-1111-4111-8111-111111111111"), read);
+        Assert.Equal(PaymentVerdict.Pending, PaymentRules.Decide(Expected, read, "live").Verdict);
     }
 
     [Fact]

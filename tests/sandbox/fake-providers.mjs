@@ -51,7 +51,7 @@ createServer(async (request, response) => {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       return response.end(`<h1>صفحة دفع وهمية</h1><p>${Number(checkout.amount) / 100} ${checkout.currency}</p><a id="ok" href="?result=success">نجاح</a> <a id="bad" href="?result=failed">فشل</a> <a id="wait" href="?result=pending">معلّق</a>`);
     }
-    const data = { id: ++nextId, reference, status: result, domain: "test", amount: Number(checkout.amount), currency: checkout.currency, metadata: checkout.metadata };
+    const data = { id: ++nextId, reference, status: result, amount: checkout.amount, currency: checkout.currency, metadata: [checkout.metadata] };
     if (result !== "pending") {
       transactions.set(reference, data);
       if (result === "success") void webhook("charge.success", data);

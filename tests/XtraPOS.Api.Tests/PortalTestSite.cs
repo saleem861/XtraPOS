@@ -37,14 +37,14 @@ internal sealed class FakeProviders : HttpMessageHandler
     public int RefundCalls, VerifyCalls;
     private int nextId = 9000;
 
-    public void Pay(string reference, long? amount = null, string? currency = null, string status = "success", string domain = "test", string? transactionId = null, string? orderId = null)
+    public void Pay(string reference, long? amount = null, string? currency = null, string status = "success", string? domain = null, string? transactionId = null, string? orderId = null)
     {
         var checkout = Checkouts[reference];
         Transactions[reference] = new
         {
             id = transactionId ?? Interlocked.Increment(ref nextId).ToString(), reference, status, domain,
             amount = amount ?? long.Parse(checkout.GetProperty("amount").GetString()!), currency = currency ?? checkout.GetProperty("currency").GetString(),
-            metadata = orderId is null ? checkout.GetProperty("metadata").GetString() : JsonSerializer.Serialize(new { order_id = orderId }),
+            metadata = new[] { orderId is null ? checkout.GetProperty("metadata").GetString() : JsonSerializer.Serialize(new { order_id = orderId }) },
         };
     }
 

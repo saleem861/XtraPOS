@@ -56,7 +56,7 @@ public sealed class SubscriptionOptions
         public string? SecretKey { get; set; }
         public string? BaseUrl { get; set; }
         /// <summary>توثيق Lahza يذكر البريد مطلوباً في مرجع API واختيارياً في الدليل؛ يُطفأ إن قبلته Sandbox بلا بريد.</summary>
-        public bool EmailRequired { get; set; } = true;
+        public bool EmailRequired { get; set; }
     }
 
     /// <summary>خادم SQL الذي تُنشأ عليه قواعد المركز للمشتركين. بلا إعداد لا تُباع الباقات المركزية.</summary>
@@ -89,7 +89,7 @@ public sealed class SubscriptionEnvironment(bool isPublicSite)
     public bool IsPublicSite => isPublicSite;
     public string PaymentDomain => isPublicSite ? "live" : "test";
 
-    /// <summary>مفتاح التجربة مرفوض على الموقع الحقيقي، والمفتاح الحي مرفوض خارجه. ونوع كل معاملة (domain) يُفحص أيضاً عند التحقق.</summary>
+    /// <summary>مفتاح التجربة مرفوض على الموقع الحقيقي، والمفتاح الحي مرفوض خارجه. ونوع المعاملة (domain) يُفحص أيضاً إن أعاده المزود.</summary>
     public bool AcceptsPaymentKey(string? key) =>
         !string.IsNullOrWhiteSpace(key) && !key.StartsWith(isPublicSite ? "sk_test" : "sk_live", StringComparison.OrdinalIgnoreCase);
 

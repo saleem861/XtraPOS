@@ -148,7 +148,7 @@ public sealed class PortalPaymentService(PlatformDatabase platform, IPaymentProv
                 break;
             case PaymentVerdict.Failed when payment.Status != "Failed":
                 await AdminLog.LedgerAsync(connection, transaction, "PaymentFailed", payment.OrderId, payment.PaymentId, payment.Amount, payment.Currency, "provider", PortalSql.Clip(actual.Status, 40), cancellationToken);
-                // المتروكة (abandoned) لا تُزعج العميل برسالة؛ الرفض الفعلي فقط.
+                // رسالة للعميل عند الرفض الفعلي فقط، لا عند الإلغاء أو الانتهاء.
                 if (string.Equals(actual.Status, "failed", StringComparison.OrdinalIgnoreCase))
                 {
                     await PortalNotifier.AddAsync(connection, transaction, payment.AccountId, $"failed:{payment.OrderId}", PortalNotifier.PaymentFailed, payment.Company, null, cancellationToken);

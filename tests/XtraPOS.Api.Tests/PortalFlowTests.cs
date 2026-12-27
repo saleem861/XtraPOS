@@ -350,7 +350,7 @@ public sealed class PortalFlowTests
         var plan = await site.PlanAsync();
         var client = await site.Client().SignInAsync("0599000012");
         var (order, reference) = await client.CheckoutAsync(client.Order(plan, Price));
-        site.Providers.Pay(reference, amount: wrong == "amount" ? 1_200 : null, currency: wrong == "currency" ? "JOD" : null, domain: wrong == "domain" ? "live" : "test", orderId: wrong == "order" ? Guid.NewGuid().ToString() : null);
+        site.Providers.Pay(reference, amount: wrong == "amount" ? 1_200 : null, currency: wrong == "currency" ? "JOD" : null, domain: wrong == "domain" ? "live" : null, orderId: wrong == "order" ? Guid.NewGuid().ToString() : null);
         var view = await client.GetAsync($"/api/account/orders/{order}");
         await site.RunJobsAsync();
         Assert.Equal("Review", view.GetProperty("paymentStatus").GetString());

@@ -168,7 +168,7 @@ public sealed class LahzaPaymentProvider(IHttpClientFactory clients, IOptions<Su
 
     private static JsonElement Data(JsonDocument document) => document.RootElement.TryGetProperty("data", out var data) ? data : default;
 
-    internal static ProviderTransaction Read(JsonElement data) => new(
+    public static ProviderTransaction Read(JsonElement data) => new(
         Text(data, "id"), Text(data, "reference"), Text(data, "status"),
         long.TryParse(Text(data, "amount"), NumberStyles.None, CultureInfo.InvariantCulture, out var amount) ? amount : null,
         Text(data, "currency"), Text(data, "domain"), OrderIdOf(data));
@@ -181,6 +181,8 @@ public sealed class LahzaPaymentProvider(IHttpClientFactory clients, IOptions<Su
     private static string? OrderIdOf(JsonElement data)
     {
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("metadata", out var metadata)) return null;
+        // لحظة تعيد النص المرسل داخل مصفوفة من عنصر واحد.
+        if (metadata.ValueKind == JsonValueKind.Array) metadata = metadata.EnumerateArray().FirstOrDefault();
         if (metadata.ValueKind == JsonValueKind.Object) return Text(metadata, "order_id");
         if (metadata.ValueKind != JsonValueKind.String) return null;
         try

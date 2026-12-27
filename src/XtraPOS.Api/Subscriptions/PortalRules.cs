@@ -230,13 +230,15 @@ public static class PaymentRules
         var status = (actual.Status ?? "").Trim().ToLowerInvariant();
         if (status != "success")
         {
-            return status is "failed" or "abandoned" or "reversed" or "cancelled" or "canceled" or "expired"
+            // لحظة تعيد abandoned من لحظة إنشاء الصفحة حتى يدفع العميل: معناها «لم يُدفع بعد» لا «فشل».
+            return status is "failed" or "reversed" or "cancelled" or "canceled" or "expired"
                 ? (PaymentVerdict.Failed, null)
                 : (PaymentVerdict.Pending, null);
         }
 
         if (!string.Equals(expected.Reference, actual.Reference, StringComparison.Ordinal)) return (PaymentVerdict.Review, "REFERENCE");
-        if (!string.Equals(expectedDomain, actual.Domain, StringComparison.OrdinalIgnoreCase)) return (PaymentVerdict.Review, "DOMAIN");
+        // جواب لحظة الفعلي بلا domain؛ نوع المفتاح نفسه يفصل التجربة عن الحقيقي (AcceptsPaymentKey). إن وُجد فيجب أن يطابق.
+        if (actual.Domain is not null && !string.Equals(expectedDomain, actual.Domain, StringComparison.OrdinalIgnoreCase)) return (PaymentVerdict.Review, "DOMAIN");
         if (string.IsNullOrWhiteSpace(actual.TransactionId)) return (PaymentVerdict.Review, "NO_TRANSACTION");
         if (actual.AmountMinor != expected.AmountMinor) return (PaymentVerdict.Review, $"AMOUNT {actual.AmountMinor}");
         if (!string.Equals(expected.Currency, actual.Currency, StringComparison.OrdinalIgnoreCase)) return (PaymentVerdict.Review, $"CURRENCY {actual.Currency}");
