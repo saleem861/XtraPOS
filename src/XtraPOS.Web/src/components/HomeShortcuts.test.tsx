@@ -69,4 +69,21 @@ describe("home shortcuts", () => {
     await userEvent.click(within(screen.getByRole("dialog", { name: "اختصارات" })).getByRole("button", { name: /تعديل/ }));
     expect(screen.getByRole("checkbox", { name: "نقطة البيع" })).toBeTruthy();
   });
+
+  it("opens the drawer cards from the home «الجرار» card and returns home on close", async () => {
+    render(<HomeScreen session={session} user={user} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    await userEvent.click(screen.getByRole("button", { name: /^الجرار/ }));
+    const menu = screen.getByRole("dialog", { name: "الجرار" });
+    for (const name of [/عد الجرار/, /إرسال/, /استقبال/, /ميزانية/, /نفقات/]) {
+      expect(within(menu).getByRole("button", { name })).toBeTruthy();
+    }
+    await userEvent.click(within(menu).getByRole("button", { name: "رجوع" }));
+    expect(screen.queryByRole("dialog", { name: "الجرار" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^نقطة البيع/ })).toBeTruthy();
+  });
+
+  it("names only the drawer operations the employee may do", () => {
+    render(<HomeScreen session={session} user={{ ...user, roles: [], permissions: ["Items.View", "CashDrawer.Transfer"] }} pending={false} onLogout={() => {}} onReset={() => {}} />);
+    expect(screen.getByRole("button", { name: /^الجرار/ }).textContent).toBe("الجرارالعد والإرسال والاستقبال");
+  });
 });

@@ -201,6 +201,12 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const PURCHASES = "الفواتير والتجار";
   const TRANSFERS = "تحويل بضاعة";
   const drawerActions = drawerActionsFor(user.permissions);
+  const drawerCardHint = [
+    "العد",
+    ...(drawerActions.includes("send") ? ["الإرسال", "الاستقبال"] : []),
+    ...(drawerActions.includes("budget") ? ["الميزانية"] : []),
+    ...(drawerActions.includes("expense") ? ["النفقات"] : []),
+  ].join(" و");
   const AUDIT = "التدقيق والمراجعة";
   const SETTINGS = "الإعدادات";
   const allShortcuts: HomeShortcut[] = [
@@ -985,6 +991,16 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
           <button className="home-nav-card" type="button" data-screen="home.pos" onClick={() => openPos()}>
             <span className="home-nav-icon" aria-hidden="true"><ShoppingCart /></span>
             <span><strong>نقطة البيع</strong></span>
+          </button>
+        ) : null}
+        {/* «الجرار» (طلب المالك 27 ديسمبر 2026): بطاقات زر «الجرار» في شاشة البيع نفسها، وبعد الإغلاق يعود للرئيسية. */}
+        {canViewItems ? (
+          <button className="home-nav-card" type="button" data-screen="pos.drawer" onClick={() => openPos("drawer")}>
+            <span className="home-nav-icon" aria-hidden="true"><Banknote /></span>
+            <span>
+              <strong>الجرار</strong>
+              <small>{drawerCardHint}</small>
+            </span>
           </button>
         ) : null}
         {canViewItems ? (
