@@ -189,7 +189,8 @@ public sealed partial class PayrollService(
                 Job = job,
                 Input = input,
                 Draft = draft,
-                Problems = [.. worked.SelectMany(entry => entry.Problems), .. draft.Problems],
+                // راتب شهري غير مقيد بالتسجيل: دوام ناقص لا يغيّر مستحقه، فلا يُنبَّه عليه.
+                Problems = [.. worked.Where(entry => !(input.Plans.GetValueOrDefault(entry.Date) is { Free: true } && WageCostRules.RateOn(input.Rates, entry.Date)?.Type == WageCostRules.Monthly)).SelectMany(entry => entry.Problems), .. draft.Problems],
                 Unpaid = money.Due - money.Paid,
                 Paid = money.Paid,
                 AdvancesLeft = input.Advances.Sum(advance => advance.Remaining),
@@ -210,13 +211,14 @@ public sealed partial class PayrollService(
             var settings = policy.On(day, employee, entry?.BranchId);
             var off = settings.IsDayOff(day);
             var (late, required) = (0, 0);
-            if (!off && settings.ScheduleOn(day) is var (opens, closes))
+            var free = !settings.On(AttendanceSettings.MustPunch);
+            if (!off && !free && settings.ScheduleOn(day) is var (opens, closes))
             {
                 required = (int)(closes - opens).TotalMinutes;
                 if (entry?.ArrivedAt is DateTime arrived && AttendanceRules.ToUtc(day, opens.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), Zone) is DateTime opening) late = Math.Max(0, AttendanceRules.MinutesBetween(opening, arrived));
             }
 
-            plans[day] = new(off, settings.On("weekend") || settings.On("weekSchedule"), late, required);
+            plans[day] = new(off, settings.On("weekend") || settings.On("weekSchedule"), late, required, free);
         }
 
         return plans;

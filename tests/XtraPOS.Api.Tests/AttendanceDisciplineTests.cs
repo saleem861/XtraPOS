@@ -47,6 +47,14 @@ public sealed class AttendanceDisciplineTests
     }
 
     [Fact]
+    public void Someone_not_bound_to_punching_is_never_late_short_or_absent()
+    {
+        var free = Full.With(new(new Dictionary<string, AttendanceSettingValue> { [AttendanceSettings.MustPunch] = new(false, null) }));
+        Assert.False(Result(free, Day).Absent);
+        Assert.True(Result(free, Day, false, Period(Day, 10, 13)) is { Late: 0, Early: 0, Shortage: 0, Actual: 180 });
+    }
+
+    [Fact]
     public void Nobody_is_absent_on_a_day_off_today_or_with_an_open_question()
     {
         Assert.True(Result(Full, Day).Absent);

@@ -71,7 +71,7 @@ public sealed partial class AttendanceService
             var often = (await ForgottenAsync(central, scope, today, cancellationToken)).Where(entry => entry.Count >= times).Select(entry => entry.Employee).ToHashSet();
             if (often.Count > 0)
             {
-                Add("forgetAlert", $"نسوا التسجيل {times} مرات أو أكثر هذا الشهر", (await EmployeesAsync(central, scope, cancellationToken)).Where(employee => often.Contains(employee.Id)).Select(employee => employee.Name));
+                Add("forgetAlert", $"نسوا التسجيل {times} مرات أو أكثر هذا الشهر", (await EmployeesAsync(central, scope, cancellationToken)).Where(employee => often.Contains(employee.Id) && policy.On(today, employee.Id, employee.BranchId).On(AttendanceSettings.MustPunch)).Select(employee => employee.Name));
             }
         }
 
@@ -87,6 +87,6 @@ public sealed partial class AttendanceService
 
     /// <summary>بدأ دوامه حسب جدوله ومضت فترة السماح.</summary>
     private static bool Expected(AttendanceSettings settings, DateOnly today, DateTime now) =>
-        settings.On("enabled") && !settings.IsDayOff(today) && settings.ScheduleOn(today) is var (from, _)
+        settings.On("enabled") && settings.On(AttendanceSettings.MustPunch) && !settings.IsDayOff(today) && settings.ScheduleOn(today) is var (from, _)
         && now > AttendanceRules.ToUtc(today, from.ToString("HH:mm"), Zone)!.Value.AddMinutes(settings.Number("lateGrace") ?? 15);
 }

@@ -12,7 +12,7 @@ vi.mock("../attendance/punchFingerprint", () => ({ confirmFingerprint: vi.fn(asy
 
 const session = { deviceId: "d", deviceToken: "t" } as unknown as DeviceSession;
 const manager = { userId: "boss", permissions: ["Payroll.View", "Payroll.Approve", "Payroll.Pay"], roles: [] } as unknown as CurrentUser;
-const settings = { startDate: "2027-01-01", bank: true, partialPay: true, passkey: true, employeeAccount: true, advances: true, monthBasis: "Calendar" as const, allowances: false, leaves: false, overtime: false, overtimeAfterHours: 8, overtimeFactor: 1.5, overtimeMinMinutes: 15, overtimeMaxHours: 0, overtimeTypes: ["Monthly", "Daily", "Hourly"], absenceCut: true, restDays: 1, absenceFactor: 1, lateCut: true, lateGrace: 15, lateWhole: true, lateFactor: 1, exempt: [] as string[], allowanceTypes: [], leaveTypes: [{ label: "إجازة سنوية", paid: true, days: 14 }], effectiveFrom: null };
+const settings = { startDate: "2027-01-01", bank: true, partialPay: true, passkey: true, employeeAccount: true, advances: true, monthBasis: "Calendar" as const, allowances: false, leaves: false, overtime: false, overtimeAfterHours: 8, overtimeFactor: 1.5, overtimeMinMinutes: 15, overtimeMaxHours: 0, overtimeTypes: ["Monthly", "Daily", "Hourly"], absenceCut: true, restDays: 1, absenceFactor: 1, lateCut: true, lateGrace: 15, lateWhole: true, lateFactor: 1, allowanceTypes: [], leaveTypes: [{ label: "إجازة سنوية", paid: true, days: 14 }], effectiveFrom: null };
 
 function person(id: string, change: Partial<PayrollPerson> = {}): PayrollPerson {
   return {

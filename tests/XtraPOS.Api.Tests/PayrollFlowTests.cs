@@ -291,6 +291,14 @@ public sealed class PayrollFlowTests
         Assert.Equal(450m, Money(draft, "gross"));
         var cuts = Money(draft, "deductions");
         Assert.True(cuts > 0);
+        // إيقاف «التقيد بتسجيل الدوام» له وحده يُسقط الخصم.
+        await desk.Central.ExecuteAsync(
+            $$$"""
+            INSERT INTO dbo.StaffAttendanceSettingsLog (BusinessID, ScopeType, ScopeID, NewSettings, EffectiveFrom, ActorID, ActorName)
+            SELECT BusinessID, N'Employee', '{{{Employee.UserId}}}', N'{"mustPunch":{"on":false,"value":null}}', '2026-01-01', '{{{Manager}}}', N'x' FROM dbo.Businesses;
+            """);
+        Assert.Equal(0m, Money((await desk.AccountAsync()).GetProperty("person").GetProperty("draft"), "deductions"));
+        await desk.Central.ExecuteAsync("DELETE FROM dbo.StaffAttendanceSettingsLog WHERE ScopeType = N'Employee';");
         var late = draft.GetProperty("lines").EnumerateArray().Where(line => line.GetProperty("kind").GetString() == "LateDay").ToList();
         Assert.Equal(3, late.Count);
         var date = DateOnly.Parse(late[0].GetProperty("date").GetString()!);

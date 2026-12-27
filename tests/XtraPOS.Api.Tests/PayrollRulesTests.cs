@@ -154,7 +154,6 @@ public sealed class PayrollRulesTests
         Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Excused = new HashSet<DateOnly> { Day(6) } }).Net);
         Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Present = new HashSet<DateOnly> { Day(6) } }).Net);
         Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { AbsenceCut = false } }).Net);
-        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { Exempt = [Who] } }).Net);
         Assert.Equal(2850m, PayrollRules.Build(Month(5, 6) with { Settings = new() { AbsenceFactor = 1.5m } }).Net);
         Assert.Equal(2800m, PayrollRules.Build(Month(5, 6) with { Settings = new() { RestDays = 0 } }).Net);
         Assert.Equal(3000m, PayrollRules.Build(Month(5, 6) with { Settings = new() { Leaves = true }, Leaves = [new(true, Day(6), Day(6), null)] }).Net);
@@ -172,6 +171,11 @@ public sealed class PayrollRulesTests
         var draft = PayrollRules.Build(Input(Rate("Monthly", 3000m), 30));
         Assert.Equal(3000m, draft.Net);
         Assert.Contains("لا دوام مسجل", Assert.Single(draft.Problems));
+        // «التقيد بتسجيل الدوام» موقوف له: راتبه كامل بلا تنبيه، سجّل بعض أيامه أو لم يسجل.
+        var free = Enumerable.Range(1, 30).ToDictionary(Day, _ => new PayrollDayPlan(false, false, Free: true));
+        var unbound = PayrollRules.Build(Input(Rate("Monthly", 3000m), 30) with { Plans = free });
+        Assert.Equal((3000m, 0), (unbound.Net, unbound.Problems.Count));
+        Assert.Equal(3000m, PayrollRules.Build(Month(5, 6, 7, 8) with { Plans = free }).Net);
         // اليوم الجاري لا يُحكم عليه.
         Assert.Equal(3000m, PayrollRules.Build(Month(29, 30) with { Today = Day(30) }).Net);
     }

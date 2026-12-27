@@ -35,7 +35,6 @@ export interface PayrollSettings {
   lateGrace: number;
   lateWhole: boolean;
   lateFactor: number;
-  exempt: string[];
   allowanceTypes: AllowanceType[];
   leaveTypes: LeaveType[];
   effectiveFrom: string | null;
