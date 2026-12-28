@@ -14,7 +14,8 @@ public sealed class OfflineUploadGrantTests
     private static readonly IDataProtectionProvider Provider = new EphemeralDataProtectionProvider();
     private static readonly Guid User = Guid.NewGuid();
     private static readonly Guid Device = Guid.NewGuid();
-    private static readonly DateTimeOffset Now = new(2026, 12, 21, 14, 0, 0, TimeSpan.Zero);
+    // The data protection library checks expiry against the real clock, so a fixed date fails 7 days later.
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
 
     [Fact]
     public void Grant_ReadsBackOnlyForTheSameDeviceAndBeforeExpiry()
