@@ -16,6 +16,7 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { PreviousPointPicker, previousPoints } from "./PreviousPointPicker";
 import { ScreenHeader } from "./ScreenHeader";
+import { inBackground } from "./waitingActivity";
 
 type Step =
   | { kind: "start" }
@@ -147,7 +148,7 @@ export function StaffPhoneEntryScreen({ session, onBack, onSignedIn, navigate = 
       if (busy || stop || document.hidden) return;
       busy = true;
       try {
-        const answer = await checkStaffEntry(entry.id, linked.current !== null);
+        const answer = await inBackground(() => checkStaffEntry(entry.id, linked.current !== null));
         if (stop) return;
         if (answer.status === "Unknown") restart(unknown);
         else if (answer.status === "NoNumber") setError("وصلت الرسالة دون رقمك، لأن واتساب يخفيه. أرسلها من واتساب يظهر رقمه.");

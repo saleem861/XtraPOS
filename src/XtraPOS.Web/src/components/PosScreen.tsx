@@ -143,6 +143,7 @@ import type { ItemListItem } from "../catalog/types";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { createMembershipRoutingClient, type RoutingDecision, type RoutingOutcome } from "../api/membershipRouting";
 import "./membershipRouting.css";
+import { inBackground } from "./waitingActivity";
 
 const COUNTER_WATCH_REFRESH_MS = 30_000;
 const COUNTER_HIDDEN_READ_MS = 5_000;
@@ -1836,8 +1837,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
       offersRef.current = saved;
       setOffers(saved);
     });
-    void reloadOffers();
-    const timer = window.setInterval(() => void reloadOffers(), 5 * 60_000);
+    inBackground(() => void reloadOffers());
+    const timer = window.setInterval(() => inBackground(() => void reloadOffers()), 5 * 60_000);
     return () => { stop = true; window.clearInterval(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);

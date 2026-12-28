@@ -8,6 +8,7 @@ import { JaafarCard } from "./JaafarCard";
 import { JaafarStaffSettings } from "./JaafarStaffSettings";
 import { ScreenHeader } from "./ScreenHeader";
 import "./jaafarScreen.css";
+import { inBackground } from "./waitingActivity";
 
 type View = "chat" | "list" | "memory" | "log" | "settings";
 
@@ -122,7 +123,7 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
     };
     const poll = async () => {
       try {
-        const answer = await api.turn(turn.id);
+        const answer = await inBackground(() => api.turn(turn.id));
         if (!active) return;
         failures = 0;
         if (answer.done) {

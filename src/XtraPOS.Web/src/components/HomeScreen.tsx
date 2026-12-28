@@ -19,6 +19,7 @@ import { AttendanceLogScreen } from "./AttendanceLogScreen";
 import { AttendanceManageScreen } from "./AttendanceManageScreen";
 import { AttendanceSettingsScreen } from "./AttendanceSettingsScreen";
 import { LeadAlertBar, TaskReminderBar, useLeadAlerts } from "./DailyTaskAlerts";
+import { screenReady } from "./waitingActivity";
 import { DailyTasksCard, MyTasksScreen, useMyTasks } from "./DailyTasks";
 import { DailyTasksFollowScreen } from "./DailyTasksFollowScreen";
 import { DailyTasksSetupScreen } from "./DailyTasksSetupScreen";
@@ -316,6 +317,9 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const activeShortcuts = shortcutIds
     .map((id) => allShortcuts.find((shortcut) => shortcut.id === id))
     .filter((shortcut): shortcut is HomeShortcut => Boolean(shortcut));
+
+  // الواجهة جاهزة فور ظهورها: أعداد البطاقات والتنبيهات تصل بصمت.
+  useEffect(() => screenReady(), []);
 
   // نافذة فُتحت من «فتح بنافذة جديدة»: تفتح الشاشة المطلوبة مباشرة (إن كانت ضمن صلاحيات هذا المستخدم).
   useEffect(() => {

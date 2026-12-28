@@ -6,6 +6,7 @@ import type { DeviceSession } from "../types/setup";
 import { mobilePlatform } from "../centralHost/mobile";
 import { InstallAppButton } from "./InstallAppButton";
 import { ScreenHeader } from "./ScreenHeader";
+import { inBackground } from "./waitingActivity";
 
 interface LoginScreenProps {
   session: DeviceSession;
@@ -96,7 +97,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
         finish("برنامج التحديث لا يعمل على هذا الجهاز. نزّل برنامج الإعداد من موقع الإعداد وشغّله مرة واحدة ليعيد تثبيته، ثم أعد المحاولة.");
         return;
       }
-      void fetch("/api/local-update/status", { cache: "no-store" })
+      void inBackground(() => fetch("/api/local-update/status", { cache: "no-store" }))
         .then(async (response) => {
           if (!response.ok || done) return;
           const body = await response.json() as UpdateStatusResponse;

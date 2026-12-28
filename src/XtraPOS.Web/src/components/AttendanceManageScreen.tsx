@@ -21,6 +21,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import "./employeeCashErrors.css";
 import "./attendance.css";
+import { inBackground } from "./waitingActivity";
 
 type Tab = "daily" | "requests" | "incomplete" | "reports";
 type Report = "summary" | "statement" | "discipline" | "compare" | "sales" | "issues" | "log";
@@ -87,7 +88,7 @@ export function AttendanceManageScreen({ session, user, onBack }: { session: Dev
   // «الحضور اليومي» يتحدث وحده ما دامت الشاشة ظاهرة.
   useEffect(() => {
     if (tab === "reports" || showSettings) return;
-    const timer = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, REFRESH_MS);
+    const timer = window.setInterval(() => { if (document.visibilityState === "visible") inBackground(() => void load()); }, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [tab, showSettings, load]);
 

@@ -1,12 +1,23 @@
 // نشاط الانتظار العام: طلبات /api التي بدأت بعد تفاعل المستخدم بقليل (فتح شاشة، حفظ، بحث)
 // تُعدّ «انتظاراً يراه المستخدم». الطلبات الخلفية الدورية لا تُعدّ، فلا يومض المؤشر وحده.
+// قاعدة المالك (28 ديسمبر 2026): لكل ضغطة انتظار واحد. متى صارت الشاشة جاهزة انتهى انتظار الضغطة،
+// وما يُقرأ بعدها (شارات، مؤشرات، إعدادات) يكمل بصمت. الحفظ وحده يبقى ظاهراً حتى يكتمل.
 type Listener = () => void;
 
 const INTERACTION_WINDOW_MS = 1500;
 let lastInteraction = 0;
-let userRequests = 0;
 let localWaits = 0;
+let localWaitsSince = 0;
 let writes = 0;
+/** آخر ضغطة تفتح انتظاراً (لا كتابة حرف ولا وضع المؤشر في حقل)، وهل انتهى انتظارها. */
+let tapAt = Number.NEGATIVE_INFINITY;
+let settled = true;
+let settleTimer = 0;
+/** بعد آخر طلب بهذه المهلة دون طلب جديد: انتهى انتظار الضغطة. تكفي لحفظ تتبعه قراءة. */
+const SETTLE_MS = 200;
+interface UserWait { tapAt: number; write: boolean }
+const userWaits = new Set<UserWait>();
+let backgroundDepth = 0;
 const listeners = new Set<Listener>();
 
 function emit() {
@@ -19,7 +30,37 @@ export function subscribeWaiting(listener: Listener) {
 }
 
 export function waitingSnapshot() {
-  return { userRequests, localWaits };
+  return { userRequests: userWaits.size, localWaits, settled };
+}
+
+function settle() {
+  window.clearTimeout(settleTimer);
+  settled = true;
+}
+
+/** تترك القراءات التي بدأت مع ضغطة سابقة لهذا الوقت تكمل بصمت. */
+function releaseReads(until: number) {
+  for (const wait of userWaits) if (!wait.write && wait.tapAt <= until) userWaits.delete(wait);
+}
+
+/** الشاشة ظهرت جاهزة للعمل: ما بقي من قراءات يكمل بصمت. */
+export function screenReady() {
+  settle();
+  releaseReads(tapAt);
+  emit();
+}
+
+/**
+ * يشغّل قراءة لا ينتظرها المستخدم (استطلاع دوري، شارة، مؤشر). يشمل الطلبات التي تبدأ فوراً داخل الدالة،
+ * لا ما يأتي بعد await.
+ */
+export function inBackground<T>(run: () => T): T {
+  backgroundDepth += 1;
+  try {
+    return run();
+  } finally {
+    backgroundDepth -= 1;
+  }
 }
 
 /** طلبات الحفظ الجارية (كل ما ليس قراءة)، عدا الدورية في الخلفية. */
@@ -39,10 +80,16 @@ export function markInteractionForTests() {
 
 // مؤشر داخل الشاشة ظاهر: المؤشر العام يختفي حتى لا يتكرر.
 export function registerLocalWait() {
+  if (localWaits === 0) localWaitsSince = Date.now();
   localWaits += 1;
   emit();
   return () => {
     localWaits = Math.max(0, localWaits - 1);
+    // انتهى مؤشر الشاشة، فهي جاهزة. ضغطة أحدث من المؤشر لها انتظارها.
+    if (localWaits === 0) {
+      releaseReads(localWaitsSince);
+      if (tapAt <= localWaitsSince) settle();
+    }
     emit();
   };
 }
@@ -60,7 +107,7 @@ export function isApiRequest(input: RequestInfo | URL) {
 export const BACKGROUND_HEADER = "X-XtraPOS-Background";
 
 /** طلبات دورية معروفة (استطلاع رمز العضوية كل ثانية) لا تُعدّ أبداً، حتى لو بدأت بعد ضغطة مباشرة. */
-const BACKGROUND_PATHS = ["/api/pos/membership-counter", "/health"];
+const BACKGROUND_PATHS = ["/api/pos/membership-counter", "/api/diagnostics/events", "/health"];
 
 export function isBackgroundRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = requestUrl(input);
@@ -69,23 +116,49 @@ export function isBackgroundRequest(input: RequestInfo | URL, init?: RequestInit
   return headers.get(BACKGROUND_HEADER) === "1";
 }
 
+const TYPING_FIELD = "textarea, input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=file])";
+const SCREEN_KEYBOARD = ".sales-keyboard, .keyboard-dock, .pos-pad, .pos-search-keys";
+
+/** الكتابة ليست انتظاراً: حرف من لوحة المفاتيح (الحقيقية أو على الشاشة) أو وضع المؤشر في حقل. */
+function startsWait(event: Event) {
+  if (event instanceof KeyboardEvent) return event.key === "Enter" || event.key === " " || /^F\d+$/.test(event.key);
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return true;
+  if (target.closest(TYPING_FIELD)) return false;
+  const key = target.closest(SCREEN_KEYBOARD) ? target.closest("button") : null;
+  return !key || [...(key.textContent ?? "").trim()].length > 1;
+}
+
 // يلفّ fetch مرة واحدة ويعيد دالة الإزالة.
 export function installWaitingActivity() {
-  const markInteraction = () => { lastInteraction = Date.now(); };
+  const markInteraction = (event: Event) => {
+    lastInteraction = Date.now();
+    if (!startsWait(event)) return;
+    window.clearTimeout(settleTimer);
+    tapAt = lastInteraction;
+    settled = false;
+  };
   window.addEventListener("pointerdown", markInteraction, true);
   window.addEventListener("keydown", markInteraction, true);
   const original = window.fetch;
   const wrapped: typeof window.fetch = (input, init) => {
     const tracked = isApiRequest(input) && !isBackgroundRequest(input, init);
-    const counted = tracked && Date.now() - lastInteraction <= INTERACTION_WINDOW_MS;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     const write = tracked && !["GET", "HEAD"].includes(method.toUpperCase());
+    const counted = tracked && backgroundDepth === 0 && Date.now() - tapAt <= INTERACTION_WINDOW_MS && (write || !settled);
     if (!counted && !write) return original(input, init);
-    if (counted) userRequests += 1;
+    const wait: UserWait = { tapAt, write };
+    if (counted) {
+      window.clearTimeout(settleTimer);
+      userWaits.add(wait);
+    }
     if (write) writes += 1;
     emit();
     const done = () => {
-      if (counted) userRequests = Math.max(0, userRequests - 1);
+      if (userWaits.delete(wait) && userWaits.size === 0) {
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => { settle(); emit(); }, SETTLE_MS);
+      }
       if (write) writes = Math.max(0, writes - 1);
       emit();
     };
@@ -99,5 +172,7 @@ export function installWaitingActivity() {
     window.removeEventListener("pointerdown", markInteraction, true);
     window.removeEventListener("keydown", markInteraction, true);
     if (window.fetch === wrapped) window.fetch = original;
+    settle();
+    userWaits.clear();
   };
 }
