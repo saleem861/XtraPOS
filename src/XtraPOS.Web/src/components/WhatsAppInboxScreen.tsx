@@ -3,6 +3,7 @@ import { deviceHeaders } from "../api/client";
 import { formatDateTime } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
+import { WaitingText } from "./Waiting";
 
 interface InboxMessage {
   inboxId: number;
@@ -130,7 +131,7 @@ export function WhatsAppInboxScreen({ session, onBack }: { session: DeviceSessio
         {unread.length > 0 ? <button type="button" className="primary-button" disabled={busy} onClick={() => void markRead()}>تعليم الكل مقروء</button> : null}
       </div>
       {error ? <p className="form-error" role="status">{error}</p> : null}
-      {messages === null && !error ? <p className="form-notice">جاري التحميل…</p> : null}
+      {messages === null && !error ? <WaitingText className="form-notice">جاري التحميل…</WaitingText> : null}
       {messages?.length === 0 ? <p className="form-notice">لا رسائل بعد. رسائل التحقق لا تظهر هنا.</p> : null}
       {messages && messages.length > 0 ? (
         <ul className="whatsapp-inbox-list">

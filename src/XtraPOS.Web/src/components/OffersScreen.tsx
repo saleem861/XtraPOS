@@ -10,6 +10,7 @@ import { ScanWrap } from "./ScanButton";
 import { ScreenHeader } from "./ScreenHeader";
 import "./salesTargets.css";
 import "./offers.css";
+import { WaitingText } from "./Waiting";
 
 interface FormComponent { quantity: string; items: OfferItemInfo[] }
 
@@ -341,7 +342,7 @@ function OffersEditor({ client }: { client: Client }) {
       <div className="st-side">
         <section className="st-panel of-list" aria-label="العروض الحالية">
           <h3><CalendarRange aria-hidden="true" />العروض العاملة ({live.length})</h3>
-          {!config && !message ? <p className="st-muted">جاري التحميل…</p> : null}
+          {!config && !message ? <WaitingText className="st-muted">جاري التحميل…</WaitingText> : null}
           {config && live.length === 0 ? <p className="st-muted">لا توجد عروض عاملة. أضف عرضاً من النموذج.</p> : null}
           {live.map(card)}
           {old.length > 0 ? <details className="st-past"><summary>موقوفة ومنتهية ({old.length})</summary>{old.map(card)}</details> : null}
@@ -402,7 +403,7 @@ function OffersPerformance({ client }: { client: Client }) {
         </>}
       />
       {message ? <p className="form-error" role="alert">{message}</p> : null}
-      {!report && !message ? <p className="st-muted">جاري التحميل…</p> : null}
+      {!report && !message ? <WaitingText className="st-muted">جاري التحميل…</WaitingText> : null}
       {report && report.offers.length === 0 ? <p className="st-muted">لا توجد عروض في هذه الفترة.</p> : null}
       {report?.offers.map((offer) => (
         <article key={offer.offerId} className="st-panel of-report">

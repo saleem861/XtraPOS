@@ -90,7 +90,7 @@ import { PosPadCard } from "./PosNumberPad";
 import { SalesGrowthGauges } from "./SalesGrowthGauges";
 import { readGrowthConfig, type GrowthConfig } from "../api/salesGrowth";
 import { buildDisplayState, customerDisplayChannel, isSpecialPriceLine, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
-import { Waiting } from "./Waiting";
+import { Waiting, WaitingText } from "./Waiting";
 import { CustomerPurchasesScreen } from "./CustomerPurchasesScreen";
 import { CustomerFeedbackDialog } from "./CustomerFeedback";
 import { SalesTargetsGauge } from "./SalesTargets";
@@ -1255,11 +1255,11 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   function cancelMembershipSale(saleContextId: string | undefined) {
     if (!saleContextId) return;
-    void fetch("/api/pos/membership-verifications/cancel-sale", {
+    void inBackground(() => fetch("/api/pos/membership-verifications/cancel-sale", {
       method: "POST",
       headers: { ...deviceHeaders(session), "Content-Type": "application/json" },
       body: JSON.stringify({ saleContextId }),
-    }).catch(() => undefined);
+    })).catch(() => undefined);
   }
 
   function failMembershipScan() {
@@ -2025,7 +2025,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     if (routingSettled) return;
     let stop = false;
     setRouting(null);
-    void routingClient.decide(routingCustomerId)
+    void inBackground(() => routingClient.decide(routingCustomerId))
       .then((decision) => {
         if (stop) return;
         setRouting({ cartId: routingCartId, customerId: routingCustomerId, decision, open: decision.action !== "None", skipped: false });
@@ -2045,14 +2045,14 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     const key = `${asked.cartId}:${asked.customerId}:${outcome}`;
     if (routingLogged.current.has(key)) return;
     routingLogged.current.add(key);
-    routingClient.record({
+    inBackground(() => routingClient.record({
       customerId: asked.customerId,
       saleContextId: asked.cartId || null,
       ruleName: asked.decision.ruleName,
       action: asked.decision.action,
       required: asked.decision.required,
       outcome,
-    });
+    }));
   }
   useEffect(() => {
     // مسح مطابق أثناء طلب التحقق: «تم التحقق» (أو «أُضيفت عضوية» لمن لم تكن له).
@@ -2087,7 +2087,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     if (!routingCustomerId) { setEarlyMember(null); return; }
     if (routingCartId || earlyMember?.customerId === routingCustomerId) return;
     let stop = false;
-    void routingClient.decide(routingCustomerId)
+    void inBackground(() => routingClient.decide(routingCustomerId))
       .then((decision) => { if (!stop) setEarlyMember({ customerId: routingCustomerId, hasMembership: decision.hasMembership ?? null }); })
       .catch(() => undefined);
     return () => { stop = true; };
@@ -2873,7 +2873,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 ))}
               </div>
               <div className="pos-search-body">
-                {customerLoading ? <p className="pos-search-empty">جاري البحث…</p> : null}
+                {customerLoading ? <WaitingText className="pos-search-empty">جاري البحث…</WaitingText> : null}
                 {orderedCustomers.map((customer, index) => (
                   <button key={customer.customerId} type="button" className={index === customerSelected ? "customer-search-row is-selected" : "customer-search-row"} onClick={() => chooseCustomer(customer)}>
                     <span className="customer-search-cell" role="cell">{customer.customerNumber ?? "—"}</span>

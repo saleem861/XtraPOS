@@ -3,6 +3,7 @@ import { deviceHeaders } from "../api/client";
 import { formatDateTime } from "../dateFormat";
 import { normalizeLoose } from "../offline/arabicSearch";
 import type { DeviceSession } from "../types/setup";
+import { WaitingText } from "./Waiting";
 
 /**
  * تحويل واستقبال المال من شاشة الجرار (بديل BudgetTransferFormArabic / BudgetRecevingFormArabic).
@@ -195,7 +196,7 @@ function PointPicker({ destinations, value, onChange, rejectedBy }: {
     return [...map.entries()];
   }, [destinations]);
 
-  if (destinations === null) return <p className="cash-transfer-muted">جاري تحميل النقاط…</p>;
+  if (destinations === null) return <WaitingText className="cash-transfer-muted">جاري تحميل النقاط…</WaitingText>;
   if (destinations.length === 0) return <p className="cash-transfer-empty">لا توجد نقاط مفعّلة للاستقبال.</p>;
   return (
     <div className="cash-transfer-points" role="radiogroup" aria-label="وجهة التحويل">
@@ -574,7 +575,7 @@ export function CashTransferReceiveDialog({ session, onClose, onChanged }: { ses
         {notice ? <p className="cash-transfer-notice" role="status">{notice}</p> : null}
         {message ? <p className="form-error">{message}</p> : null}
         <section className="cash-transfer-incoming" aria-label="بانتظار الاستلام">
-          {incoming === null ? <p className="cash-transfer-muted">جاري التحميل…</p> : null}
+          {incoming === null ? <WaitingText className="cash-transfer-muted">جاري التحميل…</WaitingText> : null}
           {incoming !== null && incoming.length === 0 ? <p className="cash-transfer-empty">لا توجد مبالغ بانتظار الاستلام.</p> : null}
           {(incoming ?? []).map((item) => (
             <article key={item.transferId} className="cash-transfer-card">

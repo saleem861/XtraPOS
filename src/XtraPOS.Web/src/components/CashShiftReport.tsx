@@ -4,6 +4,7 @@ import { createDeviceSettingsClient } from "../api/deviceSettings";
 import { formatDateTime } from "../dateFormat";
 import { printReceiptHtml, readReceiptConfig, type PaperWidth } from "../pos/receiptPrinter";
 import type { DeviceSession } from "../types/setup";
+import { WaitingText } from "./Waiting";
 
 /** نوع الجرد يختاره الموظف عند البدء (طلب المالك 16 ديسمبر 2026). */
 export type CountType = "ShiftReceive" | "ShiftEnd" | "Periodic";
@@ -296,7 +297,7 @@ export function ShiftReportDialog({ session, countId, onClose }: { session: Devi
             ))}
             <p className="shift-report-who">{report.cashier} — {formatDateTime(report.countedAt)}</p>
           </div>
-        ) : message ? null : <p>جاري قراءة التقرير…</p>}
+        ) : message ? null : <WaitingText>جاري قراءة التقرير…</WaitingText>}
         {message ? <p className="form-error">{message}</p> : null}
         <div className="cash-transfer-actions">
           <button className="ghost-button" type="button" onClick={onClose}>إغلاق</button>

@@ -9,6 +9,7 @@ import { JaafarStaffSettings } from "./JaafarStaffSettings";
 import { ScreenHeader } from "./ScreenHeader";
 import "./jaafarScreen.css";
 import { inBackground } from "./waitingActivity";
+import { WaitingText } from "./Waiting";
 
 type View = "chat" | "list" | "memory" | "log" | "settings";
 
@@ -280,7 +281,7 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
             <div className="jaafar-panel">
               <h2>ما يتذكره جعفر</h2>
               <p className="jaafar-hint">قل له في المحادثة «تذكّر…» فيحفظ المعلومة هنا. لا يحفظ شيئاً دون أن تطلب.</p>
-              {memories === null ? (error ? null : <p className="jaafar-hint">جاري القراءة…</p>) : (
+              {memories === null ? (error ? null : <WaitingText className="jaafar-hint">جاري القراءة…</WaitingText>) : (
                 <ul className="jaafar-list">
                   {memories.map((memory) => (
                     <li key={memory.id}>
@@ -297,7 +298,7 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
           {view === "log" ? (
             <div className="jaafar-panel">
               <h2>{staff ? "طلباتي" : "سجل الأوامر"}</h2>
-              {log === null ? (error ? null : <p className="jaafar-hint">جاري القراءة…</p>) : null}
+              {log === null ? (error ? null : <WaitingText className="jaafar-hint">جاري القراءة…</WaitingText>) : null}
               {log?.map((command) => <JaafarCard key={command.id} api={api} session={session} command={command} onChange={changed} staff={staff} dated />)}
               {log?.length === 0 ? <p className="jaafar-hint">{staff ? "لا طلبات بعد. اطلب من جعفر تعديلاً، فيصل للمدير ليوافق عليه." : "لا أوامر بعد. اطلب من جعفر تعديلاً، فيعرض عليك بطاقة قبل وبعد لتوافق عليها."}</p> : null}
             </div>
@@ -325,7 +326,7 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
                   ))}
                 </Fragment>
               ))}
-              {loading ? <p className="jaafar-step">جاري القراءة…</p> : null}
+              {loading ? <WaitingText className="jaafar-step">جاري القراءة…</WaitingText> : null}
               {answering ? <p className="jaafar-step" role="status">{step}</p> : null}
               {unanswered && !stopped ? (
                 <p className="jaafar-step">لم يصل جواب. <button type="button" className="jaafar-retry" onClick={() => void send(true)}>حاول مرة ثانية</button></p>

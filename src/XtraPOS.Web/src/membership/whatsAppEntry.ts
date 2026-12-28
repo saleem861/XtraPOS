@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { deviceHeaders } from "../api/client";
+import { inBackground } from "../components/waitingActivity";
 import type { DeviceSession } from "../types/setup";
 
 /** نتيجة رسالة الزبون: زبون مسجل يدخل البيع، أو رقم غير مسجل يُربط بزبون أو يُسجَّل به زبون جديد. */
@@ -52,9 +53,10 @@ export function useWhatsAppEntry(session: DeviceSession, onResult: (result: What
     const request = { credentials: "same-origin" as const, headers: deviceHeaders(session) };
     const later = (run: () => void, ms: number) => { timer = window.setTimeout(run, ms); };
 
+    // الرمز وانتظار رسالته في الخلفية: السؤال يبقى معلقاً على الموقع ثواني طويلة، والبائع لا ينتظره.
     async function start() {
       try {
-        const response = await fetch("/api/pos/whatsapp-entry", { ...request, method: "POST" });
+        const response = await inBackground(() => fetch("/api/pos/whatsapp-entry", { ...request, method: "POST" }));
         if (!response.ok) throw new Error("unavailable");
         const body = await response.json() as { id?: string; link?: string };
         if (!body.id || !body.link) throw new Error("unavailable");
@@ -77,7 +79,7 @@ export function useWhatsAppEntry(session: DeviceSession, onResult: (result: What
       let renew = false;
       const asked = Date.now();
       try {
-        const response = await fetch(`/api/pos/whatsapp-entry/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request);
+        const response = await inBackground(() => fetch(`/api/pos/whatsapp-entry/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request));
         if (response.ok) {
           const body = await response.json() as { status?: string; customerId?: string; phoneE164?: string; verificationId?: string };
           if (stop) return;

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { isOnline, subscribeConnection } from "./connection";
 import { confirmUserOnline, saveSignedIn } from "./offlineLogin";
+import { inBackground } from "../components/waitingActivity";
 
 export const RECONNECT_LOGIN_MESSAGE = "عاد الاتصال بالمركز. سجّل الدخول ليُرسل البرنامج الفواتير المحفوظة على هذا الجهاز.";
 
@@ -25,7 +26,7 @@ export function useFollowerReconnect(
     const unsubscribe = subscribeConnection(() => {
       const online = isOnline();
       if (online && !wasOnline) {
-        void latest.current.readUser(session).then(async (current) => {
+        void inBackground(() => latest.current.readUser(session)).then(async (current) => {
           if (stopped) return;
           if (current) {
             await confirmUserOnline(session.deviceId, current).catch(() => undefined);

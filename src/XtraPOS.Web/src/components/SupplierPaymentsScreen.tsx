@@ -30,7 +30,7 @@ import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { SupplierField } from "./SupplierField";
-import { Waiting } from "./Waiting";
+import { Waiting, WaitingText } from "./Waiting";
 import "./purchases.css";
 
 const money = (value: number | null | undefined) =>
@@ -817,7 +817,7 @@ export function SupplierPaymentsScreen({ session, suppliers, canReverse, initial
         <div className="purchase-dialog-backdrop" role="presentation">
           <div className="purchase-dialog" role="dialog" aria-modal="true" aria-label="حوالة من نقطة">
             <h3>الحوالات الواردة لهذه النقطة</h3>
-            {incoming === null ? <p>جاري التحميل…</p> : incoming.length === 0 ? <p className="purchase-empty">لا توجد حوالات واردة بانتظار الاستلام.</p> : (
+            {incoming === null ? <WaitingText>جاري التحميل…</WaitingText> : incoming.length === 0 ? <p className="purchase-empty">لا توجد حوالات واردة بانتظار الاستلام.</p> : (
               <div className="supplier-transfer-list">
                 {incoming.map((item) => (
                   <button key={item.transferId} type="button" onClick={() => chooseTransfer(item)}>

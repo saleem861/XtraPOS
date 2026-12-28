@@ -80,6 +80,7 @@ import { SupplierPaymentsScreen } from "./SupplierPaymentsScreen";
 import { ChequeImageButton, PaymentImage } from "./ChequeImage";
 import { Waiting } from "./Waiting";
 import "./purchases.css";
+import { inBackground } from "./waitingActivity";
 
 type View = { kind: "menu" } | { kind: "edit"; invoiceId: string | null; back: View; nonce?: number; restore?: PurchaseDraftBackup } | { kind: "browse" } | { kind: "balance"; supplier: string } | { kind: "payments"; supplier?: string; back?: View } | { kind: "register"; filters?: RegisterFilters };
 
@@ -138,7 +139,7 @@ export function PurchasesScreen({ session, userName = "", canReversePayment = fa
 
   const loadSuppliers = useCallback(async () => {
     try {
-      const result = await client.suppliers();
+      const result = await inBackground(() => client.suppliers());
       setSuppliers(result.suppliers);
     } catch {
       setSuppliers([]);

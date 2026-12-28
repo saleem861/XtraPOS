@@ -8,6 +8,7 @@ import { ScreenHeader } from "./ScreenHeader";
 import { createPayrollClient } from "../api/payroll";
 import { StaffPayDialog, payText } from "./StaffPayDialog";
 import { formatDateTime } from "../dateFormat";
+import { WaitingText } from "./Waiting";
 
 interface UserManagementScreenProps {
   session: DeviceSession;
@@ -718,7 +719,7 @@ function UserPermissionsDialog({
       <div className="modal-card user-permissions" role="dialog" aria-modal="true" aria-labelledby="user-permissions-title">
         <h2 id="user-permissions-title">صلاحيات {user.fullName}</h2>
         <p>الدور: {user.roleName || "—"}</p>
-        {!data && !error ? <p>جارٍ التحميل…</p> : null}
+        {!data && !error ? <WaitingText>جارٍ التحميل…</WaitingText> : null}
         {data ? (
           <ul className="user-permission-list">
             {data.permissions.map((permission) => (

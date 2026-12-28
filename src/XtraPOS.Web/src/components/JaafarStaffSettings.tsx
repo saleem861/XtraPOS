@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { JaafarGrant, JaafarStaffList, JaafarStaffMember, jaafarApi } from "../api/jaafar";
 import { displayIsoDate } from "../dateFormat";
 import { DateInput } from "./DateInput";
+import { WaitingText } from "./Waiting";
 
 const stateText: Record<JaafarStaffMember["state"], string> = {
   active: "شغّال",
@@ -67,7 +68,7 @@ export function JaafarStaffSettings({ api, capUsd }: { api: ReturnType<typeof ja
       <h2>الموظفين المسموح لهم</h2>
       <p className="jaafar-hint">الموظف يسأل عن فرعه ومهامه فقط، بدون تكلفة وأرباح ورواتب. وأي تعديل يطلبه يستنى موافقتك.</p>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {list === null && !error ? <p className="jaafar-hint">جاري القراءة…</p> : null}
+      {list === null && !error ? <WaitingText className="jaafar-hint">جاري القراءة…</WaitingText> : null}
       {list ? (
         <>
           <ul className="jaafar-list">
