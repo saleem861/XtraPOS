@@ -14,6 +14,7 @@ import {
   type DeviceLinkQr,
 } from "../api/deviceAdmin";
 import type { DeviceSession } from "../types/setup";
+import { WaitingText } from "./Waiting";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message || fallback : fallback;
@@ -106,7 +107,7 @@ export function LicenseDevicesPanel({ session }: { session: DeviceSession }) {
 
       {notice ? <p className="form-notice" role="status">{notice}</p> : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {!devices && !error ? <p className="form-notice">جاري التحميل…</p> : null}
+      {!devices && !error ? <WaitingText className="form-notice">جاري التحميل…</WaitingText> : null}
       {devices && devices.length === 0 ? <p className="form-notice">لا توجد أجهزة مسجّلة بعد.</p> : null}
 
       {devices && devices.length > 0 ? (

@@ -10,6 +10,7 @@ import { Dialog, useSaving } from "./AttendanceDialogs";
 import { openPrintHtml } from "../inventory/followUpPrint";
 import { Waiting } from "./Waiting";
 import "./payroll.css";
+import { inBackground } from "./waitingActivity";
 
 export interface DocumentPowers { pay: boolean; audit: boolean }
 
@@ -44,7 +45,7 @@ export function PayrollDocumentDialog({ session, client, id, self, powers, onCha
     if (!waitingPhone) return;
     const timer = window.setInterval(() => {
       if (window.document.hidden) return;
-      void client.document(id).then((loaded) => { if (loaded.ack !== "Pending") { setData(loaded); setQr(null); onChanged(); } }).catch(() => undefined);
+      void inBackground(() => client.document(id)).then((loaded) => { if (loaded.ack !== "Pending") { setData(loaded); setQr(null); onChanged(); } }).catch(() => undefined);
     }, 4000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps

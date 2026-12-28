@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { DailyTasksClient, LeadAlerts, MyTasks } from "../api/dailyTasks";
 import { clock12 } from "../attendance/attendanceRules";
 import { remindersOf, tasksWord } from "../dailyTasks/taskRules";
+import { inBackground } from "./waitingActivity";
 
 const ALERTS_MS = 5 * 60_000;
 
@@ -66,7 +67,7 @@ export function useLeadAlerts(client: DailyTasksClient, enabled: boolean): LeadA
     let active = true;
     const load = () => {
       if (document.visibilityState !== "visible") return;
-      client.alerts().then((next) => { if (active) setAlerts(next?.enabled ? next : null); }, () => undefined);
+      inBackground(() => client.alerts()).then((next) => { if (active) setAlerts(next?.enabled ? next : null); }, () => undefined);
     };
     load();
     const timer = window.setInterval(load, ALERTS_MS);

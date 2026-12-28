@@ -7,6 +7,7 @@ import { fileText } from "../attendance/punchProof";
 import { formatDate, shortDate } from "../dateFormat";
 import { DateInput } from "./DateInput";
 import "./attendance.css";
+import { WaitingText } from "./Waiting";
 
 const failureText = (failure: unknown) => (failure instanceof Error && failure.message ? failure.message : "تعذر الحفظ.");
 const timeOf = (value: string | null | undefined, timeZone: string) => (value ? clock(value, timeZone) : "");
@@ -250,7 +251,7 @@ export function AttendanceImage({ load, alt }: { load: () => Promise<Blob>; alt:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (error) return <p className="attendance-hint">{error}</p>;
-  return url ? <a className="attendance-image" href={url} target="_blank" rel="noreferrer"><img src={url} alt={alt} /></a> : <p className="attendance-hint">جاري تحميل الصورة…</p>;
+  return url ? <a className="attendance-image" href={url} target="_blank" rel="noreferrer"><img src={url} alt={alt} /></a> : <WaitingText className="attendance-hint">جاري تحميل الصورة…</WaitingText>;
 }
 
 /** مراجعة طلب: الأصل والمطلوب والسبب، ثم موافقة أو تعديل وموافقة أو رفض بسبب. */

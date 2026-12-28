@@ -4,6 +4,7 @@ import { deviceHeaders } from "../api/client";
 import { traceUi } from "../diagnostics/trace";
 import { phoneMembershipUrl } from "../membership/phoneMembershipUrl";
 import type { DeviceSession } from "../types/setup";
+import { inBackground } from "./waitingActivity";
 
 interface Created {
   verificationRequestId: string;
@@ -101,7 +102,7 @@ export function MembershipQr({ session, customerId, saleContextId, active, onPha
     const tick = window.setInterval(() => {
       const left = Math.max(0, Math.ceil((Date.parse(created.expiresAtUtc) - Date.now()) / 1000));
       setSeconds(left);
-      void fetch(`/api/pos/membership-verifications/${created.verificationRequestId}`, { headers: deviceHeaders(session) })
+      void inBackground(() => fetch(`/api/pos/membership-verifications/${created.verificationRequestId}`, { headers: deviceHeaders(session) }))
         .then(async (response) => {
           if (!response.ok) return;
           const body = await response.json() as { status?: string; customerId?: string };

@@ -2,6 +2,7 @@ import { Camera, ImageUp } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isPhoneUi } from "../centralHost/mobile";
 import type { SupplierPaymentClient } from "../api/supplierPayments";
+import { WaitingText } from "./Waiting";
 
 export interface PreparedImage {
   contentType: string;
@@ -105,7 +106,7 @@ export function PaymentImage({ client, paymentId, version = 0 }: { client: Suppl
     };
   }, [client, paymentId, version]);
   if (error) return <p className="form-error">{error}</p>;
-  if (!url) return <p className="purchase-hint">جاري تحميل الصورة…</p>;
+  if (!url) return <WaitingText className="purchase-hint">جاري تحميل الصورة…</WaitingText>;
   return (
     <a href={url} target="_blank" rel="noreferrer" className="cheque-image-view">
       <img src={url} alt="صورة الشيك" />

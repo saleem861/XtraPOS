@@ -43,6 +43,7 @@ import { isMobileDevice } from "../centralHost/mobile";
 import { FINALIZE_FAILED_EVENT, runFinalizeJob, saveFinalizeJob, storedFinalizeJobs, takeFinalizeFailures, type FinalizeFailure, type FinalizeJob } from "../inventory/finalizeQueue";
 import { BEFORE_REFRESH, reloadPage, type BeforeRefreshDetail } from "../pwa/refreshPage";
 import "./inventory.css";
+import { inBackground } from "./waitingActivity";
 
 /**
  * تسلسل النظام القديم (inventory.sharbelfashion.com) داخل هيدر VellPOS:
@@ -170,7 +171,8 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
 
   useEffect(() => {
     let cancelled = false;
-    void client.configuration()
+    // إعدادات الجرد تُقرأ بصمت: الشاشة تعمل قبل وصولها.
+    void inBackground(() => client.configuration())
       .then((value) => { if (!cancelled) setConfig(value); })
       .catch((error: Error) => { if (!cancelled) setMessage(error.message); });
     return () => { cancelled = true; };
@@ -181,7 +183,8 @@ export function InventoryScreen({ session, permissions, onBack, userName, phone:
   useEffect(() => {
     if (step !== "type" && step !== "manual" && step !== "custom") return;
     let cancelled = false;
-    void client.configuration()
+    const read = () => client.configuration();
+    void (step === "type" ? inBackground(read) : read())
       .then((value) => { if (!cancelled) setConfig(value); })
       .catch((error: Error) => { if (!cancelled) setMessage(error.message); });
     return () => { cancelled = true; };

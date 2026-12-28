@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ItemCatalogClient, ItemReorderView } from "../catalog/types";
 import { normalizeDigits } from "../inventory/inventoryRules";
+import { WaitingText } from "./Waiting";
 
 /** رقم مختصر للعرض: حتى منزلتين عشريتين. */
 function num(value: number | null | undefined): string {
@@ -79,7 +80,7 @@ export function ItemReorderDialog({ catalog, itemId, title, onClose }: {
       <div className="purchase-dialog reorder-dialog" role="dialog" aria-modal="true" aria-label="أرقام الطلب">
         <h3>أرقام الطلب</h3>
         <p className="reorder-title">{title}</p>
-        {!figures && !error ? <p>جارٍ التحميل…</p> : null}
+        {!figures && !error ? <WaitingText>جارٍ التحميل…</WaitingText> : null}
         {figures ? (
           <>
             {figures.isPackage ? (

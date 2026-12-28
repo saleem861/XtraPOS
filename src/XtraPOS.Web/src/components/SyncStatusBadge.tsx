@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { inBackground } from "./waitingActivity";
 
 type SyncState = "InProgress" | "Success" | "Error" | "Offline" | "Unlinked" | "Connected";
 
@@ -50,8 +51,8 @@ export function SyncStatusBadge() {
         if (!stopped) setPayload({ state: "Offline", detail: "الخادم غير متاح. الإعدادات المحلية تبقى محفوظة." });
       }
     }
-    void load();
-    const timer = window.setInterval(() => void load(), 15000);
+    inBackground(() => void load());
+    const timer = window.setInterval(() => inBackground(() => void load()), 15000);
     return () => {
       stopped = true;
       window.clearInterval(timer);

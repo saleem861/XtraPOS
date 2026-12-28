@@ -44,7 +44,7 @@ import {
 } from "../inventory/inventoryRules";
 import { buildFollowUpPrintHtml, buildSupplyRequestPrintHtml, openPrintHtml, PRINT_FAILURE } from "../inventory/followUpPrint";
 import type { BackHandler, PanelConfirmation } from "./InventoryReviewPanels";
-import { Waiting } from "./Waiting";
+import { Waiting, WaitingText } from "./Waiting";
 import { distinctBy } from "../distinct";
 import { hebronToday, shiftDate } from "../cart/heldDraftFilters";
 import { Pager, usePaging } from "./Pager";
@@ -2087,7 +2087,7 @@ function TaskQuantitiesDialog({ client, itemId, runId, itemNumber, itemName, onC
         <h2 className="shortage-action-title">الكميات والمطلوب</h2>
         <p className="shortage-action-number">{itemNumber}{itemName ? ` · ${itemName}` : ""}</p>
         {error ? <p className="shortage-action-note" role="alert">{error}</p> : null}
-        {!error && branches === null ? <p className="lf-qty-loading">جاري التحميل...</p> : null}
+        {!error && branches === null ? <WaitingText className="lf-qty-loading">جاري التحميل...</WaitingText> : null}
         {!error && branches?.length === 0 ? <p className="lf-qty-loading">لا توجد فروع.</p> : null}
         {!error && branches && branches.length > 0 ? (
           <div className="lf-qty-list">

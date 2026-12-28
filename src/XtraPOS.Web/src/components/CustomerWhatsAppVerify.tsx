@@ -7,6 +7,7 @@ import { customerDisplayChannel, isCustomerDisplayOpen, openCustomerDisplay, typ
 import type { DeviceSession } from "../types/setup";
 import { nextWhatsAppPollMs, whatsAppWaitQuery } from "../membership/whatsAppEntry";
 import "./purchases.css";
+import { inBackground } from "./waitingActivity";
 
 interface StartedCode {
   id: string;
@@ -145,7 +146,7 @@ function VerifyDialog({ session, onClose, onVerified }: {
       let next: Phase = "offline";
       const asked = Date.now();
       try {
-        const response = await fetch(`/api/customers/whatsapp-verification/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request);
+        const response = await inBackground(() => fetch(`/api/customers/whatsapp-verification/${encodeURIComponent(id)}${whatsAppWaitQuery(document.hidden)}`, request));
         if (response.ok) {
           const body = await response.json() as { status: string; phoneE164?: string | null; verificationId?: string | null };
           if (stop) return;

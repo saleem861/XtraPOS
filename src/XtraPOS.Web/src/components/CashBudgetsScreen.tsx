@@ -6,6 +6,7 @@ import type { ExpenseDestination } from "./CashExpensesScreen";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { WaitingText } from "./Waiting";
 
 interface BudgetRow {
   budgetId: string;
@@ -194,7 +195,7 @@ export function CashBudgetsScreen({ session, desktop, onBack }: { session: Devic
               <button className="primary-button" type="submit" disabled={pending || newName.trim() === ""}>إضافة</button>
             </form>
           ) : null}
-          {destinations === null ? <p className="cash-expenses-muted">جاري التحميل…</p> : null}
+          {destinations === null ? <WaitingText className="cash-expenses-muted">جاري التحميل…</WaitingText> : null}
           {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">{canAdd ? "لا توجد وجهات. أضف وجهة جديدة." : "لا توجد وجهات."}</p> : null}
           <div className="cash-expenses-grid" role="radiogroup" aria-label="وجهة الميزانية">
             {(destinations ?? []).map((item) => (

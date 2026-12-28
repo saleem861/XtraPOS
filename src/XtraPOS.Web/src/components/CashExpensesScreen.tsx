@@ -6,6 +6,7 @@ import { cleanAmount, newRequestId } from "./CashTransferDialogs";
 import { FullKeyboard } from "./FullKeyboard";
 import { ScreenHeader } from "./ScreenHeader";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { WaitingText } from "./Waiting";
 
 export interface ExpenseDestination {
   destinationId: string;
@@ -198,7 +199,7 @@ export function CashExpensesScreen({ session, desktop, onBack }: { session: Devi
               <button className="primary-button" type="submit" disabled={pending || newName.trim() === ""}>إضافة</button>
             </form>
           ) : null}
-          {destinations === null ? <p className="cash-expenses-muted">جاري التحميل…</p> : null}
+          {destinations === null ? <WaitingText className="cash-expenses-muted">جاري التحميل…</WaitingText> : null}
           {destinations !== null && destinations.length === 0 ? <p className="cash-expenses-muted">{canAdd ? "لا توجد وجهات. أضف وجهة جديدة." : "لا توجد وجهات."}</p> : null}
           {destinations !== null && destinations.length > 0 && shown.length === 0 ? <p className="cash-expenses-muted">لا توجد وجهة بهذا الاسم.</p> : null}
           <div className="cash-expenses-grid" role="radiogroup" aria-label="وجهة الإنفاق">

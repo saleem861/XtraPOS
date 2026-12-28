@@ -27,6 +27,7 @@ import { normalizeDigits } from "../inventory/inventoryRules";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import "./salesTargets.css";
+import { WaitingText } from "./Waiting";
 
 interface FormState {
   targetId?: string;
@@ -196,7 +197,7 @@ export function SalesTargetsSettingsScreen({ session, context, onBack }: { sessi
   return (
     <section className="card settings-screen st-screen" dir="rtl">
       <ScreenHeader title="أهداف البائعين" context={context} onBack={onBack} />
-      {!config && !message ? <p className="st-muted">جاري التحميل…</p> : null}
+      {!config && !message ? <WaitingText className="st-muted">جاري التحميل…</WaitingText> : null}
       <div className="st-layout">
         <form className="st-form st-panel" onSubmit={(event) => void save(event)} aria-label="هدف جديد">
           <h3><Target aria-hidden="true" />{form.targetId ? "تعديل الهدف" : "هدف جديد"}</h3>
@@ -496,7 +497,7 @@ export function SalesTargetsReportScreen({ session, onBack }: { session: DeviceS
           <div className="st-stat st-leaders"><small>الأكثر تحقيقاً</small>{leaders.slice(0, 3).map((leader) => <span key={leader.name}><b>{leader.name}</b> {leader.done}/{leader.total}</span>)}</div>
         ) : null}
       </div>
-      {loading && !report ? <p className="st-muted">جاري التحميل…</p> : null}
+      {loading && !report ? <WaitingText className="st-muted">جاري التحميل…</WaitingText> : null}
       {report && rows.length === 0 ? <p className="st-muted">لا توجد نتائج في هذه الفترة.</p> : null}
       {rows.length > 0 ? (
         <div className="st-table" role="table" aria-label="نتائج الأهداف">

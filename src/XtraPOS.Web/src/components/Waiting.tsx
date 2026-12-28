@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, type ReactNode } from "react";
 import { VellRing } from "./VellRing";
 import { registerLocalWait } from "./waitingActivity";
 
@@ -16,4 +16,10 @@ export function Waiting({ label = "يرجى الانتظار", variant = "block"
       <span className="xp-wait-label">{label}</span>
     </div>
   );
+}
+
+/** سطر «جاري التحميل…» داخل الشاشة: يكفي وحده، فلا يظهر المؤشر العام فوقه. */
+export function WaitingText({ className, children }: { className?: string; children: ReactNode }) {
+  useEffect(() => registerLocalWait(), []);
+  return <p className={className}>{children}</p>;
 }

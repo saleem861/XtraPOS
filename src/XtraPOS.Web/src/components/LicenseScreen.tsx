@@ -14,6 +14,7 @@ import {
 import type { DeviceSession } from "../types/setup";
 import { LicenseDevicesPanel } from "./LicenseDevicesPanel";
 import { ScreenHeader } from "./ScreenHeader";
+import { WaitingText } from "./Waiting";
 
 const kindText = { Central: "مركزي", Standalone: "فرع مستقل", "": "—" } as const;
 const statusText = { Unused: "لم يُفعّل", Active: "فعّال", Suspended: "موقوف", Expired: "منتهٍ", "": "—" } as const;
@@ -40,7 +41,7 @@ export function LicenseScreen({ session, onBack }: { session: DeviceSession; onB
     <section className="card settings-screen license-screen">
       <ScreenHeader title="ترخيص VellPOS" context={session.businessName} onBack={onBack} />
       {error ? <p className="form-error" role="alert">{error}</p> : null}
-      {!license && !error ? <p className="form-notice">جاري التحميل…</p> : null}
+      {!license && !error ? <WaitingText className="form-notice">جاري التحميل…</WaitingText> : null}
       {license && !license.activated ? <ActivateForm session={session} onActivated={setLicense} /> : null}
       {license?.activated ? <ActivatedLicense session={session} license={license} onChange={setLicense} /> : null}
       {license?.activated ? <LicenseDevicesPanel session={session} /> : null}

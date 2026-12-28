@@ -6,6 +6,7 @@ import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { DateInput } from "./DateInput";
 import { formatDate, formatTime, periodText } from "../dateFormat";
+import { inBackground } from "./waitingActivity";
 
 interface OperationLogRow {
   serial: number;
@@ -132,7 +133,7 @@ export function OperationLogScreen({ session, onBack }: { session: DeviceSession
       return;
     }
 
-    const timer = window.setInterval(() => void load(), 4000);
+    const timer = window.setInterval(() => inBackground(() => void load()), 4000);
     return () => window.clearInterval(timer);
   }, [live, load]);
 

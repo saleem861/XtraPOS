@@ -17,6 +17,7 @@ import { FullKeyboard } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScreenHeader } from "./ScreenHeader";
 import "./salesTargets.css";
+import { WaitingText } from "./Waiting";
 
 export interface FeedbackCustomer {
   customerId: string;
@@ -301,7 +302,7 @@ export function CustomerComplaintsScreen({ session, onBack }: { session: DeviceS
         <small className="st-muted">{allBranches ? "كل الفروع" : "فرعك فقط"}</small>
       </div>
       {message ? <p className="form-error" role="alert">{message}</p> : null}
-      {rows === null ? <p className="st-muted">جاري التحميل…</p> : null}
+      {rows === null ? <WaitingText className="st-muted">جاري التحميل…</WaitingText> : null}
       {rows && rows.length === 0 ? <p className="st-muted">{filter === "Open" ? "لا توجد شكاوى مفتوحة." : "لا توجد ملاحظات."}</p> : null}
       <div className="cf-list">
         {(rows ?? []).map((row) => (

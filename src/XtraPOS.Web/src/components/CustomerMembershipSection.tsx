@@ -10,6 +10,7 @@ import { formatDateTime } from "../dateFormat";
 import { isCustomerDisplayOpen } from "../customerDisplay/customerDisplay";
 import { membershipDisplayChannel } from "./MembershipQr";
 import { smartMembership } from "../membership/smartMembership";
+import { inBackground } from "./waitingActivity";
 
 /** رمز التسجيل على شاشة الزبون (م3، 8 ديسمبر): Pending يعرضه، وVerified/Closed يخفيه. */
 function postToDisplay(status: "Pending" | "Verified" | "Closed", url = "") {
@@ -113,7 +114,7 @@ export function CustomerMembershipSection({ session, customerId, identityKey = "
     if (!qrToken) return undefined;
     let alive = true;
     const look = () => {
-      void fetch(`/api/membership/enrollment-qr/${encodeURIComponent(qrToken)}`, { credentials: "same-origin", headers: deviceHeaders(session) }).then(async (response) => {
+      void inBackground(() => fetch(`/api/membership/enrollment-qr/${encodeURIComponent(qrToken)}`, { credentials: "same-origin", headers: deviceHeaders(session) })).then(async (response) => {
         if (!alive) return;
         const body = await response.json().catch(() => ({})) as { status?: string; display?: string; attemptId?: string };
         traceUi("customer", "enrollment-poll", response.ok ? (body.status ?? "unknown") : String(response.status));

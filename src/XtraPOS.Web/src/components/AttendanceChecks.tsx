@@ -7,6 +7,7 @@ import { CHECK_TEXT, checkText, clock, isOn } from "../attendance/attendanceRule
 import { AttendanceImage, Dialog } from "./AttendanceDialogs";
 import type { AttendanceColumn } from "./AttendanceTable";
 import "./attendance.css";
+import { inBackground } from "./waitingActivity";
 
 /** عمود «التحقق»: لا يظهر إلا إن جُمع شيء. النقر يعرض تفاصيل الحضور والانصراف. */
 export function checkColumn<T>(checksOf: (row: T) => AttendanceCheck[], onOpen: (checks: AttendanceCheck[]) => void): AttendanceColumn<T> {
@@ -103,7 +104,7 @@ export function useAttendanceAlerts(client: AttendanceClient, enabled: boolean, 
     let active = true;
     const load = () => {
       if (document.visibilityState !== "visible") return;
-      client.alerts().then((next) => { if (active && Array.isArray(next?.alerts)) setAlerts(next); }, () => undefined);
+      inBackground(() => client.alerts()).then((next) => { if (active && Array.isArray(next?.alerts)) setAlerts(next); }, () => undefined);
     };
     load();
     const timer = window.setInterval(load, REFRESH_MS);

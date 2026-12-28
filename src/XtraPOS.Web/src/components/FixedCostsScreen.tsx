@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { deviceHeaders } from "../api/client";
 import type { DeviceSession } from "../types/setup";
 import { ScreenHeader } from "./ScreenHeader";
+import { WaitingText } from "./Waiting";
 
 export interface FixedCost {
   fixedCostId: string;
@@ -182,7 +183,7 @@ export function FixedCostsScreen({ session, onBack }: { session: DeviceSession; 
         </form>
       ) : null}
 
-      {items === null ? <p className="profit-loss-muted">جاري التحميل…</p> : null}
+      {items === null ? <WaitingText className="profit-loss-muted">جاري التحميل…</WaitingText> : null}
       {items !== null && items.length === 0 ? <p className="profit-loss-muted">لا توجد بنود بعد. أضف الإيجار والاتصالات والضريبة.</p> : null}
       {items && items.length ? (
         <div className="profit-loss-panel">

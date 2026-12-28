@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import { deviceHeaders } from "../api/client";
 import type { DeviceSession } from "../types/setup";
+import { inBackground } from "./waitingActivity";
 
 const labels: Record<string, string> = {
   None: "غير مفعل",
@@ -63,7 +64,7 @@ export function PasskeyQrPanel({ session, customerId, customerSaved, draft, purp
     if (!sessionId || !boundId) return;
     const timer = window.setInterval(() => {
       setLeft((value) => Math.max(0, value - 1));
-      void fetch(`/api/customers/${boundId}/passkey/sessions/${sessionId}`, { headers: deviceHeaders(session) })
+      void inBackground(() => fetch(`/api/customers/${boundId}/passkey/sessions/${sessionId}`, { headers: deviceHeaders(session) }))
         .then((response) => response.json() as Promise<{ status?: string }>)
         .then((body) => {
           if (body.status === "Verified" && !reported.current) {

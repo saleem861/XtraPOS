@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import type { DeviceSession } from "../types/setup";
 import { fetchSalesGrowth, type GrowthConfig, type GrowthGauge, type SalesGrowth } from "../api/salesGrowth";
+import { inBackground } from "./waitingActivity";
 
 /** يُحدَّث المؤشران كل 5 دقائق، وبعد كل بيعة (refreshKey) بعد مهلة قصيرة. */
 const REFRESH_MS = 5 * 60 * 1000;
@@ -139,7 +140,7 @@ export function SalesGrowthGauges({ session, config, refreshKey }: {
   useEffect(() => {
     if (!config.enabled) return undefined;
     const controller = new AbortController();
-    fetchSalesGrowth(session, config, controller.signal)
+    inBackground(() => fetchSalesGrowth(session, config, controller.signal))
       .then((result) => { setData(result); setFailed(false); })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();

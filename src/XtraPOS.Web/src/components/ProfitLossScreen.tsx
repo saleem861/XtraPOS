@@ -7,6 +7,7 @@ import { isPhoneUi } from "../centralHost/mobile";
 import { FloatingFilters } from "./FloatingFilters";
 import { ScreenHeader } from "./ScreenHeader";
 import { payText } from "./StaffPayDialog";
+import { WaitingText } from "./Waiting";
 
 export interface ProfitLossExpense {
   name: string;
@@ -164,7 +165,7 @@ export function ProfitLossScreen({ session, onBack, onFixedCosts }: { session: D
         <button className="primary-button floating-wide" type="submit" disabled={pending}>{pending ? "جاري الحساب…" : "عرض التقرير"}</button>
       </FloatingFilters>
       {message ? <p className="form-error" role="alert">{message}</p> : null}
-      {report ? <ProfitLossBody report={report} onFixedCosts={onFixedCosts} /> : pending ? <p className="profit-loss-muted">جاري الحساب…</p> : null}
+      {report ? <ProfitLossBody report={report} onFixedCosts={onFixedCosts} /> : pending ? <WaitingText className="profit-loss-muted">جاري الحساب…</WaitingText> : null}
     </section>
   );
 }
