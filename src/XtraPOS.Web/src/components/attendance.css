@@ -338,3 +338,56 @@ html.is-phone .attendance-settings-actions.is-unsaved button { flex: 1 1 40%; mi
   html.is-phone .attendance-table.is-dense th { font-size: 12px; }
   html.is-phone .attendance-table.is-dense .attendance-badge { padding: 2px 4px; font-size: 11px; white-space: normal; }
 }
+
+/* تنبيه من يبيع ولم يسجل حضوره: بطاقة صغيرة في الزاوية، والبيع خلفها يعمل. */
+.sale-attendance {
+  position: fixed;
+  z-index: 55;
+  bottom: 20px;
+  left: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  align-items: center;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border: 1px solid var(--xp-border);
+  border-inline-start: 5px solid #f5a524;
+  border-radius: 14px;
+  background: var(--xp-surface);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  animation: sale-attendance-in 220ms ease-out;
+}
+.sale-attendance[data-step="done"] { border-inline-start-color: #12a366; }
+.sale-attendance-icon { display: grid; flex: none; width: 40px; height: 40px; place-items: center; border-radius: 12px; background: #fff4d6; color: #93570d; }
+.sale-attendance[data-step="done"] .sale-attendance-icon { background: #dcfae6; color: #067647; }
+.sale-attendance-icon svg { width: 22px; height: 22px; }
+.sale-attendance-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.sale-attendance-text strong { font-size: 17px; }
+.sale-attendance-text span { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.sale-attendance-actions { display: flex; flex-basis: 100%; gap: 8px; }
+.sale-attendance-actions button { display: inline-flex; gap: 6px; align-items: center; justify-content: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--xp-border); border-radius: 10px; background: transparent; color: var(--ink); font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; }
+.sale-attendance-actions button.is-main { flex: 1; border-color: transparent; background: #0f7a51; color: #fff; }
+.sale-attendance-actions button:disabled { opacity: 0.7; cursor: progress; }
+.sale-attendance-actions svg { width: 19px; height: 19px; }
+@keyframes sale-attendance-in { from { opacity: 0; transform: translateY(12px); } }
+@media (prefers-reduced-motion: reduce) { .sale-attendance { animation: none; } }
+html:not(.is-phone) .sale-attendance { flex-wrap: nowrap; width: auto; max-width: min(620px, calc(100vw - 40px)); padding: 10px 12px; }
+html:not(.is-phone) .sale-attendance-actions { flex-basis: auto; flex: none; }
+html:not(.is-phone) .sale-attendance[data-step="notice"] .sale-attendance-text span,
+html:not(.is-phone) .sale-attendance[data-step="sending"] .sale-attendance-text span { display: none; }
+html.is-phone .sale-attendance { bottom: calc(env(safe-area-inset-bottom) + 12px); right: 12px; left: 12px; width: auto; }
+
+.attendance-card .attendance-phone-alerts { display: flex; gap: 10px; align-items: center; justify-content: center; margin: 0; padding: 10px 14px; border: 1px dashed #98a2b3; border-radius: 10px; background: transparent; color: #344054; font: inherit; font-size: 15px; font-weight: 700; }
+.attendance-card button.attendance-phone-alerts { min-height: 46px; border: 1px solid #f5a524; background: #fff4d6; color: #7a2e0e; }
+.attendance-phone-alerts svg { flex: none; width: 20px; height: 20px; }
+
+.punch-now-sheet { position: relative; box-sizing: border-box; width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; border-radius: 20px; background: var(--xp-surface); color: var(--ink); }
+.punch-now-sheet > p { margin: 0; padding: 48px 24px; text-align: center; }
+.punch-now-sheet.punch-now-sheet .attendance-card.attendance-card { padding-block-start: 64px; border: 0; box-shadow: none; }
+.punch-now-close { position: absolute; z-index: 1; top: 8px; left: 8px; display: grid; width: 44px; height: 44px; place-items: center; border: 0; border-radius: 50%; background: #eef2f6; color: var(--ink); }
+.punch-now-button { display: grid; gap: 10px; min-height: 168px; padding: 20px; place-items: center; align-content: center; border: 0; border-radius: 20px; background: #0f7a51; color: #fff; font: inherit; font-size: 22px; font-weight: 800; cursor: pointer; }
+.punch-now-button svg { width: 72px; height: 72px; }
+.punch-now-button:disabled { opacity: 0.75; cursor: progress; }

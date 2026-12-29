@@ -332,6 +332,8 @@ builder.Services.AddSingleton<XtraPOS.Api.Inventory.InventoryFinalizeSignal>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.InventoryCountService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.BranchLocationService>();
 builder.Services.AddScoped<XtraPOS.Api.Attendance.AttendanceService>();
+builder.Services.AddScoped<XtraPOS.Api.Attendance.SaleNoticeService>();
+builder.Services.AddHttpClient(XtraPOS.Api.Attendance.WebPush.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<XtraPOS.Api.DailyTasks.DailyTaskService>();
 builder.Services.AddScoped<XtraPOS.Api.Payroll.PayrollService>();
 builder.Services.AddScoped<XtraPOS.Api.Inventory.SecretItemsService>();
