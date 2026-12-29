@@ -10,8 +10,11 @@ using XtraPOS.Api.Security;
 
 namespace XtraPOS.Api.Ai;
 
-/// <summary>الموظف المسموح له: فرع الجهاز الذي دخل عليه (كما في الشاشات) وصلاحياته.</summary>
-public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanCommand, IReadOnlyCollection<string> Permissions)
+/// <summary>
+/// الموظف المسموح له: فرع الجهاز الذي دخل عليه (كما في الشاشات) وصلاحياته.
+/// Lead كما في شاشة «متابعة المهمات»: null ليس مسؤولاً، و false مشرف على الفروع المسموحة له، و true مدير يرى كل الفروع.
+/// </summary>
+public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanCommand, IReadOnlyCollection<string> Permissions, bool? Lead = null)
 {
     public bool Can(string permission) => Permissions.Contains(permission);
 
@@ -30,6 +33,7 @@ public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanComma
 public static class JaafarStaffTools
 {
     public const int MaxDays = 366;
+    private const string Nothing = "(لا شيء)";
     private const string TransfersManage = "Transfers.Manage";
 
     private static readonly Tool ItemInfo = Make("item_info", "سعر بيع صنف وكميته في فرع الموظف. ابحث برقم الصنف أو جزء من اسمه.", new() { ["item"] = Text("رقم الصنف أو جزء من اسمه") }, "item");
@@ -44,7 +48,11 @@ public static class JaafarStaffTools
 
     private static readonly Tool MyAttendance = Make("my_attendance", "أوقات دخول الموظف نفسه وخروجه في فترة.", new() { ["from"] = Text("yyyy-MM-dd"), ["to"] = Text("yyyy-MM-dd") }, "from", "to");
 
-    private static readonly Tool MyTasks = Make("my_tasks", "مهام الموظف ومهام فرعه الجماعية في يوم.", new() { ["day"] = Text("yyyy-MM-dd") }, "day");
+    private static readonly Tool MyTasks = Make("my_tasks", "مهام الموظف نفسه ومهام فرعه الجماعية في يوم. لا تعرض المهام المسجلة باسم زملائه.", new() { ["day"] = Text("yyyy-MM-dd") }, "day");
+
+    private static readonly Tool StaffTasks = Make("staff_tasks",
+        "سجل المهمات اليومية لموظفي كل الفروع التي يشرف عليها، في يوم. بلا employee: ملخص لكل موظف. مع employee: مهامه واحدة واحدة. من عمود Attended «لا» لم يسجل دوامه ذلك اليوم، فلا تعتبر مهامه تقصيراً.",
+        new() { ["day"] = Text("yyyy-MM-dd"), ["employee"] = Text("اسم الموظف أو جزء منه (اختياري)"), ["branch"] = Text("اسم الفرع أو جزء منه (اختياري)") }, "day");
 
     private static readonly Tool Transfers = Make("branch_transfers", "تحويلات البضاعة من فرع الموظف وإليه في فترة، بأصنافها وكمياتها.", new() { ["from"] = Text("yyyy-MM-dd"), ["to"] = Text("yyyy-MM-dd") }, "from", "to");
 
@@ -56,6 +64,7 @@ public static class JaafarStaffTools
         if (staff.Can(PermissionCodes.PosSell)) tools.Add(BranchSales);
         tools.Add(MyAttendance);
         tools.Add(MyTasks);
+        if (staff.Lead is not null) tools.Add(StaffTasks);
         if (staff.Can(TransfersManage)) tools.Add(Transfers);
         if (staff.CanCommand) tools.AddRange(JaafarTools.All.Where(tool => MayAsk(staff, tool.Name)));
         return tools;
@@ -96,7 +105,8 @@ public static class JaafarStaffTools
                         cancellationToken, ("@business", caller.BusinessId), ("@user", caller.UserId), ("@from", from.ToDateTime(TimeOnly.MinValue)), ("@to", to.ToDateTime(TimeOnly.MinValue)));
                 }
                 case "my_tasks":
-                    return await TableAsync(central, "Title|Status|Due|Late",
+                {
+                    var tasks = await TableAsync(central, "Title|Status|Due|Late",
                         """
                         SELECT TOP (100) Title, Status, DueAt, Late FROM dbo.DailyTaskItems
                         WHERE BusinessID = @business AND WorkDate = @day AND Status <> N'Void' AND (EmployeeID = @user OR (EmployeeID IS NULL AND BranchID = @branch))
@@ -104,6 +114,10 @@ public static class JaafarStaffTools
                         """,
                         reader => $"{AiAssistantService.Cell(reader.GetString(0))}|{reader.GetString(1)}|{(reader.IsDBNull(2) ? "" : Local(reader.GetDateTime(2)))}|{(reader.GetBoolean(3) ? "متأخرة" : "")}",
                         cancellationToken, ("@business", caller.BusinessId), ("@user", caller.UserId), ("@branch", staff.BranchId), ("@day", Date(input, "day").ToDateTime(TimeOnly.MinValue)));
+                    return tasks.EndsWith(Nothing, StringComparison.Ordinal) ? "لا مهام باسم الموظف نفسه ولا مهام جماعية لفرعه في هذا اليوم. مهام زملائه، إن وُجدت، لا تظهر هنا." : tasks;
+                }
+                case "staff_tasks" when staff.Lead is bool all:
+                    return await StaffTasksAsync(central, caller, all, Date(input, "day"), Arg(input, "employee"), Arg(input, "branch"), cancellationToken);
                 case "branch_transfers":
                 {
                     var (from, to) = Period(input);
@@ -131,6 +145,45 @@ public static class JaafarStaffTools
         {
             throw new AiAssistantException("تعذرت القراءة من المركز.");
         }
+    }
+
+    /// <summary>نطاق شاشة «متابعة المهمات» نفسه: المشرف على الفروع المفعّلة له، لا فرع جهازه وحده.</summary>
+    private static async Task<string> StaffTasksAsync(SqlConnection central, AiCaller caller, bool all, DateOnly day, string employee, string branch, CancellationToken cancellationToken)
+    {
+        if (employee.Length > 100 || branch.Length > 100) throw new AiAssistantException("الاسم طويل.");
+        (string, object)[] scope = [("@business", caller.BusinessId), ("@actor", caller.UserId), ("@all", all), ("@day", day.ToDateTime(TimeOnly.MinValue)), ("@employee", employee), ("@branch", branch)];
+        var source =
+            $"""
+             FROM dbo.DailyTaskItems AS item
+             OUTER APPLY (SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.StaffAttendance AS work WHERE work.BusinessID = item.BusinessID AND work.EmployeeID = item.EmployeeID
+                                                   AND work.WorkDate = item.WorkDate AND work.Voided = 0) THEN 1 ELSE 0 END AS Yes) AS attended
+             WHERE item.BusinessID = @business AND item.WorkDate = @day AND item.Status <> N'Void'
+               AND (@all = 1 OR item.BranchID IN (SELECT access.BranchID FROM dbo.UserBranchAccess AS access WHERE access.UserID = @actor AND access.IsActive = 1))
+               AND (@employee = N'' OR {JaafarOrders.Plain("item.EmployeeName")} LIKE N'%' + {JaafarOrders.Plain("@employee")} + N'%')
+               AND (@branch = N'' OR {JaafarOrders.Plain("item.BranchName")} LIKE N'%' + {JaafarOrders.Plain("@branch")} + N'%')
+             """;
+        static string Who(SqlDataReader reader) =>
+            $"{AiAssistantService.Cell(reader.GetString(0))}|{(reader.IsDBNull(1) ? "جماعية" : AiAssistantService.Cell(reader.GetString(1)))}|{(reader.IsDBNull(1) ? "" : reader.GetInt32(2) == 1 ? "نعم" : "لا")}";
+
+        var found = employee.Length == 0
+            ? await TableAsync(central, "Branch|Employee|Attended|Tasks|Done|DoneLate|Unable|NotDone",
+                $"""
+                 SELECT TOP (100) item.BranchName, item.EmployeeName, attended.Yes, COUNT(*), SUM(CASE WHEN item.Status = N'Done' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN item.Status = N'Done' AND item.Late = 1 THEN 1 ELSE 0 END), SUM(CASE WHEN item.Status = N'Unable' THEN 1 ELSE 0 END),
+                        SUM(CASE WHEN item.Status IN (N'Pending', N'Draft') THEN 1 ELSE 0 END)
+                 {source}
+                 GROUP BY item.BranchName, item.EmployeeID, item.EmployeeName, attended.Yes ORDER BY item.BranchName, item.EmployeeName;
+                 """,
+                reader => $"{Who(reader)}|{string.Join('|', Enumerable.Range(3, 5).Select(reader.GetInt32))}", cancellationToken, scope)
+            : await TableAsync(central, "Branch|Employee|Attended|Title|Status|Due|Finished|Late|Reason",
+                $"""
+                 SELECT TOP (150) item.BranchName, item.EmployeeName, attended.Yes, item.Title, item.Status, item.DueAt, item.FinishedAt, item.Late, item.Reason
+                 {source}
+                 ORDER BY item.BranchName, item.EmployeeName, item.SortOrder, item.DueAt;
+                 """,
+                reader => string.Join('|', Who(reader), AiAssistantService.Cell(reader.GetString(3)), reader.GetString(4), reader.IsDBNull(5) ? "" : Local(reader.GetDateTime(5)),
+                    reader.IsDBNull(6) ? "" : Local(reader.GetDateTime(6)), reader.GetBoolean(7) ? "متأخرة" : "", AiAssistantService.Cell(reader.GetValue(8))), cancellationToken, scope);
+        return found.EndsWith(Nothing, StringComparison.Ordinal) ? "لا مهام مسجلة بهذا اليوم والاسم في الفروع التي يشرف عليها." : found;
     }
 
     private static Task<string> ItemInfoAsync(SqlConnection central, JaafarStaff staff, string item, CancellationToken cancellationToken)
@@ -225,7 +278,7 @@ public static class JaafarStaffTools
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         var lines = new List<string> { header };
         while (await reader.ReadAsync(cancellationToken)) lines.Add(row(reader));
-        if (lines.Count == 1) lines.Add("(لا شيء)");
+        if (lines.Count == 1) lines.Add(Nothing);
         return string.Join('\n', lines);
     }
 

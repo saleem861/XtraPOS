@@ -174,7 +174,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   // «الإعدادات» (ومعها «تنظيم الواجهة») كما كانت: لمن يملك إعداداً واحداً على الأقل، لا للكاشير.
   // «أهداف البائعين» و«شكاوى الزبائن»: مدير النظام والمدير والمشرف.
   const isLead = isManager || canReviewDrawer;
-  const leadAlerts = useLeadAlerts(dailyTasks.client, isLead && !!dailyTasks.mine && !tasksView);
+  const leadAlerts = useLeadAlerts(dailyTasks.client, isLead && dailyTasks.running && !tasksView);
   const managesAttendance = attendance.mine?.enabled === true && (isLead || attendance.mine.approver === true);
   const attendanceAlerts = useAttendanceAlerts(attendance.client, managesAttendance && alertsOn(attendance.mine?.settings), attendance.mine?.now)?.alerts.reduce((total, alert) => total + alert.count, 0) ?? 0;
   const canOpenSettings = isLead || isAdmin || canViewUsers || canConfigureDrawer || canConfigureDevice || canManageStars;
@@ -288,7 +288,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       { id: "home.complaints", group: HOME_GROUP, title: "شكاوى الزبائن", description: "ملاحظات الجودة والسعر والإجراء", icon: MessageSquareWarning, open: () => setShowComplaints(true) },
       ...(managesAttendance ? [{ id: "home.attendanceManage", group: HOME_GROUP, title: "إدارة الدوام", description: "الحضور والطلبات والتقارير", icon: CalendarCog, open: () => setAttendanceView("manage") }] : []),
       ...(attendance.mine ? [{ id: "settings.attendance", group: SETTINGS, title: "إعدادات الدوام", icon: CalendarCog, open: () => setAttendanceView("settings") }] : []),
-      ...(dailyTasks.mine ? [{ id: "home.tasksFollow", group: HOME_GROUP, title: "متابعة المهمات", description: "المنجز والمتأخر وما تعذر", icon: ListChecks, open: () => setTasksView("follow") }] : []),
+      ...(dailyTasks.running ? [{ id: "home.tasksFollow", group: HOME_GROUP, title: "متابعة المهمات", description: "المنجز والمتأخر وما تعذر", icon: ListChecks, open: () => setTasksView("follow") }] : []),
       ...(isManager ? [{ id: "settings.tasks", group: SETTINGS, title: "إعدادات المهمات والنماذج", icon: ListTodo, open: () => setTasksView("setup") }] : []),
       { id: "settings.targets", group: SETTINGS, title: "أهداف البائعين", description: "أهداف الشيفت والموظفين", icon: Target, open: () => setShowTargets(true) },
       { id: "settings.offers", group: SETTINGS, title: "العروض والحزم", description: "حزمة أصناف أو كمية بسعر خاص", icon: Gift, open: () => setShowOffers(true) },
@@ -1102,7 +1102,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        {dailyTasks.mine && isLead ? (
+        {dailyTasks.running && isLead ? (
           <button className="home-nav-card" type="button" data-screen="home.tasksFollow" onClick={() => setTasksView("follow")}>
             <span className="home-nav-icon" aria-hidden="true"><ListChecks /></span>
             <span>

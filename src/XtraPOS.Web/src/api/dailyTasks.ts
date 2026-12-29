@@ -69,7 +69,8 @@ export interface DailyTask {
   insteadOf?: string | null;
 }
 
-export interface MyTasks { enabled: boolean; title: string; now: string; today: string; day: string; timeZone: string; undoMinutes: number; tasks: DailyTask[];
+/** running: السجل شغّال لكن صاحب الحساب مستثنى منه، فلا مهام له، ومتابعة غيره تبقى. */
+export interface MyTasks { enabled: boolean; running?: boolean; title: string; now: string; today: string; day: string; timeZone: string; undoMinutes: number; tasks: DailyTask[];
   /** دقائق التذكير قبل الموعد، وتكرار التنبيه. 0: بلا. */
   remind?: number;
   again?: number;

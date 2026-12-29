@@ -207,6 +207,20 @@ describe("daily tasks on the home screen", () => {
     await userEvent.click(card);
     expect(await screen.findByRole("button", { name: "تم التنفيذ: تنظيف الرصيف" })).toBeTruthy();
   });
+
+  it.each([["Supervisor", true], ["Manager", true], ["Cashier", false]])("keeps the follow-up card for an excluded %s: %s", async (role, shown) => {
+    const calls = api((call) => {
+      if (call.path.endsWith("/alerts")) return { body: { enabled: true, again: 0, waiting: 0, late: [], absent: [] } };
+      return call.path.startsWith("/api/daily-tasks") ? { body: { enabled: false, running: true } } : undefined;
+    });
+    home(role);
+    if (shown) expect(await screen.findByRole("button", { name: /متابعة المهمات/ })).toBeTruthy();
+    else {
+      await waitFor(() => expect(calls.some((call) => call.path.startsWith("/api/daily-tasks"))).toBe(true));
+      expect(screen.queryByRole("button", { name: /متابعة المهمات/ })).toBeNull();
+    }
+    expect(screen.queryByText("مهامي اليومية")).toBeNull();
+  });
 });
 
 describe("follow-up", () => {

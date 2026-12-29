@@ -20,19 +20,23 @@ const RESEND_MS = 20_000;
 const offline = (failure: unknown) => failure instanceof DailyTaskError && failure.status === 0;
 const messageOf = (failure: unknown) => (failure instanceof Error && failure.message ? failure.message : "تعذر تنفيذ الطلب.");
 
-export interface MyTasksState { client: DailyTasksClient; outbox: TaskOutbox; owner: string; mine: MyTasks | null; load: () => Promise<void> }
+export interface MyTasksState { client: DailyTasksClient; outbox: TaskOutbox; owner: string; mine: MyTasks | null;
+  /** السجل شغّال في المحل، ولو كان صاحب الحساب مستثنى من مهامه. */
+  running: boolean; load: () => Promise<void> }
 
 /** مهام اليوم لبطاقة الواجهة. الوحدة مطفأة أو خادم قديم بلا المهام: لا بطاقة ولا رسالة. */
 export function useMyTasks(session: DeviceSession, owner: string): MyTasksState {
   const client = useMemo(() => createDailyTasksClient(session), [session]);
   const outbox = useMemo(() => createTaskOutbox(client, owner), [client, owner]);
   const [mine, setMine] = useState<MyTasks | null>(null);
+  const [running, setRunning] = useState(false);
   const load = useCallback(async () => {
     try {
       await outbox.flush();
       const next = await client.mine(undefined, true);
       const shown = next?.enabled && Array.isArray(next.tasks) ? next : null;
       setMine(shown);
+      setRunning(!!shown || next?.running === true);
       if (shown) rememberMine(owner, shown);
     } catch (failure) {
       // بلا اتصال: آخر ما وصل. وغيره تبقى البطاقة على ما عُرف، والخطأ يظهر داخل الشاشة نفسها.
@@ -57,7 +61,7 @@ export function useMyTasks(session: DeviceSession, owner: string): MyTasksState 
       document.removeEventListener("visibilitychange", back);
     };
   }, [load, outbox]);
-  return { client, outbox, owner, mine, load };
+  return { client, outbox, owner, mine, running: running || !!mine, load };
 }
 
 /** بطاقة «مهامي اليومية» في الواجهة: ما أُنجز، وما ينتظر، وأقرب مهمة. */

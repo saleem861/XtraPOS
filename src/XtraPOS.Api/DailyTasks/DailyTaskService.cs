@@ -86,8 +86,8 @@ public sealed partial class DailyTaskService(SqlConnectionFactory connections, S
             cancellationToken, ("@business", actor.BusinessId), ("@day", day), ("@today", today), ("@me", actor.UserId), ("@branch", actor.BranchId));
         var definitions = await DefinitionsAsync(connection, items.Select(item => item.VersionId), cancellationToken);
         var files = await FilesAsync(connection, null, items.Select(item => item.Id), cancellationToken);
-        // المستثنى لا تظهر له البطاقة أصلاً، إلا إن بقي له ما بدأه أو كُلّف بشيء باسمه.
-        if (me is { Excluded: true } && day == today && items.All(item => item.EmployeeId is null && item.DoneById != actor.UserId)) return new { enabled = false };
+        // المستثنى لا تظهر له البطاقة أصلاً، إلا إن بقي له ما بدأه أو كُلّف بشيء باسمه. running: السجل شغّال لغيره، فمتابعة المدير والمشرف تبقى.
+        if (me is { Excluded: true } && day == today && items.All(item => item.EmployeeId is null && item.DoneById != actor.UserId)) return new { enabled = false, running = true };
         return View(items
             .Where(item => item.EmployeeId is not null || item.DoneById == actor.UserId || (me is not null && DailyTaskPlanner.Shares(definitions[item.VersionId].Audience!, me, item.BranchId)))
             .OrderBy(item => item.WorkDate).ThenBy(item => rank.GetValueOrDefault(item.TemplateId, int.MaxValue)).ThenBy(item => DailyTaskPlanner.Position(definitions[item.VersionId], item.TaskKey)).ThenBy(item => item.Slot)
