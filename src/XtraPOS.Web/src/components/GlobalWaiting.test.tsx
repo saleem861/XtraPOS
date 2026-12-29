@@ -142,4 +142,27 @@ describe("one wait per tap, gone once the screen is ready", () => {
     await wait(600);
     expect(pill()).toBeTruthy();
   });
+
+  // صورة المالك 29 ديسمبر 2026 («الرواتب والمستحقات» جاهزة والمؤشر باقٍ): ضغطة بلا طلب بعد انتهاء انتظار سابق مباشرة.
+  it("a tap right after a wait ended never leaves the pill stuck", async () => {
+    render(<Page />);
+    tap();
+    const finish = start("/api/first");
+    await wait(600);
+    expect(pill()).toBeTruthy();
+    await finish();
+    await wait(100);
+    tap();
+    await wait(400);
+    expect(pill()).toBeNull();
+  });
+
+  it("a read that starts long after a tap that asked for nothing is not the user's wait", async () => {
+    render(<Page />);
+    tap();
+    await wait(800);
+    start("/api/attendance/mine");
+    await wait(2000);
+    expect(pill()).toBeNull();
+  });
 });
