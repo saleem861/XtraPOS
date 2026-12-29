@@ -375,7 +375,7 @@ export function LegacyDialog({ client, employee, onClose }: { client: PayrollCli
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { void run(async () => setRows((await client.legacy(employee.id)).rows)); }, [client, employee.id]);
   return (
-    <Dialog title={`${employee.name} في النظام القديم`} onCancel={onClose}>
+    <Dialog title={`${employee.name} في النظام القديم`} closable onCancel={onClose}>
       <div className="payroll-document">
         <p className="payroll-note">للاطلاع فقط. لا يدخل شيء منها في المستحقات الجديدة.</p>
         <LoadState error={error} loading={!rows} onRetry={() => void run(async () => setRows((await client.legacy(employee.id)).rows))} />
