@@ -49,15 +49,16 @@ public sealed class WageCostRulesTests
     }
 
     [Fact]
-    public void A_day_with_someone_lacking_pay_stays_on_what_was_paid()
+    public void Someone_lacking_pay_is_named_and_never_hides_the_others()
     {
         var wages = Compute(2, [Rate(Tariq, "Monthly", 3650m)], [Work(Tariq, 0, 9, Shop1), Work(Tariq, 1, 9, Shop1), Work(Ali, 1, 8, Shop2)]);
-        Assert.Equal(1, wages.CoveredDays);
+        Assert.Equal(2, wages.CoveredDays);
         Assert.Equal(["علي"], wages.Missing);
         var report = Report(2, wages);
-        Assert.Equal(120m + 100m + 20m, report.TotalExpenses);
+        Assert.Equal(240m + 20m, report.TotalExpenses);
+        Assert.Equal((2, 240m), (report.Wages!.Single().Days, report.Wages!.Single().Amount));
         Assert.Equal(report.TotalExpenses, report.BranchRows.Sum(row => row.Expenses));
-        Assert.Contains(report.Notes, note => note.Contains("«طبيعة عمل»: علي"));
+        Assert.Contains(report.Notes, note => note.Contains("«طبيعة عمل»") && note.Contains("علي"));
     }
 
     [Fact]
@@ -66,10 +67,14 @@ public sealed class WageCostRulesTests
         SoldDay sale = new(Ali, "علي", Day1);
         WorkedDay[] tariq = [Work(Tariq, 0, 9, Shop1)];
         var unknown = Compute(1, [Rate(Tariq, "Monthly", 3650m)], tariq, sold: [sale]);
-        Assert.Equal((0, "علي"), (unknown.CoveredDays, unknown.Missing.Single()));
+        Assert.Equal((1, "علي"), (unknown.CoveredDays, unknown.Missing.Single()));
         var hourly = Compute(1, [Rate(Tariq, "Monthly", 3650m), Rate(Ali, "Hourly", 15m)], tariq, sold: [sale]);
-        Assert.Equal((0, "علي"), (hourly.CoveredDays, hourly.Unpunched.Single()));
+        Assert.Equal((1, "علي"), (hourly.CoveredDays, hourly.Unpunched.Single()));
         Assert.Contains(Report(1, hourly).Notes, note => note.Contains("بلا تسجيل دوام"));
+        // أجر يبدأ لاحقاً (يزن 29 ديسمبر 2026): فاتورة واحدة منه لا تُخفي رواتب غيره.
+        var later = Compute(1, [Rate(Tariq, "Monthly", 3650m), Rate(Ali, "Hourly", 8m, 3)], tariq, sold: [sale]);
+        Assert.Equal(120m, Assert.Single(Report(1, later).Wages!).Amount);
+        Assert.Equal("علي", Assert.Single(later.Missing));
         Assert.Equal(1, Compute(1, [Rate(Tariq, "Monthly", 3650m), Rate(Ali, "Monthly", 2000m)], tariq, sold: [sale]).CoveredDays);
         Assert.Equal(1, Compute(1, [Rate(Tariq, "Monthly", 3650m), Rate(Ali, "None", 0m)], tariq, sold: [sale]).CoveredDays);
     }

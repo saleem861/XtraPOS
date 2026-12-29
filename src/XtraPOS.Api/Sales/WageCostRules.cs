@@ -18,14 +18,14 @@ public sealed record ApprovedWage(Guid EmployeeId, DateOnly Date, Guid? BranchId
 public sealed record WageRow(Guid EmployeeId, string EmployeeName, string Type, decimal Rate, int Days, decimal Minutes, IReadOnlyList<(Guid? BranchId, decimal Cost)> Shares);
 
 /// <param name="CoveredDays">أيام حُسبت رواتبها من الدوام. الباقي من المدفوع.</param>
-/// <param name="Missing">داوموا أو باعوا في الفترة بلا «طبيعة عمل»، فبقيت أيامهم على المدفوع.</param>
-/// <param name="Unpunched">أجرهم بالساعة وباعوا في يوم بلا تسجيل دوام، فبقي ذلك اليوم على المدفوع.</param>
+/// <param name="Missing">داوموا أو باعوا في الفترة بلا «طبيعة عمل» سارية: أجرهم غير محسوب، ويُذكرون في التقرير.</param>
+/// <param name="Unpunched">أجرهم بالساعة أو اليوم وباعوا في يوم بلا تسجيل دوام: أجر ذلك اليوم غير محسوب، ويُذكرون في التقرير.</param>
 /// <param name="Incomplete">أيام أجر ساعة فيها دوام بلا انصراف، فلا ساعات معروفة له.</param>
 public sealed record WageCost(int CoveredDays, IReadOnlyList<WageRow> Rows, IReadOnlyList<string> Missing, IReadOnlyList<string> Unpunched, int Incomplete);
 
 /// <summary>
 /// تكلفة الرواتب واليوميات من الدوام (المالك 23 ديسمبر 2026): الراتب الشهري × 12 ÷ 365 عن كل يوم، وأجر الساعة × الساعات المسجلة.
-/// يوم عمل فيه من لا تُعرف تكلفته (بلا «طبيعة عمل»، أو بالساعة ولم يسجّل دوامه) لا يُحسب من الدوام، حتى لا تظهر التكلفة أقل من حقيقتها. قواعد بحتة قابلة للاختبار.
+/// من لا تُعرف تكلفته في يوم (بلا «طبيعة عمل»، أو بالساعة ولم يسجّل دوامه) يُذكر اسمه في التقرير ولا يُخفي تفاصيل رواتب الباقين (المالك 29 ديسمبر 2026). قواعد بحتة قابلة للاختبار.
 /// </summary>
 public static class WageCostRules
 {
@@ -83,7 +83,7 @@ public static class WageCostRules
                 .Where(rate => rate is not null && rate.Type != None)
                 .Select(rate => rate!)
                 .ToList();
-            if (unknown.Count > 0 || forgot.Count > 0 || today.Count == 0) continue;
+            if (today.Count == 0) continue;
             covered++;
             foreach (var rate in today)
             {
