@@ -307,6 +307,9 @@ public sealed class CentralMigrationRunner
     // «جعفر» للموظفين: من يستعمله ورصيده ومدته، وطلباتهم التي تنتظر المدير. Central only. Additive.
     public const string JaafarStaffMigrationId = "107_CentralJaafarStaff";
     public const string JaafarStaffMigrationName = "Jaafar assistant staff access and requests";
+    // تنبيه من يبيع ولم يسجل حضوره، على جواله. نفس الملف على الفرع. Additive.
+    public const string StaffPushMigrationId = "108_CentralStaffPush";
+    public const string StaffPushMigrationName = "Staff phone notifications and unregistered attendance sale notices";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -418,6 +421,7 @@ public sealed class CentralMigrationRunner
         (JaafarCommandsMigrationId, JaafarCommandsMigrationName, "XtraPOS.Api.Data.Central.Migrations.105_CentralJaafarCommands.sql"),
         (PayrollPoliciesMigrationId, PayrollPoliciesMigrationName, "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
         (JaafarStaffMigrationId, JaafarStaffMigrationName, "XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql"),
+        (StaffPushMigrationId, StaffPushMigrationName, "XtraPOS.Api.Data.Shared.StaffPush.sql"),
     ];
 
     private static readonly string ApplicationVersion =

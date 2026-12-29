@@ -31,6 +31,20 @@ public static class AttendanceEndpoints
             SelfAsync(http, auth, actor => service.SeenAsync(actor, token), token));
         mine.MapPost("/export", ExportAsync);
 
+        // من يبيع ولم يسجل حضوره، وجواله الذي يصله التنبيه.
+        mine.MapPost("/sale-notice", (HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.StartAsync(actor, token), token));
+        mine.MapGet("/sale-notice", (HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.CheckAsync(actor, token), token));
+        mine.MapPost("/sale-notice/dismiss", (HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.DismissAsync(actor, token), token));
+        mine.MapPost("/sale-notice/phone", (HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.AskPhoneAsync(actor, token), token));
+        mine.MapGet("/push", (HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, _ => service.KeyAsync(token), token));
+        mine.MapPost("/push", (SaleNoticeService.PushRequest body, HttpContext http, AuthService auth, SaleNoticeService service, CancellationToken token) =>
+            SelfAsync(http, auth, actor => service.SubscribeAsync(actor, body, token), token));
+
         var manage = app.MapGroup("/api/attendance/manage");
         manage.MapGet("/", (DateOnly? from, DateOnly? to, HttpContext http, AuthService auth, PermissionService permissions, AttendanceService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all, onlyRequests) => service.ManageAsync(actor, all, from, to, token, onlyRequests), service, token));

@@ -244,6 +244,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     public const string PayrollMigrationName = "Payroll slips, payments, advances and receipts";
     public const string PayrollPoliciesMigrationId = "100_PayrollPolicies";
     public const string PayrollPoliciesMigrationName = "Payroll absence and leave rules, legacy payroll archive";
+    // تنبيه من يبيع ولم يسجل حضوره. نفس ملف المركز (108). Additive.
+    public const string StaffPushMigrationId = "101_StaffPush";
+    public const string StaffPushMigrationName = "Staff phone notifications and unregistered attendance sale notices";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -654,6 +657,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             PayrollPoliciesMigrationId,
             PayrollPoliciesMigrationName,
             "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
+        new(
+            StaffPushMigrationId,
+            StaffPushMigrationName,
+            "XtraPOS.Api.Data.Shared.StaffPush.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

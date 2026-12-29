@@ -528,6 +528,9 @@
     <EmbeddedResource Include="Data\Shared\PayrollPolicies.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.PayrollPolicies.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Shared\StaffPush.sql">
+      <LogicalName>XtraPOS.Api.Data.Shared.StaffPush.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Shared\StaffPay.sql">
       <LogicalName>XtraPOS.Api.Data.Shared.StaffPay.sql</LogicalName>
     </EmbeddedResource>
