@@ -66,7 +66,7 @@ export function JaafarStaffSettings({ api, capUsd }: { api: ReturnType<typeof ja
   return (
     <>
       <h2>الموظفين المسموح لهم</h2>
-      <p className="jaafar-hint">الموظف يسأل عن فرعه ومهامه فقط، بدون تكلفة وأرباح ورواتب. وأي تعديل يطلبه يستنى موافقتك.</p>
+      <p className="jaafar-hint">الموظف يسأل عن فرعه ومهامه فقط، بدون تكلفة وأرباح ورواتب. والمشرف يشوف كمان مهمات موظفي فروعه. وأي تعديل يطلبه يستنى موافقتك.</p>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {list === null && !error ? <WaitingText className="jaafar-hint">جاري القراءة…</WaitingText> : null}
       {list ? (

@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using XtraPOS.Api.Attendance;
+using XtraPOS.Api.Endpoints;
 using XtraPOS.Api.Security;
 
 namespace XtraPOS.Api.Ai;
@@ -189,7 +190,7 @@ public static class JaafarEndpoints
             var spent = await JaafarAccess.SpentAsync(central, caller, cancellationToken);
             if (JaafarAccess.Blocked(JaafarAccess.State(grant, spent, JaafarAccess.Today()), grant) is { } blocked) return AiAssistantEndpoints.Message(blocked, StatusCodes.Status409Conflict);
             left = Math.Min(left, grant.LimitUsd - spent);
-            staff = new(opened.Person.BranchId, await JaafarAccess.BranchNameAsync(central, caller, opened.Person.BranchId, cancellationToken), grant.CanCommand, opened.Person.Permissions);
+            staff = new(opened.Person.BranchId, await JaafarAccess.BranchNameAsync(central, caller, opened.Person.BranchId, cancellationToken), grant.CanCommand, opened.Person.Permissions, opened.Person.Lead);
         }
 
         List<JaafarMessage>? conversation = null;
@@ -337,7 +338,7 @@ public static class JaafarEndpoints
     // ---------- مشترك ----------
 
     /// <summary>صاحب الجلسة وفرع جهازه. IsManager: مدير النظام.</summary>
-    private sealed record Person(AiCaller? Caller, Guid BranchId, IReadOnlyCollection<string> Permissions, bool IsManager, IResult? Error);
+    private sealed record Person(AiCaller? Caller, Guid BranchId, IReadOnlyCollection<string> Permissions, bool? Lead, bool IsManager, IResult? Error);
 
     /// <summary>Grant: الموظف المسموح له، و null لمدير النظام.</summary>
     private sealed class Opened(Person person, SqlConnection? central, JaafarGrant? grant, IResult? error) : IAsyncDisposable
@@ -356,8 +357,9 @@ public static class JaafarEndpoints
         var current = await auth.GetCurrentAsync(http, cancellationToken);
         var context = current is null || current.MustChangePassword ? null : await auth.GetPosDeviceContextAsync(http, cancellationToken);
         return context is null
-            ? new(null, default, [], false, Results.Unauthorized())
-            : new(new(context.UserId, context.DisplayName, context.BusinessId), context.BranchId, current!.Permissions, AiAssistantEndpoints.CanSetKey(current), null);
+            ? new(null, default, [], null, false, Results.Unauthorized())
+            : new(new(context.UserId, context.DisplayName, context.BusinessId), context.BranchId, current!.Permissions,
+                SalesTargetEndpoints.LeadKind(current.Permissions, current.Roles.Select(role => (role.RoleCode, role.RoleName))), AiAssistantEndpoints.CanSetKey(current), null);
     }
 
     /// <summary>manager: لمدير النظام وحده. وإلا فللموظف الذي فُتح له أيضاً: يقرأ محادثاته حتى لو انتهى رصيده أو مدته، والسؤال يُفحص عند الإرسال.</summary>

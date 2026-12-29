@@ -48,7 +48,21 @@ public sealed class JaafarStaffRulesTests
         Assert.Equal(["item_info", "branch_sales", "my_attendance", "my_tasks", "propose_quantity", "propose_price"], Names(Cashier with { CanCommand = true }));
         var lead = Names(new(Guid.NewGuid(), "الأول", true, [PermissionCodes.PosSell, PermissionCodes.ItemsView, PermissionCodes.CustomersView, PermissionCodes.CreditView, "Transfers.Manage", PermissionCodes.SalesViewProfit]));
         Assert.Contains("propose_credit_limit", lead);
+        Assert.DoesNotContain("staff_tasks", lead);
+        Assert.Contains("staff_tasks", Names(Cashier with { Lead = false }));
         foreach (var hidden in new[] { "run_select", "describe_table", "sales_totals", "item_stock", "propose_reverse", "propose_task" }) Assert.DoesNotContain(hidden, lead);
+    }
+
+    [Fact]
+    public void Prompts_ReadBeforeAnswering_AndSayWhatIsHidden()
+    {
+        var caller = new AiCaller(Guid.NewGuid(), "طارق", Guid.NewGuid());
+        var staff = JaafarService.StaffPrompt(caller, Cashier, []);
+        Assert.Contains("اقرأ بالأداة قبل كل جواب", staff);
+        Assert.Contains("قل إنك لا تراه", staff);
+        Assert.DoesNotContain("staff_tasks", staff);
+        Assert.Contains("staff_tasks", JaafarService.StaffPrompt(caller, Cashier with { Lead = false }, []));
+        Assert.Contains("اقرأ بالأداة قبل كل جواب", JaafarService.SystemPrompt(caller, []));
     }
 
     [Fact]
@@ -127,7 +141,40 @@ public sealed class JaafarStaffStoreTests
                     (NEWID(), '{Staff.BusinessId}', '{Manager.UserId}', N'زميله', '{FollowerCentralDatabase.Branch}', N'Shop1', '{today}', SYSUTCDATETIME(), N'Phone', '{Employee}', N'أحمد');
              """);
         Assert.Equal(2, (await Run("my_attendance", new { from = today, to = today })).Split('\n').Length);
-        Assert.Contains("(لا شيء)", await Run("my_tasks", new { day = today }));
+        Assert.Contains("مهام زملائه، إن وُجدت، لا تظهر هنا", await Run("my_tasks", new { day = today }));
+    }
+
+    [Fact]
+    public async Task Supervisor_ReadsTasksOfTheBranchesTheyFollow_AndNoOther()
+    {
+        await using var database = await OpenAsync("JaafarStaffTasks");
+        if (database is null) return;
+        await using var central = await database.OpenAsync();
+        var today = JaafarAccess.Today().ToString("yyyy-MM-dd");
+        Task<string> Run(JaafarStaff staff, object input) => JaafarStaffTools.RunAsync(central, Staff, staff, "staff_tasks", Fields(input), None);
+        await database.ExecuteAsync(
+            $"""
+             DECLARE @template uniqueidentifier = NEWID(), @version uniqueidentifier = NEWID();
+             INSERT INTO dbo.DailyTaskTemplates (TemplateID, BusinessID, TemplateName, LastVersion, CreatedByID, CreatedByName) VALUES (@template, '{Staff.BusinessId}', N'يومي', 1, '{Employee}', N'أحمد');
+             INSERT INTO dbo.DailyTaskVersions (VersionID, TemplateID, VersionNumber, EffectiveFrom, Definition, CreatedByID, CreatedByName) VALUES (@version, @template, 1, '{today}', N'-', '{Employee}', N'أحمد');
+             INSERT INTO dbo.DailyTaskItems (ItemID, BusinessID, WorkDate, TemplateID, VersionID, TaskKey, Slot, OwnerID, EmployeeID, EmployeeName, BranchID, BranchName, Title, Priority, Weight, SortOrder, DueKind, GraceMinutes, Status)
+             SELECT NEWID(), '{Staff.BusinessId}', '{today}', @template, @version, NEWID(), 0, task.who, task.who, task.name, task.branch, task.place, task.title, 1, 1, task.sort, N'Day', 0, task.state
+             FROM (VALUES ('{Manager.UserId}', N'زميله', '{FollowerCentralDatabase.Branch}', N'Shop1', N'فتح المحل', 1, N'Done'),
+                          ('{Manager.UserId}', N'زميله', '{FollowerCentralDatabase.Branch}', N'Shop1', N'ترتيب الرفوف', 2, N'Pending'),
+                          ('{Manager.UserId}', N'زميله', '{FollowerCentralDatabase.Branch}', N'Shop1', N'ملغاة', 3, N'Void'),
+                          ('{Manager.UserId}', N'بعيد', '{FollowerCentralDatabase.OtherBranch}', N'Shop2', N'جرد', 1, N'Pending')) AS task (who, name, branch, place, title, sort, state);
+             """);
+
+        // جهازه على فرع آخر: النطاق فروعه المفعّلة لا فرع الجهاز.
+        var supervisor = Cashier with { BranchId = Guid.NewGuid(), Lead = false };
+        Assert.Equal("Branch|Employee|Attended|Tasks|Done|DoneLate|Unable|NotDone\nShop1|زميله|لا|2|1|0|0|1", await Run(supervisor, new { day = today }));
+        var one = await Run(supervisor, new { day = today, employee = "زميله", branch = "Shop1" });
+        Assert.Contains("فتح المحل|Done", one);
+        Assert.Contains("ترتيب الرفوف|Pending", one);
+        Assert.DoesNotContain("ملغاة", one);
+        Assert.StartsWith("لا مهام مسجلة", await Run(supervisor, new { day = today, branch = "Shop2" }));
+        Assert.Contains("Shop2|بعيد", await Run(Cashier with { Lead = true }, new { day = today }));
+        await Assert.ThrowsAsync<AiAssistantException>(() => Run(Cashier, new { day = today }));
     }
 
     [Fact]
