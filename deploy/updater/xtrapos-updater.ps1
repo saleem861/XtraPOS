@@ -2,6 +2,9 @@
 # Runs as SYSTEM from the scheduled task XtraPOSUpdater, outside the branch service,
 # so a broken service build can never block its own replacement.
 # The service only drops request.json; this script does the whole update and writes status.json.
+# Automatic updates (29 Dec 2026): the service keeps one open connection to the site and drops check.txt when a
+# release may be out (30 minutes is only the fallback). This script then downloads the newer serial in the background, then installs it only when the branch service answers "ready" to /api/local-update/claim
+# (every open window idle on a safe screen, nothing being saved).
 # Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
 param(
   [int]$RunMinutes = 55
@@ -24,6 +27,11 @@ $StatusFile = Join-Path $Base 'status.json'
 $HeartbeatFile = Join-Path $Base 'heartbeat.txt'
 $LogFile = Join-Path $Base 'updater.log'
 $Work = Join-Path $Base 'work'
+$PreparedFile = Join-Path $Work 'prepared.json'
+$AutoFailedFile = Join-Path $Base 'auto-failed.json'
+$ClaimUrl = 'http://127.0.0.1:47335/api/local-update/claim'
+$CheckFile = Join-Path $Base 'check.txt'
+$AutoCheckSeconds = 1800
 $Self = $MyInvocation.MyCommand.Path
 
 function Write-Log([string]$message) {
@@ -327,25 +335,30 @@ function Get-DeltaPackage($release, [string]$dest, [string]$stage) {
   }
 }
 
-# The latest package: serial, tag, url, size and sha256. The site first; GitHub only if the site has no serial.
+# The package on the site: serial, tag, url, size and sha256. Nothing when the site manifest has no serial.
+function Get-SiteRelease {
+  $manifest = Invoke-RestMethod -Uri "$Site/downloads/branch-agent.json" -Headers @{ 'User-Agent' = 'XtraPOS-Updater' } -TimeoutSec 30
+  if (-not $manifest.serial -or -not $manifest.sha256) { return $null }
+  return @{
+    serial = [string]$manifest.serial
+    tag = 'branch-agent-' + [string]$manifest.serial
+    url = "$Site/downloads/branch-agent.zip"
+    size = [long]$manifest.size
+    sha256 = [string]$manifest.sha256
+  }
+}
+
+# The latest package. The site first; GitHub only if the site has no serial.
 function Get-LatestRelease {
-  $headers = @{ 'User-Agent' = 'XtraPOS-Updater' }
   try {
-    $manifest = Invoke-RestMethod -Uri "$Site/downloads/branch-agent.json" -Headers $headers -TimeoutSec 30
-    if ($manifest.serial -and $manifest.sha256) {
-      return @{
-        serial = [string]$manifest.serial
-        tag = 'branch-agent-' + [string]$manifest.serial
-        url = "$Site/downloads/branch-agent.zip"
-        size = [long]$manifest.size
-        sha256 = [string]$manifest.sha256
-      }
-    }
+    $release = Get-SiteRelease
+    if ($release) { return $release }
     Write-Log 'site manifest has no serial; using GitHub'
   } catch {
     Write-Log ('site manifest failed; using GitHub: ' + $_.Exception.Message)
   }
 
+  $headers = @{ 'User-Agent' = 'XtraPOS-Updater' }
   $headers['Accept'] = 'application/vnd.github+json'
   $latest = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases/latest" -Headers $headers -TimeoutSec 30
   $asset = $latest.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
@@ -359,30 +372,23 @@ function Get-LatestRelease {
   }
 }
 
-function Invoke-Update([string]$requestId) {
-  $script:Status = @{ requestId = $requestId; from = ''; to = '' }
-  Set-Status 'Running' 'Checking' ''
-  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  $dest = Get-InstallDirectory
-  $installed = Get-InstalledSerial $dest
-  $script:Status.from = $installed
+# The release whose files are complete in work\stage for the installed version, or nothing.
+function Get-Prepared([string]$installed) {
+  if (-not (Test-Path $PreparedFile)) { return $null }
+  try {
+    $saved = Get-Content $PreparedFile -Raw | ConvertFrom-Json
+    if (([string]$saved.from -ne $installed) -or -not (Test-Path (Join-Path $Work 'stage'))) { return $null }
+    return @{ serial = [string]$saved.serial; tag = [string]$saved.tag; url = [string]$saved.url; size = [long]$saved.size; sha256 = [string]$saved.sha256 }
+  } catch { return $null }
+}
 
-  $release = Get-LatestRelease
-  $serial = $release.serial
-  $script:Status.to = $serial
-  if ($installed -and ($installed -eq $serial)) {
-    Set-Status 'UpToDate' 'Done' ''
-    return
-  }
-
+# Downloads the release into work\stage. The branch keeps working; nothing installed is touched.
+function Save-Package($release, [string]$dest, [string]$installed) {
   New-Item -ItemType Directory -Force -Path $Work | Out-Null
   $zip = Join-Path $Work 'package.zip'
   $stage = Join-Path $Work 'stage'
-  $backup = Join-Path $Work 'backup'
-  foreach ($old in @($stage, $backup)) { if (Test-Path $old) { Remove-Item $old -Recurse -Force } }
-  New-Item -ItemType Directory -Force -Path $backup | Out-Null
-
-  Set-Status 'Running' 'Downloading' ''
+  Remove-Item $PreparedFile -Force -ErrorAction SilentlyContinue
+  if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
   $delta = Get-DeltaPackage $release $dest $stage
   if ($delta -lt 0) {
     # A package already downloaded for this release (an earlier try that stopped later) is reused.
@@ -410,6 +416,35 @@ function Invoke-Update([string]$requestId) {
   foreach ($required in @('XtraPOS.Api.dll', 'XtraPOS.Api.exe', 'wwwroot\index.html')) {
     if (-not (Test-Path (Join-Path $stage $required)) -and -not (Test-Path (Join-Path $dest $required))) { throw "package is missing $required" }
   }
+  Write-JsonFile $PreparedFile @{ serial = $release.serial; tag = $release.tag; url = $release.url; size = $release.size; sha256 = $release.sha256; from = $installed }
+}
+
+# $release: the prepared release of an automatic update; a manual request looks for the latest one itself.
+function Invoke-Update([string]$requestId, $release = $null) {
+  $script:Status = @{ requestId = $requestId; from = ''; to = '' }
+  Set-Status 'Running' 'Checking' ''
+  $dest = Get-InstallDirectory
+  $installed = Get-InstalledSerial $dest
+  $script:Status.from = $installed
+
+  if (-not $release) { $release = Get-LatestRelease }
+  $serial = $release.serial
+  $script:Status.to = $serial
+  if ($installed -and ($installed -eq $serial)) {
+    Set-Status 'UpToDate' 'Done' ''
+    return
+  }
+
+  New-Item -ItemType Directory -Force -Path $Work | Out-Null
+  $stage = Join-Path $Work 'stage'
+  $backup = Join-Path $Work 'backup'
+  if (Test-Path $backup) { Remove-Item $backup -Recurse -Force }
+  New-Item -ItemType Directory -Force -Path $backup | Out-Null
+
+  Set-Status 'Running' 'Downloading' ''
+  $prepared = Get-Prepared $installed
+  if ($prepared -and ($prepared.serial -eq $serial)) { Write-Log 'package already prepared' }
+  else { Save-Package $release $dest $installed }
 
   Set-Status 'Running' 'Backup' ''
   $changed = Get-ChangedFiles $stage $dest
@@ -418,6 +453,8 @@ function Invoke-Update([string]$requestId) {
   $null = Copy-Files $dest $backup $changed
 
   Set-Status 'Running' 'Stopping' ''
+  $markerFile = Join-Path $dest 'release.json'
+  $oldMarker = if (Test-Path $markerFile) { [System.IO.File]::ReadAllBytes($markerFile) } else { $null }
   $stopped = $false
   try {
     Stop-Branch $dest
@@ -425,17 +462,20 @@ function Invoke-Update([string]$requestId) {
     Set-Status 'Running' 'Copying' ''
     $null = Copy-Files $stage $dest $changed
     $marker = @{ serial = $serial; tag = [string]$release.tag; installedAt = (Get-Date).ToUniversalTime().ToString('o') }
-    Write-JsonFile (Join-Path $dest 'release.json') $marker
+    Write-JsonFile $markerFile $marker
     Set-Status 'Running' 'Starting' ''
     Start-Branch
     if (-not (Wait-Healthy 120)) { throw 'branch service did not answer /health after the update' }
   } catch {
     $reason = $_.Exception.Message
     Write-Log ("update failed, restoring: " + $reason)
+    Remove-Item $PreparedFile -Force -ErrorAction SilentlyContinue
     Set-Status 'Running' 'RollingBack' $reason
     try {
       if ($stopped) { Stop-Branch $dest }
       $null = Copy-Tree $backup $dest -KeepLocal
+      # The serial goes back too; otherwise the old files count as the new release and are never updated.
+      if ($oldMarker) { [System.IO.File]::WriteAllBytes($markerFile, $oldMarker) } else { Remove-Item $markerFile -Force -ErrorAction SilentlyContinue }
       foreach ($relative in $added) { Remove-Item -LiteralPath (Join-Path $dest $relative) -Force -ErrorAction SilentlyContinue }
     } catch { Write-Log ("restore error: " + $_.Exception.Message) }
     Start-Branch
@@ -454,12 +494,83 @@ function Invoke-Update([string]$requestId) {
     }
   }
 
+  Remove-Item $PreparedFile -Force -ErrorAction SilentlyContinue
   Set-Status 'Succeeded' 'Done' ''
+}
+
+# "ready": the service may stop now. Anything else, an older service (404) or no answer: not now.
+function Get-QuietAnswer {
+  try {
+    return [string](Invoke-RestMethod -Uri $ClaimUrl -Method Post -TimeoutSec 5).state
+  } catch { return '' }
+}
+
+# One step of the automatic update, called from the loop. Never throws and never stops a branch that is in use.
+function Invoke-AutoUpdate {
+  $now = Get-Date
+  try {
+    if (Test-Path $CheckFile) {
+      Remove-Item $CheckFile -Force -ErrorAction SilentlyContinue
+      $script:NextAutoCheck = $now
+    }
+    if ($now -ge $script:NextAutoCheck) {
+      $script:NextAutoCheck = $now.AddSeconds($AutoCheckSeconds)
+      $script:AutoRelease = $null
+      $dest = Get-InstallDirectory
+      $installed = Get-InstalledSerial $dest
+      $release = Get-SiteRelease
+      $script:AutoError = ''
+      # Serials are build times (yyyyMMdd-HHmmss): only a newer one is installed without a person asking.
+      if (-not $release -or ([string]::CompareOrdinal($release.serial, $installed) -le 0)) { return }
+      # A version that failed here once waits for the button or for the next release, so the branch is not stopped again and again.
+      $failed = ''
+      if (Test-Path $AutoFailedFile) { try { $failed = [string]((Get-Content $AutoFailedFile -Raw | ConvertFrom-Json).serial) } catch { } }
+      if ($failed -eq $release.serial) { return }
+      $prepared = Get-Prepared $installed
+      if (-not $prepared -or ($prepared.serial -ne $release.serial)) {
+        $script:Status = @{ requestId = 'auto-' + [guid]::NewGuid().ToString('N'); from = $installed; to = $release.serial }
+        Set-Status 'Running' 'Downloading' ''
+        try { Save-Package $release $dest $installed } catch { Set-Status 'Failed' 'Done' $_.Exception.Message; return }
+        Set-Status 'Prepared' 'Waiting' ''
+      }
+      $script:AutoRelease = $release
+      $script:NextClaim = Get-Date
+    }
+    if (-not $script:AutoRelease -or ((Get-Date) -lt $script:NextClaim)) { return }
+    $answer = Get-QuietAnswer
+    # Windows confirm within seconds once they are asked; a busy branch is asked again in 30 seconds.
+    if ($answer -eq 'waiting') { $script:NextClaim = Get-Date; return }
+    if ($answer -ne 'ready') { $script:NextClaim = (Get-Date).AddSeconds(30); return }
+  } catch {
+    # Without internet this repeats: log each reason once.
+    if ($script:AutoError -ne $_.Exception.Message) {
+      $script:AutoError = $_.Exception.Message
+      Write-Log ('automatic check failed: ' + $script:AutoError)
+    }
+    return
+  }
+
+  $release = $script:AutoRelease
+  $script:AutoRelease = $null
+  $id = 'auto-' + [guid]::NewGuid().ToString('N')
+  try {
+    Invoke-Update $id $release
+  } catch {
+    $reason = $_.Exception.Message
+    try { Write-JsonFile $AutoFailedFile @{ serial = $release.serial; reason = $reason } } catch { }
+    $script:Status.requestId = $id
+    Set-Status 'Failed' 'Done' $reason
+  }
 }
 
 New-Item -ItemType Directory -Force -Path $Base | Out-Null
 Write-Log 'updater started'
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $script:RestartSelf = $false
+$script:AutoRelease = $null
+$script:AutoError = ''
+$script:NextAutoCheck = (Get-Date).AddSeconds(30)
+$script:NextClaim = Get-Date
 $until = (Get-Date).AddMinutes($RunMinutes)
 while ((Get-Date) -lt $until -and -not $script:RestartSelf) {
   try { [System.IO.File]::WriteAllText($HeartbeatFile, (Get-Date).ToUniversalTime().ToString('o')) } catch { }
@@ -473,6 +584,11 @@ while ((Get-Date) -lt $until -and -not $script:RestartSelf) {
       $script:Status.requestId = $requestId
       Set-Status 'Failed' 'Done' $_.Exception.Message
     }
+    # The installed version may have changed: look again before any automatic step.
+    $script:AutoRelease = $null
+    $script:NextAutoCheck = (Get-Date).AddSeconds($AutoCheckSeconds)
+  } else {
+    Invoke-AutoUpdate
   }
   Start-Sleep -Seconds 2
 }

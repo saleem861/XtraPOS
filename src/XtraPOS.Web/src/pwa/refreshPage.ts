@@ -113,9 +113,9 @@ export async function canReloadNow(): Promise<boolean> {
 
 export const refreshNavigation = { reload: () => window.location.reload() };
 
-export function reloadPage() {
+export function reloadPage(show?: string) {
   const url = new URL(window.location.href);
-  const screen = screenToReopen();
+  const screen = show ?? screenToReopen();
   if (screen) url.searchParams.set(SCREEN_PARAM, screen);
   else url.searchParams.delete(SCREEN_PARAM);
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);

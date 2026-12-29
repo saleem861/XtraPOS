@@ -771,7 +771,7 @@ function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }:
   }
 
   return (
-    <section className="card">
+    <section className="card" data-idle-screen={pending ? undefined : "login"}>
       <ScreenHeader title="تسجيل الدخول" />
       <header className="card-header">
         <p>{session.branchName} — {session.stationName} (نقطة رقم {session.stationNumber})</p>

@@ -968,7 +968,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   }
 
   return (
-    <section className={`card home-menu${activeShortcuts.length ? " has-shortcuts" : ""}`}>
+    <section className={`card home-menu${activeShortcuts.length ? " has-shortcuts" : ""}`} data-idle-screen={pending ? undefined : "home"}>
       <HomeBar />
       {/* الهاتف: إنذار الأصناف السرية وشارة الشكاوى هنا لا في الهيدر (طلب المالك 19 ديسمبر: الهيدر يبقى كما كان). */}
       {isPhoneUi() ? (
