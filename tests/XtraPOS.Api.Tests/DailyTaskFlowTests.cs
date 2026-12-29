@@ -362,6 +362,31 @@ public sealed class DailyTaskFlowTests
     }
 
     [Fact]
+    public async Task Excluding_an_employee_after_the_tasks_exist_clears_what_he_did_not_start_and_including_him_brings_it_back()
+    {
+        if (await OpenAsync("TasksExclude") is not var (central, desk)) return;
+        await using var _ = central;
+        await desk.SaveAsync(For(new("Each", Employees: [Seller, Other]), Line("تنظيف"), Line("ترتيب"), Line("جرد")));
+        await desk.ActAsync(SellerActor, (await desk.TasksAsync(SellerActor))[0], "done");
+        Task<JsonElement> ExcludeAsync(Guid employee, bool excluded) => desk.RunAsync(service => service.ExcludeAsync(ManagerActor, true, new(employee, excluded), CancellationToken.None));
+
+        var setup = await ExcludeAsync(Seller, true);
+        Assert.Equal(Seller, Assert.Single(setup.GetProperty("excluded").EnumerateArray()).GetGuid());
+        Assert.Contains(setup.GetProperty("covered").EnumerateArray(), id => id.GetGuid() == Seller);
+        Assert.Equal("Done", Assert.Single(await desk.TasksAsync(SellerActor)).GetProperty("status").GetString());
+        await ExcludeAsync(Other, true);
+        // لم يبدأ شيئاً: لا تظهر له البطاقة.
+        Assert.False((await desk.RunAsync(service => service.MineAsync(OtherActor, null, CancellationToken.None))).GetProperty("enabled").GetBoolean());
+
+        // حفظ الإعدادات العامة لا يمس المستثنين، وإلغاء الاستثناء يعيد مهام اليوم.
+        setup = await desk.RunAsync(service => service.SaveSettingsAsync(ManagerActor, true, new(true), CancellationToken.None));
+        Assert.Equal(2, setup.GetProperty("excluded").GetArrayLength());
+        await ExcludeAsync(Seller, false);
+        Assert.Equal(3, (await desk.TasksAsync(SellerActor)).Length);
+        Assert.Equal(403, (await desk.FailsAsync(() => desk.RunAsync(service => service.ExcludeAsync(OtherActor, false, new(Seller, true), CancellationToken.None)))).StatusCode);
+    }
+
+    [Fact]
     public async Task An_absent_employees_tasks_move_together_once_and_say_whose_they_were()
     {
         if (await OpenAsync("TasksAbsent") is not var (central, desk)) return;

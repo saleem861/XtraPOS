@@ -128,7 +128,11 @@ public sealed partial class DailyTaskService
         return new
         {
             settings = new { settings.Enabled, title = settings.Title ?? DailyTaskSettings.DefaultTitle, keepDays = settings.Keep, remindMinutes = settings.Remind, againMinutes = settings.Again, escalateMinutes = settings.Escalate, substitutes = settings.Substitutes ?? [] }, today = context.Day.Date, timeZone = Zone.Id, attendance = context.Attendance,
-            eveningStart = SalesTargetTime(context.Day.EveningStart), templates, branches = context.Branches.Select(branch => new { id = branch.Id, name = branch.Name }),
+            eveningStart = SalesTargetTime(context.Day.EveningStart), templates,
+            // المستثنون، ومن يشمله نموذج فعّال لولا الاستثناء: إلغاء الاستثناء يعيد المهام لهؤلاء وحدهم.
+            excluded = context.Staff.Where(person => person.Excluded).Select(person => person.Id),
+            covered = context.Staff.Where(person => templates.Any(template => template.state == "Active" && DailyTaskPlanner.Covers(template.definition.Audience!, person))).Select(person => person.Id),
+            branches = context.Branches.Select(branch => new { id = branch.Id, name = branch.Name }),
             employees = context.Staff.Select(person => new { id = person.Id, name = person.Name }), roles, groups, warnings = warnings ?? [], saved,
         };
     }
@@ -144,21 +148,46 @@ public sealed partial class DailyTaskService
         var staff = (await ContextAsync(connection, actor.BusinessId, await NowAsync(connection, null, cancellationToken), null, cancellationToken)).Staff.Select(person => person.Id).ToHashSet();
         // من تُرك عمله لا يبقى بديلاً ولا أصيلاً.
         var substitutes = request.Substitutes?.Where(entry => entry.Key != entry.Value && staff.Contains(entry.Key) && staff.Contains(entry.Value)).ToDictionary();
-        var next = request with { Title = TaskDefinition.Text(request.Title, 40), Substitutes = substitutes };
-        var before = await SettingsAsync(connection, actor.BusinessId, cancellationToken);
-        await using (var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken))
-        {
-            await RunAsync(Command(connection, transaction,
-                """
-                UPDATE dbo.DailyTaskSettings WITH (UPDLOCK, HOLDLOCK) SET Settings = @settings, UpdatedAt = SYSUTCDATETIME(), UpdatedByID = @actor, UpdatedByName = @name WHERE BusinessID = @business;
-                IF @@ROWCOUNT = 0 INSERT INTO dbo.DailyTaskSettings (BusinessID, Settings, UpdatedByID, UpdatedByName) VALUES (@business, @settings, @actor, @name);
-                """, ("@business", actor.BusinessId), ("@settings", JsonSerializer.Serialize(next, TaskDefinition.Json)), ("@actor", actor.UserId), ("@name", actor.DisplayName)), cancellationToken);
-            await EventAsync(connection, transaction, actor.BusinessId, null, null, "Settings", actor.UserId, actor.DisplayName,
-                JsonSerializer.Serialize(before, TaskDefinition.Json), JsonSerializer.Serialize(next, TaskDefinition.Json), null, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-        }
-
+        // المستثنون لهم شاشتهم: حفظ الإعدادات من جهاز لا يعيد من استُثني من جهاز آخر.
+        await ChangeSettingsAsync(connection, actor, before => request with { Title = TaskDefinition.Text(request.Title, 40), Substitutes = substitutes, Excluded = before.Excluded }, cancellationToken);
         return await ReadSetupAsync(connection, actor, cancellationToken);
+    }
+
+    public sealed record ExcludeRequest(Guid EmployeeId, bool Excluded);
+
+    /// <summary>«استثناء موظفين» (المالك 29 ديسمبر 2026): يسري فوراً على كل النماذج، الحالية والقادمة. ما لم يبدأه اليوم يُلغى، وما سلّمه يبقى، وإلغاء الاستثناء يعيد مهام اليوم.</summary>
+    public async Task<object> ExcludeAsync(PosDeviceContext actor, bool all, ExcludeRequest request, CancellationToken cancellationToken)
+    {
+        ManagerOnly(all);
+        await using var connection = await OpenDatabaseAsync(cancellationToken);
+        var now = await NowAsync(connection, null, cancellationToken);
+        var staff = (await ContextAsync(connection, actor.BusinessId, now, null, cancellationToken)).Staff.Select(person => person.Id).ToHashSet();
+        if (!staff.Contains(request.EmployeeId)) throw new DailyTaskException("هذا الموظف لم يعد فعالاً.", StatusCodes.Status404NotFound);
+        var settings = await ChangeSettingsAsync(connection, actor, before =>
+        {
+            var others = (before.Excluded ?? []).Where(id => id != request.EmployeeId && staff.Contains(id));
+            return before with { Excluded = [.. others, .. request.Excluded ? [request.EmployeeId] : Array.Empty<Guid>()] };
+        }, cancellationToken);
+        if (settings.Enabled) await SyncAsync(connection, actor.BusinessId, await ContextAsync(connection, actor.BusinessId, now, null, cancellationToken), settings, now, cancellationToken);
+        return await ReadSetupAsync(connection, actor, cancellationToken);
+    }
+
+    /// <summary>قراءة الإعدادات وتعديلها تحت قفل واحد: تعديلان معاً من جهازين لا يضيع أحدهما.</summary>
+    private static async Task<DailyTaskSettings> ChangeSettingsAsync(SqlConnection connection, PosDeviceContext actor, Func<DailyTaskSettings, DailyTaskSettings> change, CancellationToken cancellationToken)
+    {
+        await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
+        var before = ParseSettings((await ListAsync(Command(connection, transaction, "SELECT Settings FROM dbo.DailyTaskSettings WITH (UPDLOCK, HOLDLOCK) WHERE BusinessID = @business;", ("@business", actor.BusinessId)),
+            reader => reader.GetString(0), cancellationToken)).FirstOrDefault());
+        var next = change(before);
+        await RunAsync(Command(connection, transaction,
+            """
+            UPDATE dbo.DailyTaskSettings SET Settings = @settings, UpdatedAt = SYSUTCDATETIME(), UpdatedByID = @actor, UpdatedByName = @name WHERE BusinessID = @business;
+            IF @@ROWCOUNT = 0 INSERT INTO dbo.DailyTaskSettings (BusinessID, Settings, UpdatedByID, UpdatedByName) VALUES (@business, @settings, @actor, @name);
+            """, ("@business", actor.BusinessId), ("@settings", JsonSerializer.Serialize(next, TaskDefinition.Json)), ("@actor", actor.UserId), ("@name", actor.DisplayName)), cancellationToken);
+        await EventAsync(connection, transaction, actor.BusinessId, null, null, "Settings", actor.UserId, actor.DisplayName,
+            JsonSerializer.Serialize(before, TaskDefinition.Json), JsonSerializer.Serialize(next, TaskDefinition.Json), null, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return next;
     }
 
     public async Task<object> SaveTemplateAsync(PosDeviceContext actor, bool all, TemplateRequest request, CancellationToken cancellationToken)

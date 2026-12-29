@@ -47,6 +47,8 @@ public static class DailyTaskEndpoints
             LeadAsync(http, auth, permissions, (actor, all) => service.SetupAsync(actor, all, token), token));
         manage.MapPut("/settings", (DailyTaskSettings body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.SaveSettingsAsync(actor, all, body, token), token));
+        manage.MapPost("/excluded", (DailyTaskService.ExcludeRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
+            LeadAsync(http, auth, permissions, (actor, all) => service.ExcludeAsync(actor, all, body, token), token));
         manage.MapPut("/templates", (DailyTaskService.TemplateRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>
             LeadAsync(http, auth, permissions, (actor, all) => service.SaveTemplateAsync(actor, all, body, token), token));
         manage.MapPost("/templates/{id:guid}/state", (Guid id, DailyTaskService.StateRequest body, HttpContext http, AuthService auth, PermissionService permissions, DailyTaskService service, CancellationToken token) =>

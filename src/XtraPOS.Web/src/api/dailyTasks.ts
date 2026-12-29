@@ -180,6 +180,10 @@ export interface TaskSetup {
   templates: TaskTemplate[];
   branches: Named[];
   employees: Named[];
+  /** المستثنون من السجل كله. */
+  excluded?: string[];
+  /** من يشمله نموذج فعّال لولا الاستثناء. */
+  covered?: string[];
   roles: Named[];
   groups: Named[];
   warnings: string[];
@@ -268,6 +272,7 @@ export function createDailyTasksClient(session: DeviceSession) {
     events: (id: string) => call<{ events: TaskEvent[] }>(`/manage/items/${id}/events`),
     setup: () => call<TaskSetup>("/manage/setup"),
     saveSettings: (settings: TaskSettings) => call<TaskSetup>("/manage/settings", "PUT", settings),
+    exclude: (employeeId: string, excluded: boolean) => call<TaskSetup>("/manage/excluded", "POST", { employeeId, excluded }),
     saveTemplate: (draft: TemplateDraft, tomorrow: boolean) => call<TaskSetup>("/manage/templates", "PUT", { ...draft, tomorrow }),
     setState: (id: string, state: TaskTemplate["state"]) => call<TaskSetup>(`/manage/templates/${id}/state`, "POST", { state }),
     preview: (draft: TemplateDraft, date: string) => call<TaskPreview>("/manage/preview", "POST", { id: draft.id, name: draft.name, definition: draft.definition, date }),

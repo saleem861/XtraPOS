@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, ListChecks, Pencil, Plus, Power, Settings2, Sparkles, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardPaste, Copy, Eye, EyeOff, GripVertical, ListChecks, Pencil, Plus, Power, Settings2, Sparkles, Trash2, UserCheck, UserX } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { createDailyTasksClient, type DailyTasksClient, type FieldKind, type Named, type RepeatKind, type TaskAudience, type TaskDefinition, type TaskField, type TaskLine, type TaskPreview, type TaskSettings, type TaskSetup, type TaskTemplate, type TemplateDraft, type TimingKind } from "../api/dailyTasks";
 import { weekday } from "../attendance/attendanceRules";
@@ -22,8 +22,9 @@ const names = (list: Named[], ids: string[]) => list.filter((entry) => ids.inclu
 export function audienceText(audience: TaskAudience, setup: TaskSetup): string {
   const who = [names(setup.employees, audience.employees), names(setup.roles, audience.roles), names(setup.groups, audience.groups)].filter(Boolean).join("، ") || "كل الموظفين";
   const where = audience.branches.length ? names(setup.branches, audience.branches) : "كل الفروع";
+  const out = setup.employees.filter((entry) => setup.excluded?.includes(entry.id) && (audience.employees.length === 0 ? !audience.roles.length && !audience.groups.length : audience.employees.includes(entry.id))).map((entry) => entry.name).join("، ");
   const shift = audience.shift === "morning" ? " · الوردية الصباحية" : audience.shift === "evening" ? " · الوردية المسائية" : "";
-  return `${who} · ${where}${shift}${audience.mode === "Shared" ? " · مهمة جماعية للفرع" : ""}`;
+  return `${who} · ${where}${shift}${audience.mode === "Shared" ? " · مهمة جماعية للفرع" : ""}${out ? ` · المستثنون: ${out}` : ""}`;
 }
 
 /** «إعدادات المهمات والنماذج»: للمدير وحده. */
@@ -33,7 +34,7 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
   const [form, setForm] = useState<TaskSettings | null>(null);
   const [draft, setDraft] = useState<TemplateDraft | null>(null);
   // المالك 27 ديسمبر 2026: الشاشة ثلاث بطاقات، وكل بطاقة تفتح قسمها.
-  const [view, setView] = useState<"settings" | "templates" | "new" | null>(null);
+  const [view, setView] = useState<"settings" | "templates" | "new" | "excluded" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [toast, setToast] = useState<SuccessNotice | null>(null);
@@ -91,7 +92,7 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
   );
 
   const active = live.filter((template) => template.state === "Active").length;
-  const titles = { settings: "الإعدادات العامة", templates: "النماذج الحالية", new: "نموذج جديد" };
+  const titles = { settings: "الإعدادات العامة", templates: "النماذج الحالية", new: "نموذج جديد", excluded: "استثناء موظفين" };
   const tile = (key: keyof typeof titles, Icon: typeof Plus, detail: string) => (
     <button type="button" className="daily-setup-card" aria-label={titles[key]} onClick={() => { setError(""); setView(key); }}>
       <span className="daily-setup-icon"><Icon aria-hidden="true" /></span>
@@ -125,6 +126,7 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
             {tile("settings", Settings2, "التذكير والتنبيه والبدلاء")}
             {tile("templates", ListChecks, live.length ? `${live.length} نموذج، الفعّال منها ${active}` : "لا توجد نماذج بعد")}
             {tile("new", Plus, "نموذج فارغ أو مثال جاهز")}
+            {tile("excluded", UserX, setup.excluded?.length ? `المستثنون الآن: ${setup.excluded.length}` : "لا أحد مستثنى الآن")}
           </div>
         </>
       ) : null}
@@ -133,6 +135,9 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
           {form ? <SettingsPanel setup={setup} form={form} busy={busy} onChange={setForm}
             onSave={() => void change(() => client.saveSettings({ ...form, enabled: setup.settings.enabled, substitutes: Object.fromEntries(Object.entries(form.substitutes).filter(([, to]) => to)) }), "حُفظت الإعدادات")} /> : null}
         </>
+      ) : null}
+      {setup && view === "excluded" ? (
+        <ExcludedPanel setup={setup} busy={busy} onChange={(person, excluded) => void change(() => client.exclude(person.id, excluded), excluded ? `استُثني ${person.name}` : `عاد ${person.name} إلى السجل`)} />
       ) : null}
       {setup && view === "templates" ? (
         <>
@@ -157,6 +162,41 @@ export function DailyTasksSetupScreen({ session, onBack }: { session: DeviceSess
       ) : null}
       <SuccessToast notice={toast} onClose={() => setToast(null)} />
     </section>
+  );
+}
+
+/** المالك 29 ديسمبر 2026: استثناء موظف من السجل كله في أي وقت، حتى بعد إنشاء النماذج والمهام. كل ضغطة تُحفظ فوراً. */
+function ExcludedPanel({ setup, busy, onChange }: { setup: TaskSetup; busy: boolean; onChange: (person: Named, excluded: boolean) => void }) {
+  const isOut = (person: Named) => setup.excluded?.includes(person.id) ?? false;
+  const group = (title: string, people: Named[], empty: string) => (
+    <section className="daily-panel" aria-label={title}>
+      <h3>{title} ({people.length})</h3>
+      {people.length ? (
+        <ul className="daily-excluded">
+          {people.map((person) => {
+            const out = isOut(person);
+            const covered = setup.covered?.includes(person.id) ?? true;
+            return (
+              <li key={person.id} className={out ? "is-out" : undefined}>
+                <div><strong>{person.name}</strong><small>{out ? covered ? "لا تصله مهام النماذج" : "مستثنى، وليس في أي نموذج فعّال" : covered ? "تصله مهام النماذج" : "ليس في أي نموذج فعّال"}</small></div>
+                <button type="button" disabled={busy} aria-label={`${out ? "إلغاء استثناء" : "استثناء"} ${person.name}`} onClick={() => onChange(person, !out)}>
+                  {out ? <UserCheck aria-hidden="true" /> : <UserX aria-hidden="true" />}{out ? "إلغاء الاستثناء" : "استثناء"}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : <p className="daily-empty">{empty}</p>}
+    </section>
+  );
+  return (
+    <>
+      <p className="attendance-hint">المستثنى لا تصله مهام أي نموذج، حالي أو جديد. يسري فوراً: مهام اليوم التي لم يبدأها تُلغى، وما سلّمه يبقى في السجل. والمهمة الطارئة أو المنقولة إليه باسمه تصله.</p>
+      <div className="daily-excluded-groups">
+        {group("المستثنون", setup.employees.filter(isOut), "لا أحد مستثنى الآن.")}
+        {group("باقي الموظفين", setup.employees.filter((person) => !isOut(person)), "كل الموظفين مستثنون.")}
+      </div>
+    </>
   );
 }
 
@@ -348,7 +388,7 @@ function TemplateEditor({ client, setup, initial, busy, onCancel, onSave }: {
           </div>
           {audience.mode === "Shared" ? <p className="attendance-hint">تظهر للمشمولين في الفرع، ومن ينفذها أولاً تُحسب باسمه مرة واحدة.</p> : null}
           <Picker label="الفروع" all="كل الفروع" list={setup.branches} value={audience.branches} onChange={(branches) => setAudience({ branches })} />
-          <Picker label="موظفون محددون" all={audience.roles.length || audience.groups.length ? "—" : "الكل عدا المدير"} list={setup.employees} value={audience.employees} onChange={(employees) => setAudience({ employees })} />
+          <Picker label="موظفون محددون" all={audience.roles.length || audience.groups.length ? "—" : "الكل عدا المدير"} list={setup.employees.map((entry) => (setup.excluded?.includes(entry.id) ? { ...entry, name: `${entry.name} (مستثنى)` } : entry))} value={audience.employees} onChange={(employees) => setAudience({ employees })} />
           <Picker label="الأدوار" all="—" list={setup.roles} value={audience.roles} onChange={(roles) => setAudience({ roles })} />
           <Picker label="مجموعات الدوام" all="—" list={setup.groups} value={audience.groups} onChange={(groups) => setAudience({ groups })} />
           <div className="daily-field"><span>الوردية</span>
