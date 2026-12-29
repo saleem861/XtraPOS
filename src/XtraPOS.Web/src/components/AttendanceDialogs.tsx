@@ -1,4 +1,4 @@
-import { Paperclip } from "lucide-react";
+import { Paperclip, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { AttendanceClient, AttendancePeriod, AttendanceRequest, CorrectionInput, DecisionInput, ManagedAttendance, ManualInput, MyAttendance, PunchInput, RequestKind } from "../api/attendance";
@@ -26,7 +26,8 @@ function TimeField({ label, value, onChange }: { label: string; value: string; o
   );
 }
 
-export function Dialog({ title, onCancel, children }: { title: string; onCancel: () => void; children: ReactNode }) {
+/** `closable`: رأس ثابت فيه × لنافذة طويلة للاطلاع لا أزرار في آخرها. */
+export function Dialog({ title, closable, onCancel, children }: { title: string; closable?: boolean; onCancel: () => void; children: ReactNode }) {
   useEffect(() => {
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
     window.addEventListener("keydown", close);
@@ -35,7 +36,12 @@ export function Dialog({ title, onCancel, children }: { title: string; onCancel:
   return createPortal(
     <div className="modal-backdrop attendance-backdrop" role="presentation">
       <section className="modal-card attendance-dialog" role="dialog" aria-modal="true" aria-label={title} dir="rtl">
-        <h2>{title}</h2>
+        {closable ? (
+          <header className="attendance-dialog-head">
+            <h2>{title}</h2>
+            <button type="button" aria-label="إغلاق" onClick={onCancel}><X aria-hidden="true" /></button>
+          </header>
+        ) : <h2>{title}</h2>}
         {children}
       </section>
     </div>,

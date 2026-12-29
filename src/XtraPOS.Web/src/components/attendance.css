@@ -109,6 +109,9 @@
 .attendance-backdrop.attendance-backdrop { z-index: 80; }
 .attendance-dialog { width: min(480px, 100%); font-family: Cairo, Tajawal, "Segoe UI", Tahoma, sans-serif; }
 .attendance-dialog h2 { margin: 0 0 14px; font-size: 21px; line-height: 1.4; }
+.attendance-dialog-head { position: sticky; z-index: 2; top: -20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -20px -20px 0; padding: 14px 20px; background: var(--card); }
+.attendance-dialog-head h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.attendance-dialog-head button { display: grid; flex: 0 0 auto; width: 44px; height: 44px; padding: 0; place-items: center; border: 0; border-radius: 50%; background: #eef2f6; color: var(--ink); cursor: pointer; }
 .attendance-dialog p { margin: 0 0 14px; }
 .attendance-dialog form { display: grid; gap: 14px; }
 .attendance-options { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }

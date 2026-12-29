@@ -5,6 +5,7 @@ import { createPayrollClient, type PayrollCurrent, type PayrollDocument, type Pa
 import { documentPrintHtml, documentState, isClean, payrollReport } from "../payroll/payrollRules";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { MyPayScreen, takePayslipToken } from "./MyPayScreen";
+import { LegacyDialog } from "./PayrollDialogs";
 import { PayrollScreen } from "./PayrollScreen";
 
 vi.mock("../api/centralHost", async (original) => ({ ...(await original<typeof import("../api/centralHost")>()), enableFingerprint: vi.fn(async () => undefined), fingerprintSupported: vi.fn(async () => true) }));
@@ -130,6 +131,15 @@ describe("«الرواتب والمستحقات»", () => {
     await userEvent.click(screen.getByRole("checkbox", { name: "راتب شهري" }));
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await waitFor(() => expect(sent[0]?.body).toMatchObject({ leaves: true, overtime: true, overtimeTypes: ["Daily", "Hourly"], absenceCut: true, leaveTypes: [{ label: "إجازة سنوية", paid: true, days: 21 }] }));
+  });
+
+  it("closes the old-system window with its × button", async () => {
+    serve({ "/manage/employees/a/legacy": () => ({ rows: [{ id: "1", kind: "Advance", label: "سلفة", date: "2026-07-28", amount: 120 }] }) });
+    const close = vi.fn();
+    render(<LegacyDialog client={createPayrollClient(session)} employee={{ id: "a", name: "موظف a" }} onClose={close} />);
+    await screen.findByText(/السلف والأقساط/);
+    await userEvent.click(screen.getByRole("button", { name: "إغلاق" }));
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("shows no approve or pay button to whoever only views", async () => {
