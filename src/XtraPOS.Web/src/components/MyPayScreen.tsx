@@ -11,11 +11,12 @@ import { ScreenHeader } from "./ScreenHeader";
 import { SuccessToast, type SuccessNotice } from "./SuccessToast";
 import "./dailyTasks.css";
 import "./payroll.css";
+import { inBackground } from "./waitingActivity";
 
 /** هل تظهر «مستحقاتي» لهذا الموظف، وكم سنداً ينتظر توقيعه. لا يُظهر شيئاً إن تعذر السؤال. */
 export function useMyPay(client: PayrollClient) {
   const [summary, setSummary] = useState<MySummary | null>(null);
-  const load = useCallback(() => client.summary().then(setSummary).catch(() => undefined), [client]);
+  const load = useCallback(() => inBackground(() => client.summary()).then(setSummary).catch(() => undefined), [client]);
   useEffect(() => { void load(); }, [load]);
   return { summary, load };
 }

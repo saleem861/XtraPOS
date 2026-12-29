@@ -13,8 +13,11 @@ let writes = 0;
 let tapAt = Number.NEGATIVE_INFINITY;
 let settled = true;
 let settleTimer = 0;
+/** انتهى طلب وننتظر لحظة: هل يتبعه طلب من الضغطة نفسها؟ */
+let bridging = false;
 /** بعد آخر طلب بهذه المهلة دون طلب جديد: انتهى انتظار الضغطة. تكفي لحفظ تتبعه قراءة. */
 const SETTLE_MS = 200;
+const TAP_START_MS = 600;
 interface UserWait { tapAt: number; write: boolean }
 const userWaits = new Set<UserWait>();
 let backgroundDepth = 0;
@@ -30,17 +33,23 @@ export function subscribeWaiting(listener: Listener) {
 }
 
 export function waitingSnapshot() {
-  return { userRequests: userWaits.size, localWaits, settled };
+  return { userRequests: userWaits.size, localWaits, bridging };
 }
 
 function settle() {
-  window.clearTimeout(settleTimer);
+  endBridge();
   settled = true;
+}
+
+function endBridge() {
+  window.clearTimeout(settleTimer);
+  bridging = false;
 }
 
 /** تترك القراءات التي بدأت مع ضغطة سابقة لهذا الوقت تكمل بصمت. */
 function releaseReads(until: number) {
   for (const wait of userWaits) if (!wait.write && wait.tapAt <= until) userWaits.delete(wait);
+  if (userWaits.size === 0) endBridge();
 }
 
 /** الشاشة ظهرت جاهزة للعمل: ما بقي من قراءات يكمل بصمت. */
@@ -129,12 +138,17 @@ function startsWait(event: Event) {
   return !key || [...(key.textContent ?? "").trim()].length > 1;
 }
 
+/** بدأ فور الضغطة، أو تبع طلباً منها. ما يأتي متأخراً وحده (تحديث دوري، عودة الاتصال) ليس انتظار المستخدم. */
+function startedByTap() {
+  const since = Date.now() - tapAt;
+  return since <= TAP_START_MS || ((userWaits.size > 0 || bridging) && since <= INTERACTION_WINDOW_MS);
+}
+
 // يلفّ fetch مرة واحدة ويعيد دالة الإزالة.
 export function installWaitingActivity() {
   const markInteraction = (event: Event) => {
     lastInteraction = Date.now();
     if (!startsWait(event)) return;
-    window.clearTimeout(settleTimer);
     tapAt = lastInteraction;
     settled = false;
   };
@@ -145,19 +159,26 @@ export function installWaitingActivity() {
     const tracked = isApiRequest(input) && !isBackgroundRequest(input, init);
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
     const write = tracked && !["GET", "HEAD"].includes(method.toUpperCase());
-    const counted = tracked && backgroundDepth === 0 && Date.now() - tapAt <= INTERACTION_WINDOW_MS && (write || !settled);
+    const counted = tracked && backgroundDepth === 0 && startedByTap() && (write || !settled);
     if (!counted && !write) return original(input, init);
     const wait: UserWait = { tapAt, write };
     if (counted) {
-      window.clearTimeout(settleTimer);
+      endBridge();
       userWaits.add(wait);
     }
     if (write) writes += 1;
     emit();
     const done = () => {
       if (userWaits.delete(wait) && userWaits.size === 0) {
+        const tap = tapAt;
+        bridging = true;
         window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(() => { settle(); emit(); }, SETTLE_MS);
+        // المهلة تنتهي دائماً، حتى لو ضغط المستخدم خلالها؛ والضغطة الأحدث يبقى لها انتظارها.
+        settleTimer = window.setTimeout(() => {
+          endBridge();
+          if (tapAt === tap) settled = true;
+          emit();
+        }, SETTLE_MS);
       }
       if (write) writes = Math.max(0, writes - 1);
       emit();

@@ -13,6 +13,7 @@ import { AttendanceConfirmDialog, ForgotDialog, PreviousShiftDialog } from "./At
 import { AttendanceProofDialog } from "./AttendanceProofDialog";
 import { AttendanceSlider } from "./AttendanceSlider";
 import "./attendance.css";
+import { inBackground } from "./waitingActivity";
 
 /** سُجّل الحضور من نافذة أخرى في البرنامج نفسه: تُقرأ الحالة من جديد. */
 export const ATTENDANCE_CHANGED = "xtrapos-attendance-changed";
@@ -56,7 +57,7 @@ export function useMyAttendance(session: DeviceSession, userId = ""): MyAttendan
   const load = useCallback(async () => {
     try {
       if (offline.waiting()) setRefused((await offline.send(client)) ?? "");
-      const next = await client.mine();
+      const next = await inBackground(() => client.mine());
       if (next?.settings) apply(next);
     } catch (failure) {
       if (!(failure instanceof AttendanceError) || failure.status === 404) return;

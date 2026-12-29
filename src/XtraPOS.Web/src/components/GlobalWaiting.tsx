@@ -7,7 +7,7 @@ const SHOW_AFTER_MS = 500;
 let cached = waitingSnapshot();
 function read() {
   const next = waitingSnapshot();
-  if (next.userRequests !== cached.userRequests || next.localWaits !== cached.localWaits || next.settled !== cached.settled) cached = next;
+  if (next.userRequests !== cached.userRequests || next.localWaits !== cached.localWaits || next.bridging !== cached.bridging) cached = next;
   return cached;
 }
 
@@ -15,18 +15,18 @@ function read() {
 export function GlobalWaiting() {
   useEffect(() => installWaitingActivity(), []);
   const [shown, setShown] = useState(false);
-  const { userRequests, localWaits, settled } = useSyncExternalStore(subscribeWaiting, read, read);
+  const { userRequests, localWaits, bridging } = useSyncExternalStore(subscribeWaiting, read, read);
   const pending = userRequests > 0 && localWaits === 0;
   // طلب يتبعه طلب من الضغطة نفسها: المؤشر يبقى بينهما بدل أن يختفي ويعود.
-  const bridging = shown && !settled && localWaits === 0;
+  const between = bridging && localWaits === 0;
   useEffect(() => {
     if (!pending) {
-      if (!bridging) setShown(false);
+      if (!between) setShown(false);
       return undefined;
     }
     const timer = window.setTimeout(() => setShown(true), SHOW_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [pending, bridging]);
+  }, [pending, between]);
   if (!shown) return null;
   return (
     <div className="xp-wait-floating" role="status" aria-live="polite">
