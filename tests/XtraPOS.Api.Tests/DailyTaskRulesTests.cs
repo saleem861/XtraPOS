@@ -221,6 +221,23 @@ public sealed class DailyTaskRulesTests
         Assert.Empty(DailyTaskPlanner.Plan(Day(), templates, [away, other with { Off = true }], Branches, substitutes).Tasks);
     }
 
+    [Fact]
+    public void An_excluded_employee_gets_no_template_tasks_by_any_route_except_what_is_given_to_him_by_name()
+    {
+        var out_ = Person("يزن", Shop1) with { Excluded = true };
+        var other = Person("سامي", Shop1);
+        var away = Person("ليث", Shop1, off: true);
+        TaskTemplate[] templates = [Template("عام", new("Each"), Line("تنظيف")), Template("خاص", new("Each", Employees: [out_.Id, away.Id]), Line("عد الصندوق"))];
+        // لا من العام، ولا المسمى باسمه، ولا بديلاً عن غيره.
+        var plan = DailyTaskPlanner.Plan(Day(), templates, [out_, other, away], Branches, new Dictionary<Guid, Guid> { [away.Id] = out_.Id }).Tasks;
+        Assert.Equal(other.Id, Assert.Single(plan).EmployeeId);
+        Assert.False(DailyTaskPlanner.Shares(new("Shared"), out_, Shop1));
+        Assert.True(DailyTaskPlanner.Shares(new("Shared"), other, Shop1));
+        Assert.Single(DailyTaskPlanner.Plan(Day(), [Template("طارئة", new("Each", Employees: [out_.Id]), Line("تنظيف")) with { Urgent = true }], [out_], Branches).Tasks);
+        Assert.True(DailyTaskPlanner.Covers(new("Each", Employees: [out_.Id]), out_));
+        Assert.False(DailyTaskPlanner.Covers(new("Each", [Shop2]), out_));
+    }
+
     private static DailyTaskReport.Row Row(string status, string? review = null, bool late = false, decimal weight = 1, string key = "a") => new(Saturday, key, key, "الأول", "تنظيف", 2, weight, status, review, late, false);
 
     [Fact]

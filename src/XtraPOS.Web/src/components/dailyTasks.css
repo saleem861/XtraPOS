@@ -379,7 +379,7 @@ html.is-phone .daily-line .daily-grip { touch-action: none; }
 .daily-capture-row .daily-capture { flex: 1 1 150px; }
 
 /* «إعدادات المهمات والنماذج» (المالك 27 ديسمبر 2026): ثلاث بطاقات، وكل بطاقة تفتح قسمها. */
-.daily-setup-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.daily-setup-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .daily-setup-cards.is-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .daily-setup-card { display: grid; justify-items: center; align-content: center; gap: 8px; min-width: 0; min-height: 170px; padding: 20px 14px; border: 1px solid var(--xp-border); border-radius: 18px; background: #fff; color: #14365c; font: inherit; text-align: center; cursor: pointer; box-shadow: 0 2px 8px rgb(16 42 76 / 6%); }
 .daily-setup-card:hover:not(:disabled), .daily-setup-card:focus-visible { border-color: #0f7a51; box-shadow: 0 4px 14px rgb(15 122 81 / 16%); }
@@ -389,6 +389,7 @@ html.is-phone .daily-line .daily-grip { touch-action: none; }
 .daily-setup-card strong { font-size: 21px; overflow-wrap: anywhere; }
 .daily-setup-card small { color: #5b6f89; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .daily-template em.is-on { background: #d9f2e6; color: #0b5e3e; }
+@media (max-width: 1100px) { .daily-setup-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) {
   .daily-setup-cards, .daily-setup-cards.is-two { grid-template-columns: 1fr; }
   .daily-setup-card { grid-template-columns: auto 1fr; justify-items: start; text-align: start; column-gap: 14px; min-height: 96px; padding: 14px 16px; }
@@ -396,6 +397,19 @@ html.is-phone .daily-line .daily-grip { touch-action: none; }
   .daily-setup-card strong { align-self: end; }
   .daily-setup-card small { align-self: start; }
 }
+/* «استثناء موظفين»: عمودان على الشاشة العريضة، وواحد على الجوال. */
+.daily-excluded-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.daily-excluded { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.daily-excluded li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 10px 14px; border: 1px solid var(--xp-border); border-radius: 12px; background: #fff; }
+.daily-excluded li.is-out { border-color: #e3b8b3; background: #fdf4f3; }
+.daily-excluded li > div { display: grid; gap: 2px; min-width: 0; }
+.daily-excluded strong { color: #14365c; font-size: 18px; overflow-wrap: anywhere; }
+.daily-excluded small { color: #475467; font-size: 14px; font-weight: 600; }
+.daily-excluded button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; min-height: 46px; padding: 0 14px; border: 1px solid #b42318; border-radius: 10px; background: #fff; color: #b42318; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer; }
+.daily-excluded .is-out button { border-color: #0f7a51; color: #0b5e3e; }
+.daily-excluded button:disabled { opacity: .6; cursor: default; }
+.daily-excluded button svg { width: 20px; height: 20px; }
+@media (max-width: 900px) { .daily-excluded-groups { grid-template-columns: minmax(0, 1fr); } }
 .daily-onoff { display: grid; gap: 10px; margin: 0; min-width: 0; border-inline-start: 6px solid #a3b5cc; }
 .daily-onoff.is-on { border-inline-start-color: #0f7a51; }
 .daily-onoff legend { float: inline-start; width: 100%; padding: 0; font-size: 19px; font-weight: 800; }

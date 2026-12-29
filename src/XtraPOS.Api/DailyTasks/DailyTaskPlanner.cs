@@ -8,9 +8,10 @@ namespace XtraPOS.Api.DailyTasks;
 /// <param name="Home">الفرع الذي سجّل فيه حضوره اليوم، أو آخر فرع عمل فيه.</param>
 /// <param name="Start">حضوره الفعلي، وإلا بداية دوامه في الجدول. null: لا يُعرف بعد.</param>
 /// <param name="Shift">morning أو evening أو null إن لم تُعرف ورديته بعد.</param>
+/// <param name="Excluded">استثناه المدير من السجل كله: لا يصله إلا ما كُلّف به باسمه (طارئة أو منقولة).</param>
 public sealed record TaskStaff(
     Guid Id, string Name, bool Manager, IReadOnlySet<Guid> Branches, Guid? Home, IReadOnlySet<Guid> Roles, IReadOnlySet<Guid> Groups,
-    DateTime? Start = null, DateTime? End = null, string? Shift = null, bool Off = false);
+    DateTime? Start = null, DateTime? End = null, string? Shift = null, bool Off = false, bool Excluded = false);
 
 /// <param name="Start">بداية دوام الفرع ونهايته حسب «إعدادات الدوام» إن وُجد جدول.</param>
 public sealed record TaskBranch(Guid Id, string Name, DateTime? Start = null, DateTime? End = null);
@@ -65,7 +66,11 @@ public static class DailyTaskPlanner
 
     /// <summary>هل يرى هذا الموظف المهمة الجماعية لهذا الفرع وينفذها.</summary>
     public static bool Shares(TaskAudience audience, TaskStaff person, Guid branch) =>
-        person.Branches.Contains(branch) && Includes(audience with { Shift = "all" }, person) && (audience.Shift is null or "all" || person.Shift is null || person.Shift == audience.Shift);
+        !person.Excluded && person.Branches.Contains(branch) && Includes(audience with { Shift = "all" }, person) && (audience.Shift is null or "all" || person.Shift is null || person.Shift == audience.Shift);
+
+    /// <summary>هل يشمله النموذج في أحد فروعه، بغض النظر عن الاستثناء والوردية والإجازة.</summary>
+    public static bool Covers(TaskAudience audience, TaskStaff person) =>
+        Includes(audience with { Shift = "all" }, person) && (audience.Branches is not { Count: > 0 } || (person.Home is Guid home && !audience.Shared ? audience.Branches.Contains(home) : audience.Branches.Any(person.Branches.Contains)));
 
     /// <summary>موضع المهمة في نموذجها كما رتبه المدير. ما لم يعد في النموذج يأتي آخراً.</summary>
     public static int Position(TaskDefinition definition, Guid key)
@@ -100,11 +105,12 @@ public static class DailyTaskPlanner
 
             foreach (var owner in staff)
             {
+                if (owner.Excluded && !template.Urgent) continue;
                 var person = owner;
                 if (owner.Off && !template.Urgent)
                 {
                     // إجازة: ينوب عنه بديله إن كان على رأس عمله. ومن له النموذج نفسه أصلاً ينفذ مهامه مرة واحدة.
-                    if (substitutes is null || !substitutes.TryGetValue(owner.Id, out var id) || staff.FirstOrDefault(entry => entry.Id == id && !entry.Off) is not { } substitute || Includes(audience, substitute)) continue;
+                    if (substitutes is null || !substitutes.TryGetValue(owner.Id, out var id) || staff.FirstOrDefault(entry => entry.Id == id && entry is { Off: false, Excluded: false }) is not { } substitute || Includes(audience, substitute)) continue;
                     person = substitute;
                 }
 

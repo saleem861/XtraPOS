@@ -13,8 +13,9 @@ namespace XtraPOS.Api.DailyTasks;
 /// <param name="AgainMinutes">تكرار التنبيه ما دام السبب قائماً. 0: مرة واحدة.</param>
 /// <param name="EscalateMinutes">بعد الموعد بهذه المدة تصل المتأخرة إلى المسؤول، والعالية الأهمية فوراً. 0: لا تصل.</param>
 /// <param name="Substitutes">من ينوب عن الموظف في يوم إجازته.</param>
+/// <param name="Excluded">المستثنون من السجل كله، مهما شملتهم النماذج.</param>
 public sealed record DailyTaskSettings(
-    bool Enabled = false, string? Title = null, int? KeepDays = null, int? RemindMinutes = null, int? AgainMinutes = null, int? EscalateMinutes = null, Dictionary<Guid, Guid>? Substitutes = null)
+    bool Enabled = false, string? Title = null, int? KeepDays = null, int? RemindMinutes = null, int? AgainMinutes = null, int? EscalateMinutes = null, Dictionary<Guid, Guid>? Substitutes = null, List<Guid>? Excluded = null)
 {
     public int Remind => RemindMinutes ?? 30;
     public int Again => AgainMinutes ?? 60;
@@ -110,6 +111,8 @@ internal static class DailyTaskStore
             WHERE template.BusinessID = @business AND template.State = N'Active' AND (template.Urgent = 0 OR version.EffectiveFrom = @day)
             ORDER BY template.CreatedAt, template.TemplateID;
 
+            SELECT Settings FROM dbo.DailyTaskSettings WHERE BusinessID = @business;
+
             -- «أهداف البائعين» على المركز وحده؛ الجهاز الواحد يأخذ الحد الافتراضي بين الصباحي والمسائي.
             IF OBJECT_ID(N'dbo.SalesTargetSettings', N'U') IS NOT NULL
                 EXEC sp_executesql N'SELECT EveningShiftStart FROM dbo.SalesTargetSettings WHERE BusinessID = @business;', N'@business uniqueidentifier', @business = @business;
@@ -131,6 +134,7 @@ internal static class DailyTaskStore
         var shifts = await NextAsync(row => (User: row.GetGuid(0), At: Utc(row, 1), Out: UtcOrNull(row, 2)));
         var punches = shifts.ToDictionary(row => row.User, row => row.At);
         var templates = await NextAsync(row => new TaskTemplate(row.GetGuid(0), row.GetString(1), row.GetGuid(2), TaskDefinition.Parse(row.GetString(3)), row.GetBoolean(4)));
+        var excluded = (ParseSettings((await NextAsync(row => row.GetString(0))).FirstOrDefault()).Excluded ?? []).ToHashSet();
         var evening = SalesTargetRules.NormalizeEveningStart((await NextAsync(row => row.GetString(0))).FirstOrDefault());
 
         var day = new TaskDay(workday, newDay, evening, Zone);
@@ -152,7 +156,7 @@ internal static class DailyTaskStore
                 user.Id, user.Name, roles[user.Id].Any(role => role.Code is "Admin" or "Manager" || role.Name is "مدير" or "مدير النظام"),
                 allowed, home, roles[user.Id].Select(role => role.Id).ToHashSet(), groups[user.Id].ToHashSet(), start, end,
                 start is DateTime begins ? begins < day.Clock(TimeOnly.FromTimeSpan(evening)) ? "morning" : "evening" : null,
-                attendance && !punched && settings.IsDayOff(workday));
+                attendance && !punched && settings.IsDayOff(workday), excluded.Contains(user.Id));
         }).ToList();
         var places = branches.Select(branch =>
         {
@@ -265,12 +269,14 @@ internal static class DailyTaskStore
         var known = items.ToDictionary(item => item.Key);
         var planned = plan.Select(task => task.Key).ToHashSet();
         var current = context.Templates.ToDictionary(template => template.Id, template => template.VersionId);
+        var excluded = context.Staff.Where(person => person.Excluded).Select(person => person.Id).ToHashSet();
         return new(
             plan.Where(task => !known.ContainsKey(task.Key)).ToList(),
             plan.Where(task => known.TryGetValue(task.Key, out var item) && (item.Status == Cancelled || item.Status == Pending && !item.Held && !Same(item, task))).Select(task => (known[task.Key], task)).ToList(),
             // تغيّر النموذج: يُلغى ما حُذف منه. تغيّر الموظف أو فرعه: يُلغى ما لم يفت موعده فقط، فلا يختفي تأخير وقع.
-            items.Where(item => item.Status == Pending && !item.Held && !planned.Contains(item.Key)
-                && (!current.TryGetValue(item.TemplateId, out var version) || version != item.VersionId || now <= (item.DueAt ?? context.Day.Ends).AddMinutes(item.Grace))).ToList());
+            // والمستثنى يُلغى كل ما لم يبدأه، حتى ما فات موعده أو أُجّل. ما نُقل منه إلى غيره يبقى عند من استلمه.
+            items.Where(item => item.Status == Pending && !planned.Contains(item.Key) && (!item.Held || (excluded.Contains(item.OwnerId) && item.EmployeeId == item.OwnerId))
+                && (excluded.Contains(item.OwnerId) || !current.TryGetValue(item.TemplateId, out var version) || version != item.VersionId || now <= (item.DueAt ?? context.Day.Ends).AddMinutes(item.Grace))).ToList());
     }
 
     public static Task<int> SaveItemAsync(SqlConnection connection, SqlTransaction transaction, TaskItem next, int version, CancellationToken cancellationToken) =>

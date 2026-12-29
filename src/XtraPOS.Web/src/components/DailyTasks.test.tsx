@@ -20,7 +20,7 @@ const task = (patch: Partial<DailyTask>): DailyTask => ({
 const glass = task({ id: "t2", title: "تفقد الزجاج", fields: [{ key: "g", kind: "match", label: "الزجاج نظيف", required: true, askReason: true }] });
 const mine = (tasks: DailyTask[], patch: Partial<MyTasks> = {}): MyTasks => ({ enabled: true, title: "مهامي اليومية", now: "2026-12-26T08:00:00Z", today: "2026-12-26", day: "2026-12-26", timeZone: "Asia/Hebron", undoMinutes: 10, tasks, ...patch });
 const setup = (patch: Partial<TaskSetup> = {}): TaskSetup => ({
-  settings: { enabled: false, title: "مهامي اليومية", keepDays: 90, remindMinutes: 30, againMinutes: 60, escalateMinutes: 30, substitutes: {} }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
+  excluded: [], covered: [], settings: { enabled: false, title: "مهامي اليومية", keepDays: 90, remindMinutes: 30, againMinutes: 60, escalateMinutes: 30, substitutes: {} }, today: "2026-12-26", timeZone: "Asia/Hebron", attendance: true, eveningStart: "16:00", templates: [], branches: [{ id: "b1", name: "الفرع الاول" }],
   employees: [{ id: "e1", name: "سامي" }], roles: [{ id: "Cashier", name: "كاشير" }], groups: [], warnings: [], saved: null, ...patch,
 });
 
@@ -436,6 +436,25 @@ describe("templates", () => {
     await userEvent.click(screen.getByRole("radio", { name: "غير مفعّل" }));
     await vi.waitFor(() => expect((screen.getByRole("radio", { name: "غير مفعّل" }) as HTMLInputElement).checked).toBe(true));
     expect(calls.filter((call) => call.method === "PUT")[1].body).toMatchObject({ enabled: false });
+  });
+
+  it("excludes an employee with one tap and brings him back", async () => {
+    let excluded: string[] = [];
+    const people = [{ id: "e1", name: "سامي" }, { id: "e2", name: "يزن" }];
+    const calls = api((call) => {
+      if (call.path.endsWith("/excluded")) excluded = call.body.excluded ? [call.body.employeeId] : [];
+      return { body: setup({ employees: people, covered: ["e1"], excluded }) };
+    });
+    render(<DailyTasksSetupScreen session={session} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "استثناء موظفين" }));
+    expect(screen.getByRole("region", { name: "المستثنون" }).textContent).toContain("لا أحد مستثنى الآن.");
+    expect(screen.getByText("ليس في أي نموذج فعّال")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "استثناء سامي" }));
+    const back = await within(screen.getByRole("region", { name: "المستثنون" })).findByRole("button", { name: "إلغاء استثناء سامي" });
+    expect(calls.at(-1)).toMatchObject({ method: "POST", body: { employeeId: "e1", excluded: true } });
+    await userEvent.click(back);
+    await vi.waitFor(() => expect(within(screen.getByRole("region", { name: "باقي الموظفين" })).getByRole("button", { name: "استثناء سامي" })).toBeTruthy());
+    expect(calls.at(-1)!.body).toEqual({ employeeId: "e1", excluded: false });
   });
 
   it("builds a template, and asks before losing it", async () => {
