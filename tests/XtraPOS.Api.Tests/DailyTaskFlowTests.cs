@@ -376,7 +376,10 @@ public sealed class DailyTaskFlowTests
         Assert.Equal("Done", Assert.Single(await desk.TasksAsync(SellerActor)).GetProperty("status").GetString());
         await ExcludeAsync(Other, true);
         // لم يبدأ شيئاً: لا تظهر له البطاقة.
-        Assert.False((await desk.RunAsync(service => service.MineAsync(OtherActor, null, CancellationToken.None))).GetProperty("enabled").GetBoolean());
+        var hidden = await desk.RunAsync(service => service.MineAsync(OtherActor, null, CancellationToken.None));
+        Assert.False(hidden.GetProperty("enabled").GetBoolean());
+        // والسجل شغّال لغيره: مشرف مستثنى يبقى يتابع.
+        Assert.True(hidden.GetProperty("running").GetBoolean());
 
         // حفظ الإعدادات العامة لا يمس المستثنين، وإلغاء الاستثناء يعيد مهام اليوم.
         setup = await desk.RunAsync(service => service.SaveSettingsAsync(ManagerActor, true, new(true), CancellationToken.None));
