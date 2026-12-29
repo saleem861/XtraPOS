@@ -35,6 +35,7 @@ import {
 import { AdminSetupScreen } from "./components/AdminSetupScreen";
 import { BrandHandoff, hasSetupHandoff, markSetupHandoff } from "./components/BrandHandoff";
 import { HomeScreen } from "./components/HomeScreen";
+import { PunchNowSheet } from "./components/PunchNowSheet";
 import { LoginScreen } from "./components/LoginScreen";
 import { PasswordChangeScreen } from "./components/PasswordChangeScreen";
 import { SetupChoiceScreen } from "./components/SetupChoiceScreen";
@@ -902,6 +903,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
               void submitPasswordChange(currentPassword, newPassword, confirmPassword)}
           />
         ) : null}
+        {phase.kind === "home" ? <PunchNowSheet session={phase.session} userId={phase.user.userId} /> : null}
         {phase.kind === "home" ? (
           <HomeScreen
             session={phase.session}

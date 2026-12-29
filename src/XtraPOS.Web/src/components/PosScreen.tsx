@@ -87,6 +87,7 @@ import { savedMembershipIdentity } from "../membership/savedIdentity";
 import { useWhatsAppEntry } from "../membership/whatsAppEntry";
 import { FullKeyboard } from "./FullKeyboard";
 import { PosPadCard } from "./PosNumberPad";
+import { SaleAttendanceNotice } from "./SaleAttendanceNotice";
 import { SalesGrowthGauges } from "./SalesGrowthGauges";
 import { readGrowthConfig, type GrowthConfig } from "../api/salesGrowth";
 import { buildDisplayState, customerDisplayChannel, isSpecialPriceLine, isCustomerDisplayOpen, openCustomerDisplay, type CustomerDisplayState } from "../customerDisplay/customerDisplay";
@@ -2311,6 +2312,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
 
   return (
     <section className="card pos-screen pos-workspace" data-idle-screen={idleForUpdate ? "pos" : undefined} onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
+      <SaleAttendanceNotice session={session} userId={user.userId} selling={cart.lines.length > 0} />
       <div className="pos-desktop-shell">
       <div className="pos-main-workspace">
       <div className="pos-top">

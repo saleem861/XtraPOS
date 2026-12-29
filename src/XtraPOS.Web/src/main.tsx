@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApplicationRoot } from "./ApplicationRoot.tsx";
 import { IdbDebugPanel } from "./components/IdbDebugPanel.tsx";
+import { listenForPunch } from "./attendance/punchNow.ts";
 import { registerServiceWorker } from "./pwa/registerServiceWorker.ts";
 // خط Cairo من داخل البرنامج: بلا إنترنت كان الخط يُطلب من Google فتتأخر الصفحة أو تظهر بخط آخر.
 import "./styles/cairo.css";
@@ -12,6 +13,7 @@ import { markPhoneUi } from "./centralHost/mobile";
 markPhoneUi();
 
 registerServiceWorker();
+listenForPunch();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -367,6 +367,14 @@ export function createAttendanceClient(session: DeviceSession) {
     passkey: () => json<PasskeyOptions>("/passkey", "POST"),
     request: (input: CorrectionInput) => json<MyAttendance>("/requests", "POST", input),
     cancelRequest: (id: string) => json<MyAttendance>(`/requests/${id}/cancel`, "POST"),
+    /** بداية عملية بيع: show حين يبيع ولم يسجل حضوره اليوم. */
+    saleStarted: () => json<{ show: boolean }>("/sale-notice", "POST"),
+    saleCheck: () => json<{ present: boolean; inAt: string | null }>("/sale-notice"),
+    saleDismiss: () => json<unknown>("/sale-notice/dismiss", "POST"),
+    /** phones: كم جوالاً للموظف وصله طلب البصمة. */
+    askPhone: () => json<{ phones: number }>("/sale-notice/phone", "POST"),
+    pushKey: () => json<{ key: string }>("/push"),
+    pushSubscribe: (input: { endpoint: string; p256dh: string; auth: string }) => json<unknown>("/push", "POST", input),
     seen: () => json<unknown>("/requests/seen", "POST"),
     manage: (from: string, to: string) => json<ManagedAttendance>(`/manage${range(from, to)}`),
     log: (from: string, to: string) => json<{ rows: AttendanceLogEntry[] }>(`/manage/log${range(from, to)}`),

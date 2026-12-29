@@ -173,3 +173,38 @@ self.addEventListener("periodicsync", (event) => {
   if (event.tag !== "vellpos-outbox-periodic" || !outboxUploader) return;
   event.waitUntil(outboxUploader.flush().catch(() => undefined));
 });
+
+// «سجّل حضورك» على جوال الموظف (29 ديسمبر 2026): إشعار بنغمة إشعارات الجوال، والضغط عليه يفتح البرنامج على البصمة
+// (src/attendance/punchNow.ts). الأحدث يحل محل السابق، ويرن من جديد.
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {
+    message = {};
+  }
+  event.waitUntil(self.registration.showNotification(message.title || "سجّل حضورك", {
+    body: message.body || "اضغط لتسجيل حضورك الآن.",
+    tag: "vellpos-attendance",
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: [400, 200, 400, 200, 400],
+    icon: "/icons/icon-192.png",
+    dir: "rtl",
+    lang: "ar",
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  if (event.notification.tag !== "vellpos-attendance") return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const pages = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // صفحة البرنامج فقط، لا بطاقة عضوية مفتوحة على الجوال نفسه.
+    const page = pages.find((client) => new URL(client.url).pathname === "/");
+    if (!page) return self.clients.openWindow("/?punch=1");
+    page.postMessage({ type: "vellpos-punch" });
+    return page.focus();
+  })());
+});

@@ -28,6 +28,9 @@ public sealed class AttendanceSettings
     /// <summary>إيقافه لموظف (كالمدير العام): لا يُحاسب على حضوره. التسجيل يبقى متاحاً له.</summary>
     public const string MustPunch = "mustPunch";
 
+    /// <summary>من يبيع ولم يسجل حضوره (SaleNoticeService).</summary>
+    public const string SaleNotice = "saleNotice";
+
     private const string GeneralSection = "الإعدادات العامة";
     private const string Hours = "أوقات العمل والانضباط";
     private const string Corrections = "نسيان التسجيل والتصحيح";
@@ -107,6 +110,7 @@ public sealed class AttendanceSettings
         new("keepChecks", Checks, "حذف صور التسجيل ومواقعه بعد مدة", true, "number", "عدد الأيام", "90", Max: 1000, General: true),
 
         new("resultNotice", Notices, "إشعار الموظف بنتيجة طلبه", true),
+        new(SaleNotice, Notices, "تنبيه الموظف إذا بدأ البيع ولم يسجل حضوره", true, Hint: "إشعار هادئ على شاشة البيع ورنة على جواله مرة في اليوم. لا يصل من أُوقف عنه «التقيد بتسجيل الدوام»."),
         new("remindIn", Notices, "تذكير الموظف بتسجيل الحضور", false, Needs: Schedule),
         new("remindOut", Notices, "تذكير الموظف بتسجيل الانصراف", false, Needs: Schedule),
         new("monthlySummary", Notices, "ملخص شهري للموظف", false),

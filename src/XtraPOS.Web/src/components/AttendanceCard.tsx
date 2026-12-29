@@ -1,10 +1,11 @@
-import { CalendarClock, CircleCheck, Coffee, TriangleAlert, X } from "lucide-react";
+import { BellRing, CalendarClock, CircleCheck, Coffee, Fingerprint, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttendanceError, createAttendanceClient, type AttendanceClient, type AttendancePeriod, type MyAttendance, type PasskeyOptions, type PunchInput, type PunchProof, type RequestKind } from "../api/attendance";
 import { formatDistance, type GeoPoint } from "../api/branchLocations";
 import { clock, clock12, dayIn, daysText, duration, hoursText, isOn, monthTitle, startPending } from "../attendance/attendanceRules";
 import { rememberLeaving, shouldEnter } from "../attendance/autoPunch";
 import { offlinePunches, type OfflinePunches } from "../attendance/offlinePunches";
+import { linkPhone, phoneAlertState } from "../attendance/phoneAlerts";
 import { confirmFingerprint, FingerprintError } from "../attendance/punchFingerprint";
 import { proofSteps, punchPosition, silentProof } from "../attendance/punchProof";
 import type { DeviceSession } from "../types/setup";
@@ -12,6 +13,9 @@ import { AttendanceConfirmDialog, ForgotDialog, PreviousShiftDialog } from "./At
 import { AttendanceProofDialog } from "./AttendanceProofDialog";
 import { AttendanceSlider } from "./AttendanceSlider";
 import "./attendance.css";
+
+/** سُجّل الحضور من نافذة أخرى في البرنامج نفسه: تُقرأ الحالة من جديد. */
+export const ATTENDANCE_CHANGED = "xtrapos-attendance-changed";
 
 const messageOf = (failure: unknown, fallback: string) => (failure instanceof Error && failure.message ? failure.message : fallback);
 
@@ -71,9 +75,11 @@ export function useMyAttendance(session: DeviceSession, userId = ""): MyAttendan
     const back = () => { if (document.visibilityState === "visible") void load(); };
     document.addEventListener("visibilitychange", back);
     window.addEventListener("online", back);
+    window.addEventListener(ATTENDANCE_CHANGED, back);
     return () => {
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("online", back);
+      window.removeEventListener(ATTENDANCE_CHANGED, back);
     };
   }, [load]);
 
@@ -86,10 +92,11 @@ interface Notice { text: string; kind: "ok" | "error" | "outside"; renew?: boole
 const recorded = (text: string, next: MyAttendance): Notice => (next.outsideMeters == null ? { kind: "ok", text }
   : { kind: "outside", text: `${text}، لكنك خارج الفرع بنحو ${formatDistance(next.outsideMeters)}. يظهر ذلك للمسؤول.` });
 
-interface PunchOptions { renew?: boolean; proof?: PunchProof; /** الخطأ يظهر داخل النافذة المفتوحة. */ inDialog?: boolean }
+interface PunchOptions { renew?: boolean; proof?: PunchProof; /** الخطأ يظهر داخل النافذة المفتوحة. */ inDialog?: boolean; /** طلب تلقائي: إلغاء البصمة لا يُعرض خطأً. */ quiet?: boolean }
 
 /** بطاقة «دوامي» (المالك 23 ديسمبر 2026): الحالة وسحبة واحدة للحضور أو الانصراف، بلا نوافذ ولا أسئلة افتراضياً. */
-export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendanceState; onLog: () => void }) {
+/** direct: فُتحت من إشعار الجوال، فالبصمة تُطلب فوراً وبزر واحد بدل السحب. */
+export function AttendanceCard({ attendance, onLog, direct = false }: { attendance: MyAttendanceState; onLog: () => void; direct?: boolean }) {
   const { session, client, owner, offline, refused, mine, error, serverNow, apply, load } = attendance;
   const [now, setNow] = useState(serverNow);
   const [busy, setBusy] = useState(false);
@@ -136,6 +143,15 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
     })();
   }, [mine, client, apply]);
 
+  // ضغط الموظف الإشعار: تظهر البصمة وحدها إن كانت مفعّلة له على هذا الجوال، وإلا فالزر. رفض المتصفح لها بلا ضغطة ليس خطأ.
+  const opened = useRef(false);
+  const begin = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!direct || !mine || opened.current) return;
+    opened.current = true;
+    if (mine.enabled && mine.state === "none") begin.current();
+  }, [direct, mine]);
+
   if (!mine) {
     return error ? (
       <article className="attendance-card is-offline" data-screen="home.attendance">
@@ -173,7 +189,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
     passkey.current.catch(() => undefined);
   }
 
-  async function punch(extra: Partial<PunchInput> = {}, { renew = false, proof: given, inDialog = false }: PunchOptions = {}) {
+  async function punch(extra: Partial<PunchInput> = {}, { renew = false, proof: given, inDialog = false, quiet = false }: PunchOptions = {}) {
     // سحبات متتابعة قبل أن يصل الرد: الأولى فقط.
     if (running.current) return;
     running.current = true;
@@ -218,7 +234,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       } else {
         // قد يكون سجّل من جهاز آخر: تُقرأ الحالة الفعلية ويبقى سبب الرفض ظاهراً.
         if (known?.status === 409) await load();
-        setNotice({
+        if (!(quiet && failure instanceof FingerprintError)) setNotice({
           kind: "error",
           text: known?.status === 0 ? `${known.message} اسحب مرة أخرى، ولن تُسجَّل الحركة مرتين.` : messageOf(failure, "تعذر التسجيل."),
           renew: failure instanceof FingerprintError || known?.details?.fingerprint === true,
@@ -270,8 +286,18 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
     else record();
   }
 
+  begin.current = () => {
+    if (!isOn(settings, "fingerprint") || mine!.previous || isOn(settings, "confirmPunch") || proofSteps(mine!, "in").length) return;
+    void client.passkey().then((options) => {
+      if (!options.available || !options.enabled || running.current) return;
+      position.current = punchPosition(mine!);
+      passkey.current = Promise.resolve(options);
+      void punch({}, { quiet: true });
+    }, () => undefined);
+  };
+
   return (
-    <article className={`attendance-card is-${mine.state}`} data-screen="home.attendance" aria-label="دوامي">
+    <article className={`attendance-card is-${mine.state}`} data-screen={direct ? undefined : "home.attendance"} aria-label="دوامي">
       <div className="attendance-card-head">
         <span className="attendance-card-icon" aria-hidden="true"><CalendarClock /></span>
         <h2>دوامي</h2>
@@ -290,7 +316,11 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
         </dl>
       ) : null}
 
-      {canPunch ? (
+      {direct && action === "in" && canPunch ? (
+        <button type="button" className="punch-now-button" disabled={busy} onClick={() => { prepare(); swiped(); }}>
+          <Fingerprint aria-hidden="true" />{busy ? "جاري التسجيل…" : "ابصم لتسجيل حضورك"}
+        </button>
+      ) : canPunch && !direct ? (
         <AttendanceSlider
           key={action}
           direction={action === "in" ? "left" : "right"}
@@ -309,6 +339,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       </p> : null}
       {unsent ? <p className="attendance-notice is-waiting" role="status">حُفظ تسجيلك على هذا الجهاز وسيُرسل عند عودة الاتصال، ثم يعتمده المسؤول.</p> : null}
       {refused ? <p className="attendance-notice is-error" role="alert">لم يُقبل تسجيل دون اتصال: {refused}</p> : null}
+      {direct ? null : <PhoneAlerts mine={mine} client={client} owner={owner} />}
       <Reminder mine={mine} now={now} />
       <MonthSummary mine={mine} owner={owner} />
       {decided.length ? (
@@ -320,7 +351,7 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
       <footer>
         {current && isOn(settings, "breaks") ? <button type="button" className="is-break" disabled={busy} onClick={() => void rest()}><Coffee aria-hidden="true" />{onBreak ? "إنهاء الاستراحة" : "استراحة"}</button> : null}
         {canForgot && !done ? <button type="button" onClick={() => setForgot("")}>نسيت التسجيل؟</button> : null}
-        <button type="button" onClick={onLog}>سجل دوامي</button>
+        {direct ? null : <button type="button" onClick={onLog}>سجل دوامي</button>}
         {canForgot && done ? <button type="button" onClick={() => setForgot(isOn(settings, "fixRequests") ? "Fix" : "")}>طلب تصحيح</button> : null}
       </footer>
 
@@ -372,6 +403,25 @@ export function AttendanceCard({ attendance, onLog }: { attendance: MyAttendance
         />
       ) : null}
     </article>
+  );
+}
+
+/** إذن الإشعارات على جوال الموظف، بضغطة مرة واحدة. لا يظهر لمن لا يصله التنبيه أصلاً. */
+function PhoneAlerts({ mine, client, owner }: { mine: MyAttendance; client: AttendanceClient; owner: string }) {
+  const [state, setState] = useState(phoneAlertState);
+  const [failed, setFailed] = useState(false);
+  const wanted = isOn(mine.settings, "saleNotice") && isOn(mine.settings, "mustPunch");
+  useEffect(() => {
+    if (wanted && state === "on") linkPhone(client, owner).then(() => setFailed(false), () => setFailed(true));
+  }, [wanted, state, client, owner]);
+  if (!wanted || state === "off" || (state === "on" && !failed)) return null;
+  if (state === "install") return <p className="attendance-phone-alerts">لتصلك تنبيهات الدوام على iPhone: من زر المشاركة اختر «إضافة إلى الشاشة الرئيسية»، وافتح البرنامج منها.</p>;
+  if (state === "blocked") return <p className="attendance-phone-alerts">تنبيهات الدوام ممنوعة على هذا الجوال. اسمح بالإشعارات للبرنامج من إعدادات الجوال.</p>;
+  if (state === "on") return <p className="attendance-phone-alerts">تعذر تفعيل التنبيه على هذا الجوال الآن. سيُعاد عند فتح البرنامج مرة أخرى.</p>;
+  return (
+    <button type="button" className="attendance-phone-alerts" onClick={() => void Notification.requestPermission().then(() => setState(phoneAlertState()))}>
+      <BellRing aria-hidden="true" />فعّل تنبيه الحضور على جوالك
+    </button>
   );
 }
 

@@ -56,6 +56,7 @@ import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { HomeScreen } from "./HomeScreen";
+import { PunchNowSheet } from "./PunchNowSheet";
 import { IncomingCashBadge } from "./IncomingCashBadge";
 import { SecretItemsAlarm } from "./SecretItems";
 import { ComplaintsBadge } from "./CustomerFeedback";
@@ -368,6 +369,7 @@ export function CentralHostApp({
             onDone={() => setView(homeView(view.session, view.user))}
           />
         ) : null}
+        {view.kind === "home" ? <PunchNowSheet session={view.session} userId={view.user.userId} /> : null}
         {view.kind === "home" ? (
           view.pos ? (
             <PosScreen
