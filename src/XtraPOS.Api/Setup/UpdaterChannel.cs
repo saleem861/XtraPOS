@@ -58,6 +58,19 @@ public static class UpdaterChannel
         return id;
     }
 
+    /// <summary>يطلب من برنامج التحديث أن يفحص الموقع الآن. لا يثبّت شيئاً بنفسه (الطلب اليدوي هو request.json).</summary>
+    public static void Wake(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder)) File.WriteAllText(Path.Combine(folder, "check.txt"), DateTime.UtcNow.ToString("o"));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // يبقى فحصه الدوري.
+        }
+    }
+
     public static UpdaterStatus? ReadStatus(string folder)
     {
         var file = Path.Combine(folder, "status.json");

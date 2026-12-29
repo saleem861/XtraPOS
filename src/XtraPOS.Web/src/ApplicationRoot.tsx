@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { NewWindowMenu } from "./components/OpenInNewWindow";
 import { traceUi } from "./diagnostics/trace";
 import App from "./App";
+import { AutoUpdate } from "./components/AutoUpdate";
 import { MembershipDisplayPage } from "./components/MembershipDisplayPage";
 import { CustomerDisplayPage } from "./components/CustomerDisplayPage";
 import { customerDisplayPath } from "./customerDisplay/customerDisplay";
@@ -97,6 +98,7 @@ export function ApplicationRoot({
     <>
       <App onNavigate={onNavigate} />
       <NewWindowMenu />
+      <AutoUpdate />
     </>
   );
 }

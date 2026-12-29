@@ -69,6 +69,8 @@ it("shows the selling screen when no saved draft exists", async () => {
   expect(await screen.findByLabelText("رقم الصنف")).toBeTruthy();
   expect(screen.queryByText("جاري استعادة السلة…")).toBeNull();
   expect(screen.queryByText(/تعذر الوصول إلى التخزين المحلي/)).toBeNull();
+  // بلا فاتورة: التحديث التلقائي مسموح.
+  await waitFor(() => expect(document.querySelector('[data-idle-screen="pos"]')).not.toBeNull());
 });
 
 it("restores a saved draft and leaves the loading state", async () => {
@@ -92,6 +94,8 @@ it("restores a saved draft and leaves the loading state", async () => {
   loadDraftMock.mockResolvedValue(saved);
   render(<PosScreen session={session} user={user} onBack={() => undefined} />);
   expect(await screen.findByText("صنف محفوظ")).toBeTruthy();
+  // فاتورة مفتوحة: لا تحديث تلقائي.
+  expect(document.querySelector("[data-idle-screen]")).toBeNull();
   expect(screen.queryByText("جاري استعادة السلة…")).toBeNull();
 });
 

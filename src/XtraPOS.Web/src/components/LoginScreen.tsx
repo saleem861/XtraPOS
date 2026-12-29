@@ -79,6 +79,8 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
     const started = Date.now();
     let done = false;
     let picked = false;
+    // برنامج التحديث ينزّل النسخة الجديدة وحده في الخلفية: يلتقط الطلب بعد أن ينتهي منها.
+    let preparing = false;
     const finish = (message: string, ok = false) => {
       done = true;
       setUpdating(false);
@@ -93,7 +95,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
         return;
       }
       // برنامج التحديث يعمل كل دقيقة؛ إن لم يلتقط الطلب خلال دقيقتين فهو لا يعمل على هذا الجهاز.
-      if (!picked && elapsed >= PICKUP_SECONDS) {
+      if (!picked && !preparing && elapsed >= PICKUP_SECONDS) {
         finish("برنامج التحديث لا يعمل على هذا الجهاز. نزّل برنامج الإعداد من موقع الإعداد وشغّله مرة واحدة ليعيد تثبيته، ثم أعد المحاولة.");
         return;
       }
@@ -102,6 +104,11 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
           if (!response.ok || done) return;
           const body = await response.json() as UpdateStatusResponse;
           const status = body.status;
+          preparing = Boolean(status && status.requestId.startsWith("auto-") && status.state === "Running" && Date.now() - Date.parse(status.at) < PREPARING_MS);
+          if (preparing) {
+            setUpdateStage(updateStageText("Downloading", status?.to ?? ""));
+            return;
+          }
           if (!status || status.requestId !== updateRequest) {
             setUpdateStage(body.updaterAlive ? "بانتظار برنامج التحديث" : "بانتظار برنامج التحديث (يبدأ خلال دقيقة)");
             return;
@@ -175,7 +182,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
   }
 
   return (
-    <section className="card login-card">
+    <section className="card login-card" data-idle-screen={pending || updating ? undefined : "login"}>
       <ScreenHeader title="تسجيل الدخول" context={session.branchName} />
       <header className="card-header">
         <p>{session.businessName}</p>
@@ -291,6 +298,8 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
 const UPDATER_SECONDS = 900;
 // The updater task starts every minute; a request not picked up in two minutes means it is not running.
 const PICKUP_SECONDS = 120;
+/** أطول تنزيل في الخلفية: مهلة برنامج التحديث 10 دقائق. */
+const PREPARING_MS = 11 * 60_000;
 const UPDATE_STAGES = ["Checking", "Downloading", "Backup", "Stopping", "Copying", "Starting"];
 
 interface UpdateStatusResponse {

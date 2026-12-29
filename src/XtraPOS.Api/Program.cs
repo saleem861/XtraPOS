@@ -282,6 +282,10 @@ builder.Services.AddSingleton(services => new LicenseGateMonitor(
     licenseGateEnforced,
     licenseGateMode));
 builder.Services.AddHostedService<LicenseGateWorker>();
+if (isBranchAgent)
+{
+    builder.Services.AddHostedService<SiteReleaseWatcher>();
+}
 
 if (centralHostMode is not null)
 {
@@ -1479,6 +1483,31 @@ app.Use((http, next) =>
 });
 app.UseAuthorization();
 
+var updateGate = new LocalUpdateGate();
+if (isBranchAgent)
+{
+    // التحديث التلقائي لا يوقف الخدمة أثناء حفظ جارٍ (LocalUpdateGate).
+    app.Use(async (http, next) =>
+    {
+        if (!http.Request.Path.StartsWithSegments("/api") || http.Request.Path.StartsWithSegments("/api/local-update"))
+        {
+            await next();
+            return;
+        }
+
+        var write = !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method);
+        updateGate.BeginRequest(write, DateTime.UtcNow);
+        try
+        {
+            await next();
+        }
+        finally
+        {
+            updateGate.EndRequest(write);
+        }
+    });
+}
+
 app.MapGet("/api/device/local-registration", async (HttpContext http, LocalPosSessionStore sessions, LocalAppHostState host, IServiceScopeFactory scopes, CancellationToken cancellationToken) =>
 {
     var remote = http.Connection.RemoteIpAddress;
@@ -1538,6 +1567,26 @@ app.MapPost("/api/local-update", (HttpContext http) =>
             new { message = "تعذر إرسال طلب التحديث إلى برنامج التحديث. أعد تثبيت برنامج الإعداد من موقع الإعداد." },
             statusCode: StatusCodes.Status503ServiceUnavailable);
     }
+});
+// الاتصال المفتوح: على حاسوب الفرع لنوافذه، وعلى الموقع للأجهزة التابعة والجوالات وخدمات الفروع.
+app.MapGet("/api/local-update/live", (HttpContext http, IHostApplicationLifetime lifetime) =>
+    LocalUpdateLive.WriteAsync(http, updateGate, lifetime.ApplicationStopping));
+app.MapPost("/api/local-update/answer", (LocalUpdateAnswer answer, HttpContext http) =>
+{
+    var remote = http.Connection.RemoteIpAddress;
+    return isBranchAgent && remote is not null && System.Net.IPAddress.IsLoopback(remote)
+        ? Results.Ok(new { state = updateGate.Answer(answer.Idle, DateTime.UtcNow) })
+        : Results.NotFound();
+});
+app.MapPost("/api/local-update/claim", (HttpContext http) =>
+{
+    var remote = http.Connection.RemoteIpAddress;
+    if (!isBranchAgent || remote is null || !System.Net.IPAddress.IsLoopback(remote))
+    {
+        return Results.NotFound();
+    }
+
+    return Results.Ok(new { state = updateGate.Claim(DateTime.UtcNow) });
 });
 app.MapGet("/api/local-update/status", (HttpContext http, IHostEnvironment environment) =>
 {

@@ -2304,8 +2304,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     return { "data-top": smartFit && index >= 0 ? "1" : undefined, style: { order: index >= 0 ? index : SMART_QUICK_TOP.length } };
   };
 
+  // التحديث التلقائي ينتقل إلى النسخة الجديدة من هنا فقط حين لا فاتورة ولا زبون ولا نافذة مفتوحة.
+  const idleForUpdate = cart !== null && cart.lines.length === 0 && !cart.customerId && !entry.trim() && !checkoutPending
+    && !surfaceOpen && !creditOpen && !registerOpen && !membershipOpen && !collectOpen && !purchasesOpen && !printSheet
+    && !debtCustomer && !shortcutOverlayOpen;
+
   return (
-    <section className="card pos-screen pos-workspace" onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
+    <section className="card pos-screen pos-workspace" data-idle-screen={idleForUpdate ? "pos" : undefined} onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
       <div className="pos-desktop-shell">
       <div className="pos-main-workspace">
       <div className="pos-top">
