@@ -290,12 +290,12 @@ public static class ProfitLossRules
 
         if (input.Wages is { Missing.Count: > 0 } lacking)
         {
-            notes.Add($"عملوا بلا «طبيعة عمل»: {string.Join("، ", lacking.Missing)}. رواتب أيام عملهم محسوبة من المدفوع حتى تُحدد من «إدارة المستخدمين».");
+            notes.Add($"عملوا بلا «طبيعة عمل» سارية في الفترة: {string.Join("، ", lacking.Missing)}. أجرهم غير محسوب من الدوام حتى تُحدد من «إدارة المستخدمين».");
         }
 
         if (input.Wages is { Unpunched.Count: > 0 } forgetful)
         {
-            notes.Add($"باعوا بلا تسجيل دوام وأجرهم بالساعة: {string.Join("، ", forgetful.Unpunched)}. رواتب تلك الأيام محسوبة من المدفوع حتى يُضاف دوامهم من «إدارة الدوام».");
+            notes.Add($"باعوا بلا تسجيل دوام وأجرهم بالساعة أو اليوم: {string.Join("، ", forgetful.Unpunched)}. أجر تلك الأيام غير محسوب حتى يُضاف دوامهم من «إدارة الدوام».");
         }
 
         if (basisDays == 0)
