@@ -243,7 +243,10 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
               <li>أرسل الرسالة الجاهزة على واتساب.</li>
               <li>تكمل هنا وحدها، ورقمك هو حسابك.</li>
             </ol>
-            <p className="cloud-listening" role="status"><span aria-hidden="true" />بانتظار رسالتك</p>
+            <div className="cloud-listening" role="status">
+              <span className="cloud-radar" aria-hidden="true"><i /><i /><span><b /><b /><b /></span></span>
+              <strong>بانتظار رسالتك على واتساب</strong>
+            </div>
             {problem}
             <a className="mp-button is-quiet" href={step.entry.link} target="_blank" rel="noreferrer">واتساب مفتوح على هذا الحاسوب</a>
           </div>

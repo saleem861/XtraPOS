@@ -11,9 +11,18 @@
 .cloud-qr img { display: block; width: 100%; height: 100%; }
 .cloud-scan-text { display: flex; flex-direction: column; gap: 16px; }
 .cloud-steps { margin: 0; padding-inline-start: 24px; font-size: 18px; line-height: 1.9; color: #14365c; }
-.cloud-listening { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 700; color: #0b7a4b; }
-.cloud-listening span { width: 12px; height: 12px; border-radius: 50%; background: #12a26b; animation: cloud-pulse 1.6s ease-out infinite; }
-@keyframes cloud-pulse { 0% { box-shadow: 0 0 0 0 rgb(18 162 107 / 45%); } 100% { box-shadow: 0 0 0 14px rgb(18 162 107 / 0%); } }
+/* بانتظار الرسالة (المالك 30 ديسمبر 2026: شكل متحرك جميل على الويندوز): فقاعة تكتب، ودوائر تخرج منها. */
+.cloud-listening { display: flex; align-items: center; gap: 18px; padding: 16px 20px; border-radius: 18px; background: #e8f7ef; color: #0b6b42; font-size: 19px; line-height: 1.5; }
+.cloud-radar { position: relative; flex: none; display: grid; place-items: center; width: 76px; height: 76px; }
+.cloud-radar i { position: absolute; inset: 0; border-radius: 50%; background: #12a26b; opacity: 0; animation: cloud-ripple 2.4s ease-out infinite; }
+.cloud-radar i + i { animation-delay: 1.2s; }
+.cloud-radar > span { position: relative; display: flex; align-items: center; justify-content: center; gap: 5px; width: 50px; height: 38px; border-radius: 19px 19px 19px 5px; background: #0b7a4b; }
+.cloud-radar b { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: cloud-typing 1.2s ease-in-out infinite; }
+.cloud-radar b:nth-child(2) { animation-delay: 0.2s; }
+.cloud-radar b:nth-child(3) { animation-delay: 0.4s; }
+@keyframes cloud-ripple { 0% { transform: scale(0.5); opacity: 0.4; } 100% { transform: scale(1.15); opacity: 0; } }
+@keyframes cloud-typing { 0%, 60%, 100% { transform: none; opacity: 0.55; } 30% { transform: translateY(-6px); opacity: 1; } }
+@keyframes cloud-fade { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
 
 .cloud-field { width: 100%; display: flex; flex-direction: column; gap: 6px; font-weight: 700; text-align: start; }
 .cloud-field input { min-height: 52px; padding: 0 14px; border: 1.5px solid #c3d3e4; border-radius: 14px; font: inherit; font-size: 18px; color: #14365c; background: #fff; box-sizing: border-box; width: 100%; }
@@ -58,7 +67,12 @@
   .cloud-qr { width: min(70vw, 260px); }
 }
 @media (max-width: 340px) { .cloud-plans { grid-template-columns: 1fr; } }
-@media (prefers-reduced-motion: reduce) { .cloud-listening span { animation: none; } }
+/* ويندوز مطفأة فيه الحركات: النقاط تضيء بالتتابع بلا تحريك، فيبقى الانتظار ظاهراً. */
+@media (prefers-reduced-motion: reduce) {
+  .cloud-radar i { animation: none; opacity: 0.18; }
+  .cloud-radar i + i { display: none; }
+  .cloud-radar b { animation-name: cloud-fade; }
+}
 .cloud-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cloud-pair .mp-button { font-size: 15px; }
 .mp-button:disabled { opacity: 0.5; }
