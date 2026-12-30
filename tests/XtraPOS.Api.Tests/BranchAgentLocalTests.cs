@@ -120,39 +120,6 @@ public class BranchAgentLocalTests
     }
 
     [Fact]
-    public async Task Label_printer_answers_only_the_vellpos_site()
-    {
-        const int port = 47333;
-        await using var endpoint = new BranchAgentLocalEndpoint(() => throw new InvalidOperationException(), (_, _) => throw new InvalidOperationException(), port);
-        endpoint.Start();
-        using var http = new HttpClient();
-        async Task<HttpResponseMessage> Send(HttpMethod method, string path, string? origin, string? body = null, string type = "application/json")
-        {
-            using var request = new HttpRequestMessage(method, $"http://127.0.0.1:{port}{path}");
-            if (origin is not null) request.Headers.Add("Origin", origin);
-            if (body is not null) request.Content = new StringContent(body, System.Text.Encoding.UTF8, type);
-            return await http.SendAsync(request);
-        }
-
-        const string site = "https://app.vellpos.com";
-        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/printers", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Get, "/printers", "https://evil.example")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await Send(HttpMethod.Post, "/print-labels", "https://evil.example", "{}")).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await Send(HttpMethod.Post, "/print-labels", site, "{}", "text/plain")).StatusCode);
-
-        var printers = await Send(HttpMethod.Get, "/printers", site);
-        Assert.Equal(HttpStatusCode.OK, printers.StatusCode);
-        Assert.Equal(site, printers.Headers.GetValues("Access-Control-Allow-Origin").Single());
-        Assert.Contains("\"supported\"", await printers.Content.ReadAsStringAsync());
-        foreach (var body in new[] { "{}", "not json" })
-        {
-            var refused = await Send(HttpMethod.Post, "/print-labels", site, body);
-            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
-            Assert.Contains("\"ok\":false", await refused.Content.ReadAsStringAsync());
-        }
-    }
-
-    [Fact]
     public void Branch_agent_host_resolves_required_setup_services()
     {
         var tempRoot = Path.Combine(Path.GetTempPath(), "xtrapos-agent-host-" + Guid.NewGuid().ToString("N"));

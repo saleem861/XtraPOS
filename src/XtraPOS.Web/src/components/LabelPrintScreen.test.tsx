@@ -8,18 +8,12 @@ const session = { deviceId: "device", deviceToken: "token", branchName: "الف�
 const blue = { itemId: "i1", itemNumber: "01231932", itemName: "وينستون أزرق", details: "عادي", price: 32, supplyCount: 24, supplyAt: null };
 const clip = { itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: "250 غرام", price: 45.5, supplyCount: null, supplyAt: null };
 
-function stub(print: object, options: { supported?: boolean; service?: "ready" | "old" } = {}) {
+function stub(print: object, options: { supported?: boolean } = {}) {
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
     const url = decodeURIComponent(input);
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     if (init?.method === "POST") sent.push({ url, body });
-    if (url.startsWith("http://127.0.0.1:47331")) {
-      if (!options.service) return Promise.reject(new TypeError("refused"));
-      if (url.endsWith("/printers") && options.service === "old") return Promise.resolve({ ok: false, status: 404, json: async () => { throw new SyntaxError(); } });
-      const local = url.endsWith("/status") ? { product: "XtraPOS.BranchAgent" } : url.endsWith("/printers") ? { supported: true, printers: [{ name: "Gprinter", isDefault: false, paperSources: [] }] } : print;
-      return Promise.resolve({ ok: true, status: 200, json: async () => local });
-    }
     const answer = url.includes("/printers") ? { supported: options.supported ?? true, message: null, printers: [{ name: "TSC", isDefault: true, paperSources: [] }] }
       : url.includes("print-labels") ? print
         : url.includes("/labels/jobs") ? (init?.method === "POST" ? { saved: true } : { more: false, jobs: [{ jobId: "j", userName: "طارق", deviceName: "PC1", status: "Failed", statusNote: "الطابعة مطفأة", paperName: "رول", printerName: "TSC", labelCount: 7, itemCount: 1, createdAt: "2026-12-30T10:00:00Z", lines: [{ itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: null, count: 7 }] }] })
@@ -186,23 +180,12 @@ describe("طباعة الباركود", () => {
     expect(screen.getByRole("group", { name: "طابعة الباركود" }).textContent).toContain("TSC");
   });
 
-  it("prints straight to the pinned printer of a cloud shop PC through the VellPOS service", async () => {
+  it("never asks a cloud shop PC to download a service", async () => {
     windows();
-    pin("Gprinter");
-    const sent = stub({ ok: true }, { supported: false, service: "ready" });
+    stub({ ok: true }, { supported: false });
     show();
-    await scan("معسل");
-    await screen.findByText("Gprinter");
-    fireEvent.click(await screen.findByRole("button", { name: "طباعة ملصق واحد" }));
-    await waitFor(() => expect(sent.find((entry) => entry.url === "http://127.0.0.1:47331/print-labels")?.body.printerName).toBe("Gprinter"));
-    await waitFor(() => expect(sent.at(-1)!.body).toMatchObject({ status: "Sent", printerName: "Gprinter" }));
-  });
-
-  it.each([[undefined, /لتثبيت طابعة الباركود على هذا الكمبيوتر/], ["old", /حدّث خدمة VellPOS/]] as const)("offers the service on a Windows PC when it is %s", async (service, title) => {
-    windows();
-    stub({ ok: true }, { supported: false, service });
-    show();
-    expect(await screen.findByText(title)).toBeTruthy();
-    expect(screen.getByRole("link", { name: "تنزيل الخدمة" }).getAttribute("href")).toBe("/downloads/XtraPOS-BranchAgent-Setup.exe");
+    expect(await screen.findByText(/تفتح نافذة الطباعة/)).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /تنزيل/ })).toBeNull();
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("127.0.0.1"))).toBe(false);
   });
 });
