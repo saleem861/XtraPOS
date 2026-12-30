@@ -8,11 +8,15 @@ if (-not (Test-Path (Join-Path $source "wwwroot\index.html"))) {
     throw "Local web files were not found."
 }
 
+# Disabled while copying: the updater starts a stopped service again, but never a disabled one.
+& sc.exe config XtraPOSBranchAgent start= disabled
 & sc.exe stop XtraPOSBranchAgent
 Start-Sleep -Seconds 4
 & robocopy $source $dest /E /XD App_Data /R:1 /W:1
-if ($LASTEXITCODE -ge 8) {
-    throw "Copy failed with robocopy code $LASTEXITCODE."
+$copyCode = $LASTEXITCODE
+& sc.exe config XtraPOSBranchAgent start= auto
+if ($copyCode -ge 8) {
+    throw "Copy failed with robocopy code $copyCode."
 }
 & sc.exe start XtraPOSBranchAgent
 Start-Sleep -Seconds 5
