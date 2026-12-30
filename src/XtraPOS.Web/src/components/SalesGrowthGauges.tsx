@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { TrendingUp } from "lucide-react";
 import type { DeviceSession } from "../types/setup";
 import { fetchSalesGrowth, type GrowthConfig, type GrowthGauge, type SalesGrowth } from "../api/salesGrowth";
 import { inBackground } from "./waitingActivity";
@@ -83,7 +82,7 @@ export function targetPercent(gauge: Pick<GrowthGauge, "actual" | "baselineFull"
  * العقرب والرقم = ما تحقق من هدف اليوم كاملاً (أو الوردية كاملة)، كما في النظام القديم، فيختلف مؤشر اليوم عن مؤشر الوردية.
  * اللون = الوتيرة مقابل أيام المقارنة حتى نفس الساعة: أخضر إن سبقناها، أصفر قريب، أحمر متأخر.
  */
-function Gauge({ gauge, title, target }: { gauge: GrowthGauge; title: string; target: string }) {
+function Gauge({ gauge, title, target, note }: { gauge: GrowthGauge; title: string; target: string; note: string }) {
   const percent = targetPercent(gauge);
   const pace = achievementPercent(gauge);
   const tone = growthTone(pace);
@@ -92,7 +91,12 @@ function Gauge({ gauge, title, target }: { gauge: GrowthGauge; title: string; ta
   const shown = useAnimatedNumber(percent ?? 0);
   const needle = point(moving, 40);
   return (
-    <div className={`pos-growth-gauge is-${tone}`} role="group" aria-label={`${title}: ${growthText(percent)}`}>
+    <div
+      className={`pos-growth-gauge is-${tone}`}
+      role="group"
+      aria-label={`${title}: ${growthText(percent)}`}
+      title={[title, percent === null ? "" : target, pace === null ? "" : `حتى هذه الساعة: ${pace}% من المعتاد`, note].filter(Boolean).join("\n")}
+    >
       <span className="pos-growth-title">{title}</span>
       <svg viewBox="0 0 120 68" aria-hidden="true">
         <path className="pos-growth-track" d={arc(0, 100, 48)} />
@@ -102,14 +106,11 @@ function Gauge({ gauge, title, target }: { gauge: GrowthGauge; title: string; ta
       </svg>
       <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
       {percent === null ? (
-        <small>{gauge.samples === 0 ? "لا توجد مبيعات سابقة للمقارنة" : "لا مبيعات سابقة للمقارنة"}</small>
+        <small>لا مبيعات سابقة</small>
       ) : (
-        <>
-          <small title={target}>
-            <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
-          </small>
-          {pace !== null ? <small className="pos-growth-pace">حتى هذه الساعة: <span dir="ltr">{pace}%</span></small> : null}
-        </>
+        <small>
+          <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
+        </small>
       )}
     </div>
   );
@@ -117,6 +118,7 @@ function Gauge({ gauge, title, target }: { gauge: GrowthGauge; title: string; ta
 
 /**
  * «مؤشر النمو اليومي والوردية» بين أزرار الإجراءات ولوحة الأرقام: مؤشر لليوم كاملاً ومؤشر للوردية الحالية كاملة.
+ * بلا عنوان ولا سطر أساس حتى يبقى قصيراً (المالك 30 ديسمبر)؛ التفاصيل في تلميح كل مؤشر.
  */
 export function SalesGrowthGauges({ session, config, refreshKey }: {
   session: DeviceSession;
@@ -148,19 +150,16 @@ export function SalesGrowthGauges({ session, config, refreshKey }: {
   }, [session, config, tick]);
 
   if (!config.enabled) return null;
+  const note = data ? [data.asOf, data.basis].filter(Boolean).join(" · ") : "";
   return (
     <section className="pos-side-card pos-growth-card" aria-label="مؤشر النمو">
-      <h3><TrendingUp aria-hidden="true" />مؤشر النمو{data ? <small className="pos-growth-asof">{data.asOf}</small> : null}</h3>
       {data ? (
-        <>
-          <div className="pos-growth-row">
-            <Gauge gauge={data.day} title="اليوم كاملاً" target="من معدل مبيعات اليوم كاملاً" />
-            <Gauge gauge={data.shift} title={data.shift.label} target="من معدل مبيعات هذه الوردية كاملة" />
-          </div>
-          <small className="pos-growth-basis">{data.basis}</small>
-        </>
+        <div className="pos-growth-row">
+          <Gauge gauge={data.day} title="اليوم كاملاً" target="من معدل مبيعات اليوم كاملاً" note={note} />
+          <Gauge gauge={data.shift} title={data.shift.label} target="من معدل مبيعات هذه الوردية كاملة" note={note} />
+        </div>
       ) : (
-        <small className="pos-growth-basis">{failed ? "تعذر قراءة المبيعات الآن." : "جاري الحساب…"}</small>
+        <small className="pos-growth-basis">{failed ? "مؤشر النمو: تعذر قراءة المبيعات الآن." : "مؤشر النمو: جاري الحساب…"}</small>
       )}
     </section>
   );
