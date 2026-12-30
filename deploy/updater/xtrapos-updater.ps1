@@ -5,6 +5,9 @@
 # Automatic updates (29 Dec 2026): the service keeps one open connection to the site and drops check.txt when a
 # release may be out (30 minutes is only the fallback). This script then downloads the newer serial in the background, then installs it only when the branch service answers "ready" to /api/local-update/claim
 # (every open window idle on a safe screen, nothing being saved).
+# Service watch (30 Dec 2026): a branch service found stopped is started again. Windows gives up after one failed
+# start (a busy boot misses its 30 second limit), and the page cannot help: the stopped service is what serves it.
+# To keep the service off on purpose, disable it (sc.exe config XtraPOSBranchAgent start= disabled).
 # Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
 param(
   [int]$RunMinutes = 55
@@ -563,6 +566,41 @@ function Invoke-AutoUpdate {
   }
 }
 
+# The installer stops the service while it copies the files; its window name keeps this prefix even as "... (1).exe".
+function Test-InstallerRunning {
+  return [bool](Get-Process -Name 'XtraPOS-BranchAgent-Setup*' -ErrorAction SilentlyContinue)
+}
+
+# One step of the service watch, called from the loop only, so it never runs in the middle of an update.
+# Two looks in a row must find it stopped; a start that fails is tried again after 10 seconds, then every 30.
+function Invoke-ServiceWatch {
+  try {
+    $service = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $service -or ([string]$service.Status -ne 'Stopped') -or ([string]$service.StartType -eq 'Disabled') -or (Test-InstallerRunning)) {
+      $script:StoppedLooks = 0
+      if ($service -and ([string]$service.Status -eq 'Running') -and ($script:StartTries -gt 0)) {
+        Write-Log ('branch service is running again after {0} start(s)' -f $script:StartTries)
+        $script:StartTries = 0
+      }
+      return
+    }
+    $script:StoppedLooks++
+    if (($script:StoppedLooks -lt 2) -or ((Get-Date) -lt $script:NextStart)) { return }
+    $script:StartTries++
+    $wait = if ($script:StartTries -eq 1) { 10 } else { 30 }
+    Start-Branch
+    $code = $LASTEXITCODE
+    $script:NextStart = (Get-Date).AddSeconds($wait)
+    # A service that can never start would fill the log: the first tries, then one line in 20 (about 10 minutes).
+    if (($script:StartTries -le 3) -or ($script:StartTries % 20 -eq 0)) {
+      Write-Log ('branch service was stopped; start try {0}, sc.exe exit {1}' -f $script:StartTries, $code)
+    }
+  } catch {
+    $script:NextStart = (Get-Date).AddSeconds(30)
+    Write-Log ('service watch failed: ' + $_.Exception.Message)
+  }
+}
+
 New-Item -ItemType Directory -Force -Path $Base | Out-Null
 Write-Log 'updater started'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -571,6 +609,9 @@ $script:AutoRelease = $null
 $script:AutoError = ''
 $script:NextAutoCheck = (Get-Date).AddSeconds(30)
 $script:NextClaim = Get-Date
+$script:StoppedLooks = 0
+$script:StartTries = 0
+$script:NextStart = Get-Date
 $until = (Get-Date).AddMinutes($RunMinutes)
 while ((Get-Date) -lt $until -and -not $script:RestartSelf) {
   try { [System.IO.File]::WriteAllText($HeartbeatFile, (Get-Date).ToUniversalTime().ToString('o')) } catch { }
@@ -588,6 +629,7 @@ while ((Get-Date) -lt $until -and -not $script:RestartSelf) {
     $script:AutoRelease = $null
     $script:NextAutoCheck = (Get-Date).AddSeconds($AutoCheckSeconds)
   } else {
+    Invoke-ServiceWatch
     Invoke-AutoUpdate
   }
   Start-Sleep -Seconds 2
