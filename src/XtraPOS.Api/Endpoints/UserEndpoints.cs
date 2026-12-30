@@ -82,6 +82,7 @@ public static class UserEndpoints
             canReset,
             catalog.Roles,
             catalog.Branches,
+            catalog.ChooseBranches,
         });
     }
 

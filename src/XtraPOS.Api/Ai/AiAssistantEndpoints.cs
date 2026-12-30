@@ -182,7 +182,8 @@ public static class AiAssistantEndpoints
     /// <summary>المفتاح من قاعدة المركز (يضبطه مدير النظام مرة واحدة)، أو من إعداد الخادم Ai:ApiKey إن لم يُضبط.</summary>
     internal static async Task<Settings> ReadSettingsAsync(SqlConnection central, IConfiguration configuration, Guid businessId, CancellationToken cancellationToken)
     {
-        var fallbackKey = configuration["Ai:ApiKey"];
+        // مفتاح الخادم للمالك وحده: الشركة السحابية تستعمل مفتاحها، فلا تصرف من رصيده.
+        var fallbackKey = CentralDatabase.IsCustomerName(central.Database) ? null : configuration["Ai:ApiKey"];
         var model = configuration["Ai:Model"] is { Length: > 0 } configured ? configured : AiCostEstimator.DefaultModel;
         if (!await TablesReadyAsync(central, cancellationToken)) return new(false, null, model);
         await using var command = new SqlCommand("SELECT ApiKey, Model FROM dbo.AiSettings WHERE BusinessID = @business;", central);

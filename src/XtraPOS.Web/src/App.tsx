@@ -36,6 +36,7 @@ import { AdminSetupScreen } from "./components/AdminSetupScreen";
 import { BrandHandoff, hasSetupHandoff, markSetupHandoff } from "./components/BrandHandoff";
 import { HomeScreen } from "./components/HomeScreen";
 import { PunchNowSheet } from "./components/PunchNowSheet";
+import { CloudNoticeBar, isAdmin } from "./components/CloudNotice";
 import { LoginScreen } from "./components/LoginScreen";
 import { PasswordChangeScreen } from "./components/PasswordChangeScreen";
 import { SetupChoiceScreen } from "./components/SetupChoiceScreen";
@@ -762,6 +763,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         ) : <div id="app-back-slot" />}
       </header>
       <GlobalWaiting />
+      {followerSession && phase.kind === "home" && isAdmin(phase.user) ? <CloudNoticeBar session={followerSession} /> : null}
       {followerSession ? <OnlineRequiredHost /> : null}
       <main className="workspace">
         {phase.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري التحقق من الإعداد" /> : null}

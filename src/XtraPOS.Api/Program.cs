@@ -173,6 +173,7 @@ builder.Services.AddSingleton<WhatsAppCodeStore>();
 builder.Services.AddSingleton<WhatsAppAppLinks>();
 builder.Services.AddSingleton<StaffPhoneEntries>();
 builder.Services.AddSingleton<WhatsAppOtpGuard>();
+XtraPOS.Api.Cloud.CloudServices.Add(builder.Services);
 builder.Services.AddScoped<MembershipService>();
 builder.Services.AddScoped<MembershipCodeExchange>();
 builder.Services.AddScoped<IMembershipIdTokenValidator, MembershipIdTokenValidator>();
@@ -251,6 +252,8 @@ if (centralHostMode is null && builder.Environment.IsHostedSite())
     builder.Services.AddScoped<CompanyCentralResolver>();
     // الدخول بالبصمة على الموبايل (المفاتيح على المنصّة).
     builder.Services.AddScoped<FollowerPasskeyService>();
+    // المحلات السحابية: الردود والتذكير وتحديث قواعدها بعد النشر.
+    builder.Services.AddHostedService<XtraPOS.Api.Cloud.CloudWorker>();
 }
 
 // المنصّة (البائع): قاعدة XtraPOS_Platform وصفحة /vendor. الإعداد من Platform__* في متغيرات البيئة.
@@ -1673,6 +1676,7 @@ if (app.Environment.IsHostedSite())
 {
     app.MapCentralHostEndpoints(centralHostOnly: false);
     app.MapVendorEndpoints();
+    app.MapCloudEndpoints();
     app.MapLicenseEndpoints();
     app.MapFollowerLicenseEndpoints();
 }

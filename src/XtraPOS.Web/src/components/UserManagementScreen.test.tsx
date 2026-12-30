@@ -77,6 +77,28 @@ describe("create user dialog", () => {
   });
 });
 
+describe("cloud company employee", () => {
+  it("works only where the owner chose", async () => {
+    let created: { branchIds: string[] } | null = null;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/users/catalog") {
+        return new Response(JSON.stringify({ authority: "Central", canManage: true, canReset: true, chooseBranches: true, roles: [{ roleCode: "User", roleName: "مستخدم" }], branches: [{ branchId: "b1", branchName: "الفرع الرئيسي", branchCode: "01" }, { branchId: "b2", branchName: "المخزن", branchCode: "02" }] }));
+      }
+      if (url === "/api/users" && init?.method === "POST") {
+        created = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ message: "توقف" }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ authority: "Central", count: 0, users: [] }));
+    }));
+    render(<UserManagementScreen session={{ deviceId: "d", deviceToken: "t" } as unknown as DeviceSession} onBack={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "إضافة مستخدم" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "المخزن" }));
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await screen.findByRole("alert");
+    expect(created!.branchIds).toEqual(["b2"]);
+  });
+});
+
 describe("employee permissions dialog", () => {
   it("shows «مشاهدة الأرباح» and toggles it for one employee", async () => {
     const userId = "22222222-2222-2222-2222-222222222222";

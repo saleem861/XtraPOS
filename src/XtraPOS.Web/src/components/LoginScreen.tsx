@@ -4,6 +4,7 @@ import { fetchLoginEmployees } from "../api/client";
 import { exactEmployee, suggestEmployees, type LoginEmployee } from "../login/employeeSuggestions";
 import type { DeviceSession } from "../types/setup";
 import { mobilePlatform } from "../centralHost/mobile";
+import { CloudLoginLink } from "./CloudNotice";
 import { InstallAppButton } from "./InstallAppButton";
 import { ScreenHeader } from "./ScreenHeader";
 import { inBackground } from "./waitingActivity";
@@ -276,6 +277,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
           تحديث التطبيق
         </button>
         {/* تابليت أندرويد: التطبيق المثبّت يحفظ بياناته ولا يمسحها المتصفح. */}
+        {session.follower ? <CloudLoginLink session={session} /> : null}
         {session.follower && mobilePlatform() ? <InstallAppButton /> : null}
       </form>
       {updating ? (

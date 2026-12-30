@@ -15,7 +15,9 @@ import { isSetupPreviewEnabled } from "./setup/setupPreview";
 import { opensCustomerCard } from "./membership/customerApp";
 import { androidStart } from "./membership/androidApp";
 import { AndroidMemberPage } from "./components/AndroidMemberPage";
+import { cloudStartUrl } from "./api/cloud";
 
+const CloudStartPage = lazy(() => import("./components/CloudStartPage").then((module) => ({ default: module.CloudStartPage })));
 const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
 
 const SetupPreview = import.meta.env.DEV
@@ -48,6 +50,14 @@ export function ApplicationRoot({
     return (
       <Suspense fallback={null}>
         <VendorApp />
+      </Suspense>
+    );
+  }
+
+  if (pathname === cloudStartUrl || pathname === `${cloudStartUrl}/`) {
+    return (
+      <Suspense fallback={null}>
+        <CloudStartPage />
       </Suspense>
     );
   }

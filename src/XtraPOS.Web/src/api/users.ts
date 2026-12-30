@@ -48,6 +48,8 @@ export interface UserAdminCatalog {
   canReset: boolean;
   roles: ManagedRole[];
   branches: ManagedBranch[];
+  /** شركة سحابية: صاحبها يحدد فرع كل موظف عند إضافته. */
+  chooseBranches?: boolean;
 }
 
 export interface UserPage {

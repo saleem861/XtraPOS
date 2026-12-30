@@ -42,7 +42,7 @@ public sealed record ManagedUser(
 
 public sealed record ManagedUserPage(string Authority, int Count, IReadOnlyList<ManagedUser> Users);
 
-public sealed record UserAdminCatalog(string Authority, IReadOnlyList<ManagedRole> Roles, IReadOnlyList<ManagedBranch> Branches);
+public sealed record UserAdminCatalog(string Authority, IReadOnlyList<ManagedRole> Roles, IReadOnlyList<ManagedBranch> Branches, bool ChooseBranches = false);
 
 public sealed record IssuedCredential(Guid UserId, string TemporaryPassword);
 
@@ -142,7 +142,7 @@ public sealed class UserAdministrationService(
         }
 
         var branches = await ReadBranchesAsync(connection, null, cancellationToken);
-        return new UserAdminCatalog(central is null ? BranchAuthority : CentralAuthority, roles, branches);
+        return new UserAdminCatalog(central is null ? BranchAuthority : CentralAuthority, roles, branches, BranchAccessGrant.ChosenByOwner(connection));
     }
 
     public async Task<IssuedCredential> CreateAsync(Guid actorUserId, CreateManagedUserRequest? request, CancellationToken cancellationToken)
@@ -174,7 +174,7 @@ public sealed class UserAdministrationService(
                 await EnsureActorAsync(connection, transaction, actorUserId, cancellationToken);
                 await EnsureMirrorReadyAsync(branchSchema, roleCode, cancellationToken);
                 await EnsureAvailableAsync(connection, transaction, userId, username, employeeNumber, cancellationToken);
-                var everyBranch = await AllBranchIdsAsync(connection, transaction, cancellationToken);
+                var everyBranch = BranchAccessGrant.ChosenByOwner(connection) ? [] : await AllBranchIdsAsync(connection, transaction, cancellationToken);
                 foreach (var branchId in branchIds)
                 {
                     if (!everyBranch.Contains(branchId))
@@ -474,7 +474,7 @@ public sealed class UserAdministrationService(
                     ? """
                       UPDATE dbo.Users
                       SET PasswordHash = @hash,
-                          MustChangePassword = 1,
+                          MustChangePassword = @mustChange,
                           FailedLoginCount = 0,
                           LockoutEndAt = NULL,
                           UpdatedAt = SYSUTCDATETIME()
@@ -483,12 +483,13 @@ public sealed class UserAdministrationService(
                     : """
                       UPDATE dbo.Users
                       SET PasswordHash = @hash,
-                          MustChangePassword = 1,
+                          MustChangePassword = @mustChange,
                           UpdatedAt = SYSUTCDATETIME()
                       WHERE UserID = @id;
                       """;
                 await using var command = Command(connection, transaction, sql);
                 command.Parameters.AddWithValue("@hash", hash);
+                command.Parameters.AddWithValue("@mustChange", MustChange(connection));
                 command.Parameters.AddWithValue("@id", userId);
                 if (await command.ExecuteNonQueryAsync(cancellationToken) != 1)
                 {
@@ -1086,6 +1087,9 @@ public sealed class UserAdministrationService(
         }
     }
 
+    /// <summary>أجهزة الشركة السحابية كلها تابعة، ولا جهاز فرع تُغيَّر منه المؤقتة أولاً: كلمة المرور التي أعطاها المدير تعمل كما هي.</summary>
+    private static bool MustChange(SqlConnection connection) => !BranchAccessGrant.ChosenByOwner(connection);
+
     private static async Task InsertUserAsync(
         SqlConnection connection,
         SqlTransaction transaction,
@@ -1103,18 +1107,19 @@ public sealed class UserAdministrationService(
               INSERT INTO dbo.Users
                   (UserID, Username, NormalizedUsername, DisplayName, FullName, EmployeeNumber, PasswordHash, IsActive, MustChangePassword, FailedLoginCount, CreatedAt, UpdatedAt)
               VALUES
-                  (@id, @username, @normalized, @displayName, @fullName, @employeeNumber, @hash, @active, 1, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
+                  (@id, @username, @normalized, @displayName, @fullName, @employeeNumber, @hash, @active, @mustChange, 0, SYSUTCDATETIME(), SYSUTCDATETIME());
               """
             : """
               INSERT INTO dbo.Users
                   (UserID, Username, NormalizedUsername, DisplayName, FullName, EmployeeNumber, PasswordHash, IsActive, MustChangePassword, CreatedAt, UpdatedAt)
               VALUES
-                  (@id, @username, @normalized, @displayName, @fullName, @employeeNumber, @hash, @active, 1, SYSUTCDATETIME(), SYSUTCDATETIME());
+                  (@id, @username, @normalized, @displayName, @fullName, @employeeNumber, @hash, @active, @mustChange, SYSUTCDATETIME(), SYSUTCDATETIME());
               """;
         await using var command = Command(connection, transaction, sql);
         AddIdentity(command, userId, username, fullName, employeeNumber);
         command.Parameters.AddWithValue("@hash", hash);
         command.Parameters.AddWithValue("@active", isActive);
+        command.Parameters.AddWithValue("@mustChange", MustChange(connection));
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 

@@ -46,6 +46,7 @@ import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { DeviceRenameScreen } from "./DeviceRenameScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
+import { useCloudNotice } from "./CloudNotice";
 import { WhatsAppInboxScreen } from "./WhatsAppInboxScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
 import { StaffAuditScreen } from "./StaffAuditScreen";
@@ -129,6 +130,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showJaafar, setShowJaafar] = useState(false);
   const [showWhatsApp, setShowWhatsApp] = useState(false);
   const [attendanceView, setAttendanceView] = useState<"log" | "manage" | "settings" | null>(null);
+  // رقم الواتساب المشترك لا يخص محلات التسجيل السحابي.
+  const cloudShop = useCloudNotice(session) !== null;
   const attendance = useMyAttendance(session, user.userId);
   const [tasksView, setTasksView] = useState<"mine" | "follow" | "setup" | null>(null);
   const dailyTasks = useMyTasks(session, user.userId);
@@ -241,7 +244,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(canManagePurchases ? [{ id: "home.purchases", group: HOME_GROUP, title: "الفواتير والتجار", description: "فواتير الشراء ورصيد التجار", icon: Truck, open: () => openPurchases("menu") }] : []),
     ...(canManageTransfers ? [{ id: "home.transfers", group: HOME_GROUP, title: "تحويل بضاعة", description: "التحويل بين الفروع والمستودع", icon: ArrowLeftRight, open: () => openTransfers("menu") }] : []),
     ...(canOpenCustomers ? [{ id: "home.customers", group: HOME_GROUP, title: "الزبائن", description: "إدارة الزبائن والحسابات", icon: UsersRound, open: () => openCustomers("menu") }] : []),
-    ...(canManageCustomers ? [{ id: "home.whatsapp", group: HOME_GROUP, title: "رسائل واتساب", description: "ما يصل رقم واتساب من رسائل", icon: MessageCircle, open: () => setShowWhatsApp(true) }] : []),
+    ...(canManageCustomers && !cloudShop ? [{ id: "home.whatsapp", group: HOME_GROUP, title: "رسائل واتساب", description: "ما يصل رقم واتساب من رسائل", icon: MessageCircle, open: () => setShowWhatsApp(true) }] : []),
     ...(isManager ? [{ id: "home.ai", group: HOME_GROUP, title: isAdmin ? "جعفر" : "الذكاء الاصطناعي", description: isAdmin ? "اسأله عن المحلات والموظفين" : "اسأل عن بياناتك", icon: Sparkles, open: () => setShowAi(true) }] : []),
     ...(jaafar.allowed && !isAdmin ? [{ id: "home.jaafar", group: HOME_GROUP, title: "جعفر", description: "اسأله عن فرعك ومهامك", icon: Sparkles, open: () => setShowJaafar(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
@@ -1164,7 +1167,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
             </span>
           </button>
         ) : null}
-        {canManageCustomers ? (
+        {canManageCustomers && !cloudShop ? (
           <button className="home-nav-card" type="button" data-screen="home.whatsapp" onClick={() => setShowWhatsApp(true)}>
             <span className="home-nav-icon" aria-hidden="true"><MessageCircle /></span>
             <span>

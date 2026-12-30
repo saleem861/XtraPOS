@@ -1,0 +1,64 @@
+/* «افتح محلك» (30 ديسمبر 2026): على إطار صفحات الهاتف نفسه (membershipPhone.css)، والحاسوب بطاقة أعرض فيها رمز QR. */
+.cloud-page .mp-card { max-width: 460px; }
+.cloud-page.is-wide .mp-card { max-width: 860px; }
+.cloud-page .mp-actions .mp-button { padding: 8px 16px; text-align: center; }
+.cloud-page .mp-button:focus-visible, .cloud-page button:focus-visible, .cloud-page input:focus-visible { outline: 3px solid #b9d6f2; outline-offset: 2px; }
+.mp-button.is-whatsapp { width: 100%; box-sizing: border-box; border-color: #0b7a4b; background: #0b7a4b; }
+.mp-button.is-outline { background: #fff; color: #0b3f6b; }
+
+.cloud-scan { width: 100%; display: grid; grid-template-columns: minmax(200px, 300px) 1fr; gap: 28px; align-items: center; text-align: start; }
+.cloud-qr { aspect-ratio: 1; padding: 10px; border: 1px solid #d5e1ee; border-radius: 18px; background: #fff; }
+.cloud-qr img { display: block; width: 100%; height: 100%; }
+.cloud-scan-text { display: flex; flex-direction: column; gap: 16px; }
+.cloud-steps { margin: 0; padding-inline-start: 24px; font-size: 18px; line-height: 1.9; color: #14365c; }
+.cloud-listening { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 17px; font-weight: 700; color: #0b7a4b; }
+.cloud-listening span { width: 12px; height: 12px; border-radius: 50%; background: #12a26b; animation: cloud-pulse 1.6s ease-out infinite; }
+@keyframes cloud-pulse { 0% { box-shadow: 0 0 0 0 rgb(18 162 107 / 45%); } 100% { box-shadow: 0 0 0 14px rgb(18 162 107 / 0%); } }
+
+.cloud-field { width: 100%; display: flex; flex-direction: column; gap: 6px; font-weight: 700; text-align: start; }
+.cloud-field input { min-height: 52px; padding: 0 14px; border: 1.5px solid #c3d3e4; border-radius: 14px; font: inherit; font-size: 18px; color: #14365c; background: #fff; box-sizing: border-box; width: 100%; }
+
+.cloud-counts { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.cloud-stepper { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 1px solid #d5e1ee; border-radius: 14px; font-weight: 700; text-align: start; }
+.cloud-stepper div { flex: none; display: flex; align-items: center; gap: 6px; }
+.cloud-stepper output { min-width: 36px; font-size: 22px; font-weight: 800; text-align: center; font-variant-numeric: tabular-nums; }
+.cloud-stepper button { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: #eaf2fa; color: #0b3f6b; }
+.cloud-stepper button:disabled { opacity: 0.4; }
+.cloud-stepper svg { width: 20px; height: 20px; }
+
+.cloud-plans { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cloud-plans button { display: flex; flex-direction: column; gap: 4px; padding: 14px 10px; border: 2px solid #d5e1ee; border-radius: 14px; background: #fff; color: #14365c; font: inherit; }
+.cloud-plans button[aria-checked="true"] { border-color: #0b3f6b; background: #eaf2fa; }
+.cloud-plans strong { font-size: 17px; }
+.cloud-plans span { font-size: 14px; line-height: 1.5; color: #3b5470; }
+
+.cloud-hint { margin: 0; font-size: 14px; line-height: 1.6; color: #51677f; }
+.cloud-error { margin: 0; font-weight: 700; line-height: 1.6; color: #b42318; }
+.cloud-error:empty { display: none; }
+.cloud-warning { margin: 0; padding: 10px 14px; border-radius: 12px; background: #fff4e5; color: #7a3d02; font-weight: 700; line-height: 1.6; }
+.cloud-state { margin: 0; font-size: 17px; line-height: 1.7; color: #3b5470; }
+
+.cloud-order { width: 100%; display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid #d5e1ee; border-radius: 14px; background: #f7fafc; box-sizing: border-box; }
+.cloud-order strong { font-size: 26px; color: #0b3f6b; }
+.cloud-order span { font-size: 14px; color: #51677f; }
+.cloud-order p { margin: 4px 0 6px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
+
+.cloud-list { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.cloud-list button { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; border: 1px solid #c3d3e4; border-radius: 14px; background: #fff; color: #14365c; font: inherit; text-align: start; }
+.cloud-list svg { flex: none; width: 24px; height: 24px; color: #0b3f6b; }
+.cloud-list span { display: flex; flex-direction: column; }
+.cloud-list small { color: #51677f; }
+
+/* داخل البرنامج: قبل الانتهاء بثلاثة أيام. */
+.cloud-notice { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px; background: #fff4e5; color: #7a3d02; font-weight: 700; text-align: center; }
+.cloud-notice a { color: #0b3f6b; }
+
+@media (max-width: 700px) {
+  .cloud-scan { grid-template-columns: 1fr; justify-items: center; }
+  .cloud-qr { width: min(70vw, 260px); }
+}
+@media (max-width: 340px) { .cloud-plans { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .cloud-listening span { animation: none; } }
+.cloud-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cloud-pair .mp-button { font-size: 15px; }
+.mp-button:disabled { opacity: 0.5; }

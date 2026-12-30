@@ -17,7 +17,8 @@ const money = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
  * 48% = بعنا 48% مما بيع في أيام المقارنة حتى هذه الساعة، و120% = زدنا عليها 20%.
  */
 export function achievementPercent(gauge: Pick<GrowthGauge, "actual" | "baseline">): number | null {
-  if (gauge.baseline === null || gauge.baseline <= 0) return null;
+  // محل بلا مبيعات سابقة: الخادم لا يرسل القيمة أصلاً.
+  if (!gauge.baseline || gauge.baseline <= 0) return null;
   return Math.round((gauge.actual / gauge.baseline) * 100);
 }
 
@@ -74,7 +75,7 @@ function useAnimatedNumber(target: number, duration = ANIMATION_MS) {
 
 /** نسبة ما تحقق من مبيعات الأساس الكاملة (اليوم كله أو الوردية كلها)، كشريطي النظام القديم. */
 export function targetPercent(gauge: Pick<GrowthGauge, "actual" | "baselineFull">): number | null {
-  if (gauge.baselineFull === null || gauge.baselineFull <= 0) return null;
+  if (!gauge.baselineFull || gauge.baselineFull <= 0) return null;
   return Math.round((gauge.actual / gauge.baselineFull) * 100);
 }
 

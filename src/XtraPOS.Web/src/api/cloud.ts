@@ -1,0 +1,174 @@
+import { inBackground } from "../components/waitingActivity";
+import type { CurrentUser, DeviceSession } from "../types/setup";
+import { readFollowerDevice, type PreviousPoint } from "./centralHost";
+import { deviceHeaders, SetupClientError } from "./client";
+
+// «افتح محلك» (المالك 30 ديسمبر 2026): تسجيل محل سحابي برسالة واتساب. الخادم: CentralHost/CloudEndpoints.cs.
+
+export const cloudStartUrl = "/start";
+
+export interface CloudStatus {
+  /** التحقق والاشتراك يعملان. */
+  available: boolean;
+  /** إنشاء محلات جديدة متاح على الخادم. */
+  newShops: boolean;
+  pricePerDevice: number;
+  trialDays: number;
+  maxCount: number;
+}
+
+export interface CloudEntry {
+  id: string;
+  link: string;
+}
+
+export interface CloudOrder {
+  orderId: string;
+  number: number;
+  kind: "Month" | "Add";
+  points: number;
+  devices: number;
+  amount: number;
+}
+
+export interface CloudShop {
+  shopName: string;
+  state: "Creating" | "Trial" | "Active" | "Expired" | "Suspended";
+  until?: string | null;
+  daysLeft?: number | null;
+  cancelled: boolean;
+  points: number;
+  devices: number;
+  usedDevices: number;
+  order?: CloudOrder | null;
+}
+
+export interface CloudView {
+  status: "Pending" | "NoNumber" | "Verified";
+  phone?: string;
+  shopId?: string | null;
+  shop?: CloudShop | null;
+  /** محلات سجّل أصحابها هذا الرقم لموظف عندهم. */
+  staffOf?: { shopId: string; shopName: string }[];
+  transferText?: string | null;
+  cancelLink?: string | null;
+  receiptLink?: string | null;
+}
+
+export interface CloudOpened {
+  session?: DeviceSession;
+  user?: CurrentUser;
+  /** اكتمل عدد الأجهزة: يأخذ هذا الجهاز مكان واحد منها. */
+  full?: boolean;
+  points?: PreviousPoint[];
+  branches?: { branchId: string; branchName: string }[];
+}
+
+export interface CloudVendorShop {
+  accountId: string;
+  phone: string;
+  createdAt: string;
+  /** نقاط يعمل عليها جهاز الآن، من النقاط المسموحة. */
+  usedPoints: number;
+  lastSeenAt?: string | null;
+  shop: CloudShop;
+}
+
+export interface CloudVendorPage {
+  available: boolean;
+  canReply: boolean;
+  transferText?: string | null;
+  shops: CloudVendorShop[];
+}
+
+const entryKey = "vellpos-cloud-entry";
+const entryLifetimeMs = 60 * 60 * 1000;
+
+/** انتهت مهلة الدخول أو استُعمل: رسالة جديدة. */
+export class CloudEntryExpiredError extends SetupClientError {}
+
+export function savedCloudEntry(): CloudEntry | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(entryKey) ?? "null") as (CloudEntry & { at: number }) | null;
+    return saved?.id && saved.link && Date.now() - saved.at < entryLifetimeMs ? { id: saved.id, link: saved.link } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearCloudEntry(): void {
+  try {
+    localStorage.removeItem(entryKey);
+  } catch {
+    // بلا تخزين: لا شيء محفوظ أصلاً.
+  }
+}
+
+async function call<T>(url: string, body?: unknown, headers: HeadersInit = {}): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, body === undefined
+      ? { headers: { Accept: "application/json", ...headers }, cache: "no-store" }
+      : { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", ...headers }, body: JSON.stringify(body) });
+  } catch {
+    throw new SetupClientError("لا يوجد اتصال بالإنترنت. تأكد منه ثم أعد المحاولة.");
+  }
+  const answer = await response.json().catch(() => null) as (T & { message?: string }) | null;
+  if (response.ok && answer) return answer;
+  const message = answer?.message ?? "تعذر الوصول إلى VellPOS الآن. أعد المحاولة.";
+  throw response.status === 410 ? new CloudEntryExpiredError(message) : new SetupClientError(message);
+}
+
+export const cloudStatus = () => call<CloudStatus>("/api/cloud/status");
+
+export async function startCloudEntry(): Promise<CloudEntry> {
+  const { id, link } = await call<CloudEntry>("/api/cloud/entries", {});
+  try {
+    localStorage.setItem(entryKey, JSON.stringify({ id, link, at: Date.now() }));
+  } catch {
+    // بلا تخزين: يكتمل ما دامت الصفحة مفتوحة.
+  }
+  return { id, link };
+}
+
+/** ينتظر وصول الرسالة على الخادم ثوانيَ، فتتبدل الشاشة لحظة وصولها. */
+export const waitCloudEntry = (id: string) => inBackground(() => call<CloudView>(`/api/cloud/entries/${id}?wait=true`));
+
+export const createCloudShop = (id: string, shop: { shopName: string; points: number; devices: number; buy: boolean }) =>
+  call<CloudView>(`/api/cloud/entries/${id}/shop`, shop);
+
+export const orderCloud = (id: string, points: number, devices: number, add = false) =>
+  call<CloudView>(`/api/cloud/entries/${id}/order`, { points, devices, add });
+
+export interface CloudPoint {
+  branchId: string;
+  branchName: string;
+}
+
+export const cloudPoints = (id: string, rename?: { branchId: string; name: string }) =>
+  call<{ points: CloudPoint[] }>(`/api/cloud/entries/${id}/points`, rename).then((answer) => answer.points);
+
+/** جهاز في منتصف الشهر يُدفع عن الأيام الباقية (CloudRules.AddAmount). */
+export const cloudAddAmount = (price: number, added: number, daysLeft: number) =>
+  added <= 0 ? 0 : Math.min(price * added, Math.max(1, Math.ceil(price * added * Math.max(1, daysLeft) / 30)));
+
+export function openCloudShop(id: string, body: { platform: string; shopId?: string; branchId?: string; replaceDeviceId?: string }): Promise<CloudOpened> {
+  const linked = readFollowerDevice();
+  return call(`/api/cloud/entries/${id}/open`, body, linked ? deviceHeaders({ ...linked, follower: true }) : {});
+}
+
+/** null: الجهاز ليس لمحل سحابي، أو تعذر السؤال. */
+export async function cloudNotice(session: DeviceSession): Promise<{ state: CloudShop["state"]; daysLeft?: number | null; until?: string | null; waiting: boolean } | null> {
+  try {
+    const response = await inBackground(() => fetch("/api/cloud/notice", { headers: deviceHeaders({ ...session, follower: true }), cache: "no-store" }));
+    return response.status === 200 ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** تاريخ الخادم «2027-01-06» كما يقرأه الناس: 6/1/2027. */
+export function cloudDay(date: string | null | undefined): string {
+  const [year, month, day] = (date ?? "").split("-").map(Number);
+  return day ? `${day}/${month}/${year}` : "";
+}

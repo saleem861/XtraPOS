@@ -31,6 +31,7 @@ import {
 } from "../api/vendor";
 import { DateInput } from "./DateInput";
 import { formatDateTime } from "../dateFormat";
+import { VendorCloudShops } from "./VendorCloudShops";
 
 type View =
   | { kind: "loading" }
@@ -39,6 +40,7 @@ type View =
   | { kind: "new" }
   | { kind: "issued"; license: IssuedLicense; companyName: string }
   | { kind: "edit"; license: VendorLicense }
+  | { kind: "cloud" }
   | { kind: "events" };
 
 const emptyLicense: NewLicense = {
@@ -125,7 +127,10 @@ export function VendorApp() {
       <header className="vendor-bar">
         <h1>VellPOS — البائع</h1>
         <nav className="vendor-tabs">
-          <button type="button" className={view.kind === "events" ? "ghost-button" : "primary-button"} onClick={() => go({ kind: "licenses" })}>
+          <button type="button" className={view.kind === "cloud" ? "primary-button" : "ghost-button"} onClick={() => go({ kind: "cloud" })}>
+            المحلات الجديدة
+          </button>
+          <button type="button" className={view.kind === "events" || view.kind === "cloud" ? "ghost-button" : "primary-button"} onClick={() => go({ kind: "licenses" })}>
             التراخيص
           </button>
           <button type="button" className={view.kind === "events" ? "primary-button" : "ghost-button"} onClick={() => go({ kind: "events" })}>
@@ -159,6 +164,7 @@ export function VendorApp() {
       {view.kind === "edit" ? (
         <EditLicense license={view.license} onDone={() => go({ kind: "licenses" })} onError={fail} />
       ) : null}
+      {view.kind === "cloud" ? <VendorCloudShops onError={fail} /> : null}
       {view.kind === "events" ? <EventList onError={fail} /> : null}
     </main>
   );

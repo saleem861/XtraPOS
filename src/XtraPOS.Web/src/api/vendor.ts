@@ -75,7 +75,7 @@ async function message(response: Response, fallback: string): Promise<string> {
   }
 }
 
-async function send<T>(url: string, init: RequestInit, fallback: string): Promise<T> {
+export async function send<T>(url: string, init: RequestInit, fallback: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, { credentials: "same-origin", ...init });

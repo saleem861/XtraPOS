@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cameraAvailable } from "../scan/codeScanner";
+import { cloudStartUrl } from "../api/cloud";
 import { staffEntryUrl } from "../api/staffEntry";
 import { androidLinkTarget } from "../membership/androidApp";
 import { MembershipPhoneShell } from "./MembershipPhoneShell";
@@ -34,6 +35,7 @@ export function AndroidStartPage({ navigate = (url: string) => window.location.a
       <div className="mp-actions">
         <button type="button" className="mp-button" onClick={scan}>مسح الرمز</button>
         <button type="button" className="mp-button is-outline" onClick={() => navigate(staffEntryUrl)}>الدخول برسالة واتساب</button>
+        <button type="button" className="mp-button is-outline" onClick={() => navigate(cloudStartUrl)}>صاحب محل: افتح محلك</button>
         {onBack ? <button type="button" className="mp-button is-quiet" onClick={onBack}>رجوع</button> : null}
       </div>
       {scanning ? <CodeScannerOverlay onClose={() => setScanning(false)} onScan={scanned} /> : null}
