@@ -66,3 +66,39 @@ describe("ItemStockDialog quantity correction", () => {
     expect(screen.getByRole("status").textContent).toContain("صُحّحت الكمية");
   });
 });
+
+describe("ItemStockDialog item speed", () => {
+  const branch = (id: string, name: string, dailyDemand: number, onHand: number | null) => ({ branchId: id, branchName: name, dailyDemand, onHand });
+  const figures = (computedAt: string | null) => ({
+    canEditLeadTime: false,
+    figures: {
+      windowDays: 60, computedAt, isPackage: false, unitsPerPackage: 1, ownerItemNumber: "4032",
+      branches: [branch("b-shop", "المحل", 2.5, 20), branch("b-store", "المخزن", 0, 100), branch("b-low", "الثاني", 4, 1)],
+      total: { dailyDemand: 6.5, onHand: 121 },
+    },
+  }) as never;
+
+  it("shows daily and monthly speed and days of cover for each branch and the total", async () => {
+    const user = userEvent.setup();
+    const api = { ...catalog({ value: 5 }), loadReorder: vi.fn(async () => figures("2026-12-30T00:00:00Z")) };
+    render(<ItemStockDialog catalog={api} itemId="i1" onClose={() => {}} />);
+    await user.click(await screen.findByRole("tab", { name: "سرعة الصنف" }));
+    const cells = (name: string) => [...screen.getByText(name).closest("tr")!.querySelectorAll("td")].map((cell) => cell.textContent);
+    await screen.findByText("المجموع");
+    expect(cells("المحل")).toEqual(["المحل", "2.5", "75", "20", "8 يوم"]);
+    expect(cells("المخزن")).toEqual(["المخزن", "0", "0", "100", "—"]);
+    expect(cells("الثاني").at(-1)).toBe("أقل من يوم");
+    expect(cells("المجموع")).toEqual(["المجموع", "6.5", "195", "121", "18 يوم"]);
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("says when the speed was not calculated yet, and hides the tab where it is unavailable", async () => {
+    const api = { ...catalog({ value: 5 }), loadReorder: vi.fn(async () => figures(null)) };
+    const { unmount } = render(<ItemStockDialog catalog={api} itemId="i1" initialView="speed" onClose={() => {}} />);
+    expect(await screen.findByText("لم تُحسب سرعة هذا الصنف بعد.")).toBeTruthy();
+    unmount();
+    render(<ItemStockDialog catalog={catalog({ value: 5 })} itemId="i1" onClose={() => {}} />);
+    await screen.findByText("5");
+    expect(screen.queryByRole("tab", { name: "سرعة الصنف" })).toBeNull();
+  });
+});
