@@ -71,6 +71,22 @@ describe("CloudStartPage", () => {
     expect(readFollowerDevice()?.deviceId).toBe("d1");
   });
 
+  it("forgets a message sent from the wrong number and waits for another one", async () => {
+    let started = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => {
+      const path = String(input).split("?")[0];
+      if (path === "/api/cloud/status") return new Response(JSON.stringify({ available: true, newShops: true, pricePerDevice: 40, trialDays: 7, maxCount: 50 }));
+      if (path === "/api/cloud/entries") return new Response(JSON.stringify({ id: `e${++started}`, link }));
+      return new Response(JSON.stringify(path.endsWith("/e1") ? { status: "Verified", phone: "0590000001", shop: null, staffOf: [] } : { status: "Pending" }));
+    }));
+    render(<CloudStartPage mobile={null} />);
+    expect(await screen.findByText("0590000001")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "استخدام رقم آخر" }));
+    expect(await screen.findByRole("img", { name: /رمز QR/ })).toBeTruthy();
+    expect(started).toBe(2);
+    expect(localStorage.getItem("vellpos-cloud-entry")).toContain("e2");
+  });
+
   it("opens the owner's company for a registered employee instead of a new shop", async () => {
     const sent = serve({
       "/api/cloud/entries/e1": { status: "Verified", shop: null, staffOf: [{ shopId: "s9", shopName: "شركة ألف" }] },
