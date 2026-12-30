@@ -26,12 +26,15 @@ export function DeviceRenameScreen({
   context,
   onRenamed,
   onBack,
+  branch,
 }: {
   session: DeviceSession;
   currentName: string;
   context?: string;
   onRenamed: (name: string) => void;
   onBack: () => void;
+  /** محل سحابي: اسم الفرع بجانب اسم الجهاز، فهما اسمان (المالك 30 ديسمبر 2026). */
+  branch?: { name: string; onSave: (name: string) => Promise<unknown> };
 }) {
   const [savedName, setSavedName] = useState(currentName);
   const [name, setName] = useState(currentName);
@@ -92,13 +95,14 @@ export function DeviceRenameScreen({
 
   return (
     <section className="card settings-screen">
-      <ScreenHeader title="إعادة تسمية الجهاز" context={context} onBack={onBack} />
+      <ScreenHeader title={branch ? "اسم الفرع والجهاز" : "إعادة تسمية الجهاز"} context={context} onBack={onBack} />
+      {branch ? <BranchName branch={branch} /> : null}
       <form className="form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <p>
           الاسم الحالي: <strong data-testid="device-current-name">{savedName || "—"}</strong>
         </p>
         <label className="field">
-          <span>الاسم الجديد</span>
+          <span>{branch ? "اسم هذا الجهاز (نقطة البيع)" : "الاسم الجديد"}</span>
           <input
             value={name}
             onChange={(event) => {
@@ -125,5 +129,28 @@ export function DeviceRenameScreen({
         <button className="ghost-button" type="button" onClick={onBack}>رجوع</button>
       </form>
     </section>
+  );
+}
+
+/** الاسم الذي يظهر عند ربط جهاز جديد، وفي التقارير. */
+function BranchName({ branch }: { branch: { name: string; onSave: (name: string) => Promise<unknown> } }) {
+  const [name, setName] = useState(branch.name);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const clean = name.trim();
+  return (
+    <form className="form" onSubmit={(event) => {
+      event.preventDefault();
+      setSaving(true);
+      setError("");
+      branch.onSave(clean).catch((caught: unknown) => { setError(errorText(caught, "تعذر حفظ الاسم.")); setSaving(false); });
+    }}>
+      <label className="field">
+        <span>اسم الفرع</span>
+        <input value={name} maxLength={80} autoComplete="off" disabled={saving} onChange={(event) => setName(event.target.value)} />
+      </label>
+      {error ? <p className="form-error">{error}</p> : null}
+      <button className="primary-button" type="submit" disabled={saving || clean.length < 2 || clean === branch.name}>{saving ? "جارٍ الحفظ…" : "حفظ اسم الفرع"}</button>
+    </form>
   );
 }

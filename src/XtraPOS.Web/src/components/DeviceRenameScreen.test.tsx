@@ -25,6 +25,19 @@ function reply(status: number, body: unknown) {
 }
 
 describe("DeviceRenameScreen", () => {
+  it("names the branch beside the device in a cloud shop", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => reply(200, { name: "نقطة 1", available: true, message: null })));
+    const onSave = vi.fn(() => Promise.resolve());
+    const user = userEvent.setup();
+    render(<DeviceRenameScreen session={session} currentName="نقطة 1" onRenamed={() => undefined} onBack={() => undefined} branch={{ name: "الفرع الرئيسي", onSave }} />);
+    const save = screen.getByRole("button", { name: "حفظ اسم الفرع" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await user.clear(screen.getByLabelText("اسم الفرع"));
+    await user.type(screen.getByLabelText("اسم الفرع"), "الفرع الأول");
+    await user.click(save);
+    expect(onSave).toHaveBeenCalledWith("الفرع الأول");
+  });
+
   it("checks the name is free before saving, blocks a taken name, and saves a free one", async () => {
     const calls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {

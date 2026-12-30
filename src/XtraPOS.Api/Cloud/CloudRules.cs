@@ -37,20 +37,20 @@ public static class CloudRules
 
     public static string? CountsProblem(int points, int devices) =>
         points is < 1 or > MaxDevices || devices is < 1 or > MaxDevices ? $"العدد من 1 إلى {MaxDevices}."
-        : devices < points ? "كل نقطة تحتاج جهازاً واحداً على الأقل."
+        : devices < points ? "كل فرع يحتاج جهازاً واحداً على الأقل."
         : null;
 
     /// <summary>أسماء نقاط البيع كما كتبها المشتري عند التسجيل. الاسم لا يتكرر.</summary>
     public static string? PointNamesProblem(IReadOnlyList<string>? names) =>
         names is null ? null
-        : names.Count > MaxDevices || names.Any(name => ShopName(name) is null) ? "اكتب اسم نقطة البيع (حرفان على الأقل)."
-        : names.Select(ShopName).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() < names.Count ? "لكل نقطة بيع اسم مختلف."
+        : names.Count > MaxDevices || names.Any(name => ShopName(name) is null) ? "اكتب اسم الفرع (حرفان على الأقل)."
+        : names.Select(ShopName).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() < names.Count ? "لكل فرع اسم مختلف."
         : null;
 
     /// <summary>تعديل صاحب الموقع. مدفوع بلا تاريخ نهاية: نسخة دائمة. التاريخ الماضي مسموح: به يوقف المحل الآن.</summary>
     public static string? EditProblem(CloudShopEdit edit, int currentPoints, int usedDevices) =>
         CountsProblem(edit.Points, edit.Devices)
-        ?? (edit.Points < currentPoints ? $"المحل فيه {currentPoints} نقاط، ولا تُقلَّل من هنا."
+        ?? (edit.Points < currentPoints ? $"المحل فيه {currentPoints} فروع، ولا تُقلَّل من هنا."
         : edit.Devices < usedDevices ? $"يعمل في المحل {usedDevices} أجهزة. افصل جهازاً أولاً ثم قلّل العدد."
         : edit.Until is not DateOnly until ? (edit.Paid ? null : "اختر تاريخ نهاية التجربة.")
         : until.Year is < 2020 or > 2100 ? "تاريخ النهاية غير صحيح."

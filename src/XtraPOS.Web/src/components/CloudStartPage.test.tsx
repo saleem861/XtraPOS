@@ -57,12 +57,12 @@ describe("CloudStartPage", () => {
     await userEvent.type(await screen.findByLabelText("اسم المحل"), "بقالة النور");
     const start = () => screen.getByRole("button", { name: "ابدأ التجربة" }) as HTMLButtonElement;
     expect(start().disabled).toBe(true);
-    await userEvent.type(screen.getByLabelText("اسم نقطة البيع"), "المخزن");
-    await userEvent.click(screen.getByRole("button", { name: "زيادة نقاط البيع أو التوزيع" }));
+    await userEvent.type(screen.getByLabelText("اسم الفرع"), "المخزن");
+    await userEvent.click(screen.getByRole("button", { name: "زيادة الفروع أو المخازن" }));
     expect(screen.getByRole("radio", { name: /80 شيكل/ })).toBeTruthy();
     await userEvent.click(start());
     // أكثر من جهاز مع التجربة: يعرف حدودها أولاً.
-    expect(screen.getByRole("alertdialog").textContent).toContain("النسخة المجانية تعمل على جهاز واحد ونقطة بيع واحدة");
+    expect(screen.getByRole("alertdialog").textContent).toContain("النسخة المجانية تعمل على جهاز واحد في فرع واحد");
     expect(sent["/api/cloud/entries/e1/shop"]).toBeUndefined();
     await userEvent.click(screen.getByRole("button", { name: "أكمل مجاناً بجهاز واحد" }));
     await userEvent.click(await screen.findByRole("button", { name: "افتح المحل على هذا الجهاز" }));
@@ -92,8 +92,8 @@ describe("CloudStartPage", () => {
     });
     render(<CloudStartPage mobile={null} />);
     await userEvent.click(await screen.findByRole("button", { name: "إضافة جهاز أو فرع" }));
-    expect((screen.getByRole("button", { name: "إنقاص الأجهزة العاملة" }) as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة العاملة" }));
+    expect((screen.getByRole("button", { name: "إنقاص الأجهزة (نقاط البيع)" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة (نقاط البيع)" }));
     await userEvent.click(screen.getByRole("button", { name: "إضافة: 20 شيكل" }));
     expect(await screen.findByText(/طلب رقم 7/)).toBeTruthy();
     expect(sent["/api/cloud/entries/e1/order"]).toEqual({ points: 1, devices: 3, add: true, shopId: "s1" });
@@ -133,7 +133,7 @@ describe("CloudAccountButton", () => {
     render(<CloudAccountButton session={session as never} />);
     await userEvent.click(await screen.findByRole("button", { name: "تفعيل الاشتراك" }));
     await userEvent.click(await screen.findByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
-    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة العاملة" }));
+    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة (نقاط البيع)" }));
     await userEvent.click(screen.getByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
     expect((await screen.findByRole("status", { name: "الخدمة المدفوعة" })).textContent).toContain("معك 24 ساعة لتحويل 80 شيكل إلى حساب التجربة");
     expect(sent["/api/cloud/account/order"]).toEqual({ points: 1, devices: 2, add: false });

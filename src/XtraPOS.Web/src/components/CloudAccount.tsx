@@ -62,7 +62,7 @@ function CloudAccountPanel({ session, onClose }: { session: DeviceSession; onClo
   const problem = error ? <p className="cloud-error" role="alert">{error}</p> : null;
   const shop = info?.shop;
   const permanent = shop?.state === "Active" && !shop.until;
-  const title = form === "add" ? "إضافة أجهزة أو نقاط" : form === "pay" ? shop?.state === "Active" ? "تجديد الاشتراك" : "الخدمة المدفوعة" : "اشتراكي";
+  const title = form === "add" ? "إضافة أجهزة أو فروع" : form === "pay" ? shop?.state === "Active" ? "تجديد الاشتراك" : "الخدمة المدفوعة" : "اشتراكي";
   return createPortal(
     <div className="cloud-ask cloud-page">
       <section role="dialog" aria-modal="true" aria-label={title} dir="rtl">
@@ -81,7 +81,7 @@ function CloudAccountPanel({ session, onClose }: { session: DeviceSession; onClo
             {permanent ? <p className="cloud-hint">اشتراكك دائم ولا يحتاج تجديداً. لإضافة جهاز راسلنا على واتساب.</p> : (
               <div className="mp-actions">
                 {shop.claim ? null : <button className={shop.state === "Active" ? "mp-button is-outline" : "mp-button"} type="button" onClick={() => setForm("pay")}>{shop.state === "Active" ? "تجديد الاشتراك" : "تفعيل الخدمة المدفوعة"}</button>}
-                <button className="mp-button is-outline" type="button" onClick={() => setForm(shop.state === "Active" ? "add" : "pay")}>إضافة أجهزة أو نقاط</button>
+                <button className="mp-button is-outline" type="button" onClick={() => setForm(shop.state === "Active" ? "add" : "pay")}>إضافة أجهزة أو فروع</button>
                 {info.cancelLink && !shop.cancelled ? <a className="mp-button is-quiet" href={info.cancelLink} target="_blank" rel="noreferrer">إلغاء الاشتراك برسالة واتساب</a> : null}
               </div>
             )}

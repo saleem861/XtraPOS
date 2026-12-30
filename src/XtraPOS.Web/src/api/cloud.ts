@@ -164,6 +164,10 @@ export const createCloudShop = (id: string, shop: { shopName: string; pointNames
 export const orderCloud = (id: string, points: number, devices: number, add = false, shopId?: string | null) =>
   call<CloudView>(`/api/cloud/entries/${id}/order`, { points, devices, add, shopId });
 
+/** اسم الفرع الذي يعمل عليه هذا الجهاز. */
+export const renameCloudBranch = (session: DeviceSession, name: string) =>
+  call<CloudAccountInfo>("/api/cloud/account/branch", { branchId: session.branchId, name }, deviceHeaders({ ...session, follower: true }));
+
 /** «اشتراكي» من داخل البرنامج: مدير المحل على جهازه. */
 export interface CloudAccountInfo {
   shop: CloudShop;

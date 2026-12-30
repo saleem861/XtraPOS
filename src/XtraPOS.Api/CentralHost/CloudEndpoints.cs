@@ -63,6 +63,12 @@ public static partial class CentralHostEndpoints
         group.MapGet("/account", (HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudAccountAsync(http, cloud, Task.FromResult, cancellationToken));
         group.MapPost("/account/order", (CloudShopBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
             CloudAccountAsync(http, cloud, account => cloud.OrderAsync(account, body.Points, body.Devices, AddressOf(http), cancellationToken, body.Add), cancellationToken));
+        group.MapPost("/account/branch", (CloudPointBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+            CloudAccountAsync(http, cloud, async account =>
+            {
+                await cloud.RenameBranchOfDeviceAsync(account, Guid.Parse(http.Request.Headers["X-Device-Id"].ToString()), body.Name, cancellationToken);
+                return account;
+            }, cancellationToken));
         group.MapGet("/entries/{id:guid}/points", (Guid id, Guid? shopId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, shopId, null, http, cloud, cancellationToken));
         group.MapPost("/entries/{id:guid}/points", (Guid id, CloudPointBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, body.ShopId, body, http, cloud, cancellationToken));
         group.MapGet("/notice", CloudNoticeAsync);
@@ -292,7 +298,8 @@ public static partial class CentralHostEndpoints
                     }
                 }
 
-                var branch = branches.Count == 1 ? branches[0] : branches.FirstOrDefault(item => item.BranchId == (replaced?.BranchId ?? body?.BranchId));
+                // يُسأل عن الفرع دائماً، ولو كان واحداً (المالك 30 ديسمبر 2026).
+                var branch = branches.FirstOrDefault(item => item.BranchId == (replaced?.BranchId ?? body?.BranchId));
                 if (branch is null)
                 {
                     return Results.Ok(new { branches = branches.Select(item => new { branchId = item.BranchId, branchName = item.BranchName }).ToArray() });

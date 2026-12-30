@@ -22,7 +22,7 @@ import {
 } from "../api/cloud";
 import { mobilePlatform, type MobilePlatform } from "../centralHost/mobile";
 import { saveSignedIn } from "../offline/offlineLogin";
-import { CloudOrderForm, CloudPayment, Counts, devicesText, pointsText, stateText } from "./CloudParts";
+import { CloudOrderForm, CloudPayment, Counts, devicesText, branchesText, stateText } from "./CloudParts";
 import { MembershipPhoneShell, type MembershipTone } from "./MembershipPhoneShell";
 import "./cloudStart.css";
 
@@ -53,7 +53,7 @@ function pick(view: CloudView, shopId = view.shopId): CloudView {
 const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 /**
  * «افتح محلك» (المالك 30 ديسمبر 2026): رقم الهاتف وحده برسالة واتساب. الهاتف زر يفتح واتساب، والحاسوب رمز QR.
- * بعد وصول الرسالة: عدد النقاط والأجهزة، ثم تجربة أو اشتراك، ثم يعمل هذا الجهاز على المحل. ومن له محل يفتحه أو يجدد أو يلغي من هنا.
+ * بعد وصول الرسالة: عدد الأجهزة والفروع، ثم تجربة أو اشتراك، ثم يعمل هذا الجهاز على المحل. ومن له محل يفتحه أو يجدد أو يلغي من هنا.
  */
 export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: string) => window.location.assign(url) }: {
   mobile?: MobilePlatform;
@@ -378,6 +378,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   if (step.kind === "branches") {
     return (
       <Shell tone="info" title="أين يعمل هذا الجهاز؟">
+        <p className="mp-text">يبيع هذا الجهاز من بضاعة المكان الذي تختاره.</p>
         {problem}
         <div className="cloud-list">
           {step.branches.map((branch) => (
@@ -387,6 +388,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
             </button>
           ))}
         </div>
+        <div className="mp-actions"><button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: step.shopId ? "staff" : "shop", entry: step.entry, view: step.view }); }}>رجوع</button></div>
       </Shell>
     );
   }
@@ -440,7 +442,7 @@ function Setup({ status, problem, onCreate, onBack }: {
   const [shopName, setShopName] = useState("");
   const [buy, setBuy] = useState(false);
   const [names, setNames] = useState<string[]>([]);
-  /** اختار التجربة وعنده أكثر من جهاز أو نقطة: يعرف حدودها قبل أن يبدأ. */
+  /** اختار التجربة وعنده أكثر من جهاز أو فرع: يعرف حدودها قبل أن يبدأ. */
   const [asking, setAsking] = useState(false);
   return (
     <Shell tone="success" title={onBack ? "محل جديد" : "تم التحقق من رقمك"}>
@@ -463,14 +465,14 @@ function Setup({ status, problem, onCreate, onBack }: {
             <>
               {shown.map((name, index) => (
                 <label key={index} className="cloud-field">
-                  <span>{shown.length > 1 ? `اسم نقطة البيع ${index + 1}` : "اسم نقطة البيع"}</span>
+                  <span>{shown.length > 1 ? `اسم الفرع ${index + 1}` : "اسم الفرع"}</span>
                   <input value={name} maxLength={80} placeholder={index === 0 ? "مثل: الفرع الرئيسي" : "مثل: المخزن"} onChange={(event) => setNames(Object.assign([...names], { [index]: event.target.value }))} />
                 </label>
               ))}
               <div className="cloud-plans" role="radiogroup" aria-label="طريقة البدء">
                 <button type="button" role="radio" aria-checked={!buy} onClick={() => setBuy(false)}>
                   <strong>تجربة {status.trialDays} أيام</strong>
-                  <span>مجاناً، بجهاز واحد ونقطة واحدة</span>
+                  <span>مجاناً، بجهاز واحد وفرع واحد</span>
                 </button>
                 <button type="button" role="radio" aria-checked={buy} onClick={() => setBuy(true)}>
                   <strong>{amount} شيكل في الشهر</strong>
@@ -489,8 +491,8 @@ function Setup({ status, problem, onCreate, onBack }: {
               {asking ? (
                 <div className="cloud-ask">
                   <section role="alertdialog" aria-modal="true" aria-label="حدود النسخة المجانية">
-                    <h2>النسخة المجانية تعمل على جهاز واحد ونقطة بيع واحدة</h2>
-                    <p>طلبك: {devicesText(devices)}، {pointsText(points)}. يعمل كله بالخدمة المدفوعة: {amount} شيكل في الشهر.</p>
+                    <h2>النسخة المجانية تعمل على جهاز واحد في فرع واحد</h2>
+                    <p>طلبك: {devicesText(devices)}، {branchesText(points)}. يعمل كله بالخدمة المدفوعة: {amount} شيكل في الشهر.</p>
                     <button className="mp-button" type="button" autoFocus onClick={() => { setAsking(false); setBuy(true); if (points === 1) create(true); }}>{points > 1 ? "اختيار الخدمة المدفوعة" : "تفعيل الخدمة المدفوعة"}</button>
                     <button className="mp-button is-outline" type="button" onClick={() => { setAsking(false); create(false); }}>أكمل مجاناً بجهاز واحد</button>
                     <button className="mp-button is-quiet" type="button" onClick={() => setAsking(false)}>رجوع</button>

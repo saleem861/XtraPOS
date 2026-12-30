@@ -104,7 +104,7 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
             "Suspended" => "موقوف",
             _ => view.Until is DateOnly until ? $"يعمل حتى {CloudRules.Day(until)}" : "يعمل",
         };
-        var text = $"{view.ShopName}: {state}{(view.Cancelled ? " (أُلغي التجديد)" : "")}.\nالنقاط {view.Points}، الأجهزة {view.UsedDevices} من {view.Devices}.";
+        var text = $"{view.ShopName}: {state}{(view.Cancelled ? " (أُلغي التجديد)" : "")}.\nالفروع {view.Points}، الأجهزة {view.UsedDevices} من {view.Devices}.";
         return view.Order is null && view.Claim is null ? text : $"{text}\n\n{await OrderTextAsync(account, cancellationToken)}";
     }
 
@@ -117,7 +117,7 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
                 + $"معك 24 ساعة لتحويل {CloudRules.Money(account.View.Claim!.Amount)} شيكل{(transfer is null ? ". سنرسل لك طريقة الدفع هنا." : $" {transfer}")}";
         }
 
-        return $"طلب اشتراك رقم {order.Number}: {CloudRules.Money(order.Amount)} شيكل {(order.Kind == "Add" ? $"عن الأيام الباقية حتى {CloudRules.Day(account.View.Until!.Value)}، ليصبح المحل على" : "عن شهر:")} {order.Devices} أجهزة و{order.Points} نقاط.\n"
+        return $"طلب اشتراك رقم {order.Number}: {CloudRules.Money(order.Amount)} شيكل {(order.Kind == "Add" ? $"عن الأيام الباقية حتى {CloudRules.Day(account.View.Until!.Value)}، ليصبح المحل على" : "عن شهر:")} {order.Devices} أجهزة و{order.Points} فروع.\n"
             + (transfer is null ? "سنرسل لك طريقة الدفع هنا." : $"{transfer}\nأرسل صورة إشعار التحويل هنا، ويُفعَّل الاشتراك عند وصول المبلغ.");
     }
 }
