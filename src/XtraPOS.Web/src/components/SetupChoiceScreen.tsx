@@ -1,6 +1,7 @@
-import { Building2, CreditCard, MonitorSmartphone, Network } from "lucide-react";
+import { Building2, CreditCard, MonitorSmartphone, Network, Store } from "lucide-react";
 import { markCustomerPhone } from "../membership/customerApp";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { cloudStartUrl, cloudStatus } from "../api/cloud";
 import type { LocalBranchConfiguration } from "../setup/branchAgentLocal";
 import { ScreenHeader } from "./ScreenHeader";
 
@@ -36,6 +37,14 @@ export function SetupChoiceScreen({
 }: SetupChoiceScreenProps) {
   const [selected, setSelected] = useState<SetupChoice | "">("");
   const [showChoices, setShowChoices] = useState(false);
+  const [cloudSignup, setCloudSignup] = useState(false);
+
+  // محل جديد: على الموقع العام فقط. برنامج الفرع لا يعرف هذا العنوان فيبقى الزر مخفياً.
+  useEffect(() => {
+    let alive = true;
+    void cloudStatus().then((status) => { if (alive) setCloudSignup(status.available && status.newShops); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
 
   function start() {
     if (selected === "independent") onIndependent();
@@ -101,6 +110,12 @@ export function SetupChoiceScreen({
             عرض تفاصيل الجهاز المُعد
           </button>
         </div>
+      ) : null}
+      {cloudSignup ? (
+        <a className="primary-button setup-cloud-start" href={cloudStartUrl}>
+          <Store aria-hidden="true" />
+          افتح محلك الآن برسالة واتساب
+        </a>
       ) : null}
       <div className="setup-choice-grid">
         {choices.map((choice) => {

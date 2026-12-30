@@ -20,8 +20,12 @@ public static class BranchAccessGrant
                   WHERE access.UserID = users.UserID AND access.BranchID = branch.BranchID);
         """;
 
+    /// <summary>شركة سحابية: صاحبها يحدد فرع كل موظف أو مخزنه (المالك 30 ديسمبر 2026)، فلا تُمنح الفروع كلها للجميع.</summary>
+    public static bool ChosenByOwner(SqlConnection connection) => Data.CentralDatabase.IsCustomerName(connection.Database);
+
     public static async Task ApplyAsync(SqlConnection connection, SqlTransaction? transaction, CancellationToken cancellationToken)
     {
+        if (ChosenByOwner(connection)) return;
         await using var command = new SqlCommand(InsertMissingSql, connection, transaction);
         await command.ExecuteNonQueryAsync(cancellationToken);
     }

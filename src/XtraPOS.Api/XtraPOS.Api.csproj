@@ -549,6 +549,12 @@
     <EmbeddedResource Include="Data\Central\Migrations\040_CentralInventoryRelay.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.040_CentralInventoryRelay.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Cloud\CloudSeed.sql">
+      <LogicalName>XtraPOS.Api.Cloud.CloudSeed.sql</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\007_CloudAccounts.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.007_CloudAccounts.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\006_WhatsAppInboxReplies.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.006_WhatsAppInboxReplies.sql</LogicalName>
     </EmbeddedResource>

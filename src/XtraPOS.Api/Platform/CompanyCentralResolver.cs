@@ -19,6 +19,7 @@ public sealed record CompanyCentral(Guid CompanyId, string CompanyName, int MaxD
 public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProtectionProvider protection)
 {
     public const string LicenseStopped = "انتهى الترخيص. تواصل مع مزوّد الخدمة.";
+    public const string CloudStopped = "انتهى اشتراك المحل. جدّده برسالة واتساب من app.vellpos.com/start، وبياناتك محفوظة.";
     public const string DeviceStopped = "أوقف مزوّد الخدمة هذا الجهاز. تواصل معه.";
     public const string NotCentral = "ترخيص هذه الشركة «فرع مستقل»، ولا يشمل الموبايل.";
     public const string UnknownJoinCode = "رمز الشركة غير صحيح أو جُدِّد. اطلب الرمز الحالي من مدير الشركة.";
@@ -32,6 +33,9 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
 
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
     private static readonly ConcurrentDictionary<Guid, (CompanyCentral? Company, string? Problem, DateTime ExpiresAt)> DeviceCache = new();
+
+    /// <summary>بعد تأكيد الدفع: الجهاز الذي رُفض لانتهاء الاشتراك يعود فوراً، لا بعد دقيقة.</summary>
+    public static void ForgetDevices() => DeviceCache.Clear();
 
     public bool Enabled => platform.IsConfigured;
 
@@ -684,7 +688,11 @@ public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProte
         var kind = reader.GetString(2);
         DateOnly? expires = reader.IsDBNull(4) ? null : DateOnly.FromDateTime(reader.GetDateTime(4));
         var suspended = !reader.IsDBNull(5);
-        if (suspended || (expires is DateOnly date && date < DateOnly.FromDateTime(DateTime.UtcNow))) return (null, LicenseStopped);
+        if (suspended || (expires is DateOnly date && date < DateOnly.FromDateTime(DateTime.UtcNow))) 
+        {
+            var database = reader.IsDBNull(8) ? null : reader.GetString(8);
+            return (null, CentralDatabase.IsCustomerName(database) ? CloudStopped : LicenseStopped);
+        }
         if (!reader.GetBoolean(11)) return (null, DeviceStopped);
         if (kind != PlatformRules.KindCentral || reader.IsDBNull(6) || reader.IsDBNull(8)) return (null, NotCentral);
 

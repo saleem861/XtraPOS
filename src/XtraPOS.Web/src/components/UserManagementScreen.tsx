@@ -31,7 +31,8 @@ function emptyDraft(catalog: UserAdminCatalog | null): UserDraft {
     username: "",
     mobilePhone: "",
     roleCode: "User",
-    branchIds: catalog?.branches.map((branch) => branch.branchId) ?? [],
+    // محل سحابي بأكثر من فرع: صاحبه يختار فرع الموظف بنفسه.
+    branchIds: catalog?.chooseBranches && catalog.branches.length > 1 ? [] : catalog?.branches.map((branch) => branch.branchId) ?? [],
     isActive: true,
     passwordMode: "auto",
     password: "",
@@ -621,7 +622,17 @@ function UserPanel({
                     {distinctBy(catalog?.roles, (role) => role.roleCode).map((role) => <option key={role.roleCode} value={role.roleCode}>{role.roleName}</option>)}
                   </select>
                 </label>
-                <p>المستخدم الجديد يحصل على صلاحية كل الفروع الحالية، وأي فرع أو جهاز يُعد لاحقاً يمنح كل المستخدمين النشطين نفس الصلاحية عليه.</p>
+                {catalog?.chooseBranches ? (
+                  <fieldset>
+                    <legend>يعمل في</legend>
+                    {catalog.branches.map((branch) => (
+                      <label className="check-line" key={branch.branchId}>
+                        <input type="checkbox" checked={draft.branchIds.includes(branch.branchId)} onChange={() => onToggleBranch(branch.branchId)} />
+                        {branch.branchName}
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : <p>المستخدم الجديد يحصل على صلاحية كل الفروع الحالية، وأي فرع أو جهاز يُعد لاحقاً يمنح كل المستخدمين النشطين نفس الصلاحية عليه.</p>}
                 <label className="check-line">
                   <input type="checkbox" checked={draft.isActive} onChange={(event) => onDraft({ ...draft, isActive: event.target.checked })} />
                   فعال

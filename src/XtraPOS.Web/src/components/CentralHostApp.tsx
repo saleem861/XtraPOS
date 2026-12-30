@@ -52,6 +52,7 @@ import { OnlineRequiredHost } from "../offline/onlineRequired";
 import { useFollowerOffline } from "../offline/useFollowerOffline";
 import { RECONNECT_LOGIN_MESSAGE, useFollowerReconnect } from "../offline/useFollowerReconnect";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { CloudNoticeBar, isAdmin } from "./CloudNotice";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
@@ -279,6 +280,7 @@ export function CentralHostApp({
       </header>
       {followerSession ? <FollowerOfflineStrip lastSyncAt={lastSyncAt} signedIn={signedIn} /> : null}
       <GlobalWaiting />
+      {view.kind === "home" && isAdmin(view.user) ? <CloudNoticeBar session={view.session} /> : null}
       {followerSession ? <OnlineRequiredHost /> : null}
       <main className="workspace">
         {view.kind === "loading" ? <StatusScreen title="VellPOS" message="جاري الاتصال بالمركز" /> : null}

@@ -1832,6 +1832,14 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   padding: 8px 12px;
 }
 
+.user-form .check-line input {
+  flex: 0 0 24px;
+  width: 24px;
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -9600,3 +9608,23 @@ html.is-phone .customer-whatsapp-button { width: 100%; height: 48px; }
 .whatsapp-inbox-who { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .whatsapp-inbox-who time { margin-inline-start: auto; color: #64748b; font-size: 0.85em; }
 .whatsapp-inbox-list p { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* «المحلات الجديدة» في صفحة البائع: من سجّل برسالة واتساب. */
+.vendor-cloud-transfer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.vendor-cloud-transfer p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.vendor-cloud-transfer .field { flex: 1 1 100%; }
+.vendor-cloud-transfer textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; }
+.vendor-cloud-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+.vendor-cloud-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
+.vendor-cloud-card header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.vendor-cloud-card header strong { font-size: 18px; overflow-wrap: anywhere; }
+.vendor-cloud-state { padding: 3px 10px; border-radius: 999px; background: #eaf2fa; color: #0b3f6b; font-size: 14px; font-weight: 700; }
+.vendor-cloud-state.is-active { background: #e6f6ee; color: #0d5c3a; }
+.vendor-cloud-state.is-expired, .vendor-cloud-state.is-suspended { background: #fff4e5; color: #7a3d02; }
+.vendor-cloud-card dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 0; }
+.vendor-cloud-card dt { font-size: 13px; color: var(--muted); }
+.vendor-cloud-card dd { margin: 0; font-weight: 700; text-align: start; }
+.vendor-cloud-order { display: flex; flex-direction: column; gap: 10px; margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
+.vendor-cloud-order p { margin: 0; }
+.setup-cloud-start { display: inline-flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none; }
+.setup-cloud-start svg { width: 22px; height: 22px; }
+.cloud-login-link { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }

@@ -69,21 +69,24 @@ public static partial class CentralHostEndpoints
         var resolver = http.RequestServices.GetRequiredService<CompanyCentralResolver>();
         var pairings = http.RequestServices.GetRequiredService<CentralHostPairings>();
         var failed = false;
-        var found = new List<object>();
-        foreach (var company in await resolver.CentralCompaniesAsync(cancellationToken))
+        var companies = await resolver.CentralCompaniesAsync(cancellationToken);
+        var answers = new object?[companies.Count];
+        // الشركات كثيرة بعد التسجيل السحابي: تُسأل معاً، والجواب بترتيبها.
+        await Parallel.ForAsync(0, companies.Count, new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = cancellationToken }, async (index, cancellationToken) =>
         {
+            var company = companies[index];
             try
             {
                 await using var central = new SqlConnection(
                     new SqlConnectionStringBuilder(company.Central.BuildConnectionString(company.Central.DatabaseName)) { ConnectTimeout = 6 }.ConnectionString);
                 await central.OpenAsync(cancellationToken);
-                if (await StaffPhones.FindAsync(central, phone, cancellationToken) is not { } userId) continue;
+                if (await StaffPhones.FindAsync(central, phone, cancellationToken) is not { } userId) return;
                 var admin = (await CentralHostIdentity.PermissionsAsync(central, userId, cancellationToken))
                     .Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
                 var branches = await CentralHostIdentity.BranchesForAsync(central, userId, admin, cancellationToken);
-                if (branches.Count == 0) continue;
+                if (branches.Count == 0) return;
                 var nextPosNumber = await CentralHostIdentity.SuggestPosNumberAsync(central, cancellationToken);
-                found.Add(new
+                answers[index] = new
                 {
                     companyName = company.CompanyName,
                     joinCode = CompanyCentralResolver.IssueFollowerTicket(company.CompanyId),
@@ -96,13 +99,14 @@ public static partial class CentralHostEndpoints
                         branchName = branch.BranchName,
                         businessName = branch.BusinessDisplayName ?? branch.BusinessName,
                     }).ToArray(),
-                });
+                };
             }
             catch (SqlException)
             {
                 failed = true;
             }
-        }
+        });
+        var found = answers.OfType<object>().ToList();
 
         // مركز لم يرد وقد يكون موظفه هذا: يُعاد السؤال بدل «الرقم غير مسجل».
         if (found.Count == 0 && failed) throw new CentralHostException(CentralHostIdentity.CentralUnavailable, StatusCodes.Status503ServiceUnavailable);
@@ -145,7 +149,11 @@ public static partial class CentralHostEndpoints
                 return Problem("يجب تغيير كلمة المرور أولاً من جهاز الفرع، ثم الدخول من الموبايل.", StatusCodes.Status409Conflict);
             }
 
-            if (permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal))
+            // صاحب المحل السحابي سجّل برقمه بلا كلمة مرور: رسالته من رقمه هي دخوله.
+            var company = await identity.CurrentCompanyAsync(cancellationToken);
+            var cloudOwner = company is not null
+                && await http.RequestServices.GetRequiredService<XtraPOS.Api.Cloud.CloudService>().IsOwnerAsync(phone, user.UserId, company.CompanyId, cancellationToken);
+            if (!cloudOwner && permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal))
             {
                 if (string.IsNullOrEmpty(body!.Password)) return Results.Ok(new { passwordNeeded = true });
                 var key = CentralHostThrottle.Key(user.Username, http.Connection.RemoteIpAddress?.ToString());

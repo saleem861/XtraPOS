@@ -14,6 +14,9 @@ describe("SalesGrowthGauges", () => {
     expect(growthText(null)).toBe("—");
     expect(achievementPercent({ actual: 480, baseline: 1000 })).toBe(48);
     expect(achievementPercent({ actual: 500, baseline: null })).toBeNull();
+    // محل جديد: الخادم لا يرسل القيمة، فلا يظهر NaN%.
+    expect(achievementPercent({ actual: 10 } as never)).toBeNull();
+    expect(targetPercent({ actual: 10 } as never)).toBeNull();
     expect(targetPercent({ actual: 899, baselineFull: 1897 })).toBe(47);
     expect(growthTone(120)).toBe("up");
     expect(growthTone(95)).toBe("near");

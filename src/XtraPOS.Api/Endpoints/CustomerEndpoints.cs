@@ -355,10 +355,17 @@ public static class CustomerEndpoints
     }
 
     // رسائل واتساب الواردة لرقم VellPOS: للمدير (إدارة الزبائن أو إدارة النظام).
+    /// <summary>رقم VellPOS واحد لكل الشركات وصندوقه لمالكه: مدير شركة سحابية لا يقرأ رسائل غيره.</summary>
+    private static bool CloudFollower => XtraPOS.Api.Data.CentralDatabase.IsCustomerName(XtraPOS.Api.CentralHost.CentralFollowerRoute.Current?.DatabaseName);
+
+    private static IResult CloudInboxHidden() =>
+        Results.Json(new { message = "رسائل واتساب غير متاحة في هذا الاشتراك." }, statusCode: StatusCodes.Status403Forbidden);
+
     private static async Task<IResult> WhatsAppInboxAsync(HttpContext http, AuthService auth, PermissionService permissions, XtraPOS.Api.Setup.BranchAgentWorker agent, CancellationToken cancellationToken)
     {
         var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
         if (caller.Result is not null) return caller.Result;
+        if (CloudFollower) return CloudInboxHidden();
         return await agent.WhatsAppInboxAsync(200, cancellationToken) is { } page
             ? Results.Ok(page)
             : Results.Json(new { message = "تعذر قراءة رسائل واتساب. تأكد من الإنترنت وحاول مرة أخرى." }, statusCode: StatusCodes.Status503ServiceUnavailable);
@@ -368,6 +375,7 @@ public static class CustomerEndpoints
     {
         var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
         if (caller.Result is not null) return caller.Result;
+        if (CloudFollower) return CloudInboxHidden();
         if (request.UpTo is not > 0) return Results.BadRequest();
         return await agent.MarkWhatsAppInboxReadAsync(request.UpTo.Value, cancellationToken) ? Results.NoContent() : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
     }
@@ -377,6 +385,7 @@ public static class CustomerEndpoints
     {
         var caller = await RequireAnyAsync(http, auth, permissions, [PermissionCodes.CustomersManage, PermissionCodes.SystemAdminister], cancellationToken);
         if (caller.Result is not null) return caller.Result;
+        if (CloudFollower) return CloudInboxHidden();
         var text = (request.Text ?? "").Trim();
         if (request.InboxId is not > 0 || text.Length == 0) return Results.BadRequest(new { message = "اكتب نص الرد أولاً." });
         var sender = await auth.GetCurrentAsync(http, cancellationToken);

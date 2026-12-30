@@ -1,0 +1,117 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudAddAmount } from "../api/cloud";
+import { readFollowerDevice } from "../api/centralHost";
+import { CloudStartPage } from "./CloudStartPage";
+import { VendorCloudShops } from "./VendorCloudShops";
+
+const link = "https://wa.me/970590000000?text=VN-ABCDEFGH";
+const shop = { shopName: "بقالة النور", state: "Trial", until: "2027-01-06", daysLeft: 7, cancelled: false, points: 1, devices: 1, usedDevices: 0 };
+const session = { deviceId: "d1", deviceToken: "t1", businessId: "s1", businessName: "بقالة النور", branchId: "b1", branchName: "الفرع الرئيسي", deviceName: "نقطة 1" };
+
+/** الخادم: كل مسار بجوابه، ويُسجَّل ما أُرسل. */
+function serve(answers: Record<string, unknown>) {
+  const sent: Record<string, unknown> = {};
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    const path = String(input).split("?")[0];
+    if (init?.body) sent[path] = JSON.parse(String(init.body));
+    const all: Record<string, unknown> = {
+      "/api/cloud/status": { available: true, newShops: true, pricePerDevice: 40, trialDays: 7, maxCount: 50 },
+      "/api/cloud/entries": { id: "e1", link },
+      ...answers,
+    };
+    return path in all ? new Response(JSON.stringify(all[path]), { status: 200 }) : new Response(JSON.stringify({ message: "?" }), { status: 404 });
+  }));
+  return sent;
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("CloudStartPage", () => {
+  it("gives a phone a link and a computer a QR code", async () => {
+    serve({ "/api/cloud/entries/e1": { status: "Pending" } });
+    const phone = render(<CloudStartPage mobile="Android" />);
+    expect((await screen.findByRole("link", { name: "إرسال رسالة واتساب" })).getAttribute("href")).toBe(link);
+    expect(screen.queryByRole("img", { name: /رمز QR/ })).toBeNull();
+    phone.unmount();
+    localStorage.clear();
+    render(<CloudStartPage mobile={null} />);
+    expect(await screen.findByRole("img", { name: /رمز QR/ })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "إرسال رسالة واتساب" })).toBeNull();
+  });
+
+  it("starts a trial with one device whatever was counted, then opens the shop on this device", async () => {
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shop: null, staffOf: [] },
+      "/api/cloud/entries/e1/shop": { status: "Verified", shopId: "s1", shop },
+      "/api/cloud/entries/e1/open": { session, user: { userId: "u1", roles: [] } },
+    });
+    const navigate = vi.fn();
+    render(<CloudStartPage mobile={null} navigate={navigate} />);
+    await userEvent.type(await screen.findByLabelText("اسم المحل"), "بقالة النور");
+    await userEvent.click(screen.getByRole("button", { name: "زيادة نقاط البيع أو التوزيع" }));
+    expect(screen.getByRole("radio", { name: /80 شيكل/ })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "ابدأ التجربة" }));
+    await userEvent.click(await screen.findByRole("button", { name: "افتح المحل على هذا الجهاز" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
+    expect(sent["/api/cloud/entries/e1/shop"]).toEqual({ shopName: "بقالة النور", points: 1, devices: 1, buy: false });
+    expect(readFollowerDevice()?.deviceId).toBe("d1");
+  });
+
+  it("opens the owner's company for a registered employee instead of a new shop", async () => {
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shop: null, staffOf: [{ shopId: "s9", shopName: "شركة ألف" }] },
+      "/api/cloud/entries/e1/open": { session, user: { userId: "u2", roles: [] } },
+    });
+    const navigate = vi.fn();
+    render(<CloudStartPage mobile={null} navigate={navigate} />);
+    expect(await screen.findByText("شركة ألف")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "ادخل على هذا الجهاز" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
+    expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "Windows", shopId: "s9" });
+  });
+
+  it("adds a device to a running subscription for the days left", async () => {
+    const active = { ...shop, state: "Active", daysLeft: 15, devices: 2, points: 1 };
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shopId: "s1", shop: active },
+      "/api/cloud/entries/e1/order": { status: "Verified", shopId: "s1", shop: { ...active, order: { orderId: "o", number: 7, kind: "Add", points: 1, devices: 3, amount: 20 } } },
+    });
+    render(<CloudStartPage mobile={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "إضافة جهاز أو فرع" }));
+    expect((screen.getByRole("button", { name: "إنقاص الأجهزة العاملة" }) as HTMLButtonElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة العاملة" }));
+    await userEvent.click(screen.getByRole("button", { name: "اطلب الإضافة: 20 شيكل" }));
+    expect(await screen.findByText(/طلب رقم 7/)).toBeTruthy();
+    expect(sent["/api/cloud/entries/e1/order"]).toEqual({ points: 1, devices: 3, add: true });
+  });
+
+  it("charges like the server", () => {
+    expect([[1, 15], [1, 38], [1, 0], [1, 10], [0, 10]].map(([added, days]) => cloudAddAmount(40, added, days))).toEqual([20, 40, 2, 14, 0]);
+  });
+});
+
+describe("VendorCloudShops", () => {
+  it("shows who signed up with the active points, and asks before confirming a payment", async () => {
+    const sent = vi.fn();
+    serve({ "/api/vendor/cloud/": { available: true, canReply: true, transferText: "بنك", shops: [
+      { accountId: "a", phone: "0591111111", createdAt: "2026-12-30T10:00:00Z", usedPoints: 1, shop: { ...shop, order: { orderId: "o1", number: 5, kind: "Month", points: 2, devices: 2, amount: 80 } } },
+      { accountId: "b", phone: "0592222222", createdAt: "2026-12-30T10:00:00Z", usedPoints: 3, shop: { ...shop, shopName: "شركة ألف", state: "Active", points: 4 } },
+    ] }, "/api/vendor/cloud/orders/o1/paid": {} });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => { sent(input); return inner(input, init); });
+    render(<VendorCloudShops onError={() => undefined} />);
+    expect(await screen.findByText("3 من 4")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "تجربة (1)" }));
+    expect(screen.queryByText("شركة ألف")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "وصل المبلغ" }));
+    expect(sent).not.toHaveBeenCalledWith("/api/vendor/cloud/orders/o1/paid");
+    await userEvent.click(screen.getByRole("button", { name: "نعم، وصل 80 شيكل" }));
+    await waitFor(() => expect(sent).toHaveBeenCalledWith("/api/vendor/cloud/orders/o1/paid"));
+  });
+});

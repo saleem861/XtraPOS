@@ -72,7 +72,7 @@ public static class WhatsAppWebhook
                 if (phoneNumberId is not null && (!Child(value, "metadata", out var metadata) || Text(metadata, "phone_number_id") != phoneNumberId)) continue;
                 foreach (var message in Items(value, "messages"))
                 {
-                    if (Text(message, "type") != "text" || !Child(message, "text", out var text) || Text(text, "body") is not string content) continue;
+                    if (Content(message) is not string content) continue;
                     var from = Text(message, "from")?.TrimStart('+');
                     found.Add(new WhatsAppInboundMessage(from is { Length: >= 8 and <= 15 } && from.All(char.IsAsciiDigit) ? "+" + from : null, content));
                 }
@@ -108,7 +108,7 @@ public static class WhatsAppWebhook
                     if (Text(message, "id") is not { Length: > 0 and <= 200 } id || Text(message, "type") is not { Length: > 0 } type) continue;
                     var from = Text(message, "from")?.TrimStart('+');
                     var valid = from is { Length: >= 8 and <= 15 } && from.All(char.IsAsciiDigit);
-                    var text = type == "text" && Child(message, "text", out var content) ? Text(content, "body") : null;
+                    var text = Content(message);
                     DateTime? sent = long.TryParse(Text(message, "timestamp"), out var seconds) && seconds is > 0 and < 99_999_999_999
                         ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime
                         : null;
@@ -128,6 +128,15 @@ public static class WhatsAppWebhook
 
         return found;
     }
+
+    /// <summary>نص الرسالة، أو عنوان الزر الذي ضغطه المرسل في رسالة منا.</summary>
+    private static string? Content(JsonElement message) => Text(message, "type") switch
+    {
+        "text" => Child(message, "text", out var text) ? Text(text, "body") : null,
+        "interactive" => Child(message, "interactive", out var answer) && Child(answer, "button_reply", out var button) ? Text(button, "title") : null,
+        "button" => Child(message, "button", out var quick) ? Text(quick, "text") : null,
+        _ => null,
+    };
 
     private static string? Cut(string? value, int max) => value is null || value.Length <= max ? value : value[..max];
 

@@ -216,6 +216,8 @@ public sealed record CentralFollowerRoute(
             "/api/local-update",
             "/api/branch-agent",
             "/api/vendor",
+            // «افتح محلك»: يقرأ منصة الموقع ومركز المحل بنفسه، من جهاز مربوط أو غير مربوط.
+            "/api/cloud",
             "/api/diagnostics",
             "/api/bootstrap",
             "/api/membership",
@@ -261,7 +263,10 @@ public sealed record CentralFollowerRoute(
         if (EnsuredStations.ContainsKey(key)) return;
         await using var command = new SqlCommand(
             """
-            IF NOT EXISTS (SELECT 1 FROM dbo.POSStations WHERE StationID = @device)
+            -- أول فتح للجهاز يرسل طلبات كثيرة معاً: واحد يُنشئ المحطة والبقية تنتظره.
+            SET XACT_ABORT ON;
+            BEGIN TRANSACTION;
+            IF NOT EXISTS (SELECT 1 FROM dbo.POSStations WITH (UPDLOCK, HOLDLOCK) WHERE StationID = @device)
                 INSERT INTO dbo.POSStations (StationID, BranchID, StationNumber, StationName, IsActive, CreatedAt)
                 VALUES (@device, @branch, @number, @name, 1, SYSUTCDATETIME());
             ELSE
@@ -274,6 +279,7 @@ public sealed record CentralFollowerRoute(
             ELSE
                 UPDATE dbo.Devices SET DeviceName = @name, IsActive = 1
                 WHERE DeviceID = @device AND (DeviceName <> @name OR IsActive = 0);
+            COMMIT;
             """,
             central);
         command.Parameters.Add("@device", SqlDbType.UniqueIdentifier).Value = device.DeviceId;

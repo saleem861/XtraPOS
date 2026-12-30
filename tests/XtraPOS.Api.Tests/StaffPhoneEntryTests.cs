@@ -280,7 +280,18 @@ public class StaffPhoneEntryFlowTests
         await company.ExecuteNonQueryAsync();
     }
 
-    private static async Task<WebApplication> StartAsync(string server, string sa)
+    /// <summary>التسجيل السحابي وما يعتمد عليه.</summary>
+    internal static void AddCloud(IServiceCollection services)
+    {
+        services.AddHttpClient();
+        services.AddSingleton<XtraPOS.Api.Data.Central.CentralMigrationRunner>();
+        services.AddScoped<XtraPOS.Api.Sync.CentralDatabaseService>();
+        services.AddSingleton<LicenseSigner>();
+        services.AddScoped<LicenseService>();
+        XtraPOS.Api.Cloud.CloudServices.Add(services);
+    }
+
+    internal static async Task<WebApplication> StartAsync(string server, string sa, string platformName = Platform)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -292,7 +303,7 @@ public class StaffPhoneEntryFlowTests
             ["WhatsApp:WebhookVerifyToken"] = "verify",
             ["WhatsApp:BusinessNumber"] = "972593676848",
             ["Platform:Server"] = server,
-            ["Platform:Database"] = Platform,
+            ["Platform:Database"] = platformName,
             ["Platform:User"] = "sa",
             ["Platform:Password"] = sa,
         });
@@ -323,11 +334,13 @@ public class StaffPhoneEntryFlowTests
         builder.Services.AddSingleton<CentralHostThrottle>();
         builder.Services.AddScoped<CompanyCentralResolver>();
         builder.Services.AddScoped<CentralHostIdentity>();
+        AddCloud(builder.Services);
         builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie();
         var app = builder.Build();
         app.UseAuthentication();
         app.MapCentralHostEndpoints(centralHostOnly: false);
         app.MapWhatsAppWebhookEndpoints();
+        app.MapCloudEndpoints();
         app.Urls.Clear();
         app.Urls.Add("http://127.0.0.1:0");
         await app.StartAsync();
