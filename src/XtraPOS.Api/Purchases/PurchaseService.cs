@@ -169,25 +169,31 @@ public sealed partial class PurchaseService(
                 await cleanup.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            rows = await ReadListAsync(connection, actor, filter, legacyBranchOnly: false, cancellationToken);
+            rows = await ReadListAsync(connection, actor, filter, fromOtherDevice: false, cancellationToken);
         }
 
-        // الجهاز الرئيسي لفرع له قاعدة: فواتير الفرع المستوردة من النظام القديم محفوظة في المركز، فتُضاف إلى القائمة (للعرض).
-        // الجهاز التابع للمركز يقرأ المركز أصلاً.
-        if (CentralFollowerRoute.Current is null)
+        // فواتير الفرع التي لم تُدخل على هذا الجهاز، للعرض: على جهاز له قاعدته تُقرأ من المركز (ما أُدخل من الموبايل والأجهزة
+        // التابعة، والمستوردة من النظام القديم)، وعلى الجميع نسخ فواتير الأجهزة المستقلة الأخرى (PurchaseMirror).
+        var follower = CentralFollowerRoute.Current is not null;
+        try
         {
-            try
+            await using var central = follower ? await OpenLocalAsync(cancellationToken) : await TryOpenCentralAsync(cancellationToken);
+            if (central is not null)
             {
-                await using var central = await TryOpenCentralAsync(cancellationToken);
-                if (central is not null && await LegacyColumnAsync(central, cancellationToken))
+                var others = new List<(DateOnly Date, DateTime CreatedAt, ListRow Row)>();
+                if (!follower && await LegacyColumnAsync(central, cancellationToken))
                 {
-                    rows.AddRange(await ReadListAsync(central, actor, filter, legacyBranchOnly: true, cancellationToken));
+                    others.AddRange(await ReadListAsync(central, actor, filter, fromOtherDevice: true, cancellationToken));
                 }
+
+                others.AddRange(await ReadMirroredListAsync(central, actor, filter, cancellationToken));
+                var known = rows.Select(row => row.Row.InvoiceId).ToHashSet();
+                rows.AddRange(others.Where(row => known.Add(row.Row.InvoiceId)));
             }
-            catch (SqlException)
-            {
-                // المركز غير متاح: تُعرض فواتير هذا الجهاز وحدها.
-            }
+        }
+        catch (SqlException) when (!follower)
+        {
+            // المركز غير متاح: تُعرض فواتير هذا الجهاز وحدها.
         }
 
         var shown = rows
@@ -223,6 +229,7 @@ public sealed partial class PurchaseService(
                 centralPending = row.CentralPending,
                 centralError = row.CentralError,
                 legacy = row.Legacy,
+                otherDevice = row.OtherDevice,
                 returnLines = row.ReturnLines,
                 returnCount = row.ReturnCount,
             }).ToList(),
@@ -249,6 +256,8 @@ public sealed partial class PurchaseService(
         public int CentralPending { get; init; }
         public string? CentralError { get; init; }
         public bool Legacy { get; init; }
+        /// <summary>أُدخلت على جهاز آخر (الموبايل مثلاً): تُعرض هنا، ويُلغى تثبيتها أو تُعدّل من الجهاز الذي أدخلها.</summary>
+        public bool OtherDevice { get; init; }
         public int ReturnLines { get; init; }
         public int ReturnCount { get; set; }
     }
@@ -267,10 +276,10 @@ public sealed partial class PurchaseService(
         SqlConnection connection,
         PosDeviceContext actor,
         ListFilter filter,
-        bool legacyBranchOnly,
+        bool fromOtherDevice,
         CancellationToken cancellationToken)
     {
-        var hasLegacy = legacyBranchOnly || await LegacyColumnAsync(connection, cancellationToken);
+        var hasLegacy = fromOtherDevice || await LegacyColumnAsync(connection, cancellationToken);
         int? number = int.TryParse(ArabicSearchNormalizer.NormalizeDigits(filter.Text), out var parsed) ? parsed : null;
         var rows = new List<(DateOnly, DateTime, ListRow)>();
         await using var command = new SqlCommand(
@@ -285,7 +294,7 @@ public sealed partial class PurchaseService(
                    (SELECT COUNT(*) FROM dbo.PurchaseInvoiceLines AS negative WHERE negative.InvoiceID = invoice.InvoiceID AND negative.Quantity < 0)
             FROM dbo.PurchaseInvoices AS invoice
             WHERE invoice.BusinessID = @business
-              {(legacyBranchOnly ? "AND invoice.BranchID = @branch AND invoice.LegacySource IS NOT NULL" : "")}
+              {(fromOtherDevice ? "AND invoice.BranchID = @branch AND (invoice.LegacySource IS NOT NULL OR invoice.Status = N'Approved')" : "")}
               AND NOT (invoice.Status = N'Draft' AND invoice.LineCount = 0 AND invoice.SupplierName = N'')
               AND (@from IS NULL OR invoice.InvoiceDate >= @from)
               AND (@to IS NULL OR invoice.InvoiceDate <= @to)
@@ -332,6 +341,7 @@ public sealed partial class PurchaseService(
                 CentralPending = reader.GetInt32(14),
                 CentralError = NullableString(reader, 15),
                 Legacy = reader.GetBoolean(16),
+                OtherDevice = fromOtherDevice && !reader.GetBoolean(16),
                 ReturnLines = reader.GetInt32(17),
             }));
         }
@@ -341,24 +351,25 @@ public sealed partial class PurchaseService(
 
     public async Task<object> GetAsync(PosDeviceContext actor, Guid invoiceId, CancellationToken cancellationToken)
     {
-        await using (var connection = await OpenLocalAsync(cancellationToken))
+        await using var local = await OpenLocalAsync(cancellationToken);
+        if (await ReadHeaderAsync(local, null, actor, invoiceId, lockRow: false, cancellationToken) is not null)
         {
-            if (CentralFollowerRoute.Current is not null || await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken) is not null)
-            {
-                return await DetailAsync(connection, actor, invoiceId, cancellationToken);
-            }
+            return await DetailAsync(local, actor, invoiceId, cancellationToken);
         }
 
-        // فاتورة مستوردة من النظام القديم محفوظة في المركز، يفتحها الجهاز الرئيسي للفرع للعرض.
+        // للعرض: مستوردة من النظام القديم، أو أُدخلت على جهاز آخر (في المركز، أو نسخة جهاز مستقل).
         await using var central = await TryOpenCentralAsync(cancellationToken)
             ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
-        if (!await LegacyColumnAsync(central, cancellationToken) || !await IsLegacyAsync(central, null, invoiceId, cancellationToken))
+        if (CentralFollowerRoute.Current is null
+            && await LegacyColumnAsync(central, cancellationToken)
+            && await ReadHeaderAsync(central, null, actor, invoiceId, lockRow: false, cancellationToken) is { } stored
+            && (stored.Legacy || stored.Status == PurchaseStatuses.Approved))
         {
-            throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
+            return await DetailAsync(central, actor, invoiceId, cancellationToken, returnsConnection: stored.Legacy ? local : null, otherDevice: !stored.Legacy);
         }
 
-        await using var localLinks = await OpenLocalAsync(cancellationToken);
-        return await DetailAsync(central, actor, invoiceId, cancellationToken, returnsConnection: localLinks);
+        return await MirroredDetailAsync(local, central, actor, invoiceId, cancellationToken)
+            ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
     }
 
     // ------------------------------------------------------------------
@@ -1735,7 +1746,8 @@ public sealed partial class PurchaseService(
         Guid invoiceId,
         CancellationToken cancellationToken,
         ItemDetail items = ItemDetail.Central,
-        SqlConnection? returnsConnection = null)
+        SqlConnection? returnsConnection = null,
+        bool otherDevice = false)
     {
         var header = await ReadHeaderAsync(connection, null, actor, invoiceId, lockRow: false, cancellationToken)
             ?? throw new PurchaseException(NotFound, StatusCodes.Status404NotFound);
@@ -1837,6 +1849,7 @@ public sealed partial class PurchaseService(
             centralPending,
             centralError,
             legacy = header.Legacy,
+            otherDevice,
             lines = lines.Select(line => new
             {
                 lineId = line.LineId,

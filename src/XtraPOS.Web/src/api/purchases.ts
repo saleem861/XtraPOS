@@ -123,6 +123,8 @@ export interface PurchaseInvoiceSummary {
   centralError: string | null;
   /** مستوردة من النظام القديم: للعرض فقط. */
   legacy?: boolean;
+  /** أُدخلت على جهاز آخر (الموبايل مثلاً): للعرض هنا. */
+  otherDevice?: boolean;
   /** أسطر المرتجع (كمية سالبة) في هذه الفاتورة. */
   returnLines?: number;
   /** عدد المرتجعات المربوطة بهذه الفاتورة. */
@@ -151,6 +153,8 @@ export interface PurchaseInvoice {
   centralError: string | null;
   /** مستوردة من النظام القديم: لم ترحّل مخزوناً ولا تكلفة، ولا يُلغى تثبيتها ولا تُحذف ولا تُحوَّل. */
   legacy?: boolean;
+  /** أُدخلت على جهاز آخر (الموبايل مثلاً): تُعدَّل أو يُلغى تثبيتها من ذلك الجهاز. */
+  otherDevice?: boolean;
   lines: PurchaseLine[];
   /** المرتجعات المربوطة بهذه الفاتورة (فاتورة أصلية). */
   returns?: SourceReturn[];

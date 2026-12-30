@@ -337,6 +337,8 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const itemFormClient = useMemo(() => createItemCreateClient(session), [session]);
   const approved = invoice?.status === "Approved";
   const legacy = invoice?.legacy === true;
+  const otherDevice = invoice?.otherDevice === true;
+  const viewOnly = legacy || otherDevice;
   // الحفظ التلقائي: كل تعديل يزيد revision؛ الحفظ ينجح «كاملاً» إن لم يتغير شيء أثناءه.
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
@@ -808,17 +810,17 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
   const sourceReturns = invoice?.returns ?? [];
   const actions: { key: string; label: string; icon: typeof Save; disabled?: boolean; tone?: string; run: () => void }[] = [
     { key: "new", label: "جديد", icon: Plus, run: () => void newInvoice() },
-    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice || legacy, run: () => setConfirm("delete") },
-    { key: "save", label: "حفظ", icon: Save, disabled: (approved && !dirty) || legacy, run: () => void save() },
+    { key: "delete", label: "حذف", icon: Trash2, tone: "is-danger", disabled: !invoice || viewOnly, run: () => setConfirm("delete") },
+    { key: "save", label: "حفظ", icon: Save, disabled: (approved && !dirty) || viewOnly, run: () => void save() },
     approved
-      ? { key: "unapprove", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", disabled: legacy, run: () => setConfirm("unapprove") }
+      ? { key: "unapprove", label: "إلغاء التثبيت", icon: RotateCcw, tone: "is-warning", disabled: viewOnly, run: () => setConfirm("unapprove") }
       : { key: "approve", label: "تثبيت", icon: CircleCheck, tone: "is-success", disabled: lines.length === 0, run: () => setConfirm("approve") },
     { key: "preview", label: "معاينة", icon: Eye, disabled: lines.length === 0, run: () => setPreview(printDocument(false)) },
     { key: "print", label: "طباعة", icon: Printer, disabled: lines.length === 0, run: print },
     { key: "items", label: "الأصناف", icon: Package, run: () => setItemsOpen(true) },
     { key: "balance", label: "رصيد التاجر", icon: Scale, run: () => void supplierBalance() },
     { key: "payment", label: "إجراء دفع", icon: Wallet, run: () => void supplierPayment() },
-    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved || legacy || hasReturns, run: () => setConfirm("transfer") },
+    { key: "transfer", label: "تحويل الفاتورة", icon: ArrowLeftRight, disabled: !approved || viewOnly || hasReturns, run: () => setConfirm("transfer") },
   ];
 
   return (
@@ -870,6 +872,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                 {!approved && invoice.unapprovedAt ? <span>أُلغي تثبيتها ({invoice.unapprovedByName ?? "—"}، {formatDateTime(invoice.unapprovedAt)})</span> : null}
                 {invoice.createdByName ? <span>أدخلها {invoice.createdByName}</span> : null}
                 {legacy ? <span>مستوردة من النظام القديم (للعرض: لم تُضف كمياتها للمخزون ولم تغيّر التكاليف)</span> : null}
+                {otherDevice ? <span>أُدخلت على جهاز آخر (للعرض هنا: التعديل وإلغاء التثبيت من الجهاز الذي أدخلها)</span> : null}
                 {invoice.centralPending > 0 ? (
                   <span className="purchase-central-inline">
                     قيد التاجر وتكلفة باقي الفروع لم تصل المركز بعد.{invoice.centralError ? ` (${invoice.centralError})` : ""}
@@ -958,7 +961,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                       const problem = approved ? "" : lineError(line);
                       const warning = priceWarning(line);
                       const isReturn = isReturnLine(line);
-                      const linkWarning = approved || legacy ? "" : returnLinkWarning(line);
+                      const linkWarning = approved || viewOnly ? "" : returnLinkWarning(line);
                       const returned = source?.returnedQuantity ?? 0;
                       const rowClass = [line.key === highlight ? "is-highlight" : "", isReturn ? "is-return" : ""].filter(Boolean).join(" ") || undefined;
                       return (
@@ -979,7 +982,7 @@ function InvoiceEditor({ client, session, userName, invoiceId, restore, supplier
                                 ))}
                               </span>
                             ) : null}
-                            {isReturn && !approved && !legacy ? (
+                            {isReturn && !approved && !viewOnly ? (
                               <button type="button" className="purchase-return-pick" onClick={() => openReturn(line.key)}>
                                 <ReceiptText aria-hidden="true" />الفواتير{linkedQuantity(line.links) > 0 ? ` · ${qty(linkedQuantity(line.links))}` : ""}
                               </button>
@@ -1322,6 +1325,7 @@ function InvoiceBrowser({ client, suppliers, onOpen, onBack }: {
                       <td>
                         <span className={row.status === "Approved" ? "purchase-badge is-approved" : "purchase-badge"}>{STATUS_TEXT[row.status]}</span>
                         {row.legacy ? <span className="purchase-badge">قديمة</span> : null}
+                        {row.otherDevice ? <span className="purchase-badge" title="أُدخلت على جهاز آخر">من جهاز آخر</span> : null}
                         {(row.returnLines ?? 0) > 0 ? <span className="purchase-badge is-return">مرتجع</span> : null}
                         {(row.returnCount ?? 0) > 0 ? <span className="purchase-badge is-returned" title="مربوط بها مرتجع للتاجر">عليها مرتجع{(row.returnCount ?? 0) > 1 ? ` (${row.returnCount})` : ""}</span> : null}
                         {row.centralPending > 0 ? <span className="purchase-badge is-pending" title={row.centralError ?? undefined}>بانتظار المركز</span> : null}
