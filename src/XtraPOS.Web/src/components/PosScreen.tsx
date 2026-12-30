@@ -2958,10 +2958,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 {searchDone && !message && shownResults.length === 0 ? <p className="pos-search-empty">لا توجد أصناف مطابقة للبحث</p> : null}
               </div>
             </div>
-            {visibleResults < results.length || results.length < searchTotal ? (
-              <button className="nav-button" type="button" onClick={showMoreResults}>المزيد</button>
-            ) : null}
-            {desktopKeyboard ? (
+            {desktopKeyboard && keyboardOpen ? (
               <div className="pos-search-keys">
                 <div className="pos-search-letters">
                   {(searchLang === "ar" ? ARABIC_KEY_ROWS : ENGLISH_KEY_ROWS).map((row) => (
@@ -2988,7 +2985,13 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
                 </div>
               </div>
             ) : null}
-            <button className="primary-button" type="button" disabled={selectedResult < 0 || !shownResults[selectedResult]} onClick={() => { const item = shownResults[selectedResult]; if (item) void selectSearchItem(item); }}>إدخال</button>
+            <div className="pos-search-foot">
+              {desktopKeyboard ? <KeyboardToggle /> : null}
+              {visibleResults < results.length || results.length < searchTotal ? (
+                <button className="nav-button" type="button" onClick={showMoreResults}>المزيد</button>
+              ) : null}
+              <button className="primary-button" type="button" disabled={selectedResult < 0 || !shownResults[selectedResult]} onClick={() => { const item = shownResults[selectedResult]; if (item) void selectSearchItem(item); }}>إدخال</button>
+            </div>
           </form>
           </div>
         </div>
