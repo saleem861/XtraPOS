@@ -18,6 +18,8 @@ import { AndroidMemberPage } from "./components/AndroidMemberPage";
 
 const VendorApp = lazy(() => import("./components/VendorApp").then((module) => ({ default: module.VendorApp })));
 
+const PortalApp = lazy(() => import("./portal/PortalApp").then((module) => ({ default: module.PortalApp })));
+
 const SetupPreview = import.meta.env.DEV
   ? lazy(() => import("./components/SetupPreview").then((module) => ({ default: module.SetupPreview })))
   : null;
@@ -48,6 +50,15 @@ export function ApplicationRoot({
     return (
       <Suspense fallback={null}>
         <VendorApp />
+      </Suspense>
+    );
+  }
+
+  // بوابة الاشتراك والدفع والترخيص للعملاء (المالك 24 ديسمبر 2026).
+  if (pathname === "/account" || pathname === "/account/") {
+    return (
+      <Suspense fallback={null}>
+        <PortalApp />
       </Suspense>
     );
   }

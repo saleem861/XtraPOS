@@ -75,7 +75,7 @@ async function message(response: Response, fallback: string): Promise<string> {
   }
 }
 
-async function send<T>(url: string, init: RequestInit, fallback: string): Promise<T> {
+export async function send<T>(url: string, init: RequestInit, fallback: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, { credentials: "same-origin", ...init });
@@ -88,13 +88,27 @@ async function send<T>(url: string, init: RequestInit, fallback: string): Promis
   return (await response.json()) as T;
 }
 
-const json = { "Content-Type": "application/json", Accept: "application/json" };
-const accept = { Accept: "application/json" };
+export const json = { "Content-Type": "application/json", Accept: "application/json" };
+export const accept = { Accept: "application/json" };
 
-export const vendorMe = () => send<{ username: string }>("/api/vendor/me", { headers: accept }, "تعذر قراءة الجلسة.");
+/** الدور الغائب (خادم أقدم) = المالك، كما كانت الصفحة قبل حسابات المبيعات. */
+export interface VendorMe {
+  username: string;
+  displayName?: string;
+  role?: "Owner" | "Sales";
+  mfa?: boolean;
+  passkeys?: number;
+  permissions?: string[];
+}
+
+export const vendorMe = () => send<VendorMe>("/api/vendor/me", { headers: accept }, "تعذر قراءة الجلسة.");
 
 export const vendorLogin = (username: string, password: string) =>
-  send<{ username: string }>("/api/vendor/login", { method: "POST", headers: json, body: JSON.stringify({ username, password }) }, "تعذر الدخول.");
+  send<{ username: string; passkey?: { challenge: string; rpId: string; credentials: string[] } }>("/api/vendor/login", { method: "POST", headers: json, body: JSON.stringify({ username, password }) }, "تعذر الدخول.");
+
+/** الخطوة الثانية لمن سجّل مفتاح حماية. */
+export const vendorLoginPasskey = (answer: unknown) =>
+  send<{ username: string }>("/api/vendor/login/passkey", { method: "POST", headers: json, body: JSON.stringify(answer) }, "تعذر الدخول بمفتاح الحماية.");
 
 export const vendorLogout = () => send<void>("/api/vendor/logout", { method: "POST" }, "تعذر الخروج.");
 
@@ -125,10 +139,10 @@ export function issueLicense(input: NewLicense) {
   );
 }
 
-export const updateLicense = (licenseId: string, maxBranches: number, maxDevices: number, expiresAt: string | null, note: string) =>
+export const updateLicense = (licenseId: string, maxBranches: number, maxDevices: number, expiresAt: string | null, note: string, reason: string) =>
   send<void>(
     `/api/vendor/licenses/${licenseId}`,
-    { method: "PUT", headers: json, body: JSON.stringify({ maxBranches, maxDevices, expiresAt: expiresAt || null, note: note.trim() || null }) },
+    { method: "PUT", headers: json, body: JSON.stringify({ maxBranches, maxDevices, expiresAt: expiresAt || null, note: note.trim() || null, reason: reason.trim() }) },
     "تعذر حفظ التعديل.",
   );
 
@@ -180,8 +194,8 @@ export interface VendorDevice {
 export const listDevices = (licenseId: string) =>
   send<VendorDevice[]>(`/api/vendor/licenses/${licenseId}/devices`, { headers: accept }, "تعذر قراءة الأجهزة.");
 
-export const setSuspended = (licenseId: string, suspended: boolean) =>
-  send<void>(`/api/vendor/licenses/${licenseId}/${suspended ? "suspend" : "resume"}`, { method: "POST" }, "تعذر تنفيذ الطلب.");
+export const setSuspended = (licenseId: string, suspended: boolean, reason: string) =>
+  send<void>(`/api/vendor/licenses/${licenseId}/${suspended ? "suspend" : "resume"}?reason=${encodeURIComponent(reason.trim())}`, { method: "POST" }, "تعذر تنفيذ الطلب.");
 
 export const testCentral = (fields: CentralFields) =>
   send<CentralTest>(
@@ -234,4 +248,12 @@ export const eventLabel: Record<string, string> = {
   ComputerRegistered: "تسجيل حاسوب تلقائياً",
   FingerprintMismatch: "بصمة جهاز مختلفة",
   LimitReached: "رفض: حد الترخيص",
+  PortalOtpBlocked: "حظر مؤقت: طلبات رموز كثيرة",
+  PortalIdentityLinked: "ربط وسيلة دخول (عميل)",
+  PortalPhoneChanged: "تغيير هاتف (عميل)",
+  PortalDeviceStopped: "إيقاف جهاز (العميل)",
+  PortalDeviceResumed: "تشغيل جهاز (العميل)",
+  VendorPasskeyAdded: "إضافة مفتاح حماية",
+  VendorPasskeyRemoved: "حذف مفتاح حماية",
+  VendorPasskeysReset: "إعادة ضبط مفاتيح الحماية",
 };

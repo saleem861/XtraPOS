@@ -21,6 +21,7 @@ using XtraPOS.Api.Endpoints;
 using XtraPOS.Api.Import;
 using XtraPOS.Api.Membership;
 using XtraPOS.Api.Platform;
+using XtraPOS.Api.Subscriptions;
 using XtraPOS.Api.Sales;
 using XtraPOS.Api.Security;
 using XtraPOS.Api.Setup;
@@ -260,6 +261,11 @@ builder.Services.AddScoped<VendorService>();
 builder.Services.AddScoped<WhatsAppInbox>();
 builder.Services.AddScoped<WhatsAppReplySender>();
 builder.Services.AddScoped<LicenseService>();
+if (builder.Environment.IsHostedSite())
+{
+    // بوابة الاشتراك ‎/account والدفع. مغلقة ما لم يُضبط Subscriptions__Enabled=true على الخادم.
+    builder.Services.AddSubscriptionPortal(builder.Configuration, builder.Environment);
+}
 // حاسوب الشركة: «ترخيص XtraPOS» يتصل دائماً بـ app.vellpos.com (لا بموقع تثبيت برنامج الفرع).
 builder.Services.AddSingleton(LicenseSite.Resolve(builder.Configuration["Platform:SiteOrigin"]));
 builder.Services.AddHttpClient(LocalLicenseService.HttpClientName);
@@ -524,6 +530,18 @@ if (args.Any(arg => string.Equals(arg, "--create-vendor-user", StringComparison.
         Environment.ExitCode = 1;
     }
 
+    return;
+}
+
+var resetVendorPasskeys = args.FirstOrDefault(arg => arg.StartsWith("--reset-vendor-passkeys=", StringComparison.Ordinal))?["--reset-vendor-passkeys=".Length..];
+if (resetVendorPasskeys is not null)
+{
+    using var resetHost = builder.Build();
+    using var resetScope = resetHost.Services.CreateScope();
+    var reset = resetScope.ServiceProvider.GetService<VendorAccess>() is { } vendorAccess
+        && await vendorAccess.ResetAsync(resetVendorPasskeys, CancellationToken.None);
+    Console.WriteLine(reset ? $"Removed the security keys of vendor user '{resetVendorPasskeys}'." : "The vendor user was not found.");
+    Environment.ExitCode = reset ? 0 : 1;
     return;
 }
 
@@ -1672,6 +1690,7 @@ if (app.Environment.IsHostedSite())
 {
     app.MapCentralHostEndpoints(centralHostOnly: false);
     app.MapVendorEndpoints();
+    app.MapPortalEndpoints();
     app.MapLicenseEndpoints();
     app.MapFollowerLicenseEndpoints();
 }

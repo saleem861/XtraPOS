@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { OperationProgress } from "./OperationProgress";
 import { ScreenHeader } from "./ScreenHeader";
 import { BRANCH_TYPES, BRANCH_TYPE_LABELS, emptyBranchSetup, type BranchSetupInput } from "../types/setup";
@@ -25,6 +25,7 @@ import {
   isDuplicateBranchCode,
   suggestBranchCode,
 } from "../setup/branchCode";
+import { isLicensedSite } from "../setup/activation";
 import { listCentralAdmins, verifyCentralAdmin, type CentralAdminChoice } from "../setup/centralAdmins";
 import {
   checkSiteLicense,
@@ -1637,10 +1638,6 @@ function TopologyLines({ lines, upward }: { lines: string[]; upward: boolean }) 
 }
 
 /** الموقع الحقيقي: الشركة الجديدة تبدأ برمز الترخيص. */
-function isLicensedSite() {
-  return window.location.hostname === "app.vellpos.com" || window.location.hostname === "app.xtrapos.uk";
-}
-
 function licenseCleared(): Partial<BranchSetupInput> {
   return {
     licenseCode: "",
@@ -1710,6 +1707,14 @@ function LicenseStep({
       setChecking(false);
     }
   }
+
+  // قادم من «تفعيل النظام» في حساب الاشتراك: الرمز جاهز فيُتحقق منه مباشرة.
+  const arrived = useRef(Boolean(value.licenseCode) && !value.licenseKind);
+  useEffect(() => {
+    if (!arrived.current) return;
+    arrived.current = false;
+    void check();
+  });
 
   return (
     <>

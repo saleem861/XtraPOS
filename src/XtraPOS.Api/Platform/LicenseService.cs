@@ -81,9 +81,9 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         var normalized = PlatformRules.NormalizeLicenseCode(code) ?? throw Rejected();
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT LicenseID, CompanyName, Kind, MaxBranches, MaxDevices, ExpiresAt, CentralDatabase, ActivatedAt, SuspendedAt
-            FROM dbo.Licenses WHERE CodeHash = @hash;
+            FROM dbo.Licenses WHERE CodeHash = @hash AND {PlatformRules.UsableCodeSql};
             """,
             connection);
         command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(normalized);
@@ -118,10 +118,10 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         var normalized = PlatformRules.NormalizeLicenseCode(code) ?? throw Rejected();
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = new SqlCommand(
-            """
+            $"""
             SELECT CompanyName, Kind, ExpiresAt, ActivatedAt, SuspendedAt,
                    CentralServer, CentralPort, CentralDatabase, CentralUser, CentralPasswordProtected, LicenseID
-            FROM dbo.Licenses WHERE CodeHash = @hash;
+            FROM dbo.Licenses WHERE CodeHash = @hash AND {PlatformRules.UsableCodeSql};
             """,
             connection);
         command.Parameters.Add("@hash", SqlDbType.VarBinary, 32).Value = PlatformRules.HashCode(normalized);
@@ -210,9 +210,9 @@ public sealed class LicenseService(PlatformDatabase platform, IDataProtectionPro
         string? centralServer, centralDatabase;
         int? centralPort;
         await using (var read = new SqlCommand(
-            """
+            $"""
             SELECT LicenseID, Kind, MaxBranches, MaxDevices, ExpiresAt, CentralServer, CentralPort, CentralDatabase, ActivatedAt, SuspendedAt
-            FROM dbo.Licenses WITH (UPDLOCK, HOLDLOCK) WHERE CodeHash = @hash;
+            FROM dbo.Licenses WITH (UPDLOCK, HOLDLOCK) WHERE CodeHash = @hash AND {PlatformRules.UsableCodeSql};
             """,
             connection,
             transaction))

@@ -17,6 +17,9 @@ public static partial class PlatformRules
 
     public const int MaxLimit = 10000;
 
+    /// <summary>رمز صادر من بوابة الاشتراك ينتهي إن لم يُستعمل (CodeExpiresAt). الرموز الأقدم بلا مدة.</summary>
+    public const string UsableCodeSql = "(CodeExpiresAt IS NULL OR ActivatedAt IS NOT NULL OR CodeExpiresAt > SYSUTCDATETIME())";
+
     // بلا أحرف تلتبس عند القراءة (0/O، 1/I/L).
     private const string Alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 

@@ -1,10 +1,11 @@
 using Microsoft.AspNetCore.Authentication;
 using XtraPOS.Api.CentralHost;
+using XtraPOS.Api.Subscriptions;
 
 namespace XtraPOS.Api.Platform;
 
 public sealed record VendorLoginRequest(string? Username, string? Password);
-public sealed record VendorLicenseUpdate(int MaxBranches, int MaxDevices, DateOnly? ExpiresAt, string? Note);
+public sealed record VendorLicenseUpdate(int MaxBranches, int MaxDevices, DateOnly? ExpiresAt, string? Note, string? Reason = null);
 public sealed record CentralTestRequest(string? Server, int? Port, string? Database, string? User, string? Password);
 
 /// <summary>صفحة البائع /vendor: دخول البائع، إصدار التراخيص، الحدود، الإيقاف والاستئناف، سجل الأحداث.</summary>
@@ -14,11 +15,12 @@ public static class VendorEndpoints
 
     public static void MapVendorEndpoints(this WebApplication app)
     {
-        var group = app.MapGroup("/api/vendor");
+        var group = app.MapGroup("/api/vendor").AddEndpointFilter(VendorGuard.SameOriginAsync);
+        group.MapVendorPortalEndpoints();
 
         group.MapGet("/status", (PlatformDatabase platform) => Results.Ok(new { configured = platform.IsConfigured }));
 
-        group.MapPost("/login", async (VendorLoginRequest request, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
+        group.MapPost("/login", async (VendorLoginRequest request, HttpContext http, VendorService vendors, VendorAccess access, CancellationToken cancellationToken) =>
         {
             var address = Address(http);
             var key = "vendor:" + address;
@@ -38,10 +40,29 @@ public static class VendorEndpoints
                 }
 
                 Throttle.Succeed(key);
-                await VendorService.SignInAsync(http, id.Value, request.Username!.Trim());
+                if (await access.PasskeyStepAsync(id.Value, PortalSecurity.RelyingParty(http), cancellationToken) is { } step) return Results.Ok(step);
+                await access.SignInAsync(http, id.Value, mfa: false, cancellationToken);
                 return Results.Ok(new { username = request.Username!.Trim() });
             });
         });
+
+        // الخطوة الثانية لمن سجّل مفتاح حماية.
+        group.MapPost("/login/passkey", (PasskeyAnswer body, HttpContext http, VendorAccess access, CancellationToken cancellationToken) =>
+            Run(async () =>
+            {
+                Guid id;
+                try
+                {
+                    id = await access.VerifyPasskeyAsync(body, PortalSecurity.RelyingParty(http), PortalSecurity.Origins(http), cancellationToken);
+                }
+                catch (PortalException)
+                {
+                    return Problem("تعذر التحقق من المفتاح. ابدأ الدخول من جديد.", StatusCodes.Status401Unauthorized);
+                }
+
+                await access.SignInAsync(http, id, mfa: true, cancellationToken);
+                return Results.NoContent();
+            }));
 
         group.MapPost("/logout", async (HttpContext http) =>
         {
@@ -49,13 +70,12 @@ public static class VendorEndpoints
             return Results.NoContent();
         });
 
-        group.MapGet("/me", async (HttpContext http) =>
-        {
-            var result = await http.AuthenticateAsync(VendorService.Scheme);
-            return result.Succeeded
-                ? Results.Ok(new { username = result.Principal?.Identity?.Name })
-                : Problem("يرجى تسجيل دخول البائع.", StatusCodes.Status401Unauthorized);
-        });
+        // المعامل الثاني مقصود: دالة بمعامل HttpContext وحده تُفهم RequestDelegate ويضيع جوابها.
+        group.MapGet("/me", (HttpContext http, CancellationToken _) =>
+            VendorGuard.UserAsync(http, user => Task.FromResult(Results.Ok(new
+            {
+                username = user.Username, displayName = user.DisplayName, role = user.Role, mfa = user.Mfa, passkeys = user.Passkeys, permissions = user.Permissions,
+            }))));
 
         group.MapGet("/licenses", (HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
             Authorized(http, async _ => Results.Ok(await vendors.LicensesAsync(cancellationToken))));
@@ -73,23 +93,23 @@ public static class VendorEndpoints
             }));
 
         group.MapPut("/licenses/{licenseId:guid}", (Guid licenseId, VendorLicenseUpdate update, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
-            Authorized(http, async _ =>
+            VendorGuard.OwnerAsync(http, async user =>
             {
-                await vendors.UpdateAsync(licenseId, update.MaxBranches, update.MaxDevices, update.ExpiresAt, update.Note, Address(http), cancellationToken);
+                await vendors.UpdateAsync(licenseId, update.MaxBranches, update.MaxDevices, update.ExpiresAt, update.Note, Address(http), cancellationToken, VendorGuard.Actor(http, user), update.Reason);
                 return Results.NoContent();
             }));
 
-        group.MapPost("/licenses/{licenseId:guid}/suspend", (Guid licenseId, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
-            Authorized(http, async _ =>
+        group.MapPost("/licenses/{licenseId:guid}/suspend", (Guid licenseId, string? reason, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
+            VendorGuard.OwnerAsync(http, async user =>
             {
-                await vendors.SetSuspendedAsync(licenseId, true, Address(http), cancellationToken);
+                await vendors.SetSuspendedAsync(licenseId, true, Address(http), cancellationToken, VendorGuard.Actor(http, user), reason);
                 return Results.NoContent();
             }));
 
-        group.MapPost("/licenses/{licenseId:guid}/resume", (Guid licenseId, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
-            Authorized(http, async _ =>
+        group.MapPost("/licenses/{licenseId:guid}/resume", (Guid licenseId, string? reason, HttpContext http, VendorService vendors, CancellationToken cancellationToken) =>
+            VendorGuard.OwnerAsync(http, async user =>
             {
-                await vendors.SetSuspendedAsync(licenseId, false, Address(http), cancellationToken);
+                await vendors.SetSuspendedAsync(licenseId, false, Address(http), cancellationToken, VendorGuard.Actor(http, user), reason);
                 return Results.NoContent();
             }));
 
@@ -122,12 +142,8 @@ public static class VendorEndpoints
             Authorized(http, async _ => Results.Ok(await vendors.EventsAsync(take ?? 200, cancellationToken))));
     }
 
-    private static async Task<IResult> Authorized(HttpContext http, Func<Guid, Task<IResult>> action)
-    {
-        var vendorId = await VendorService.CurrentVendorAsync(http);
-        if (vendorId is null) return Problem("يرجى تسجيل دخول البائع.", StatusCodes.Status401Unauthorized);
-        return await Run(() => action(vendorId.Value));
-    }
+    /// <summary>صفحات التراخيص القائمة كلها للمالك. موظف المبيعات لا يصل إليها.</summary>
+    private static Task<IResult> Authorized(HttpContext http, Func<Guid, Task<IResult>> action) => VendorGuard.OwnerAsync(http, user => action(user.Id));
 
     private static async Task<IResult> Run(Func<Task<IResult>> action)
     {

@@ -53,6 +53,8 @@ sudo bash ~/app-site.sh vendor saleem     # حساب البائع؛ يعيد ض�
 API على الموقع: `POST /api/license/check`, `/activate`, `/company`, `/company/renew-join-code` (حد للمحاولات الخاطئة لكل عنوان).
 API على الحاسوب: `GET /api/license/local`, `POST /api/license/local/check`, `/activate`, `/renew-join-code`.
 
+بوابة الاشتراك والدفع وموظفي المبيعات: [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
+
 ## التالي
 
 المسار 2 (ب): شركة جديدة: رمز الترخيص أول خطوة في معالج الإعداد، والموقع يُنشئ قاعدة المركز من بيانات الترخيص.
