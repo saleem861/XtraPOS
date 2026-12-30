@@ -1,18 +1,25 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeviceSession } from "../types/setup";
+import { PRESETS } from "../labels/layout";
 import { LabelPrintScreen } from "./LabelPrintScreen";
 
 const session = { deviceId: "device", deviceToken: "token", branchName: "الفرع" } as DeviceSession;
 const blue = { itemId: "i1", itemNumber: "01231932", itemName: "وينستون أزرق", details: "عادي", price: 32, supplyCount: 24, supplyAt: null };
 const clip = { itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: "250 غرام", price: 45.5, supplyCount: null, supplyAt: null };
 
-function stub(print: object, options: { supported?: boolean } = {}) {
+function stub(print: object, options: { supported?: boolean; service?: "ready" | "old" } = {}) {
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
     const url = decodeURIComponent(input);
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     if (init?.method === "POST") sent.push({ url, body });
+    if (url.startsWith("http://127.0.0.1:47331")) {
+      if (!options.service) return Promise.reject(new TypeError("refused"));
+      if (url.endsWith("/printers") && options.service === "old") return Promise.resolve({ ok: false, status: 404, json: async () => { throw new SyntaxError(); } });
+      const local = url.endsWith("/status") ? { product: "XtraPOS.BranchAgent" } : url.endsWith("/printers") ? { supported: true, printers: [{ name: "Gprinter", isDefault: false, paperSources: [] }] } : print;
+      return Promise.resolve({ ok: true, status: 200, json: async () => local });
+    }
     const answer = url.includes("/printers") ? { supported: options.supported ?? true, message: null, printers: [{ name: "TSC", isDefault: true, paperSources: [] }] }
       : url.includes("print-labels") ? print
         : url.includes("/labels/jobs") ? (init?.method === "POST" ? { saved: true } : { more: false, jobs: [{ jobId: "j", userName: "طارق", deviceName: "PC1", status: "Failed", statusNote: "الطابعة مطفأة", paperName: "رول", printerName: "TSC", labelCount: 7, itemCount: 1, createdAt: "2026-12-30T10:00:00Z", lines: [{ itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: null, count: 7 }] }] })
@@ -34,7 +41,12 @@ async function scan(text: string) {
   fireEvent.submit(input.closest("form")!);
 }
 
-afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+const pin = (name: string) => localStorage.setItem("vellpos.labels.v1", JSON.stringify({ papers: PRESETS, paperId: "roll", printers: { roll: name } }));
+const saved = () => JSON.parse(localStorage.getItem("vellpos.labels.v1") ?? "{}") as { printers?: Record<string, string> };
+const windows = () => vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140");
+
+beforeEach(() => pin("TSC"));
+afterEach(() => { vi.restoreAllMocks(); cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 describe("طباعة الباركود", () => {
   it("adds a scanned item with its last supply, then one more on the next scan", async () => {
@@ -151,5 +163,46 @@ describe("طباعة الباركود", () => {
     fireEvent.click(screen.getByRole("button", { name: "إلى اليمين" }));
     fireEvent.click(screen.getByRole("button", { name: "حفظ على هذا الجهاز" }));
     expect(JSON.parse(localStorage.getItem("vellpos.labels.v1")!).papers[0]).toMatchObject({ width: 60, pageWidth: 125, dx: 0.5 });
+  });
+
+  it("asks for a printer once, pins it on the device, and lets it be changed later", async () => {
+    localStorage.clear();
+    const sent = stub({ ok: true });
+    show();
+    await scan("معسل");
+    const button = await screen.findByRole("button", { name: "طباعة ملصق واحد" });
+    const select = await screen.findByLabelText("طابعة الباركود", { selector: "select" });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain("اختر طابعة الباركود");
+    expect(sent.some((entry) => entry.url.includes("print-labels"))).toBe(false);
+    fireEvent.change(select, { target: { value: "TSC" } });
+    fireEvent.click(screen.getByRole("button", { name: "تثبيت الطابعة" }));
+    expect(saved().printers).toEqual({ roll: "TSC" });
+    fireEvent.click(button);
+    await waitFor(() => expect(sent.find((entry) => entry.url.includes("print-labels"))?.body.printerName).toBe("TSC"));
+    fireEvent.click(screen.getByRole("button", { name: "تغيير" }));
+    expect(screen.getByRole("button", { name: "تثبيت الطابعة" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "إلغاء" }));
+    expect(screen.getByRole("group", { name: "طابعة الباركود" }).textContent).toContain("TSC");
+  });
+
+  it("prints straight to the pinned printer of a cloud shop PC through the VellPOS service", async () => {
+    windows();
+    pin("Gprinter");
+    const sent = stub({ ok: true }, { supported: false, service: "ready" });
+    show();
+    await scan("معسل");
+    await screen.findByText("Gprinter");
+    fireEvent.click(await screen.findByRole("button", { name: "طباعة ملصق واحد" }));
+    await waitFor(() => expect(sent.find((entry) => entry.url === "http://127.0.0.1:47331/print-labels")?.body.printerName).toBe("Gprinter"));
+    await waitFor(() => expect(sent.at(-1)!.body).toMatchObject({ status: "Sent", printerName: "Gprinter" }));
+  });
+
+  it.each([[undefined, /لتثبيت طابعة الباركود على هذا الكمبيوتر/], ["old", /حدّث خدمة VellPOS/]] as const)("offers the service on a Windows PC when it is %s", async (service, title) => {
+    windows();
+    stub({ ok: true }, { supported: false, service });
+    show();
+    expect(await screen.findByText(title)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "تنزيل الخدمة" }).getAttribute("href")).toBe("/downloads/XtraPOS-BranchAgent-Setup.exe");
   });
 });

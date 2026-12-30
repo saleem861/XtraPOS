@@ -1,4 +1,5 @@
-import { postLocal, type DirectPrintResult } from "../pos/receiptPrinter";
+import type { DirectPrintResult } from "../pos/receiptPrinter";
+import { printOn, type LabelPrinters } from "../labels/printers";
 import type { agentRequest } from "../labels/layout";
 import type { DeviceSession } from "../types/setup";
 import { deviceHeaders, SetupClientError } from "./client";
@@ -50,7 +51,7 @@ export function createLabelsClient(session: DeviceSession) {
     items: (itemIds: string[]) => call<{ items: LabelItem[] }>("/items", "تعذر تحميل الأصناف.", { itemIds }),
     jobs: (before?: string) => call<{ jobs: LabelJob[]; more: boolean }>(before ? `/jobs?${new URLSearchParams({ before })}` : "/jobs", "تعذر تحميل سجل الطباعة."),
     saveJob: (job: LabelJobSave) => call<{ saved: boolean }>("/jobs", "تعذر حفظ سجل الطباعة.", job),
-    print: (request: ReturnType<typeof agentRequest>): Promise<DirectPrintResult> => postLocal(session, "/api/local-printer/print-labels", request),
+    print: (request: ReturnType<typeof agentRequest>, printers: LabelPrinters | null): Promise<DirectPrintResult> => printOn(session, printers, request),
   };
 }
 

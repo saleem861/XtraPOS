@@ -18,7 +18,7 @@ public sealed record LabelText(string? Name, string? Details, string? Price, str
 
 /// <summary>
 /// صفحات ملصقات جاهزة التوزيع من الشاشة: Pages لكل صفحة رقم الملصق في كل خانة، و-1 للخانة الفارغة.
-/// Outline يرسم حدود الملصقات (ورقة التجربة).
+/// Outline يرسم حدود الملصقات (ورقة التجربة). Turn: تعريف الطابعة يلفّ الورق ربع دورة، فيُطلب الاتجاه الآخر.
 /// </summary>
 public sealed record LabelPrintRequest(
     Guid JobId,
@@ -34,7 +34,8 @@ public sealed record LabelPrintRequest(
     IReadOnlyList<LabelBox>? Boxes,
     IReadOnlyList<LabelText>? Labels,
     IReadOnlyList<IReadOnlyList<int>>? Pages,
-    bool Outline = false);
+    bool Outline = false,
+    bool Turn = false);
 
 /// <summary>
 /// طباعة ملصقات الباركود مباشرة عبر تعريف الطابعة في ويندوز، بالمقاس الحقيقي ودون برنامج آخر.
@@ -127,8 +128,10 @@ public static class LabelPrinter
             }
         }
 
-        document.DefaultPageSettings.PaperSize = PaperFor(document.PrinterSettings, request.PageWidth, request.PageHeight);
-        document.DefaultPageSettings.Landscape = false;
+        document.DefaultPageSettings.PaperSize = request.Turn
+            ? PaperFor(document.PrinterSettings, request.PageHeight, request.PageWidth)
+            : PaperFor(document.PrinterSettings, request.PageWidth, request.PageHeight);
+        document.DefaultPageSettings.Landscape = request.Turn;
         document.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
         var next = 0;
         document.PrintPage += (_, args) =>

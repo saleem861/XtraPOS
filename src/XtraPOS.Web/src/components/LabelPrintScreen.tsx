@@ -10,11 +10,11 @@ import { agentRequest, labelProblem, labelsHtml, pagesFor, paperNote, perPage, p
 import { openLabelsWindow } from "../labels/printWindow";
 import { addItem, ASK_ABOVE, clamp, itemsText, labelsText, lineText, MANUAL, MAX_LABELS, MAX_PER_ITEM, sheetsText, type LabelRow } from "../labels/rows";
 import { readLabelSettings, saveLabelSettings, type LabelSettings } from "../labels/settings";
-import { listLocalPrinters, type LocalPrinterList } from "../pos/receiptPrinter";
+import { readLabelPrinters, type LabelPrinters } from "../labels/printers";
 import type { DeviceSession } from "../types/setup";
 import { LabelLogScreen } from "./LabelLogScreen";
 import { LabelPaperScreen } from "./LabelPaperScreen";
-import { LabelFace, LabelSheet, PrinterSelect } from "./LabelPreview";
+import { LabelFace, LabelSheet, PrinterPin } from "./LabelPreview";
 import { ScanWrap } from "./ScanButton";
 import { ScreenHeader } from "./ScreenHeader";
 import { SuccessToast, type SuccessNotice } from "./SuccessToast";
@@ -42,7 +42,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
 }) {
   const client = useMemo(() => createLabelsClient(session), [session]);
   const [settings, setSettings] = useState<LabelSettings>(readLabelSettings);
-  const [printers, setPrinters] = useState<LocalPrinterList | null>(null);
+  const [printers, setPrinters] = useState<LabelPrinters | null>(null);
   const [rows, setRows] = useState<LabelRow[]>([]);
   const [text, setText] = useState("");
   const [found, setFound] = useState<{ text: string; items: LabelItem[] } | null>(null);
@@ -58,16 +58,16 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   const request = useRef(0);
   const sending = useRef(false);
 
-  const loadPrinters = useCallback(async () => { setPrinters(await inBackground(() => listLocalPrinters(session))); }, [session]);
+  const loadPrinters = useCallback(async () => { setPrinters(await inBackground(() => readLabelPrinters(session))); }, [session]);
   useEffect(() => {
     let live = true;
-    void inBackground(() => listLocalPrinters(session)).then((list) => { if (live) setPrinters(list); });
+    void inBackground(() => readLabelPrinters(session)).then((list) => { if (live) setPrinters(list); });
     return () => { live = false; };
   }, [session]);
 
   const paper = settings.papers.find((entry) => entry.id === settings.paperId) ?? settings.papers[0];
   const printer = settings.printers[paper.id] ?? "";
-  const missingPrinter = !!printer && printers?.supported === true && !printers.printers.some((entry) => entry.name === printer);
+  const direct = printers !== null && printers.via !== "window";
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   const pages = Math.ceil((total + (paper.kind === "sheet" ? start : 0)) / perPage(paper));
   const sample = rows.find((row) => row.itemId === picked) ?? rows[0];
@@ -76,6 +76,12 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
     const next = { ...settings, ...patch };
     setSettings(next);
     saveLabelSettings(next);
+  }
+
+  function pinPrinter(paperId: string, name: string) {
+    setError("");
+    change({ printers: { ...settings.printers, [paperId]: name } });
+    setNotice({ id: Date.now(), title: "ثُبّتت طابعة الباركود", detail: name });
   }
 
   function put(item: LabelItem) {
@@ -183,6 +189,8 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
       const problem = labelProblem(row.itemNumber, paper, settings.show);
       if (problem) { setPicked(row.itemId); setError(`${row.itemNumber} ${row.itemName}: ${problem}`); return; }
     }
+    if (!printers) { setError("جاري قراءة الطابعات. انتظر لحظة ثم اطبع."); return; }
+    if (direct && !printer) { setError("اختر طابعة الباركود واضغط «تثبيت الطابعة» أولاً."); return; }
     const unpriced = settings.show.price ? list.find((row) => row.price === null) : undefined;
     if (unpriced) { setPicked(unpriced.itemId); setError(`${unpriced.itemNumber} ${unpriced.itemName}: بلا سعر. اضغط «تسعير»، أو أخفِ السعر من الملصق.`); return; }
     if (count > ASK_ABOVE && !agreed) { setAsking(list); return; }
@@ -205,14 +213,14 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
     let problem: string | null = null;
     let usedPrinter: string | null = printer || null;
     try {
-      const direct = await client.print(agentRequest(jobId, printer, job));
-      if (direct.unsupported) {
+      const answer = await client.print(agentRequest(jobId, printer, job), printers);
+      if (answer.unsupported) {
         usedPrinter = null;
         status = openLabelsWindow(labelsHtml(job)) ? "Window" : "Failed";
         if (status === "Failed") problem = "تعذر فتح نافذة الطباعة على هذا الجهاز.";
-      } else if (!direct.ok) {
+      } else if (!answer.ok) {
         status = "Failed";
-        problem = direct.message || "تعذر الإرسال إلى الطابعة.";
+        problem = answer.message || "تعذر الإرسال إلى الطابعة.";
       }
       if (problem) setError(`لم تُرسل: ${problem}`);
       else {
@@ -242,6 +250,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
         settings={settings}
         printers={printers}
         onRefreshPrinters={loadPrinters}
+        onPin={pinPrinter}
         onSave={(next) => { setSettings(next); setStart(0); return saveLabelSettings(next); }}
         onBack={() => setView("")}
       />
@@ -310,7 +319,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
           </div>
         </div>
 
-        <aside className="labels-side labels-panel" aria-label="الملصق والطباعة">
+        <aside className="labels-side is-main labels-panel" aria-label="الملصق والطباعة">
           <header>
             <strong>نوع الورق</strong>
             {canSetup ? <button type="button" onClick={() => setView("paper")}><Settings2 aria-hidden="true" />إعداد الورق والطابعة</button> : null}
@@ -335,8 +344,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
               <label key={key}><input type="checkbox" checked={settings.show[key]} onChange={(event) => change({ show: { ...settings.show, [key]: event.target.checked } })} />{label}</label>
             ))}
           </div>
-          <PrinterSelect printers={printers} value={printer} onChange={(name) => change({ printers: { ...settings.printers, [paper.id]: name } })} />
-          {missingPrinter ? <p className="labels-none">الطابعة «{printer}» غير موجودة على هذا الجهاز الآن.</p> : null}
+          <PrinterPin key={paper.id} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} />
           <button type="button" className="labels-print" disabled={total === 0 || !!busy} onClick={() => print(rows)}>
             <Printer aria-hidden="true" />{total ? `طباعة ${labelsText(total)}` : "طباعة"}
           </button>

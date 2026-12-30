@@ -5,8 +5,8 @@ import { normalizeDigits } from "../inventory/inventoryRules";
 import { A4, agentRequest, labelsHtml, paperNote, paperProblem, perPage, PRESETS, type LabelPaper } from "../labels/layout";
 import { openLabelsWindow } from "../labels/printWindow";
 import type { LabelSettings } from "../labels/settings";
-import type { LocalPrinterList } from "../pos/receiptPrinter";
-import { LabelFace, LabelSheet, PrinterSelect } from "./LabelPreview";
+import type { LabelPrinters } from "../labels/printers";
+import { LabelFace, LabelSheet, PrinterPin } from "./LabelPreview";
 import { ScreenHeader } from "./ScreenHeader";
 import { SuccessToast, type SuccessNotice } from "./SuccessToast";
 import { Waiting } from "./Waiting";
@@ -34,11 +34,13 @@ function shape(paper: LabelPaper): LabelPaper {
 }
 
 /** «إعداد الورق والطابعة»: مرة واحدة لكل جهاز. يُحفظ على الجهاز نفسه لأن لكل جهاز طابعته. */
-export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters, onSave, onBack }: {
+export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters, onPin, onSave, onBack }: {
   client: LabelsClient;
   settings: LabelSettings;
-  printers: LocalPrinterList | null;
+  printers: LabelPrinters | null;
   onRefreshPrinters: () => Promise<void>;
+  /** التثبيت يُحفظ فوراً، دون انتظار «حفظ على هذا الجهاز». */
+  onPin: (paperId: string, name: string) => void;
   onSave: (settings: LabelSettings) => boolean;
   onBack: () => void;
 }) {
@@ -93,6 +95,8 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
 
   async function test() {
     if (problem || busy) return;
+    if (!printers) { setError("جاري قراءة الطابعات. انتظر لحظة ثم اطبع."); return; }
+    if (printers.via !== "window" && !draft.printers[paper.id]) { setError("اختر طابعة الباركود واضغط «تثبيت الطابعة» أولاً."); return; }
     setBusy("جاري إرسال ورقة التجربة…");
     setError("");
     const job = {
@@ -103,7 +107,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
       outline: true,
     };
     try {
-      const direct = await client.print(agentRequest(crypto.randomUUID(), draft.printers[paper.id] ?? "", job));
+      const direct = await client.print(agentRequest(crypto.randomUUID(), draft.printers[paper.id] ?? "", job), printers);
       const opened = direct.unsupported && openLabelsWindow(labelsHtml(job));
       if (direct.ok || opened) setNotice({ id: Date.now(), title: opened ? "فُتحت نافذة الطباعة" : "أُرسلت ورقة التجربة إلى الطابعة", detail: "إن لم تقع الحدود على الملصقات، حرّك الطباعة بالأسهم." });
       else setError(`لم تُرسل: ${direct.unsupported ? "تعذر فتح نافذة الطباعة." : direct.message}`);
@@ -158,7 +162,8 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
         </div>
         <aside className="labels-side labels-panel" aria-label="الطابعة والتجربة">
           <header><strong>الطابعة لهذا الورق</strong><button type="button" onClick={() => void onRefreshPrinters()}><RefreshCw aria-hidden="true" />تحديث</button></header>
-          <PrinterSelect printers={printers} value={draft.printers[paper.id] ?? ""} onChange={(name) => setDraft((current) => ({ ...current, printers: { ...current.printers, [paper.id]: name } }))} />
+          <PrinterPin key={paper.id} printers={printers} value={draft.printers[paper.id] ?? ""} onRefresh={onRefreshPrinters}
+            onPin={(name) => { setError(""); onPin(paper.id, name); setDraft((current) => ({ ...current, printers: { ...current.printers, [paper.id]: name } })); }} />
           {drawable ? (
             <div className="labels-preview">
               <LabelFace paper={paper} show={draft.show} />
@@ -166,6 +171,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
             </div>
           ) : null}
           <button type="button" className="labels-button is-wide" disabled={!!problem || !!busy} onClick={() => void test()}><Printer aria-hidden="true" />اطبع ورقة تجربة</button>
+          <label className="labels-turn"><input type="checkbox" checked={paper.turn === true} onChange={(event) => change({ turn: event.target.checked })} />طلعت الملصقات بالطول؟ اقلب الاتجاه</label>
           <div className="labels-nudge" role="group" aria-label="تحريك الطباعة نصف ملم">
             <span>الطباعة مزاحة؟ كل ضغطة نصف ملم</span>
             <div>
