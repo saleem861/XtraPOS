@@ -19,7 +19,7 @@ public sealed record CompanyCentral(Guid CompanyId, string CompanyName, int MaxD
 public sealed class CompanyCentralResolver(PlatformDatabase platform, IDataProtectionProvider protection)
 {
     public const string LicenseStopped = "انتهى الترخيص. تواصل مع مزوّد الخدمة.";
-    public const string CloudStopped = "انتهى اشتراك المحل. جدّده برسالة واتساب من app.vellpos.com/start، وبياناتك محفوظة.";
+    public const string CloudStopped = "توقف المحل: انتهى اشتراكه، أو لم تصل حوالته. فعّله من app.vellpos.com/start، وبياناتك محفوظة.";
     public const string DeviceStopped = "أوقف مزوّد الخدمة هذا الجهاز. تواصل معه.";
     public const string NotCentral = "ترخيص هذه الشركة «فرع مستقل»، ولا يشمل الموبايل.";
     public const string UnknownJoinCode = "رمز الشركة غير صحيح أو جُدِّد. اطلب الرمز الحالي من مدير الشركة.";

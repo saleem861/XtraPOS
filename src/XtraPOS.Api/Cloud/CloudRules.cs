@@ -40,6 +40,23 @@ public static class CloudRules
         : devices < points ? "كل نقطة تحتاج جهازاً واحداً على الأقل."
         : null;
 
+    /// <summary>أسماء نقاط البيع كما كتبها المشتري عند التسجيل. الاسم لا يتكرر.</summary>
+    public static string? PointNamesProblem(IReadOnlyList<string>? names) =>
+        names is null ? null
+        : names.Count > MaxDevices || names.Any(name => ShopName(name) is null) ? "اكتب اسم نقطة البيع (حرفان على الأقل)."
+        : names.Select(ShopName).Distinct(StringComparer.CurrentCultureIgnoreCase).Count() < names.Count ? "لكل نقطة بيع اسم مختلف."
+        : null;
+
+    /// <summary>تعديل صاحب الموقع. مدفوع بلا تاريخ نهاية: نسخة دائمة. التاريخ الماضي مسموح: به يوقف المحل الآن.</summary>
+    public static string? EditProblem(CloudShopEdit edit, int currentPoints, int usedDevices) =>
+        CountsProblem(edit.Points, edit.Devices)
+        ?? (edit.Points < currentPoints ? $"المحل فيه {currentPoints} نقاط، ولا تُقلَّل من هنا."
+        : edit.Devices < usedDevices ? $"يعمل في المحل {usedDevices} أجهزة. افصل جهازاً أولاً ثم قلّل العدد."
+        : edit.Until is not DateOnly until ? (edit.Paid ? null : "اختر تاريخ نهاية التجربة.")
+        : until.Year is < 2020 or > 2100 ? "تاريخ النهاية غير صحيح."
+        : edit.StartsOn > until ? "تاريخ البداية بعد تاريخ النهاية."
+        : null);
+
     public static string? ShopName(string? value)
     {
         var name = string.Join(' ', (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -66,6 +83,16 @@ public static class CloudRules
         _ => CloudCommand.None,
     };
 
+    /// <summary>«إلغاء 2»: الأمر ورقم المحل، لمن له أكثر من محل على رقمه.</summary>
+    public static (CloudCommand Command, int? Shop) CommandWithShop(string? text)
+    {
+        var plain = Plain(text);
+        var space = plain.LastIndexOf(' ');
+        return space > 0 && plain.Length - space is 2 or 3 && int.TryParse(plain[(space + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var shop)
+            ? (CommandOf(plain[..space]), shop)
+            : (CommandOf(text), null);
+    }
+
     private static string Plain(string? text)
     {
         if (text is null || text.Length > 60) return "";
@@ -73,7 +100,7 @@ public static class CloudRules
         foreach (var letter in text)
         {
             if (letter == 'ـ' || CharUnicodeInfo.GetUnicodeCategory(letter) is UnicodeCategory.NonSpacingMark or UnicodeCategory.Format) continue;
-            plain.Append(letter switch { 'أ' or 'إ' or 'آ' => 'ا', 'ة' => 'ه', 'ى' => 'ي', _ => char.IsLetterOrDigit(letter) ? letter : ' ' });
+            plain.Append(letter switch { 'أ' or 'إ' or 'آ' => 'ا', 'ة' => 'ه', 'ى' => 'ي', _ when char.IsDigit(letter) => (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(letter)), _ => char.IsLetter(letter) ? letter : ' ' });
         }
 
         return string.Join(' ', plain.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));

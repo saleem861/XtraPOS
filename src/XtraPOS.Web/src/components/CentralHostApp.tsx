@@ -52,6 +52,7 @@ import { OnlineRequiredHost } from "../offline/onlineRequired";
 import { useFollowerOffline } from "../offline/useFollowerOffline";
 import { RECONNECT_LOGIN_MESSAGE, useFollowerReconnect } from "../offline/useFollowerReconnect";
 import type { CurrentUser, DeviceSession } from "../types/setup";
+import { CloudAccountButton } from "./CloudAccount";
 import { CloudNoticeBar, isAdmin } from "./CloudNotice";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
@@ -254,6 +255,7 @@ export function CentralHostApp({
           <span className="topbar-title-fallback">المركز</span>
         </h1>
         <div className="topbar-actions">
+          {view.kind === "home" && isAdmin(view.user) ? <CloudAccountButton session={view.session} /> : null}
           {/* على الهاتف يبقى الهيدر كما كان: الإنذار والشكاوى أعلى الشاشة الرئيسية بدلاً منه. */}
           {view.kind === "home" && !mobile ? <SecretItemsAlarm session={view.session} /> : null}
           {view.kind === "home" && !mobile ? <ComplaintsBadge session={view.session} /> : null}

@@ -32,14 +32,18 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
             return true;
         }
 
-        var command = CloudRules.CommandOf(message.Text);
+        var (command, number) = CloudRules.CommandWithShop(message.Text);
         if (command == CloudCommand.None || message.From is null) return false;
         try
         {
             var phone = WhatsAppPhoneForms.For(message.From).Local;
-            if (await cloud.ByPhoneAsync(phone, cancellationToken) is not { CompanyId: not null } account) return false;
+            var shops = (await cloud.ShopsOfAsync(phone, cancellationToken)).Where(shop => shop.CompanyId is not null).ToList();
+            // رقم لا يخص محلاً من محلاته: رسالة عادية.
+            if (shops.Count == 0 || (number is int asked && (asked < 1 || asked > shops.Count))) return false;
             await cloud.TouchInboundAsync(phone, cancellationToken);
-            replies.Add(await RunAsync(command, account, cancellationToken) with { PhoneE164 = message.From });
+            if (command == CloudCommand.Keep) replies.Add(new CloudReply(message.From, "تمام، اشتراكك كما هو."));
+            else if (shops.Count > 1 && number is null) replies.Add(new CloudReply(message.From, WhichShop(shops)));
+            else replies.Add(await RunAsync(command, shops[(number ?? 1) - 1], shops.Count > 1 ? $" {number}" : "", cancellationToken) with { PhoneE164 = message.From });
             return true;
         }
         catch (PlatformException exception)
@@ -54,7 +58,11 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
         }
     }
 
-    private async Task<CloudReply> RunAsync(CloudCommand command, CloudAccount account, CancellationToken cancellationToken)
+    private static string WhichShop(IReadOnlyList<CloudAccount> shops) =>
+        $"لك أكثر من محل:\n{string.Join("\n", shops.Select((shop, index) => $"{index + 1}. {shop.View.ShopName}"))}\nأرسل الأمر ومعه رقم المحل، مثل «{CloudRules.SubscribeText} 1».";
+
+    /// <param name="suffix">رقم المحل يبقى مع الأزرار والأوامر التالية، فلا يُلغى محل آخر.</param>
+    private async Task<CloudReply> RunAsync(CloudCommand command, CloudAccount account, string suffix, CancellationToken cancellationToken)
     {
         switch (command)
         {
@@ -66,19 +74,18 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
                 var points = account.View.Points + (command == CloudCommand.AddPoint ? 1 : 0);
                 // فرع جديد: يعمل على جهاز مدفوع فارغ إن وُجد، وإلا يُطلب له جهاز.
                 var devices = command == CloudCommand.AddDevice ? account.View.Devices + 1 : Math.Max(points, account.View.UsedDevices < account.View.Devices ? account.View.Devices : account.View.Devices + 1);
+                var before = account.View.Claim?.OrderId;
                 account = await cloud.OrderAsync(account, points, devices, null, cancellationToken, add: true);
-                return new CloudReply("", account.View.Order is null
+                return new CloudReply("", account.View.Order is null && account.View.Claim?.OrderId == before
                     ? $"تم فتح فرع جديد في {account.View.ShopName}. سمّه وافتحه على جهاز من app.vellpos.com/start."
                     : await OrderTextAsync(account, cancellationToken));
             case CloudCommand.AskCancel:
                 return new CloudReply("",
                     $"إلغاء اشتراك {account.View.ShopName}؟ {Remaining(account)} وبياناتك تبقى محفوظة.",
-                    CloudRules.ConfirmCancelText, CloudRules.KeepText);
+                    CloudRules.ConfirmCancelText + suffix, CloudRules.KeepText);
             case CloudCommand.ConfirmCancel:
                 account = await cloud.CancelAsync(account, cancellationToken);
-                return new CloudReply("", $"تم إلغاء اشتراك {account.View.ShopName}. {Remaining(account)} للعودة أرسل «{CloudRules.SubscribeText}».");
-            case CloudCommand.Keep:
-                return new CloudReply("", "تمام، اشتراكك كما هو.");
+                return new CloudReply("", $"تم إلغاء اشتراك {account.View.ShopName}. {Remaining(account)} للعودة أرسل «{CloudRules.SubscribeText}{suffix}».");
             default:
                 return new CloudReply("", await StatusTextAsync(account, cancellationToken));
         }
@@ -98,13 +105,18 @@ public sealed class CloudWhatsApp(CloudService cloud, CloudEntries entries, Clou
             _ => view.Until is DateOnly until ? $"يعمل حتى {CloudRules.Day(until)}" : "يعمل",
         };
         var text = $"{view.ShopName}: {state}{(view.Cancelled ? " (أُلغي التجديد)" : "")}.\nالنقاط {view.Points}، الأجهزة {view.UsedDevices} من {view.Devices}.";
-        return view.Order is null ? text : $"{text}\n\n{await OrderTextAsync(account, cancellationToken)}";
+        return view.Order is null && view.Claim is null ? text : $"{text}\n\n{await OrderTextAsync(account, cancellationToken)}";
     }
 
     private async Task<string> OrderTextAsync(CloudAccount account, CancellationToken cancellationToken)
     {
-        var order = account.View.Order!;
         var transfer = await cloud.TransferTextAsync(cancellationToken);
+        if (account.View.Order is not { } order)
+        {
+            return $"تم تفعيل الخدمة المدفوعة لمحل {account.View.ShopName} حتى التحقق من وصول الحوالة.\n"
+                + $"معك 24 ساعة لتحويل {CloudRules.Money(account.View.Claim!.Amount)} شيكل{(transfer is null ? ". سنرسل لك طريقة الدفع هنا." : $" {transfer}")}";
+        }
+
         return $"طلب اشتراك رقم {order.Number}: {CloudRules.Money(order.Amount)} شيكل {(order.Kind == "Add" ? $"عن الأيام الباقية حتى {CloudRules.Day(account.View.Until!.Value)}، ليصبح المحل على" : "عن شهر:")} {order.Devices} أجهزة و{order.Points} نقاط.\n"
             + (transfer is null ? "سنرسل لك طريقة الدفع هنا." : $"{transfer}\nأرسل صورة إشعار التحويل هنا، ويُفعَّل الاشتراك عند وصول المبلغ.");
     }

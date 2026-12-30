@@ -18,23 +18,29 @@ public static partial class CentralHostEndpoints
         public string? ShopName { get; set; }
         public int Points { get; set; } = 1;
         public int Devices { get; set; } = 1;
-        /// <summary>true: اشتراك مدفوع، فيُفتح طلب بالأعداد. المحل يعمل بحدود التجربة حتى يصل المبلغ.</summary>
+        /// <summary>true: اشتراك مدفوع بالأعداد المطلوبة، يعمل فوراً ثم تُفحص الحوالة.</summary>
         public bool Buy { get; set; }
         /// <summary>true: أجهزة أو نقاط تُضاف لاشتراك يعمل، عن أيامه الباقية.</summary>
         public bool Add { get; set; }
+        /// <summary>محل من محلات صاحب الرقم. فارغ: محله الوحيد.</summary>
+        public Guid? ShopId { get; set; }
+        /// <summary>true: محل جديد لمن له محل على الرقم نفسه.</summary>
+        public bool Another { get; set; }
+        /// <summary>أسماء نقاط البيع في محل جديد.</summary>
+        public string[]? PointNames { get; set; }
     }
 
     public sealed class CloudOpenBody
     {
         public string? Platform { get; set; }
         public Guid BranchId { get; set; }
-        /// <summary>موظف سجّله صاحب هذا المحل. فارغ: صاحب المحل نفسه.</summary>
+        /// <summary>محل من محلات صاحب الرقم، أو محل سجّله صاحبه موظفاً. فارغ: محله الوحيد.</summary>
         public Guid? ShopId { get; set; }
         /// <summary>الأجهزة مكتملة: هذا الجهاز يأخذ مكان جهاز آخر لصاحب المحل.</summary>
         public Guid? ReplaceDeviceId { get; set; }
     }
 
-    public sealed record CloudPointBody(Guid BranchId, string? Name);
+    public sealed record CloudPointBody(Guid BranchId, string? Name, Guid? ShopId = null);
 
     public sealed record CloudTransferBody(string? Text);
 
@@ -54,8 +60,11 @@ public static partial class CentralHostEndpoints
         group.MapPost("/entries/{id:guid}/shop", CreateCloudShopAsync);
         group.MapPost("/entries/{id:guid}/order", OrderCloudAsync);
         group.MapPost("/entries/{id:guid}/open", OpenCloudShopAsync);
-        group.MapGet("/entries/{id:guid}/points", (Guid id, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, null, http, cloud, cancellationToken));
-        group.MapPost("/entries/{id:guid}/points", (Guid id, CloudPointBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, body, http, cloud, cancellationToken));
+        group.MapGet("/account", (HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudAccountAsync(http, cloud, Task.FromResult, cancellationToken));
+        group.MapPost("/account/order", (CloudShopBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+            CloudAccountAsync(http, cloud, account => cloud.OrderAsync(account, body.Points, body.Devices, AddressOf(http), cancellationToken, body.Add), cancellationToken));
+        group.MapGet("/entries/{id:guid}/points", (Guid id, Guid? shopId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, shopId, null, http, cloud, cancellationToken));
+        group.MapPost("/entries/{id:guid}/points", (Guid id, CloudPointBody body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudPointsAsync(id, body.ShopId, body, http, cloud, cancellationToken));
         group.MapGet("/notice", CloudNoticeAsync);
 
         var vendor = app.MapGroup("/api/vendor/cloud");
@@ -73,8 +82,12 @@ public static partial class CentralHostEndpoints
                 await cloud.SaveTransferTextAsync(body.Text, cancellationToken);
                 return Results.NoContent();
             }));
+        vendor.MapPut("/shops/{accountId:guid}", (Guid accountId, CloudShopEdit body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+            VendorAsync(http, async _ => Results.Ok((await cloud.EditAsync(accountId, body, AddressOf(http), cancellationToken)).View)));
         vendor.MapPost("/orders/{orderId:guid}/paid", (Guid orderId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
             VendorAsync(http, async vendorId => Results.Ok((await cloud.ConfirmPaidAsync(orderId, vendorId, AddressOf(http), cancellationToken)).View)));
+        vendor.MapPost("/orders/{orderId:guid}/reject", (Guid orderId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+            VendorAsync(http, async vendorId => Results.Ok((await cloud.RejectClaimAsync(orderId, vendorId, AddressOf(http), cancellationToken)).View)));
         vendor.MapPost("/orders/{orderId:guid}/drop", (Guid orderId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
             VendorAsync(http, async _ =>
             {
@@ -120,54 +133,110 @@ public static partial class CentralHostEndpoints
             : Task.FromResult(Problem("انتهت المهلة. أرسل رسالة جديدة.", StatusCodes.Status410Gone));
     }
 
+    /// <summary>
+    /// «تفعيل الاشتراك» من داخل البرنامج (المالك 30 ديسمبر 2026): مدير المحل على جهازه، بلا رسالة واتساب.
+    /// المحل من الجهاز المربوط نفسه، لا من المتصفح.
+    /// </summary>
+    private static Task<IResult> CloudAccountAsync(HttpContext http, CloudService cloud, Func<CloudAccount, Task<CloudAccount>> work, CancellationToken cancellationToken) => CloudGuardAsync(async () =>
+    {
+        http.Response.Headers.CacheControl = "no-store";
+        var identity = http.RequestServices.GetRequiredService<CentralHostIdentity>();
+        if (await identity.GetCurrentAsync(http, cancellationToken) is not { } user) return Problem("سجّل الدخول أولاً.", StatusCodes.Status401Unauthorized);
+        if (!user.Permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal)) return Problem("الاشتراك لمدير المحل فقط.", StatusCodes.Status403Forbidden);
+        if (!Guid.TryParse(http.Request.Headers["X-Device-Id"], out var deviceId) || await cloud.ByDeviceAsync(deviceId, cancellationToken) is not { } account)
+        {
+            return Problem("هذا الجهاز ليس لمحل سحابي.", StatusCodes.Status404NotFound);
+        }
+
+        account = await work(account);
+        var links = http.RequestServices.GetRequiredService<CloudWhatsAppLinks>();
+        return Results.Ok(new
+        {
+            shop = account.View,
+            pricePerDevice = CloudRules.PricePerDevice,
+            maxCount = CloudRules.MaxDevices,
+            transferText = await cloud.TransferTextAsync(cancellationToken),
+            receiptLink = ReceiptLink(account, links),
+            cancelLink = CancelLink(account, await cloud.ShopsOfAsync(account.Phone, cancellationToken), links),
+        });
+    });
+
+    /// <summary>من له أكثر من محل: رسالة الإلغاء فيها رقم المحل بترتيب واتساب نفسه.</summary>
+    private static string? CancelLink(CloudAccount account, IReadOnlyList<CloudAccount> shops, CloudWhatsAppLinks links)
+    {
+        var ready = shops.Where(shop => shop.CompanyId is not null).Select(shop => shop.AccountId).ToList();
+        return links.For(CloudRules.ConfirmCancelText + (ready.Count > 1 ? $" {ready.IndexOf(account.AccountId) + 1}" : ""));
+    }
+
+    private static string? ReceiptLink(CloudAccount? account, CloudWhatsAppLinks links) =>
+        links.For((account?.View.Order?.Number ?? account?.View.Claim?.Number) is int number ? $"إشعار تحويل الطلب رقم {number}" : "");
+
+    /// <summary>محل صاحب الرقم: المختار، أو الوحيد. null: لا محل، أو أكثر من محل ولم يُختر.</summary>
+    private static CloudAccount? Chosen(IReadOnlyList<CloudAccount> shops, Guid? shopId) =>
+        shopId is Guid id ? shops.FirstOrDefault(shop => shop.AccountId == id) : shops.Count == 1 ? shops[0] : null;
+
     private static async Task<IResult> ReadCloudEntryAsync(Guid id, bool? wait, HttpContext http, CloudEntries entries, CloudService cloud, CloudWhatsAppLinks links, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
         var entry = await entries.WaitAsync(id, wait == true ? TimeSpan.FromSeconds(CloudEntries.MaxWaitSeconds) : TimeSpan.Zero, cancellationToken);
         if (entry is null) return Problem("انتهت المهلة. أرسل رسالة جديدة.", StatusCodes.Status410Gone);
         if (entry.Phone is null) return Results.Ok(new { status = entry.Status });
-        return await CloudGuardAsync(async () => Results.Ok(await CloudViewAsync(await cloud.ByPhoneAsync(entry.Phone, cancellationToken), entry.Phone, cloud, links, cancellationToken)));
+        return await CloudGuardAsync(async () => Results.Ok(await CloudViewAsync(null, entry.Phone, cloud, links, cancellationToken)));
     }
 
-    private static async Task<object> CloudViewAsync(CloudAccount? account, string phone, CloudService cloud, CloudWhatsAppLinks links, CancellationToken cancellationToken) => new
+    /// <param name="account">المحل الذي يُعمل عليه. فارغ: محله الوحيد، وإلا يختار من القائمة.</param>
+    private static async Task<object> CloudViewAsync(CloudAccount? account, string phone, CloudService cloud, CloudWhatsAppLinks links, CancellationToken cancellationToken)
     {
-        status = "Verified",
-        phone,
-        // معرّف المنشأة نفسه: تعرف به الصفحة إن كان الجهاز مربوطاً بمحل آخر.
-        shopId = account?.AccountId,
-        shop = account?.View,
-        // رقم بلا محل قد يكون موظفاً سجّله صاحب محل: يُفتح له محله بدل محل جديد.
-        staffOf = account is not null
-            ? []
-            : (await cloud.StaffOfAsync(phone, cancellationToken)).Select(item => new { shopId = item.Account.AccountId, shopName = item.Account.View.ShopName }).ToArray(),
-        transferText = account?.View.Order is null ? null : await cloud.TransferTextAsync(cancellationToken),
-        cancelLink = links.For(CloudRules.ConfirmCancelText),
-        receiptLink = links.For(account?.View.Order is { } order ? $"إشعار تحويل الطلب رقم {order.Number}" : ""),
-    };
+        var shops = await cloud.ShopsOfAsync(phone, cancellationToken);
+        var ready = shops.Where(shop => shop.CompanyId is not null).ToList();
+        // الرقم نفسه قد يكون صاحب محل وموظفاً عند غيره.
+        var staffOf = await cloud.StaffOfAsync(phone, cancellationToken);
+        object[] owned = [.. ready.Select(shop => new
+        {
+            shopId = shop.AccountId,
+            shop = shop.View,
+            cancelLink = CancelLink(shop, ready, links),
+            receiptLink = ReceiptLink(shop, links),
+        })];
+        account ??= staffOf.Count == 0 ? Chosen(shops, null) : null;
+        return new
+        {
+            status = "Verified",
+            phone,
+            // معرّف المنشأة نفسه: تعرف به الصفحة إن كان الجهاز مربوطاً بمحل آخر.
+            shopId = account?.AccountId,
+            shop = account?.View,
+            shops = owned,
+            staffOf = staffOf.Select(item => new { shopId = item.Account.AccountId, shopName = item.Account.View.ShopName }).ToArray(),
+            transferText = await cloud.TransferTextAsync(cancellationToken),
+        };
+    }
 
     private static Task<IResult> CreateCloudShopAsync(Guid id, CloudShopBody? body, HttpContext http, CloudService cloud, CloudWhatsAppLinks links, CancellationToken cancellationToken) =>
         CloudEntryAsync(id, http, async (phone, e164) =>
         {
             if (body is null) return Problem("بيانات المحل ناقصة.");
             if (body.Buy && CloudRules.CountsProblem(body.Points, body.Devices) is { } problem) return Problem(problem);
-            var account = await cloud.CreateAsync(phone, e164, body.ShopName, AddressOf(http), cancellationToken);
+            if (CloudRules.PointNamesProblem(body.PointNames) is { } nameProblem) return Problem(nameProblem);
+            var account = await cloud.CreateAsync(phone, e164, body.ShopName, AddressOf(http), cancellationToken, body.Another);
             if (body.Buy) account = await cloud.OrderAsync(account, body.Points, body.Devices, AddressOf(http), cancellationToken);
+            if (body.PointNames is { Length: > 0 } names) await cloud.NamePointsAsync(account, names, cancellationToken);
             return Results.Ok(await CloudViewAsync(account, phone, cloud, links, cancellationToken));
         });
 
     private static Task<IResult> OrderCloudAsync(Guid id, CloudShopBody? body, HttpContext http, CloudService cloud, CloudWhatsAppLinks links, CancellationToken cancellationToken) =>
         CloudEntryAsync(id, http, async (phone, _) =>
         {
-            if (body is null || await cloud.ByPhoneAsync(phone, cancellationToken) is not { } account) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
+            if (body is null || Chosen(await cloud.ShopsOfAsync(phone, cancellationToken), body.ShopId) is not { } account) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
             account = await cloud.OrderAsync(account, body.Points, body.Devices, AddressOf(http), cancellationToken, body.Add);
             return Results.Ok(await CloudViewAsync(account, phone, cloud, links, cancellationToken));
         });
 
     /// <summary>فروع المحل، ومع body تسمية أحدها.</summary>
-    private static Task<IResult> CloudPointsAsync(Guid id, CloudPointBody? body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+    private static Task<IResult> CloudPointsAsync(Guid id, Guid? shopId, CloudPointBody? body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
         CloudEntryAsync(id, http, async (phone, _) =>
         {
-            if (await cloud.ByPhoneAsync(phone, cancellationToken) is not { CompanyId: not null } account) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
+            if (Chosen(await cloud.ShopsOfAsync(phone, cancellationToken), shopId) is not { CompanyId: not null } account) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
             if (body is not null) await cloud.RenamePointAsync(account, body.BranchId, body.Name, cancellationToken);
             return Results.Ok(new { points = (await cloud.PointsAsync(account, cancellationToken)).Select(point => new { branchId = point.BranchId, branchName = point.Name }).ToArray() });
         });
@@ -179,9 +248,11 @@ public static partial class CentralHostEndpoints
     private static Task<IResult> OpenCloudShopAsync(Guid id, CloudOpenBody? body, HttpContext http, CentralHostIdentity identity, CompanyCentralResolver companies, CloudService cloud, CloudReplies replies, CancellationToken cancellationToken) =>
         CloudEntryAsync(id, http, async (phone, e164) =>
         {
-            var (account, userId) = body?.ShopId is Guid shopId
-                ? (await cloud.StaffOfAsync(phone, cancellationToken)).FirstOrDefault(item => item.Account.AccountId == shopId)
-                : await cloud.ByPhoneAsync(phone, cancellationToken) is { } own ? (own, own.OwnerUserId) : default;
+            var (account, userId) = Chosen(await cloud.ShopsOfAsync(phone, cancellationToken), body?.ShopId) is { } own
+                ? (own, own.OwnerUserId)
+                : body?.ShopId is Guid shopId
+                    ? (await cloud.StaffOfAsync(phone, cancellationToken)).FirstOrDefault(item => item.Account.AccountId == shopId)
+                    : default;
             if (account is not { CompanyId: { } companyId }) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
             var staff = userId != account.OwnerUserId;
             var company = await companies.ForCompanyAsync(companyId, cancellationToken);
@@ -279,6 +350,6 @@ public static partial class CentralHostEndpoints
     /// <summary>هل الجهاز لمحل سحابي (فشاشة الدخول تعرض الدخول بواتساب)، وما بقي له. 204: شركة غير سحابية.</summary>
     private static Task<IResult> CloudNoticeAsync(HttpContext http, CloudService cloud, CancellationToken cancellationToken) => CloudGuardAsync(async () =>
         Guid.TryParse(http.Request.Headers["X-Device-Id"], out var deviceId) && (await cloud.ByDeviceAsync(deviceId, cancellationToken))?.View is { } view
-            ? Results.Ok(new { state = view.State, daysLeft = view.DaysLeft, until = view.Until, waiting = view.Order is not null })
+            ? Results.Ok(new { state = view.State, daysLeft = view.DaysLeft, until = view.Until, waiting = view.Order is not null, claimed = view.Claim is not null })
             : Results.NoContent());
 }

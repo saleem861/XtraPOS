@@ -11,6 +11,10 @@ namespace XtraPOS.Api.Cloud;
 
 public sealed record CloudOrderView(Guid OrderId, int Number, string Kind, int Points, int Devices, decimal Amount);
 
+/// <summary>خدمة مدفوعة فُعّلت على الثقة (المالك 30 ديسمبر 2026): المحل يعمل، ومعه 24 ساعة للتحويل، وصاحب الموقع لم يفحص الحوالة بعد.</summary>
+public sealed record CloudClaimView(Guid OrderId, int Number, string Kind, decimal Amount, DateTime ClaimedAt);
+
+/// <param name="Trusted">يُفعَّل الطلب فوراً قبل وصول المبلغ. false: حوالة سابقة لهذا الرقم لم تصل، أو حوالة ما زالت تُفحص.</param>
 /// <param name="State">Creating، Trial، Active، Expired، Suspended.</param>
 public sealed record CloudAccountView(
     string ShopName,
@@ -21,7 +25,9 @@ public sealed record CloudAccountView(
     int Points,
     int Devices,
     int UsedDevices,
-    CloudOrderView? Order);
+    CloudOrderView? Order,
+    CloudClaimView? Claim,
+    bool Trusted);
 
 public sealed record CloudAccount(
     Guid AccountId,
@@ -35,7 +41,10 @@ public sealed record CloudAccount(
     bool Paid,
     CloudAccountView View);
 
-public sealed record CloudVendorRow(Guid AccountId, string Phone, DateTime CreatedAt, int UsedPoints, DateTime? LastSeenAt, CloudAccountView Shop);
+public sealed record CloudVendorRow(Guid AccountId, string Phone, DateTime CreatedAt, int UsedPoints, DateTime? LastSeenAt, DateOnly? StartsOn, bool Paid, CloudAccountView Shop);
+
+/// <summary>ما يكتبه صاحب الموقع بيده لمحل. StartsOn للعرض فقط؛ المحل يعمل حتى نهاية يوم Until.</summary>
+public sealed record CloudShopEdit(string? ShopName, bool Paid, DateOnly? StartsOn, DateOnly? Until, int Points, int Devices);
 
 /// <summary>
 /// حسابات المحلات السحابية: الإنشاء (قاعدة خاصة وترخيص تجربة)، وطلبات الاشتراك، وتأكيد وصول المبلغ، والإلغاء.
@@ -56,6 +65,9 @@ public sealed class CloudService(
     /// <summary>سقف محلات جديدة في اليوم: لا يملأ أحد خادم قواعد البيانات بمحلات وهمية.</summary>
     public const int MaxNewPerDay = 30;
 
+    /// <summary>محلات لم تُدفع بعد على رقم واحد. من عنده أكثر يشترك بواحد منها أولاً.</summary>
+    public const int MaxUnpaidPerPhone = 3;
+
     private static readonly SemaphoreSlim CreateGate = new(1, 1);
     private IDataProtector CentralPasswords => protection.CreateProtector(VendorService.CentralPasswordPurpose);
     private static DateOnly Today => DateOnly.FromDateTime(DateTime.UtcNow);
@@ -70,17 +82,28 @@ public sealed class CloudService(
                account.ShopName, account.CancelledAt, account.LastInboundAt, account.CreatedAt,
                license.ExpiresAt, license.SuspendedAt, license.MaxBranches, license.MaxDevices,
                (SELECT COUNT(*) FROM dbo.CompanyDevices WHERE CompanyID = account.CompanyID AND {LicenseSlots.CountedSql}),
-               CASE WHEN EXISTS (SELECT 1 FROM dbo.CloudOrders AS paid WHERE paid.AccountID = account.AccountID AND paid.Status = N'Paid') THEN 1 ELSE 0 END,
+               CASE WHEN account.PlanKind = N'Paid' THEN 1
+                    WHEN account.PlanKind IS NULL AND EXISTS (SELECT 1 FROM dbo.CloudOrders AS paid WHERE paid.AccountID = account.AccountID AND paid.Status = N'Paid') THEN 1
+                    ELSE 0 END,
                waiting.OrderID, waiting.OrderNumber, waiting.Points, waiting.Devices, waiting.Amount,
                (SELECT COUNT(DISTINCT BranchID) FROM dbo.CompanyDevices WHERE CompanyID = account.CompanyID AND {LicenseSlots.CountedSql}),
                (SELECT MAX(LastSeenAt) FROM dbo.CompanyDevices WHERE CompanyID = account.CompanyID),
-               waiting.Kind
+               waiting.Kind, account.StartsOn,
+               claimed.OrderID, claimed.OrderNumber, claimed.Kind, claimed.Amount, claimed.ClaimedAt,
+               CASE WHEN EXISTS (SELECT 1 FROM dbo.CloudOrders AS refused JOIN dbo.CloudAccounts AS same ON same.AccountID = refused.AccountID
+                                 WHERE same.Phone = account.Phone AND refused.Status = N'Rejected') THEN 1 ELSE 0 END
         FROM dbo.CloudAccounts AS account
         LEFT JOIN dbo.Licenses AS license ON license.LicenseID = account.LicenseID
         LEFT JOIN dbo.CloudOrders AS waiting ON waiting.AccountID = account.AccountID AND waiting.Status = N'Waiting'
+        LEFT JOIN dbo.CloudOrders AS claimed ON claimed.AccountID = account.AccountID AND claimed.Status = N'Claimed'
         """;
 
-    public Task<CloudAccount?> ByPhoneAsync(string phone, CancellationToken cancellationToken) => OneAsync("account.Phone = @key", phone, cancellationToken);
+    /// <summary>كل محلات صاحب الرقم، الأقدم أولاً. ترتيبها هو رقم المحل في أوامر واتساب.</summary>
+    public async Task<IReadOnlyList<CloudAccount>> ShopsOfAsync(string phone, CancellationToken cancellationToken) =>
+        (await ReadAsync($"{AccountSql} WHERE account.Phone = @key ORDER BY account.CreatedAt, account.AccountID;", cancellationToken, ("@key", phone))).Select(row => row.Account).ToList();
+
+    public async Task<CloudAccount> ByIdAsync(Guid accountId, CancellationToken cancellationToken) =>
+        await OneAsync("account.AccountID = @key", accountId, cancellationToken) ?? throw new PlatformException("المحل غير موجود.", StatusCodes.Status404NotFound);
 
     public Task<CloudAccount?> ByDeviceAsync(Guid deviceId, CancellationToken cancellationToken) =>
         OneAsync("account.CompanyID = (SELECT CompanyID FROM dbo.CompanyDevices WHERE DeviceID = @key AND IsActive = 1)", deviceId, cancellationToken);
@@ -89,15 +112,15 @@ public sealed class CloudService(
         (await ReadAsync($"{AccountSql} WHERE {where};", cancellationToken, ("@key", key))).Select(row => row.Account).FirstOrDefault();
 
     public async Task<IReadOnlyList<CloudVendorRow>> AllAsync(CancellationToken cancellationToken) =>
-        (await ReadAsync($"{AccountSql} ORDER BY CASE WHEN waiting.OrderID IS NULL THEN 1 ELSE 0 END, account.CreatedAt DESC;", cancellationToken))
-        .Select(row => new CloudVendorRow(row.Account.AccountId, row.Account.Phone, row.CreatedAt, row.UsedPoints, row.LastSeenAt, row.Account.View)).ToList();
+        (await ReadAsync($"{AccountSql} ORDER BY CASE WHEN claimed.OrderID IS NOT NULL THEN 0 WHEN waiting.OrderID IS NOT NULL THEN 1 ELSE 2 END, account.CreatedAt DESC;", cancellationToken))
+        .Select(row => new CloudVendorRow(row.Account.AccountId, row.Account.Phone, row.CreatedAt, row.UsedPoints, row.LastSeenAt, row.StartsOn, row.Account.Paid, row.Account.View)).ToList();
 
-    private async Task<List<(CloudAccount Account, DateTime CreatedAt, int UsedPoints, DateTime? LastSeenAt)>> ReadAsync(string sql, CancellationToken cancellationToken, params (string Name, object Value)[] values)
+    private async Task<List<(CloudAccount Account, DateTime CreatedAt, int UsedPoints, DateTime? LastSeenAt, DateOnly? StartsOn)>> ReadAsync(string sql, CancellationToken cancellationToken, params (string Name, object Value)[] values)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = Command(connection, null, sql, values);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        var found = new List<(CloudAccount, DateTime, int, DateTime?)>();
+        var found = new List<(CloudAccount, DateTime, int, DateTime?, DateOnly?)>();
         while (await reader.ReadAsync(cancellationToken))
         {
             DateOnly? until = reader.IsDBNull(11) ? null : DateOnly.FromDateTime(reader.GetDateTime(11));
@@ -111,7 +134,10 @@ public sealed class CloudService(
                 reader.IsDBNull(13) ? 1 : reader.GetInt32(13),
                 reader.IsDBNull(14) ? 1 : reader.GetInt32(14),
                 reader.GetInt32(15),
-                reader.IsDBNull(17) ? null : new CloudOrderView(reader.GetGuid(17), reader.GetInt32(18), reader.GetString(24), reader.GetInt32(19), reader.GetInt32(20), reader.GetDecimal(21)));
+                reader.IsDBNull(17) ? null : new CloudOrderView(reader.GetGuid(17), reader.GetInt32(18), reader.GetString(24), reader.GetInt32(19), reader.GetInt32(20), reader.GetDecimal(21)),
+                reader.IsDBNull(26) ? null : new CloudClaimView(reader.GetGuid(26), reader.GetInt32(27), reader.GetString(28), reader.GetDecimal(29),
+                    DateTime.SpecifyKind(reader.GetDateTime(30), DateTimeKind.Utc)),
+                reader.IsDBNull(26) && reader.GetInt32(31) == 0);
             found.Add((
                 new CloudAccount(
                     reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetGuid(5),
@@ -120,7 +146,8 @@ public sealed class CloudService(
                     paid, view),
                 DateTime.SpecifyKind(reader.GetDateTime(10), DateTimeKind.Utc),
                 reader.GetInt32(22),
-                reader.IsDBNull(23) ? null : DateTime.SpecifyKind(reader.GetDateTime(23), DateTimeKind.Utc)));
+                reader.IsDBNull(23) ? null : DateTime.SpecifyKind(reader.GetDateTime(23), DateTimeKind.Utc),
+                reader.IsDBNull(25) ? null : DateOnly.FromDateTime(reader.GetDateTime(25))));
         }
 
         return found;
@@ -128,7 +155,7 @@ public sealed class CloudService(
 
     /// <summary>هل هذا الموظف هو صاحب المحل السحابي نفسه برقمه؟ لا كلمة مرور له، فرسالته تكفي.</summary>
     public async Task<bool> IsOwnerAsync(string phone, Guid userId, Guid companyId, CancellationToken cancellationToken) =>
-        await ByPhoneAsync(phone, cancellationToken) is { } account && account.OwnerUserId == userId && account.CompanyId == companyId;
+        (await ShopsOfAsync(phone, cancellationToken)).Any(account => account.OwnerUserId == userId && account.CompanyId == companyId);
 
     /// <summary>محلات سحابية سجّل صاحبها هذا الرقم لموظف فعال. تُسأل قواعدها معاً، ومحل تعذر سؤاله يُعاد السؤال عنه لا يُهمل.</summary>
     public async Task<IReadOnlyList<(CloudAccount Account, Guid UserId)>> StaffOfAsync(string phone, CancellationToken cancellationToken)
@@ -151,34 +178,47 @@ public sealed class CloudService(
     // الإنشاء
     // ------------------------------------------------------------------
 
-    /// <summary>محل واحد وتجربة واحدة لكل رقم. إعادة الطلب تعيد المحل نفسه أو تكمل إنشاءه.</summary>
-    public async Task<CloudAccount> CreateAsync(string phone, string phoneE164, string? shopName, string? address, CancellationToken cancellationToken)
+    /// <summary>
+    /// إعادة الطلب تعيد المحل نفسه أو تكمل إنشاءه. another: محل آخر لصاحب الرقم، بقاعدته وتجربته واشتراكه؛
+    /// والاسم نفسه مرتين محل واحد، فضغطة مكررة لا تفتح محلين.
+    /// </summary>
+    public async Task<CloudAccount> CreateAsync(string phone, string phoneE164, string? shopName, string? address, CancellationToken cancellationToken, bool another = false)
     {
-        if (await ByPhoneAsync(phone, cancellationToken) is { Status: "Ready" } existing) return existing;
-        var name = CloudRules.ShopName(shopName) ?? throw new PlatformException("اكتب اسم المحل (حرفان على الأقل).");
+        CloudAccount? Same(IReadOnlyList<CloudAccount> shops, string? name) =>
+            shops.FirstOrDefault(shop => shop.Status == "Ready" && (!another || shop.View.ShopName == name));
+
+        var name = CloudRules.ShopName(shopName);
+        if (Same(await ShopsOfAsync(phone, cancellationToken), name) is { } existing) return existing;
+        if (name is null) throw new PlatformException("اكتب اسم المحل (حرفان على الأقل).");
         if (!await hosting.AvailableAsync(cancellationToken)) throw new PlatformException(Unavailable, StatusCodes.Status503ServiceUnavailable);
         await CreateGate.WaitAsync(cancellationToken);
         try
         {
+            var shops = await ShopsOfAsync(phone, cancellationToken);
+            if (Same(shops, name) is { } ready) return ready;
+            var unfinished = shops.FirstOrDefault(shop => shop.Status != "Ready");
+            if (unfinished is null && shops.Count(shop => !shop.Paid) >= MaxUnpaidPerPhone)
+            {
+                throw new PlatformException($"على رقمك {MaxUnpaidPerPhone} محلات لم تشترك بعد. فعّل اشتراك واحد منها، ثم افتح محلاً جديداً.", StatusCodes.Status409Conflict);
+            }
+
             // من هنا يكمل الإنشاء حتى لو أُغلقت الصفحة.
-            await BuildAsync(phone, phoneE164, name, address, CancellationToken.None);
+            var id = await BuildAsync(unfinished?.AccountId, phone, phoneE164, name, address, CancellationToken.None);
+            return await ByIdAsync(id, CancellationToken.None);
         }
         finally
         {
             CreateGate.Release();
         }
-
-        return await ByPhoneAsync(phone, cancellationToken) ?? throw new PlatformException(Unavailable, StatusCodes.Status503ServiceUnavailable);
     }
 
-    private sealed record Pending(Guid AccountId, string Status, string ShopName, string Database, string Password, Guid OwnerUserId);
+    private sealed record Pending(Guid AccountId, string ShopName, string Database, string Password, Guid OwnerUserId);
 
-    private async Task BuildAsync(string phone, string phoneE164, string name, string? address, CancellationToken cancellationToken)
+    private async Task<Guid> BuildAsync(Guid? unfinished, string phone, string phoneE164, string name, string? address, CancellationToken cancellationToken)
     {
-        var account = await PendingAsync(phone, cancellationToken);
-        if (account is null)
+        var id = unfinished ?? Guid.NewGuid();
+        if (unfinished is null)
         {
-            var id = Guid.NewGuid();
             var added = await ExecuteAsync(
                 """
                 INSERT INTO dbo.CloudAccounts (AccountID, Phone, PhoneE164, ShopName, CentralDatabase, CentralPasswordProtected, OwnerUserID, LastInboundAt)
@@ -189,13 +229,9 @@ public sealed class CloudService(
                 ("@id", id), ("@phone", phone), ("@e164", phoneE164), ("@name", name), ("@database", CloudHosting.DatabaseFor(id)),
                 ("@password", CentralPasswords.Protect(CloudHosting.NewPassword())), ("@owner", Guid.NewGuid()), ("@cap", MaxNewPerDay));
             if (added == 0) throw new PlatformException("سُجّل عدد كبير من المحلات اليوم. حاول غداً أو راسلنا على واتساب.", StatusCodes.Status429TooManyRequests);
-            account = (await PendingAsync(phone, cancellationToken))!;
-        }
-        else if (account.Status == "Ready")
-        {
-            return;
         }
 
+        var account = await PendingAsync(id, cancellationToken);
         var password = CentralPasswords.Unprotect(account.Password);
         await hosting.EnsureAsync(account.Database, password, cancellationToken);
         await using var central = await hosting.OpenAsync(account.Database, cancellationToken);
@@ -223,17 +259,17 @@ public sealed class CloudService(
         await ExecuteAsync(
             "UPDATE dbo.CloudAccounts SET Status = N'Ready', LicenseID = @license, CompanyID = @company, ReadyAt = SYSUTCDATETIME() WHERE AccountID = @id;",
             cancellationToken, ("@license", licenseId), ("@company", companyId), ("@id", account.AccountId));
+        return id;
     }
 
-    private async Task<Pending?> PendingAsync(string phone, CancellationToken cancellationToken)
+    private async Task<Pending> PendingAsync(Guid accountId, CancellationToken cancellationToken)
     {
         await using var connection = await platform.OpenAsync(cancellationToken);
         await using var command = Command(connection, null,
-            "SELECT AccountID, Status, ShopName, CentralDatabase, CentralPasswordProtected, OwnerUserID FROM dbo.CloudAccounts WHERE Phone = @phone;", ("@phone", phone));
+            "SELECT AccountID, ShopName, CentralDatabase, CentralPasswordProtected, OwnerUserID FROM dbo.CloudAccounts WHERE AccountID = @id;", ("@id", accountId));
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken)
-            ? new Pending(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetGuid(5))
-            : null;
+        await reader.ReadAsync(cancellationToken);
+        return new Pending(reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetGuid(4));
     }
 
     private async Task<(Guid CompanyId, Guid LicenseId)?> CompanyAsync(Guid businessId, CancellationToken cancellationToken)
@@ -333,15 +369,24 @@ public sealed class CloudService(
             throw new PlatformException($"يعمل عندك {account.View.UsedDevices} أجهزة. افصل ما لا تستعمله من «أجهزة الشركة» أولاً.", StatusCodes.Status409Conflict);
         }
 
+        if (account is { Paid: true, View: { State: "Active", Until: null } })
+        {
+            if (wantedDevices > account.View.Devices) throw new PlatformException("اشتراكك دائم. لإضافة جهاز راسلنا على واتساب.", StatusCodes.Status409Conflict);
+            if (wantedPoints <= account.View.Points) throw new PlatformException("اشتراكك دائم ولا يحتاج تجديداً.", StatusCodes.Status409Conflict);
+            await RaisePointsAsync(account, wantedPoints, address, cancellationToken);
+            return await ByIdAsync(account.AccountId, cancellationToken);
+        }
+
         // الإضافة لاشتراك يعمل فقط؛ التجربة والمنتهي يطلبان شهراً كاملاً بالأعداد الجديدة.
-        add = add && account.View is { State: "Active", DaysLeft: not null };
+        // حوالة ما زالت تُفحص: إعادة الطلب لا تزيد شهراً ثانياً.
+        add = (add || account.View.Claim is not null) && account.View is { State: "Active", DaysLeft: not null };
         var added = wantedDevices - account.View.Devices;
         if (add && added < 0) throw new PlatformException("تقليل الأجهزة يكون عند التجديد.");
         if (add && added == 0)
         {
             // فرع جديد على أجهزة مدفوعة: النقاط بلا رسوم، فيُفتح فوراً.
             if (wantedPoints > account.View.Points) await RaisePointsAsync(account, wantedPoints, address, cancellationToken);
-            return (await ByPhoneAsync(account.Phone, cancellationToken))!;
+            return await ByIdAsync(account.AccountId, cancellationToken);
         }
 
         var amount = add ? CloudRules.AddAmount(added, account.View.DaysLeft!.Value) : CloudRules.Amount(wantedDevices);
@@ -362,7 +407,10 @@ public sealed class CloudService(
         }
 
         await VendorService.LogAsync(connection, null, companyId, "CloudOrder", $"{account.View.ShopName} — {wantedPoints} نقاط، {wantedDevices} أجهزة", address, cancellationToken);
-        return (await ByPhoneAsync(account.Phone, cancellationToken))!;
+        var ordered = await ByIdAsync(account.AccountId, cancellationToken);
+        if (!ordered.View.Trusted || ordered.View.Order is not { } order) return ordered;
+        await ApplyAsync(order.OrderId, null, address, cancellationToken);
+        return await ByIdAsync(account.AccountId, cancellationToken);
     }
 
     private async Task RaisePointsAsync(CloudAccount account, int points, string? address, CancellationToken cancellationToken)
@@ -375,7 +423,7 @@ public sealed class CloudService(
             await VendorService.LogAsync(connection, null, account.CompanyId, "CloudPointAdded", $"{account.View.ShopName} — {points} نقاط", address, cancellationToken);
         }
 
-        await SyncPointsAsync((await ByPhoneAsync(account.Phone, cancellationToken))!, cancellationToken);
+        await SyncPointsAsync(await ByIdAsync(account.AccountId, cancellationToken), cancellationToken);
     }
 
     /// <summary>فروع المحل بأسمائها، ليسمّيها صاحبها.</summary>
@@ -383,6 +431,28 @@ public sealed class CloudService(
     {
         await using var central = await hosting.OpenAsync(account.CentralDatabase, cancellationToken);
         return await EnsurePointsAsync(central, account.AccountId, account.OwnerUserId, 1, cancellationToken);
+    }
+
+    /// <summary>
+    /// أسماء النقاط من شاشة التسجيل (المالك 30 ديسمبر 2026: المشتري يكتب اسم نقطة البيع بنفسه). المحل صار جاهزاً، فاسم لم يُقبل
+    /// لا يُفشل التسجيل: يبقى الاسم الافتراضي ويُعدَّل من «أسماء الفروع». المرور الثاني لاسم كان محجوزاً باسم افتراضي.
+    /// </summary>
+    public async Task NamePointsAsync(CloudAccount account, IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var points = await PointsAsync(account, cancellationToken);
+            foreach (var (point, name) in points.Zip(names).Where(pair => pair.First.Name != CloudRules.ShopName(pair.Second)))
+            {
+                try
+                {
+                    await RenamePointAsync(account, point.BranchId, name, cancellationToken);
+                }
+                catch (PlatformException exception) when (exception.Status == StatusCodes.Status409Conflict)
+                {
+                }
+            }
+        }
     }
 
     public async Task RenamePointAsync(CloudAccount account, Guid branchId, string? name, CancellationToken cancellationToken)
@@ -423,27 +493,95 @@ public sealed class CloudService(
         }
 
         await VendorService.LogAsync(connection, null, account.CompanyId, "CloudCancelled", account.View.ShopName, null, cancellationToken);
-        return (await ByPhoneAsync(account.Phone, cancellationToken))!;
+        return await ByIdAsync(account.AccountId, cancellationToken);
     }
 
     /// <summary>
-    /// «وصل المبلغ» من صفحة البائع: يمدد الترخيص شهراً بالأعداد المطلوبة، ثم يفتح النقاط الناقصة، ويخبر صاحب المحل.
+    /// «وصل المبلغ» من صفحة البائع: طلب منتظر يمدد الترخيص شهراً بالأعداد المطلوبة؛ وطلب فُعّل على الثقة يعمل أصلاً، فيُثبَّت فقط.
     /// ضغطة ثانية على الطلب نفسه لا تمدد مرتين.
     /// </summary>
     public async Task<CloudAccount> ConfirmPaidAsync(Guid orderId, Guid vendorId, string? address, CancellationToken cancellationToken)
     {
-        string phone;
-        int points;
+        var settled = await ExecuteAsync(
+            "UPDATE dbo.CloudOrders SET Status = N'Paid', ClosedAt = SYSUTCDATETIME(), ConfirmedByVendorUserID = @vendor WHERE OrderID = @order AND Status = N'Claimed';",
+            cancellationToken, ("@vendor", vendorId), ("@order", orderId)) == 1;
+        if (!settled) await ApplyAsync(orderId, vendorId, address, cancellationToken);
+        var account = await OneAsync("account.AccountID = (SELECT AccountID FROM dbo.CloudOrders WHERE OrderID = @key)", orderId, cancellationToken)
+            ?? throw new PlatformException("المحل غير موجود.", StatusCodes.Status404NotFound);
+        if (settled) await LogAsync(account, "CloudPaid", $"وصلت الحوالة. {account.View.ShopName}", address, cancellationToken);
+        if (account.InsideWindow && account.View.Until is DateOnly until)
+        {
+            await sender.SendAsync(account.PhoneE164,
+                $"وصل المبلغ، شكراً لك. اشتراك {account.View.ShopName} يعمل حتى {CloudRules.Day(until)}.", cancellationToken);
+        }
+
+        return account;
+    }
+
+    /// <summary>
+    /// «لم تصل» على طلب فُعّل على الثقة: يتوقف المحل. اشتراك كان مدفوعاً وفي مدته يرجع إلى ما كان عليه. لا تُحذف أي بيانات.
+    /// </summary>
+    public async Task<CloudAccount> RejectClaimAsync(Guid orderId, Guid vendorId, string? address, CancellationToken cancellationToken)
+    {
+        await using (var connection = await platform.OpenAsync(cancellationToken))
+        {
+            await using var command = Command(connection, null,
+                """
+                SET XACT_ABORT ON;
+                BEGIN TRANSACTION;
+                DECLARE @account uniqueidentifier, @expires date, @points int, @devices int, @paid bit;
+                SELECT @account = AccountID, @expires = PreviousExpiresAt, @points = PreviousPoints, @devices = PreviousDevices, @paid = PreviousPaid
+                FROM dbo.CloudOrders WITH (UPDLOCK, HOLDLOCK) WHERE OrderID = @order AND Status = N'Claimed';
+                IF @account IS NOT NULL
+                BEGIN
+                    UPDATE dbo.CloudOrders SET Status = N'Rejected', ClosedAt = SYSUTCDATETIME(), ConfirmedByVendorUserID = @vendor WHERE OrderID = @order;
+                    UPDATE dbo.CloudOrders SET Status = N'Cancelled', ClosedAt = SYSUTCDATETIME() WHERE AccountID = @account AND Status = N'Waiting';
+                    UPDATE dbo.Licenses
+                    SET ExpiresAt = CASE WHEN @paid = 1 AND @expires >= @today THEN @expires ELSE DATEADD(DAY, -1, @today) END,
+                        MaxBranches = @points, MaxDevices = @devices, UpdatedAt = SYSUTCDATETIME()
+                    WHERE LicenseID = (SELECT LicenseID FROM dbo.CloudAccounts WHERE AccountID = @account);
+                    UPDATE dbo.CloudAccounts SET PlanKind = CASE WHEN @paid = 1 THEN N'Paid' ELSE N'Trial' END, RemindedFor = NULL WHERE AccountID = @account;
+                END;
+                COMMIT;
+                SELECT @account;
+                """,
+                ("@order", orderId), ("@vendor", vendorId), ("@today", Today.ToDateTime(TimeOnly.MinValue)));
+            if (await command.ExecuteScalarAsync(cancellationToken) is not Guid) throw new PlatformException("هذه الحوالة فُحصت من قبل.", StatusCodes.Status409Conflict);
+        }
+
+        CompanyCentralResolver.ForgetDevices();
+        var account = (await OneAsync("account.AccountID = (SELECT AccountID FROM dbo.CloudOrders WHERE OrderID = @key)", orderId, cancellationToken))!;
+        await LogAsync(account, "CloudClaimRejected", $"لم تصل الحوالة. {account.View.ShopName}", address, cancellationToken);
+        if (account.InsideWindow)
+        {
+            await sender.SendAsync(account.PhoneE164,
+                $"لم تصلنا حوالة اشتراك {account.View.ShopName}. أرسل لنا صورة الإشعار هنا، ويعود المحل فور وصولها. بياناتك محفوظة.", cancellationToken);
+        }
+
+        return account;
+    }
+
+    private async Task LogAsync(CloudAccount account, string action, string detail, string? address, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await VendorService.LogAsync(connection, null, account.CompanyId, action, detail, address, cancellationToken);
+    }
+
+    /// <summary>يطبق طلباً منتظراً على الترخيص. vendorId فارغ: على الثقة، بانتظار فحص الحوالة.</summary>
+    private async Task ApplyAsync(Guid orderId, Guid? vendorId, string? address, CancellationToken cancellationToken)
+    {
+        Guid accountId;
         await using (var connection = await platform.OpenAsync(cancellationToken))
         {
             await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
             Guid licenseId, companyId;
-            int devices;
-            bool add;
+            int points, devices, oldPoints, oldDevices;
+            bool add, paid;
             DateOnly? expires;
             await using (var read = Command(connection, transaction,
                 """
-                SELECT account.Phone, account.LicenseID, account.CompanyID, orders.Points, orders.Devices, license.ExpiresAt, orders.Kind, license.MaxBranches, license.MaxDevices
+                SELECT account.AccountID, account.LicenseID, account.CompanyID, orders.Points, orders.Devices, license.ExpiresAt, orders.Kind, license.MaxBranches, license.MaxDevices,
+                       CASE WHEN account.PlanKind = N'Paid' OR (account.PlanKind IS NULL AND EXISTS (SELECT 1 FROM dbo.CloudOrders AS old WHERE old.AccountID = account.AccountID AND old.Status = N'Paid')) THEN 1 ELSE 0 END
                 FROM dbo.CloudOrders AS orders WITH (UPDLOCK, HOLDLOCK)
                 JOIN dbo.CloudAccounts AS account ON account.AccountID = orders.AccountID
                 JOIN dbo.Licenses AS license WITH (UPDLOCK) ON license.LicenseID = account.LicenseID
@@ -453,47 +591,117 @@ public sealed class CloudService(
             {
                 await using var reader = await read.ExecuteReaderAsync(cancellationToken);
                 if (!await reader.ReadAsync(cancellationToken)) throw new PlatformException("هذا الطلب مؤكد أو ملغى من قبل.", StatusCodes.Status409Conflict);
-                phone = reader.GetString(0);
+                accountId = reader.GetGuid(0);
                 licenseId = reader.GetGuid(1);
                 companyId = reader.GetGuid(2);
                 points = reader.GetInt32(3);
                 devices = reader.GetInt32(4);
                 expires = reader.IsDBNull(5) ? null : DateOnly.FromDateTime(reader.GetDateTime(5));
                 add = reader.GetString(6) == "Add";
+                oldPoints = reader.GetInt32(7);
+                oldDevices = reader.GetInt32(8);
+                paid = reader.GetInt32(9) == 1;
                 if (add)
                 {
-                    points = Math.Max(points, reader.GetInt32(7));
-                    devices = Math.Max(devices, reader.GetInt32(8));
+                    points = Math.Max(points, oldPoints);
+                    devices = Math.Max(devices, oldDevices);
                 }
             }
 
-            // إضافة تأخر مبلغها حتى انتهى الاشتراك: تُحسب شهراً جديداً، فلا يدفع بلا مقابل.
-            var until = add && expires is DateOnly current && current >= Today ? current : CloudRules.Extend(expires, Today);
+            // نسخة دائمة لا يقصّرها طلب قديم. وإضافة تأخر مبلغها حتى انتهى الاشتراك تُحسب شهراً جديداً، فلا يدفع بلا مقابل.
+            DateOnly? until = paid && expires is null ? null : add && expires is DateOnly current && current >= Today ? current : CloudRules.Extend(expires, Today);
             await using (var update = Command(connection, transaction,
                 """
-                UPDATE dbo.CloudOrders SET Status = N'Paid', ClosedAt = SYSUTCDATETIME(), PaidUntil = @until, ConfirmedByVendorUserID = @vendor WHERE OrderID = @order;
+                UPDATE dbo.CloudOrders
+                SET Status = CASE WHEN @vendor IS NULL THEN N'Claimed' ELSE N'Paid' END, PaidUntil = @until, ConfirmedByVendorUserID = @vendor,
+                    ClosedAt = CASE WHEN @vendor IS NULL THEN NULL ELSE SYSUTCDATETIME() END,
+                    ClaimedAt = CASE WHEN @vendor IS NULL THEN SYSUTCDATETIME() END,
+                    PreviousExpiresAt = @expires, PreviousPoints = @oldPoints, PreviousDevices = @oldDevices, PreviousPaid = @paid
+                WHERE OrderID = @order;
                 UPDATE dbo.Licenses SET ExpiresAt = @until, MaxBranches = @points, MaxDevices = @devices, Note = N'محل سحابي (اشتراك)', UpdatedAt = SYSUTCDATETIME() WHERE LicenseID = @license;
-                UPDATE dbo.CloudAccounts SET CancelledAt = NULL, RemindedFor = NULL WHERE LicenseID = @license;
+                UPDATE dbo.CloudAccounts
+                SET CancelledAt = NULL, RemindedFor = NULL, StartsOn = CASE WHEN PlanKind = N'Paid' AND StartsOn IS NOT NULL THEN StartsOn ELSE @today END, PlanKind = N'Paid'
+                WHERE LicenseID = @license;
                 """,
-                ("@until", until.ToDateTime(TimeOnly.MinValue)), ("@vendor", vendorId), ("@order", orderId), ("@points", points), ("@devices", devices), ("@license", licenseId)))
+                ("@today", Today.ToDateTime(TimeOnly.MinValue)), ("@until", Date(until)), ("@expires", Date(expires)),
+                ("@order", orderId), ("@points", points), ("@devices", devices), ("@oldPoints", oldPoints), ("@oldDevices", oldDevices), ("@paid", paid), ("@license", licenseId)))
             {
+                update.Parameters.Add("@vendor", SqlDbType.UniqueIdentifier).Value = (object?)vendorId ?? DBNull.Value;
                 await update.ExecuteNonQueryAsync(cancellationToken);
             }
 
             await transaction.CommitAsync(cancellationToken);
-            await VendorService.LogAsync(connection, licenseId, companyId, "CloudPaid", $"{points} نقاط، {devices} أجهزة، حتى {CloudRules.Day(until)}", address, cancellationToken);
+            await VendorService.LogAsync(connection, licenseId, companyId, vendorId is null ? "CloudClaimed" : "CloudPaid",
+                $"{(vendorId is null ? "على الثقة، " : "")}{points} نقاط، {devices} أجهزة، {(until is DateOnly day ? $"حتى {CloudRules.Day(day)}" : "دائماً")}",
+                address, cancellationToken);
         }
 
         CompanyCentralResolver.ForgetDevices();
-        var account = (await ByPhoneAsync(phone, cancellationToken))!;
-        await SyncPointsAsync(account, cancellationToken);
-        if (account.InsideWindow)
+        await SyncPointsAsync(await ByIdAsync(accountId, cancellationToken), cancellationToken);
+    }
+
+    private static object Date(DateOnly? date) => date is DateOnly day ? day.ToDateTime(TimeOnly.MinValue) : DBNull.Value;
+
+    /// <summary>
+    /// صاحب الموقع يعدّل المحل بيده (المالك 30 ديسمبر 2026): الاسم، وتجربة أو مدفوع، والتواريخ، والأعداد.
+    /// التحويل إلى مدفوع يغلق الطلب المنتظر، فلا يُمدَّد مرة ثانية بمبلغ وصل فعلاً.
+    /// </summary>
+    public async Task<CloudAccount> EditAsync(Guid accountId, CloudShopEdit edit, string? address, CancellationToken cancellationToken)
+    {
+        if (await OneAsync("account.AccountID = @key", accountId, cancellationToken) is not { CompanyId: Guid companyId } account)
         {
-            await sender.SendAsync(account.PhoneE164,
-                $"وصل المبلغ، شكراً لك. اشتراك {account.View.ShopName} يعمل حتى {CloudRules.Day(account.View.Until!.Value)}.", cancellationToken);
+            throw new PlatformException("المحل غير موجود أو لم يكتمل إنشاؤه.", StatusCodes.Status404NotFound);
         }
 
-        return account;
+        var name = CloudRules.ShopName(edit.ShopName) ?? throw new PlatformException("اكتب اسم المحل (حرفان على الأقل).");
+        if (CloudRules.EditProblem(edit, account.View.Points, account.View.UsedDevices) is { } problem) throw new PlatformException(problem);
+        var until = edit.Until;
+        var lasts = until is DateOnly end ? $"حتى {CloudRules.Day(end)}" : "دائماً";
+        if (name != account.View.ShopName)
+        {
+            // قاعدة المحل أولاً: إن تعذرت بقي الاسم القديم في كل مكان.
+            await using var central = await hosting.OpenAsync(account.CentralDatabase, cancellationToken);
+            await using var rename = Command(central, null, "UPDATE dbo.Businesses SET BusinessName = @name WHERE BusinessID = @business;", ("@name", name), ("@business", account.AccountId));
+            await rename.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using (var connection = await platform.OpenAsync(cancellationToken))
+        {
+            await using var update = Command(connection, null,
+                """
+                SET XACT_ABORT ON;
+                BEGIN TRANSACTION;
+                DECLARE @license uniqueidentifier = (SELECT LicenseID FROM dbo.CloudAccounts WITH (UPDLOCK, HOLDLOCK) WHERE AccountID = @account);
+                UPDATE dbo.CloudAccounts
+                SET ShopName = @name, PlanKind = @plan, StartsOn = @starts, RemindedFor = NULL,
+                    CancelledAt = CASE WHEN @renewed = 1 THEN NULL ELSE CancelledAt END
+                WHERE AccountID = @account;
+                UPDATE dbo.Licenses
+                SET CompanyName = @name, ExpiresAt = @until, MaxBranches = @points, MaxDevices = @devices, Note = @note, UpdatedAt = SYSUTCDATETIME()
+                WHERE LicenseID = @license;
+                UPDATE dbo.Companies SET Name = @name WHERE CompanyID = @company;
+                IF @becamePaid = 1
+                    UPDATE dbo.CloudOrders SET Status = N'Cancelled', ClosedAt = SYSUTCDATETIME() WHERE AccountID = @account AND Status = N'Waiting';
+                COMMIT;
+                """,
+                ("@account", accountId), ("@company", companyId), ("@name", name), ("@plan", edit.Paid ? "Paid" : "Trial"),
+                ("@starts", edit.StartsOn is DateOnly starts ? starts.ToDateTime(TimeOnly.MinValue) : DBNull.Value), ("@until", until is DateOnly last ? last.ToDateTime(TimeOnly.MinValue) : DBNull.Value),
+                ("@points", edit.Points), ("@devices", edit.Devices), ("@note", edit.Paid ? "محل سحابي (اشتراك)" : "محل سحابي (تجربة)"),
+                ("@becamePaid", edit.Paid && !account.Paid), ("@renewed", (edit.Paid && !account.Paid) || until is null || until > account.View.Until));
+            await update.ExecuteNonQueryAsync(cancellationToken);
+            await VendorService.LogAsync(connection, null, companyId, "CloudEdited",
+                $"{name} — {(edit.Paid ? "مدفوع" : "تجربة")}، {edit.Points} نقاط، {edit.Devices} أجهزة، {lasts}", address, cancellationToken);
+        }
+
+        CompanyCentralResolver.ForgetDevices();
+        var saved = await ByIdAsync(accountId, cancellationToken);
+        await SyncPointsAsync(saved, cancellationToken);
+        if (saved.View.State == "Active" && !account.Paid && saved.InsideWindow)
+        {
+            await sender.SendAsync(saved.PhoneE164, $"اشتراك {name} مفعّل {lasts}. شكراً لك.", cancellationToken);
+        }
+
+        return saved;
     }
 
     public async Task DropOrderAsync(Guid orderId, CancellationToken cancellationToken)
@@ -508,7 +716,7 @@ public sealed class CloudService(
     public async Task SyncPointsAsync(CloudAccount account, CancellationToken cancellationToken)
     {
         await using var central = await hosting.OpenAsync(account.CentralDatabase, cancellationToken);
-        await EnsurePointsAsync(central, account.AccountId, account.OwnerUserId, account.Paid ? account.View.Points : 1, cancellationToken);
+        await EnsurePointsAsync(central, account.AccountId, account.OwnerUserId, account.View.Points, cancellationToken);
     }
 
     // ------------------------------------------------------------------
@@ -556,7 +764,7 @@ public sealed class CloudService(
               AND (account.RemindedFor IS NULL OR account.RemindedFor <> license.ExpiresAt);
             """,
             cancellationToken, ("@today", Today.ToDateTime(TimeOnly.MinValue)));
-        foreach (var (account, _, _, _) in due)
+        foreach (var (account, _, _, _, _) in due)
         {
             var day = CloudRules.Day(account.View.Until!.Value);
             var sent = account.InsideWindow

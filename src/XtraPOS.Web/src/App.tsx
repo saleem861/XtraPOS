@@ -36,6 +36,7 @@ import { AdminSetupScreen } from "./components/AdminSetupScreen";
 import { BrandHandoff, hasSetupHandoff, markSetupHandoff } from "./components/BrandHandoff";
 import { HomeScreen } from "./components/HomeScreen";
 import { PunchNowSheet } from "./components/PunchNowSheet";
+import { CloudAccountButton } from "./components/CloudAccount";
 import { CloudNoticeBar, isAdmin } from "./components/CloudNotice";
 import { LoginScreen } from "./components/LoginScreen";
 import { PasswordChangeScreen } from "./components/PasswordChangeScreen";
@@ -755,6 +756,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             {phase.kind === "home" && !isPhoneUi() ? <ComplaintsBadge session={phase.session} /> : null}
             {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
             <div className="topbar-actions">
+              {followerSession && phase.kind === "home" && isAdmin(phase.user) ? <CloudAccountButton session={followerSession} /> : null}
               <button className="topbar-pill" type="button" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" />الرئيسية</button>
               <div id="app-back-slot" />
               <button className="topbar-logout" type="button" onClick={() => void submitLogout()} disabled={phase.pending}>تسجيل خروج</button>
