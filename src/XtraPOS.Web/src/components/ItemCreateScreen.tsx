@@ -1,4 +1,4 @@
-import { Boxes, CircleCheck, ClipboardCopy, ClipboardPaste, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Search, Sparkles, Unlock } from "lucide-react";
+import { Boxes, CircleCheck, ClipboardCopy, ClipboardPaste, Gauge, Hash, History, Lock, PackagePlus, RefreshCw, RotateCcw, Save, Search, Sparkles, Unlock } from "lucide-react";
 import { ScanWrap } from "./ScanButton";
 import { distinctBy } from "../distinct";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -31,7 +31,7 @@ import type { DeviceSession } from "../types/setup";
 import { itemImageBody, type PreparedItemImage } from "../inventory/itemImage";
 import { AttributeField } from "./AttributeField";
 import { ItemImageField, ItemPhoto } from "./ItemImageField";
-import { ItemStockDialog } from "./ItemFormDialogs";
+import { ItemStockDialog, type ItemStockView } from "./ItemFormDialogs";
 import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { PosPadCard } from "./PosNumberPad";
@@ -359,7 +359,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   onBack: () => void;
   /** فتح بطاقة صنف آخر (وحدة مرتبطة) مكان هذه. */
   onOpenItem?: (itemId: string) => void;
-  /** edit: «تفاصيل الصنف» بنفس الشاشة، مع زرَّي «المخزون» و«الحركة». */
+  /** edit: «تفاصيل الصنف» بنفس الشاشة، مع أزرار «المخزون» و«الحركة» و«سرعة الصنف». */
   mode?: "create" | "edit";
   itemId?: string;
   catalog?: ItemCatalogClient;
@@ -367,7 +367,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
   const client = useMemo(() => injected ?? createItemCreateClient(session!), [injected, session]);
   const editing = mode === "edit" && !!itemId;
   const [full, setFull] = useState<ItemFullView | null>(null);
-  const [dialog, setDialog] = useState<null | "stock" | "moves">(null);
+  const [dialog, setDialog] = useState<null | ItemStockView>(null);
   const [photoVersion, setPhotoVersion] = useState(0);
   const items = useMemo(() => catalog ?? (session ? createItemClient(session) : undefined), [catalog, session]);
   const [suggestedPage, setSuggestedPage] = useState(1);
@@ -849,6 +849,7 @@ export function ItemCreateScreen({ session, client: injected, canManageLists = t
         { key: "save", label: "حفظ", icon: Save, tone: "is-success", disabled: readOnly, run: () => void save() },
         { key: "stock", label: "المخزون", icon: Boxes, tone: undefined, disabled: !catalog, run: () => setDialog("stock") },
         { key: "moves", label: "الحركة", icon: History, tone: undefined, disabled: !catalog, run: () => setDialog("moves") },
+        { key: "speed", label: "سرعة الصنف", icon: Gauge, tone: undefined, disabled: !catalog?.loadReorder, run: () => setDialog("speed") },
         { key: "copy", label: "نسخ الخصائص", icon: ClipboardCopy, tone: undefined, disabled: !full, run: copyProperties },
         { key: "prices", label: "إعادة حساب الأسعار", icon: Sparkles, tone: undefined, disabled: readOnly, run: recalculate },
         { key: "refresh", label: "تحديث", icon: RefreshCw, tone: undefined, disabled: false, run: () => void load(false) },

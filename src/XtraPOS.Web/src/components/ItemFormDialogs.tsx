@@ -1,9 +1,18 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { distinctBranches } from "../distinct";
 import { formatQuantity, priceLabel } from "../catalog/format";
-import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement, ItemStockBranch } from "../catalog/types";
+import type { ItemCatalogClient, ItemEditForm, ItemInventory, ItemMovement, ItemReorderFigures, ItemStockBranch } from "../catalog/types";
 import { formatDateTime } from "../dateFormat";
 import { Waiting } from "./Waiting";
+
+export type ItemStockView = "stock" | "moves" | "speed";
+
+const VIEW_TITLES: Record<ItemStockView, string> = { stock: "المخزون", moves: "الحركة", speed: "سرعة الصنف" };
+const LOAD_FAILURES: Record<ItemStockView, string> = {
+  stock: "تعذر تحميل مخزون الصنف.",
+  moves: "تعذر تحميل حركات الصنف.",
+  speed: "تعذر تحميل سرعة الصنف.",
+};
 
 function message(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -38,24 +47,75 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
   );
 }
 
+function rounded(value: number, digits = 2): string {
+  return value.toLocaleString("en-US", { maximumFractionDigits: digits });
+}
+
+/** الرصيد ÷ السرعة = كم يوماً يكفي. */
+function coverLabel(onHand: number | null, daily: number): string {
+  if (onHand === null || daily <= 0) return "—";
+  const days = Math.max(0, onHand) / daily;
+  return days > 0 && days < 1 ? "أقل من يوم" : `${rounded(Math.floor(days), 0)} يوم`;
+}
+
 /**
- * «المخزون» و«الحركة» في نافذة واحدة بفلتر «الفرع» (ملاحظة المالك 8 ديسمبر):
+ * «سرعة الصنف» (المالك 30 ديسمبر 2026) = متوسط الطلب اليومي نفسه المستخدم في النواقص، لكل فرع والمجموع.
+ * بقية الأرقام (الأمان ونقطة الطلب ومدة التوريد) في «أرقام الطلب».
+ */
+function ItemSpeedPanel({ figures }: { figures: ItemReorderFigures }) {
+  if (!figures.computedAt) return <p className="purchase-empty">لم تُحسب سرعة هذا الصنف بعد.</p>;
+  const rows = [
+    ...figures.branches.map((branch) => ({ key: branch.branchId, name: branch.branchName ?? "فرع", daily: branch.dailyDemand, onHand: branch.onHand })),
+    { key: "total", name: "المجموع", daily: figures.total.dailyDemand, onHand: figures.total.onHand },
+  ];
+  return (
+    <>
+      <div className="item-form-scroll">
+        <table className="item-form-table item-speed-table">
+          <thead>
+            <tr><th>الفرع</th><th>في اليوم</th><th>في الشهر</th><th>الرصيد</th><th>يكفي</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key} className={row.key === "total" ? "is-total" : undefined}>
+                <td>{row.name}</td>
+                <td><b>{rounded(row.daily)}</b></td>
+                <td>{rounded(row.daily * 30, 1)}</td>
+                <td>{row.onHand === null ? "—" : <span dir="ltr">{formatQuantity(row.onHand)}</span>}</td>
+                <td>{coverLabel(row.onHand, row.daily)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="item-speed-note">
+        السرعة هي متوسط الطلب اليومي: المباع في آخر {figures.windowDays} يوماً ÷ الأيام التي كان الصنف متوفراً فيها.
+        {figures.isPackage ? ` الأرقام بالعبوات، من مبيعات الصنف الداخلي ${figures.ownerItemNumber} (العبوة ${rounded(figures.unitsPerPackage)}).` : ""}
+        {" "}آخر حساب: {formatDateTime(figures.computedAt)}
+      </p>
+    </>
+  );
+}
+
+/**
+ * «المخزون» و«الحركة» و«سرعة الصنف» في نافذة واحدة بفلتر «الفرع» (ملاحظة المالك 8 ديسمبر):
  * فرع هذا الجهاز افتراضياً من قاعدته، مع حالته في الفرع وسعره الخاص؛ والفروع الأخرى من المركز (الكمية والحركات).
  */
 export function ItemStockDialog({ catalog, itemId, initialView = "stock", title, canCorrectQuantity = false, onClose }: {
   catalog: ItemCatalogClient;
   itemId: string;
-  initialView?: "stock" | "moves";
+  initialView?: ItemStockView;
   title?: string;
   /** «تصحيح الكمية» (المالك 20 ديسمبر 2026): للمدير والمشرف (Inventory.CorrectQuantity). */
   canCorrectQuantity?: boolean;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<"stock" | "moves">(initialView);
+  const [view, setView] = useState<ItemStockView>(initialView);
   const [branches, setBranches] = useState<ItemStockBranch[]>([]);
   const [branchId, setBranchId] = useState("");
   const [inventory, setInventory] = useState<ItemInventory | null>(null);
   const [moves, setMoves] = useState<ItemMovement[] | null>(null);
+  const [speed, setSpeed] = useState<ItemReorderFigures | null>(null);
   const [form, setForm] = useState<ItemEditForm | null>(null);
   const [available, setAvailable] = useState(true);
   const [active, setActive] = useState(true);
@@ -105,16 +165,20 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
             setBranchPrices(Object.fromEntries(edit.prices.map((price) => [price.priceCode, price.branchPrice === null || price.branchPrice === undefined ? "" : String(price.branchPrice)])));
           }
         })
-      : catalog.loadMovements(itemId, remoteBranch).then((result) => {
-          if (!cancelled) setMoves([...result].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
-        });
+      : view === "speed"
+        ? (catalog.loadReorder?.(itemId) ?? Promise.reject(new Error("سرعة الصنف غير متاحة على هذا الجهاز."))).then((result) => {
+            if (!cancelled) setSpeed(result.figures);
+          })
+        : catalog.loadMovements(itemId, remoteBranch).then((result) => {
+            if (!cancelled) setMoves([...result].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)));
+          });
     void load
-      .catch((failure: unknown) => { if (!cancelled) setError(message(failure, view === "stock" ? "تعذر تحميل مخزون الصنف." : "تعذر تحميل حركات الصنف.")); })
+      .catch((failure: unknown) => { if (!cancelled) setError(message(failure, LOAD_FAILURES[view])); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [catalog, itemId, view, remoteBranch, isCurrent, reload]);
 
-  function switchTo(next: { view?: "stock" | "moves"; branchId?: string }) {
+  function switchTo(next: { view?: ItemStockView; branchId?: string }) {
     setCorrecting(false);
     setInfo("");
     if (next.view) setView(next.view);
@@ -190,13 +254,14 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
 
   const showForm = view === "stock" && isCurrent && form;
   return (
-    <Dialog title={title ?? (view === "stock" ? "المخزون" : "الحركة")} onClose={onClose}>
+    <Dialog title={title ?? VIEW_TITLES[view]} onClose={onClose}>
       <div className="item-form-filter">
         <div className="item-form-views" role="tablist" aria-label="العرض">
           <button type="button" role="tab" aria-selected={view === "stock"} className={view === "stock" ? "is-active" : undefined} onClick={() => switchTo({ view: "stock" })}>المخزون</button>
           <button type="button" role="tab" aria-selected={view === "moves"} className={view === "moves" ? "is-active" : undefined} onClick={() => switchTo({ view: "moves" })}>الحركة</button>
+          {catalog.loadReorder ? <button type="button" role="tab" aria-selected={view === "speed"} className={view === "speed" ? "is-active" : undefined} onClick={() => switchTo({ view: "speed" })}>سرعة الصنف</button> : null}
         </div>
-        {branches.length > 0 ? (
+        {branches.length > 0 && view !== "speed" ? (
           <label className="item-form-branch">الفرع
             <select value={branchId} onChange={(event) => switchTo({ branchId: event.target.value })}>
               {distinctBranches(branches, (branch) => branch.branchName, (branch) => branch.isCurrent).map((branch) => (
@@ -306,6 +371,7 @@ export function ItemStockDialog({ catalog, itemId, initialView = "stock", title,
           </div>
         )
       ) : null}
+      {view === "speed" && speed && !loading ? <ItemSpeedPanel figures={speed} /> : null}
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {info ? <p className="purchase-hint" role="status">{info}</p> : null}
     </Dialog>

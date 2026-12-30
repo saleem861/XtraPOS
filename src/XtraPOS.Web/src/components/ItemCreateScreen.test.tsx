@@ -370,7 +370,7 @@ describe("ItemCreateScreen", () => {
     };
     client.loadFull = vi.fn(async () => view);
     client.saveFull = vi.fn(async (_id: string, input: UpdateItemFullInput) => { saved.push(input); return { rowVersion: "rv2" }; });
-    const catalog = { loadInventory: vi.fn(), loadEditForm: vi.fn(), loadMovements: vi.fn(async () => []) } as unknown as ItemCatalogClient;
+    const catalog = { loadInventory: vi.fn(), loadEditForm: vi.fn(), loadMovements: vi.fn(async () => []), loadReorder: vi.fn() } as unknown as ItemCatalogClient;
     render(<ItemCreateScreen mode="edit" itemId="i9" client={client} catalog={catalog} onBack={() => undefined} />);
 
     await waitFor(() => expect(field(/رقم الصنف/).value).toBe("4521"));
@@ -379,6 +379,7 @@ describe("ItemCreateScreen", () => {
     expect(screen.queryByLabelText("التكلفة")).toBeNull();
     expect(screen.getByRole("button", { name: "المخزون" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "الحركة" })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "سرعة الصنف" }).disabled).toBe(false);
     expect(field(/اسم الصنف/).value).toBe("معسل الضحى");
     // المميز 11 يخالف السلّم (10.5): يبقى مقفلاً.
     expect(field(/سعر المميز/).value).toBe("11");
