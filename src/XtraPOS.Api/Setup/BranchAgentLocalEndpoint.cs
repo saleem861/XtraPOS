@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using XtraPOS.Api.Devices;
 
 namespace XtraPOS.Api.Setup;
 
@@ -99,6 +100,7 @@ public static class BranchAgentLocalDecision
 public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
 {
     public const int DefaultPort = 47331;
+    private const long MaxLabelRequestBytes = 20 * 1024 * 1024;
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -198,6 +200,48 @@ public sealed class BranchAgentLocalEndpoint : IAsyncDisposable
 
                 await WriteAsync(context.Response, 202, _installSql());
                 return;
+            }
+
+            // طابعة الباركود لكمبيوتر المحل السحابي (المالك 30 ديسمبر 2026): الشاشة من الموقع، والطابعة على هذا الحاسوب.
+            // من موقع VellPOS فقط، والطباعة بطلب JSON (يفرض المتصفح فحص CORS المسبق).
+            if (path is "/printers" or "/print-labels")
+            {
+                if (!IsAllowedOrigin(origin))
+                {
+                    await WriteAsync(context.Response, 403, new { message = "الطلب غير مسموح." });
+                    return;
+                }
+
+                if (path == "/printers" && string.Equals(context.Request.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
+                {
+                    await WriteAsync(context.Response, 200, LocalPrinterService.List());
+                    return;
+                }
+
+                if (path == "/print-labels" && string.Equals(context.Request.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!(context.Request.ContentType ?? "").StartsWith("application/json", StringComparison.OrdinalIgnoreCase)
+                        || context.Request.ContentLength64 is <= 0 or > MaxLabelRequestBytes)
+                    {
+                        await WriteAsync(context.Response, 400, new { message = "بيانات الملصقات غير مكتملة." });
+                        return;
+                    }
+
+                    LabelPrintRequest? labels;
+                    try
+                    {
+                        labels = await JsonSerializer.DeserializeAsync<LabelPrintRequest>(context.Request.InputStream, Json, cancellationToken);
+                    }
+                    catch (JsonException)
+                    {
+                        labels = null;
+                    }
+
+                    await WriteAsync(context.Response, 200, labels is null
+                        ? new OpenDrawerResult(false, "بيانات الملصقات غير مكتملة.")
+                        : LabelPrinter.Print(labels));
+                    return;
+                }
             }
 
             context.Response.StatusCode = 404;

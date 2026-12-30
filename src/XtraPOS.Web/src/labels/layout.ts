@@ -1,3 +1,4 @@
+import { isMobileDevice } from "../centralHost/mobile";
 import { code128, codeProblem, moduleCount, QUIET } from "./code128";
 
 /** ورق الملصقات. كل المقاسات بالمليمتر. الرول: كل صف صفحة، وارتفاع الصفحة هو ارتفاع الملصق (الفراغ بين الصفوف تضبطه الطابعة). */
@@ -19,6 +20,8 @@ export interface LabelPaper {
   /** إزاحة الطباعة على هذا الجهاز: يمين/يسار وأعلى/أسفل. */
   dx: number;
   dy: number;
+  /** تعريف الطابعة يلفّ الصف ربع دورة (تطلع الملصقات بالطول): يُطلب منه الاتجاه الآخر. */
+  turn?: boolean;
 }
 
 export const A4 = { width: 210, height: 297 };
@@ -183,15 +186,20 @@ export function labelHtml(content: LabelContent, boxes: LabelBox[]): string {
 
 export interface LabelSheetJob { paper: LabelPaper; show: LabelShow; labels: LabelContent[]; pages: number[][]; outline?: boolean }
 
-/** صفحة الطباعة من المتصفح (الموبايل والجهاز التابع) بالمقاس الحقيقي. */
-export function labelsHtml({ paper, show, labels, pages, outline }: LabelSheetJob): string {
+/**
+ * صفحة الطباعة من المتصفح (الموبايل والجهاز التابع) بالمقاس الحقيقي.
+ * الرول على الكمبيوتر بلا مقاس صفحة: عرض الصف أكبر من ارتفاعه، فيرسله كروم «بالعرض» وتلفّه الطابعة ربع دورة
+ * (المالك 30 ديسمبر 2026: كل باركود أخذ ملصقين). بدونه يُستعمل ورق الطابعة كما عرّفته، ويظهر خيار الاتجاه.
+ */
+export function labelsHtml({ paper, show, labels, pages, outline }: LabelSheetJob, phone = isMobileDevice()): string {
+  const sized = paper.kind === "sheet" || phone || paper.turn === true;
   const cells = paperCells(paper);
   const boxes = labelBoxes(paper, show);
   const faces = labels.map((label) => labelHtml(label, boxes));
   const body = pages.map((page) => `<section>${page.map((label, index) => label < 0 ? "" :
     `<div class="l" style="left:${round2(cells[index].x + paper.dx)}mm;top:${round2(cells[index].y + paper.dy)}mm">${faces[label]}</div>`).join("")}</section>`).join("");
   return `<!doctype html><html lang="ar"><head><meta charset="utf-8"><title>ملصقات الباركود</title><style>
-@page{size:${paper.pageWidth}mm ${paper.pageHeight}mm;margin:0}
+@page{${sized ? `size:${paper.pageWidth}mm ${paper.pageHeight}mm;` : ""}margin:0}
 *{box-sizing:border-box}html,body{margin:0;padding:0;background:#fff;color:#000;font-family:Arial,Tahoma,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 section{position:relative;direction:ltr;width:${paper.pageWidth}mm;height:${round2(paper.pageHeight - 0.05)}mm;overflow:hidden;break-after:page;break-inside:avoid}
 section:last-child{break-after:auto}
@@ -216,5 +224,6 @@ export function agentRequest(jobId: string, printerName: string, { paper, show, 
     labels: labels.map((label) => ({ name: label.name, details: label.details, price: priceText(label.price), number: label.number, bars: codeProblem(label.number) ? "" : code128(label.number) })),
     pages,
     outline: outline === true,
+    turn: paper.turn === true,
   };
 }

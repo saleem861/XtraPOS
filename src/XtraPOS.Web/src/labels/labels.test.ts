@@ -75,7 +75,8 @@ describe("ورق الملصقات", () => {
 
   it("writes the page size in millimetres and escapes names", () => {
     const html = labelsHtml({ paper: { ...roll, dx: 0.5, dy: -0.5 }, show: all, labels: [{ name: "<b>صنف</b>", details: "", number: "01231932", price: 5 }], pages: [[0, -1]] });
-    expect(html).toContain("@page{size:105mm 25mm;margin:0}");
+    // على الكمبيوتر بلا مقاس صفحة: كروم يرسل 105×25 «بالعرض» فتلفّه الطابعة وتطلع الملصقات بالطول.
+    expect(html).toContain("@page{margin:0}");
     expect(html).toContain("left:54.5mm;top:-0.5mm");
     expect(html).toContain("&lt;b&gt;صنف");
     expect(html.match(/class="l"/g)).toHaveLength(1);
@@ -108,5 +109,14 @@ describe("قائمة الملصقات وإعداد الجهاز", () => {
     expect([read.paperId, read.printers.x, read.papers[3].dx]).toEqual(["x", "TSC", 0.5]);
     localStorage.setItem("vellpos.labels.v1", "{broken");
     expect(readLabelSettings()).toEqual(defaultSettings());
+  });
+
+  it("states the page size for phones, A4 and a turned roll", () => {
+    const job = (paper: LabelPaper) => ({ paper, show: { name: true, details: true, price: true }, labels: [{ name: "صنف", details: "", number: "01231932", price: 5 }], pages: [[0, -1]] });
+    expect(labelsHtml(job(PRESETS[0]), true)).toContain("@page{size:105mm 25mm;margin:0}");
+    expect(labelsHtml(job({ ...PRESETS[0], turn: true }), false)).toContain("@page{size:105mm 25mm;margin:0}");
+    expect(labelsHtml(job(PRESETS[2]), false)).toContain("@page{size:210mm 297mm;margin:0}");
+    expect(agentRequest("j", "TSC", job({ ...PRESETS[0], turn: true })).turn).toBe(true);
+    expect(agentRequest("j", "TSC", job(PRESETS[0])).turn).toBe(false);
   });
 });

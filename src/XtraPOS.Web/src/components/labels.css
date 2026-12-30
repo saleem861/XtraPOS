@@ -75,6 +75,24 @@
 .labels-printer select,
 .labels-fields select,
 .labels-fields input { box-sizing: border-box; flex: 1 1 auto; width: 100%; min-width: 0; height: 46px; padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 10px; background: #fff; color: #14365c; font: inherit; font-weight: 700; }
+.labels-pin, .labels-service { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #c9d7e8; border-radius: 12px; background: #f4f8fc; }
+.labels-pin > span { display: flex; flex: 1 1 150px; align-items: center; gap: 10px; min-width: 0; color: #0b3f6b; }
+.labels-pin > span > span { display: flex; flex-direction: column; min-width: 0; }
+.labels-pin small, .labels-service small { color: #52637a; font-size: 14px; line-height: 1.6; }
+.labels-pin b { overflow-wrap: anywhere; }
+.labels-pin .labels-printer { flex: 1 1 100%; flex-wrap: wrap; }
+.labels-pin .labels-printer select { flex: 1 1 170px; }
+.labels-pin > .labels-button.is-dark { flex: 1 1 auto; }
+.labels-pin > .labels-none { flex: 1 1 100%; }
+/* قبل التثبيت: الاختيار أول الجانب، فلا يختفي تحت زر الطباعة على شاشة قصيرة. */
+.labels-side.is-main > .is-open, .labels-side.is-main > .labels-service { order: -1; }
+.labels-print:disabled { opacity: 1 !important; background: #9dbfec; }
+.labels-service { flex-direction: column; align-items: stretch; line-height: 1.6; }
+.labels-service strong { color: #0b3f6b; }
+.labels-service > div { display: flex; gap: 10px; }
+.labels-service .labels-button { flex: 1 1 0; padding: 0 8px; text-decoration: none; }
+.labels-turn { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 700; cursor: pointer; }
+.labels-turn input { width: 22px; height: 22px; margin: 0; flex: none; accent-color: #0d63d8; }
 .labels-print { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 58px; border: 0; border-radius: 12px; background: #0d63d8; color: #fff; font: inherit; font-size: 20px; font-weight: 800; cursor: pointer; }
 .labels-print svg { width: 24px; height: 24px; }
 
