@@ -247,6 +247,9 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
     // تنبيه من يبيع ولم يسجل حضوره. نفس ملف المركز (108). Additive.
     public const string StaffPushMigrationId = "101_StaffPush";
     public const string StaffPushMigrationName = "Staff phone notifications and unregistered attendance sale notices";
+    // سجل «طباعة الباركود». نفس ملف المركز (110). Additive.
+    public const string LabelPrintJobsMigrationId = "102_LabelPrintJobs";
+    public const string LabelPrintJobsMigrationName = "Barcode label print log";
     public const string CustomerCreatePermissionMigrationName = "Customer create permission";
     public const string CreditOutboxLeaseMigrationName = "Credit outbox lease";
 
@@ -661,6 +664,10 @@ public sealed class MigrationRunner(SqlConnectionFactory connections, ILogger<Mi
             StaffPushMigrationId,
             StaffPushMigrationName,
             "XtraPOS.Api.Data.Shared.StaffPush.sql"),
+        new(
+            LabelPrintJobsMigrationId,
+            LabelPrintJobsMigrationName,
+            "XtraPOS.Api.Data.Shared.LabelPrintJobs.sql"),
     ];
 
     public async Task ApplyPendingAsync(CancellationToken cancellationToken)

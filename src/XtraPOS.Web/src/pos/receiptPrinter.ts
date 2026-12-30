@@ -361,7 +361,7 @@ export interface DirectPrintResult {
   unsupported: boolean;
 }
 
-async function postLocal(session: DeviceSession, path: string, payload: unknown): Promise<DirectPrintResult> {
+export async function postLocal(session: DeviceSession, path: string, payload: unknown): Promise<DirectPrintResult> {
   try {
     const response = await fetch(path, {
       method: "POST",
