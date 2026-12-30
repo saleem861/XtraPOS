@@ -633,12 +633,7 @@ function UserPanel({
                 {catalog?.chooseBranches ? (
                   <fieldset>
                     <legend>يعمل في</legend>
-                    {catalog.branches.map((branch) => (
-                      <label className="check-line" key={branch.branchId}>
-                        <input type="checkbox" checked={draft.branchIds.includes(branch.branchId)} onChange={() => onToggleBranch(branch.branchId)} />
-                        {branch.branchName}
-                      </label>
-                    ))}
+                    <BranchChecks branches={catalog.branches} chosen={draft.branchIds} onToggle={onToggleBranch} onChange={(branchIds) => onDraft({ ...draft, branchIds })} />
                   </fieldset>
                 ) : <p>المستخدم الجديد يحصل على صلاحية كل الفروع الحالية، وأي فرع أو جهاز يُعد لاحقاً يمنح كل المستخدمين النشطين نفس الصلاحية عليه.</p>}
                 <label className="check-line">
@@ -673,12 +668,7 @@ function UserPanel({
         {panel === "branches" ? (
           <fieldset>
             <legend>الفروع المسموح بها</legend>
-            {distinctBy(catalog?.branches, (branch) => branch.branchName).map((branch) => (
-              <label className="check-line" key={branch.branchId}>
-                <input type="checkbox" checked={draft.branchIds.includes(branch.branchId)} onChange={() => onToggleBranch(branch.branchId)} />
-                {branch.branchName}
-              </label>
-            ))}
+            <BranchChecks branches={distinctBy(catalog?.branches, (branch) => branch.branchName)} chosen={draft.branchIds} onToggle={onToggleBranch} onChange={(branchIds) => onDraft({ ...draft, branchIds })} />
           </fieldset>
         ) : null}
         {panel === "reset" ? (
@@ -776,5 +766,32 @@ function UserPermissionsDialog({
         </div>
       </div>
     </div>
+  );
+}
+
+/** خيارات الفروع، وفوقها «الكل» عند وجود أكثر من فرع (طلب المالك 30 ديسمبر 2026). */
+function BranchChecks({ branches, chosen, onToggle, onChange }: {
+  branches: { branchId: string; branchName: string }[];
+  chosen: string[];
+  onToggle: (branchId: string) => void;
+  onChange: (branchIds: string[]) => void;
+}) {
+  const all = branches.every((branch) => chosen.includes(branch.branchId));
+  const others = chosen.filter((id) => !branches.some((branch) => branch.branchId === id));
+  return (
+    <>
+      {branches.length > 1 ? (
+        <label className="check-line">
+          <input type="checkbox" checked={all} onChange={() => onChange(all ? others : [...others, ...branches.map((branch) => branch.branchId)])} />
+          <strong>الكل</strong>
+        </label>
+      ) : null}
+      {branches.map((branch) => (
+        <label className="check-line" key={branch.branchId}>
+          <input type="checkbox" checked={chosen.includes(branch.branchId)} onChange={() => onToggle(branch.branchId)} />
+          {branch.branchName}
+        </label>
+      ))}
+    </>
   );
 }

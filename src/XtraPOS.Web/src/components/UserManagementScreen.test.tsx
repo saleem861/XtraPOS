@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -96,6 +96,15 @@ describe("cloud company employee", () => {
     await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
     await screen.findByRole("alert");
     expect(created!.branchIds).toEqual(["b2"]);
+    // «الكل» يختار كل الفروع، وضغطة ثانية تلغيها.
+    const every = screen.getByRole("checkbox", { name: "الكل" }) as HTMLInputElement;
+    expect(every.checked).toBe(false);
+    await userEvent.click(every);
+    expect((screen.getByRole("checkbox", { name: "الفرع الرئيسي" }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect([...created!.branchIds].sort()).toEqual(["b1", "b2"]));
+    await userEvent.click(every);
+    expect((screen.getByRole("checkbox", { name: "المخزن" }) as HTMLInputElement).checked).toBe(false);
   });
 });
 
