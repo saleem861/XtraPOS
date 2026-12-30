@@ -313,6 +313,9 @@ public sealed class CentralMigrationRunner
     // نسخة القراءة من فواتير الشراء المثبّتة في الأجهزة المستقلة، لبطاقة «تكلفة صنف». Central only. Additive.
     public const string PurchaseMirrorMigrationId = "109_CentralPurchaseMirror";
     public const string PurchaseMirrorMigrationName = "Read copy of purchase invoices approved on standalone branch devices";
+    // سجل «طباعة الباركود» للأجهزة التابعة. نفس ملف الفرع (102). Additive.
+    public const string LabelPrintJobsMigrationId = "110_CentralLabelPrintJobs";
+    public const string LabelPrintJobsMigrationName = "Barcode label print log";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -426,6 +429,7 @@ public sealed class CentralMigrationRunner
         (JaafarStaffMigrationId, JaafarStaffMigrationName, "XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql"),
         (StaffPushMigrationId, StaffPushMigrationName, "XtraPOS.Api.Data.Shared.StaffPush.sql"),
         (PurchaseMirrorMigrationId, PurchaseMirrorMigrationName, "XtraPOS.Api.Data.Central.Migrations.109_CentralPurchaseMirror.sql"),
+        (LabelPrintJobsMigrationId, LabelPrintJobsMigrationName, "XtraPOS.Api.Data.Shared.LabelPrintJobs.sql"),
     ];
 
     private static readonly string ApplicationVersion =

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { smartMembership } from "../membership/smartMembership";
 import { createPortal } from "react-dom";
-import { CircleDollarSign, MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, ListChecks, ListTodo, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
+import { Barcode, CircleDollarSign, MessageCircle, CalendarClock, CalendarCog, IdCard, Archive, Banknote, BookOpen, CreditCard, FilePlus, FileSearch, Send, ArrowLeftRight, ChartNoAxesCombined, ContactRound, LayoutDashboard, PackagePlus, PackageSearch, UserRoundPlus, WalletCards, Zap, PencilLine, Sparkles, ClipboardCheck, ClipboardList, ListChecks, ListTodo, Coins, KeyRound, Link2, Monitor, Package, ReceiptText, RotateCcw, ScrollText, Settings, ShieldCheck, ShoppingCart, Star, TrendingUp, Truck, TriangleAlert, UserCheck, UserRound, Users, UsersRound, Wallet, Landmark, MapPin, HandCoins, Award, Target, Gift, Trophy, MessageSquareWarning } from "lucide-react";
 import { deviceHeaders } from "../api/client";
 import { createPayrollClient } from "../api/payroll";
 import { createItemCreateClient } from "../api/itemCreate";
@@ -34,6 +34,7 @@ import { ItemCatalogScreen } from "./ItemCatalogScreen";
 import { ItemCreateScreen } from "./ItemCreateScreen";
 import { ItemCostScreen } from "./ItemCostScreen";
 import { ItemsMenuScreen } from "./ItemsMenuScreen";
+import { LabelPrintScreen } from "./LabelPrintScreen";
 import { PosScreen, type PosShortcutAction } from "./PosScreen";
 import { drawerActionsFor } from "./DrawerActionsMenu";
 import { canOpenInventory } from "../inventory/inventoryRules";
@@ -139,6 +140,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
   const [showTargets, setShowTargets] = useState(false);
   const [showOffers, setShowOffers] = useState(false);
   const [showItemCost, setShowItemCost] = useState(false);
+  const [showLabels, setShowLabels] = useState(false);
   const [showTargetsReport, setShowTargetsReport] = useState(false);
   const [showComplaints, setShowComplaints] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
@@ -244,6 +246,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     ...(jaafar.allowed && !isAdmin ? [{ id: "home.jaafar", group: HOME_GROUP, title: "جعفر", description: "اسأله عن فرعك ومهامك", icon: Sparkles, open: () => setShowJaafar(true) }] : []),
     ...(canOpenSettings ? [{ id: "home.settings", group: HOME_GROUP, title: "الإعدادات", icon: Settings, open: () => setShowSettings(true) }] : []),
     ...(canViewItems ? [{ id: "items.browse", group: ITEMS, title: "استعراض الأصناف", description: "بحث وتفاصيل الصنف وأسعاره ومخزونه", icon: PackageSearch, open: () => { setShowItems(true); setShowCatalog(true); } }] : []),
+    ...(canViewItems ? [{ id: "items.labels", group: ITEMS, title: "طباعة الباركود", description: "ملصقات بالاسم والرقم والسعر", icon: Barcode, open: () => { setShowItems(true); setShowLabels(true); } }] : []),
     ...(canViewItems && canManagePurchases ? [{ id: "items.cost", group: ITEMS, title: "تكلفة صنف", description: "بكم ورد الصنف ومن أي تاجر", icon: CircleDollarSign, open: () => { setShowItems(true); setShowItemCost(true); } }] : []),
     ...(canViewItems && canCreateItems ? [{ id: "items.add", group: ITEMS, title: "إضافة صنف", description: "تعريف صنف جديد بأسعاره وتصنيفه", icon: PackagePlus, open: () => { setShowItems(true); setShowAddItem(true); } }] : []),
     ...(canViewItems && canManageQuickItems ? [{ id: "items.quick", group: ITEMS, title: "الأصناف السريعة", description: "أزرار الأصناف في شاشة البيع", icon: Zap, open: () => { setShowItems(true); setShowQuickItems(true); } }] : []),
@@ -379,6 +382,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       setShowTargets(false);
       setShowOffers(false);
       setShowItemCost(false);
+      setShowLabels(false);
       setShowTargetsReport(false);
       setShowComplaints(false);
       setResetOpen(false);
@@ -531,6 +535,18 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
     return <TransfersScreen key={`${transfersStart}-${openStamp}`} session={session} userName={user.displayName} start={transfersStart} onBack={() => setShowTransfers(false)} />;
   }
 
+  if (showItems && showLabels && canViewItems) {
+    return (
+      <LabelPrintScreen
+        session={session}
+        canSetup={isLead}
+        canUseInvoices={canManagePurchases}
+        renderItem={(itemId, close) => <ItemCreateScreen key={itemId} mode="edit" itemId={itemId} session={session} client={formClient} catalog={client} canManageLists={canManageItemLists} canCorrectQuantity={canCorrectItemQuantity} onBack={close} />}
+        onBack={() => setShowLabels(false)}
+      />
+    );
+  }
+
   if (showItems && showItemCost && canManagePurchases) {
     return <ItemCostScreen session={session} onBack={() => setShowItemCost(false)} />;
   }
@@ -556,6 +572,7 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
       <ItemsMenuScreen
         onBack={() => setShowItems(false)}
         onBrowse={() => setShowCatalog(true)}
+        onLabels={() => setShowLabels(true)}
         onItemCost={canManagePurchases ? () => setShowItemCost(true) : undefined}
         onAddItem={canCreateItems ? () => setShowAddItem(true) : undefined}
         onQuickItems={canManageQuickItems ? () => setShowQuickItems(true) : undefined}

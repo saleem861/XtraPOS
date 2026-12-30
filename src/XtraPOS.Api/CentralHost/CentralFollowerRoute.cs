@@ -159,6 +159,8 @@ public sealed record CentralFollowerRoute(
             "/api/seller-targets",
             // «العروض والحزم»: على المركز (الترحيل 096).
             "/api/offers",
+            // «طباعة الباركود»: أصناف المركز وأسعاره، وسجل الطباعة عليه (الترحيل 110).
+            "/api/labels",
             "/api/customer-feedback",
             // الدين: البيع بالآجل والتحصيل وعكس الدين، يُحجز ويُثبَّت على المركز مرة واحدة.
             "/api/pos/credit-sales",

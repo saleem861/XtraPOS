@@ -9,6 +9,7 @@ namespace XtraPOS.Api.Endpoints;
 /// GET  /api/local-printer/printers     الطابعات المعرّفة على الجهاز ومصادر الورق لكل منها
 /// POST /api/local-printer/open-drawer  أمر طباعة فارغ على مصدر «No Cut No Feed» لفتح درج النقود
 /// POST /api/local-printer/print-receipt طباعة الوصل مباشرة على مصدر «Cut/Feed» دون نافذة طباعة
+/// POST /api/local-printer/print-labels طباعة ملصقات الباركود مباشرة بمقاسها الحقيقي
 /// </summary>
 public static class LocalPrinterEndpoints
 {
@@ -18,6 +19,7 @@ public static class LocalPrinterEndpoints
         group.MapGet("/printers", PrintersAsync);
         group.MapPost("/open-drawer", OpenDrawerAsync);
         group.MapPost("/print-receipt", PrintReceiptAsync);
+        group.MapPost("/print-labels", PrintLabelsAsync);
     }
 
     private static async Task<IResult> PrintersAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
@@ -70,6 +72,26 @@ public static class LocalPrinterEndpoints
         }
 
         var result = await Task.Run(() => LocalPrinterService.PrintReceipt(request), cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> PrintLabelsAsync(
+        HttpContext http,
+        AuthService auth,
+        LabelPrintRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!IsLocal(http))
+        {
+            return Results.Ok(new OpenDrawerResult(false, LocalPrinterService.NotSupportedMessage, Unsupported: true));
+        }
+
+        if (await auth.GetPosDeviceContextAsync(http, cancellationToken) is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        var result = await Task.Run(() => LabelPrinter.Print(request), CancellationToken.None);
         return Results.Ok(result);
     }
 
