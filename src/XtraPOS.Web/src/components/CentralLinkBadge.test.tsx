@@ -22,7 +22,7 @@ describe("CentralLinkBadge", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ state: "Connected", server: "Disconnected" }), { status: 200 })));
     render(<CentralLinkBadge />);
     const badge = await screen.findByText("انقطع الاتصال بالسيرفر");
-    expect(badge.className).toContain("central-link-disconnected");
+    expect(badge.closest(".central-link")?.className).toContain("central-link-disconnected");
   });
 
   it("treats an older branch program without a server state as the central link only", async () => {
