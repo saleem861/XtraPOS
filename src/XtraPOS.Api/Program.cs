@@ -418,6 +418,7 @@ builder.Services.AddScoped<PosDeviceSettingsService>();
 builder.Services.AddHostedService<PosDeviceSettingsSyncWorker>();
 builder.Services.AddHostedService<XtraPOS.Api.Catalog.StockCentralRelayWorker>();
 builder.Services.AddHostedService<XtraPOS.Api.Sales.CashTransferRelayWorker>();
+builder.Services.AddHostedService<XtraPOS.Api.Purchases.PurchaseMirrorWorker>();
 builder.Services.AddHostedService<FinancialInboxWorker>();
 builder.Services.AddHostedService<CustomerReplicaSyncWorker>();
 builder.Services.AddHostedService<BranchDatabaseHostedService>();
