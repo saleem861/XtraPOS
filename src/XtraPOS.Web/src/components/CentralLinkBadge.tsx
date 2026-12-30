@@ -69,7 +69,7 @@ export function CentralLinkBadge() {
     <span className={`central-link central-link-${tone}`} role="status" title={text}>
       {tone === "connected" ? <Check aria-hidden="true" /> : null}
       {tone === "disconnected" ? <WifiOff aria-hidden="true" /> : null}
-      {text}
+      <span className="central-link-text">{text}</span>
     </span>
   );
 }

@@ -51,7 +51,7 @@ describe("follower computer without internet", () => {
     render(<ApplicationRoot development={false} pathname="/" />);
 
     expect((await screen.findAllByText("أحمد التابع")).length).toBeGreaterThan(0);
-    expect((await screen.findByText(/دون اتصال — يعمل من المحفوظ/)).getAttribute("role")).toBe("status");
+    expect((await screen.findByText(/دون اتصال — يعمل من المحفوظ/)).parentElement?.getAttribute("role")).toBe("status");
     expect(screen.queryByText("جاري تشغيل البرنامج على هذا الجهاز…")).toBeNull();
     // تحميل الشاشة في الخلفية دون اتصال لا يُظهر نافذة «تحتاج اتصالاً».
     expect(screen.queryByRole("alertdialog")).toBeNull();

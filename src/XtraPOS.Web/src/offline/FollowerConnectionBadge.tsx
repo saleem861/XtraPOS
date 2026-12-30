@@ -30,7 +30,7 @@ export function FollowerConnectionBadge({ lastSyncAt }: { lastSyncAt?: string | 
       {tone === "connected" && pending === 0 ? <Check aria-hidden="true" /> : null}
       {tone === "connected" && pending > 0 ? <CloudUpload aria-hidden="true" /> : null}
       {tone === "disconnected" ? <WifiOff aria-hidden="true" /> : null}
-      {text}
+      <span className="central-link-text">{text}</span>
     </span>
   );
 }

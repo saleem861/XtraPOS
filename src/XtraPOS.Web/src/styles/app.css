@@ -9637,3 +9637,29 @@ html.is-phone .customer-whatsapp-button { width: 100%; height: 48px; }
 .setup-cloud-start { display: inline-flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none; }
 .setup-cloud-start svg { width: 22px; height: 22px; }
 .cloud-login-link { display: flex; align-items: center; justify-content: center; text-align: center; text-decoration: none; }
+
+/* الهيدر (المالك 30 ديسمبر 2026): عنوان الشاشة يظهر كاملاً دائماً. رقم النسخة صغير تحت الاسم، وعند ضيق المكان
+   يُختصر اسم المستخدم ثم نص الاتصال ثم نصوص الأزرار، ولا يُقطع العنوان (الطويل جداً ينزل إلى سطرين). */
+.topbar .brand { flex: 0 0 auto; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; }
+.topbar .brand .brand-ar { font-size: 21px; }
+.topbar .brand .release-serial { font-size: 10px; font-weight: 600; line-height: 1; opacity: 0.7; }
+.topbar .topbar-identity { flex: 0 1000 auto; }
+.topbar .topbar-avatar { flex: 0 0 auto; }
+.topbar .central-link { flex: 0 100 auto; min-width: 40px; }
+.topbar .central-link svg { flex: 0 0 auto; }
+.topbar .central-link-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.topbar .topbar-actions { flex: 0 0 auto; }
+html:not(.is-phone) .topbar .topbar-title { font-size: 18px; line-height: 1.2; white-space: normal; }
+html:not(.is-phone) .topbar #app-title-slot:not(:empty) { display: flex; align-items: center; justify-content: center; }
+html:not(.is-phone) .topbar .topbar-station { min-width: 0; flex: 0 100 auto; font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .topbar .topbar-home span,
+  .topbar .cloud-account-button span,
+  .topbar .topbar-logout span,
+  .topbar .central-link-connected .central-link-text { display: none; }
+  .app .topbar .topbar-logout svg { display: block; width: 18px; height: 18px; }
+  html:not(.is-phone) .topbar { gap: 8px; }
+  html:not(.is-phone) .topbar .topbar-title { font-size: 16px; }
+}
+html.is-phone .topbar .cloud-account-button span { display: none; }

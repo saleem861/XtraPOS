@@ -1,5 +1,5 @@
 import { leaveOnLogout } from "./attendance/autoPunch";
-import { Home, UserRound } from "lucide-react";
+import { Home, LogOut, UserRound } from "lucide-react";
 import { CentralLinkBadge } from "./components/CentralLinkBadge";
 import { FollowerConnectionBadge } from "./offline/FollowerConnectionBadge";
 import { installOfflineGuard, OnlineRequiredHost } from "./offline/onlineRequired";
@@ -757,9 +757,9 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             {phase.kind === "home" ? <IncomingCashBadge session={phase.session} /> : null}
             <div className="topbar-actions">
               {followerSession && phase.kind === "home" && isAdmin(phase.user) ? <CloudAccountButton session={followerSession} /> : null}
-              <button className="topbar-pill" type="button" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" />الرئيسية</button>
+              <button className="topbar-pill topbar-home" type="button" aria-label="الرئيسية" onClick={() => window.dispatchEvent(new Event("xtrapos-home"))}><Home aria-hidden="true" /><span>الرئيسية</span></button>
               <div id="app-back-slot" />
-              <button className="topbar-logout" type="button" onClick={() => void submitLogout()} disabled={phase.pending}>تسجيل خروج</button>
+              <button className="topbar-logout" type="button" aria-label="تسجيل خروج" onClick={() => void submitLogout()} disabled={phase.pending}><LogOut aria-hidden="true" /><span>تسجيل خروج</span></button>
             </div>
           </>
         ) : <div id="app-back-slot" />}
