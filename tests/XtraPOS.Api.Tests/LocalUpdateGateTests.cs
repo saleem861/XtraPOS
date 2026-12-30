@@ -77,10 +77,12 @@ public sealed class LocalUpdateGateTests
         http.Response.Body = body;
         var running = LocalUpdateLive.WriteAsync(http, gate, stopping.Token);
         Assert.Equal("waiting", gate.Claim(DateTime.UtcNow));
-        await Task.Delay(200);
+        // ينتظر وصول الحدث نفسه لا مدة ثابتة، فالجهاز المشغول أبطأ من 200 مللي ثانية.
+        string Received() => System.Text.Encoding.UTF8.GetString(body.ToArray());
+        for (var tries = 0; tries < 200 && !Received().Contains("data: hold\n\n"); tries++) await Task.Delay(50);
         await stopping.CancelAsync();
         await running.WaitAsync(TimeSpan.FromSeconds(5));
-        var text = System.Text.Encoding.UTF8.GetString(body.ToArray());
+        var text = Received();
         Assert.Contains("event: hello\n", text);
         Assert.Contains("event: update\ndata: hold\n\n", text);
         Assert.Equal("text/event-stream", http.Response.ContentType);
