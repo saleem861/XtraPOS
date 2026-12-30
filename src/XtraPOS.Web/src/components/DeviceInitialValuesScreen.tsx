@@ -45,6 +45,7 @@ import { createTransferClient, type TransferSettings } from "../api/transfers";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { distinctBy } from "../distinct";
 import { Waiting } from "./Waiting";
+import { downloadDirectPrintFile, isWindows } from "../pos/directPrint";
 import { ScreenHeader } from "./ScreenHeader";
 import { formatDateTime } from "../dateFormat";
 
@@ -477,6 +478,21 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
             ) : (
               <p className="device-settings-hint">{localPrinters.message || "لا توجد طابعات معرّفة على هذا الجهاز."} سيُختار تلقائياً عند البيع.</p>
             )
+          ) : null}
+
+          {wantsPrinters && localPrinters?.supported === false && isWindows() ? (
+            <div className="iv-device-tools" role="group" aria-label="الطباعة المباشرة">
+              <span className="iv-field-label">طباعة الوصل مباشرة بدون نافذة</span>
+              <ol className="iv-steps">
+                <li>اطبع وصلاً تجريبياً واختر طابعة الوصولات من النافذة، ليتذكرها المتصفح.</li>
+                <li>اضغط «تفعيل الطباعة المباشرة»، وافتح الملف الذي ينزل مرة واحدة.</li>
+                <li>افتح البرنامج بعدها دائماً من أيقونة VellPOS على سطح المكتب.</li>
+              </ol>
+              <div className="iv-tool-buttons">
+                <button type="button" className="primary-button" onClick={() => { downloadDirectPrintFile(); setDeviceNote("نزل الملف. افتحه من تنزيلات المتصفح، واضغط «نعم»."); }}>تفعيل الطباعة المباشرة</button>
+              </div>
+              <small>ليست خدمة ولا برنامجاً. بعد التفعيل يخرج كل ما يُطبع من هذا المتصفح مباشرة على طابعة الوصولات، ومنه الباركود.</small>
+            </div>
           ) : null}
 
           {isCurrentPoint ? (

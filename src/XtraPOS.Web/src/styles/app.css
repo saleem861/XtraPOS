@@ -8289,6 +8289,12 @@ a.primary-button { display: flex; align-items: center; justify-content: center; 
   border-radius: 8px;
 }
 
+.device-settings .iv-steps {
+  margin: 0;
+  padding-inline-start: 22px;
+  line-height: 1.7;
+}
+
 .device-settings .iv-tool-buttons {
   display: flex;
   flex-wrap: wrap;

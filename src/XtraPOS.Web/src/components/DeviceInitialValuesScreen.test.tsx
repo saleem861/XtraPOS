@@ -202,6 +202,23 @@ describe("DeviceInitialValuesScreen", () => {
     expect(requests[0]).toEqual(expect.objectContaining({ values: { [RECEIPT_PRINTER_ENABLED]: true } }));
   });
 
+  it("offers direct printing on a Windows PC that has no branch program", async () => {
+    const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/145");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    const current = point("d1", "فرع نابلس", 1, false, true);
+    current.settings = [...current.settings, { key: RECEIPT_PRINTER_ENABLED, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: null, updatedByName: null, source: null }];
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: async () =>
+      url === "/api/device-settings/points" ? { points: [current], canManageAll: false, notice: null } : { supported: false, message: "x", printers: [] } })));
+    render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
+    await openSection(/^طابعة الوصولات ودرج النقود/);
+    await userEvent.click(await screen.findByRole("button", { name: "تفعيل الطباعة المباشرة" }));
+    expect(click).toHaveBeenCalled();
+    expect(screen.getByRole("status").textContent).toContain("نزل الملف");
+    agent.mockRestore();
+    click.mockRestore();
+  });
+
   it("lists this computer's printers and paper sources for the empty print job", async () => {
     const current = point("d1", "فرع نابلس", 1, false, true);
     current.settings = [...current.settings, { key: RECEIPT_PRINTER_ENABLED, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: null, updatedByName: null, source: null }];

@@ -1,0 +1,29 @@
+name: tmp direct print
+on:
+  push:
+    branches: [claude/project-thread-skbyit]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          cd src/XtraPOS.Web
+          mkdir -p "$RUNNER_TEMP/o'k dir"
+          node --experimental-strip-types -e "import('./src/pos/directPrint.ts').then(m=>require('fs').writeFileSync(process.env.RUNNER_TEMP+\"/o'k dir/VellPOS-Direct-Print.cmd\", m.directPrintFile('https://app.vellpos.com','Chrome/1')))"
+      - shell: powershell
+        run: |
+          $d=[Environment]::GetFolderPath('Desktop'); mkdir $d -Force | Out-Null
+          $s=New-Object -ComObject WScript.Shell
+          $e=(Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe').GetValue('')
+          $l=$s.CreateShortcut("$d\Mine.lnk"); $l.TargetPath=$e; $l.Arguments='--profile-directory="Default"'; $l.Save()
+          Start-Process $e 'about:blank'; Start-Sleep 5
+          $env:VELLPOS_QUIET='1'
+          foreach ($i in 1,2) { & cmd /c "$env:RUNNER_TEMP\o'k dir\VellPOS-Direct-Print.cmd"; "exit $LASTEXITCODE" }
+          foreach ($n in 'Mine','VellPOS') { $l=$s.CreateShortcut("$d\$n.lnk"); "$n => $($l.TargetPath) | $($l.Arguments)" }
+          Start-Sleep 3
+          Get-CimInstance Win32_Process -Filter "name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object CommandLine
+          if ($s.CreateShortcut("$d\Mine.lnk").Arguments -ne '--profile-directory="Default" --kiosk-printing') { exit 1 }
