@@ -63,6 +63,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   const [step, setStep] = useState<Step>({ kind: "loading" });
   const [error, setError] = useState("");
   const [qr, setQr] = useState("");
+  const [phone, setPhone] = useState("");
   const platform = mobile ?? "windows";
   const started = useRef(false);
 
@@ -131,6 +132,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
             await pause(3000);
           } else if (view.status === "Verified") {
             setError("");
+            setPhone(view.phone ?? "");
             setStep(view.shop && view.shop.state !== "Creating" ? { kind: "shop", entry: waiting, view: pick(view) } : view.shops?.length || view.staffOf?.length ? { kind: "staff", entry: waiting, view } : { kind: "setup", entry: waiting });
             return;
           } else {
@@ -204,6 +206,14 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
 
   const problem = error ? <p className="cloud-error" role="alert">{error}</p> : null;
 
+  /** وصلت الرسالة من واتساب آخر بالخطأ (المالك 30 ديسمبر 2026): يُنسى الرقم وتبدأ رسالة جديدة. */
+  const otherNumber = (
+    <div className="cloud-number">
+      {phone ? <span>رقمك: <bdi dir="ltr">{phone}</bdi></span> : null}
+      <button className="mp-button is-outline" type="button" onClick={() => { clearCloudEntry(); setPhone(""); setQr(""); void begin(); }}>استخدام رقم آخر</button>
+    </div>
+  );
+
   if (step.kind === "loading" || step.kind === "working") {
     return (
       <Shell tone="wait" title={step.kind === "working" ? step.title : "لحظة واحدة"}>
@@ -264,7 +274,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
         {problem}
         <div className="mp-actions">
           <a className="mp-button is-whatsapp" href={step.entry.link}>فتح واتساب مرة أخرى</a>
-          <button className="mp-button is-quiet" type="button" onClick={() => { clearCloudEntry(); void begin(" "); }}>البدء من جديد</button>
+          <button className="mp-button is-quiet" type="button" onClick={() => { clearCloudEntry(); void begin(); }}>البدء من جديد</button>
         </div>
       </Shell>
     );
@@ -272,8 +282,8 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
 
   if (step.kind === "setup") {
     return status?.newShops === false
-      ? <Shell tone="info" title="تم التحقق من رقمك"><p className="mp-text">فتح محلات جديدة غير متاح الآن. حاول بعد قليل.</p></Shell>
-      : <Setup status={status!} problem={problem} onCreate={(shop) => void create(step, shop)} onBack={step.back ? () => { setError(""); setStep(step.back!); } : undefined} />;
+      ? <Shell tone="info" title="تم التحقق من رقمك">{otherNumber}<p className="mp-text">فتح محلات جديدة غير متاح الآن. حاول بعد قليل.</p></Shell>
+      : <Setup status={status!} problem={problem} number={step.back ? null : otherNumber} onCreate={(shop) => void create(step, shop)} onBack={step.back ? () => { setError(""); setStep(step.back!); } : undefined} />;
   }
 
   if (step.kind === "staff") {
@@ -282,6 +292,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     if (owned.length) {
       return (
         <Shell tone="success" title="محلاتك">
+          {otherNumber}
           <p className="mp-text">اختر المحل الذي تريد فتحه أو إدارة اشتراكه.</p>
           {problem}
           <div className="cloud-list">
@@ -306,6 +317,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     }
     return (
       <Shell tone="success" title="أهلاً بك" shop={shops.length === 1 ? { shopName: shops[0].shopName } : undefined} shopLabel="تعمل في">
+        {otherNumber}
         <p className="mp-text">{shops.length === 1 ? "رقمك مسجل عند صاحب المحل." : "رقمك مسجل في أكثر من محل. اختر المحل الذي يعمل عليه هذا الجهاز."}</p>
         {problem}
         {shops.length > 1 ? (
@@ -401,6 +413,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   const stopped = shop.state === "Expired" || shop.state === "Suspended";
   return (
     <Shell tone={stopped ? "info" : "success"} title={step.fresh ? "محلك جاهز" : stopped ? "الاشتراك متوقف" : "أهلاً بك"} shop={shop}>
+      {step.fresh ? null : otherNumber}
       <p className="cloud-state">{stateText(shop)}</p>
       <CloudPayment shop={shop} transferText={step.view.transferText} receiptLink={step.view.receiptLink} />
       {elsewhere && !stopped ? <p className="cloud-warning">هذا الجهاز مربوط الآن بـ«{elsewhere}». فتح محلك هنا يفصله عنه.</p> : null}
@@ -433,7 +446,8 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   );
 }
 
-function Setup({ status, problem, onCreate, onBack }: {
+function Setup({ status, problem, number, onCreate, onBack }: {
+  number: ReactNode;
   status: CloudStatus;
   problem: ReactNode;
   onCreate: (shop: NewShop) => void;
@@ -446,6 +460,7 @@ function Setup({ status, problem, onCreate, onBack }: {
   const [asking, setAsking] = useState(false);
   return (
     <Shell tone="success" title={onBack ? "محل جديد" : "تم التحقق من رقمك"}>
+      {number}
       <label className="cloud-field">
         <span>اسم المحل</span>
         <input value={shopName} maxLength={80} autoComplete="organization" onChange={(event) => setShopName(event.target.value)} />
