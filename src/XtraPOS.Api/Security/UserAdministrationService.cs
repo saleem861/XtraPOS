@@ -807,7 +807,7 @@ public sealed class UserAdministrationService(
               AND (@branchId IS NULL OR EXISTS (
                     SELECT 1 FROM dbo.UserBranchAccess AS access
                     WHERE access.UserID = u.UserID AND access.BranchID = @branchId AND access.IsActive = 1))
-            ORDER BY u.FullName, u.Username;
+            ORDER BY u.IsActive DESC, COALESCE(NULLIF(LTRIM(RTRIM(u.FullName)), N''), u.DisplayName), u.Username;
             """,
             connection);
         var search = string.IsNullOrWhiteSpace(filter.Search) ? null : Like(filter.Search.Trim());
