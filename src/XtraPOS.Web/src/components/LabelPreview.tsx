@@ -1,8 +1,8 @@
-import { Download, Lock, Pencil, RefreshCw } from "lucide-react";
+import { Lock, Pencil, RefreshCw } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 import type { LabelItem } from "../api/labels";
 import { labelBoxes, labelHtml, labelProblem, type LabelPaper, type LabelShow } from "../labels/layout";
-import { SERVICE_SETUP_URL, type LabelPrinters } from "../labels/printers";
+import type { LabelPrinters } from "../labels/printers";
 import { WaitingText } from "./Waiting";
 
 const EXAMPLE = { itemName: "اسم الصنف", details: "الحجم واللون", itemNumber: "01234567", price: 25 };
@@ -61,20 +61,7 @@ export function PrinterPin({ printers, value, onPin, onRefresh }: { printers: La
   const [reading, setReading] = useState(false);
   if (!printers || reading) return <WaitingText className="labels-hint">جاري قراءة الطابعات…</WaitingText>;
   const refresh = () => { setReading(true); void onRefresh().finally(() => setReading(false)); };
-  if (printers.via === "window") {
-    if (!printers.service) return <p className="labels-hint">الطباعة من هذا الجهاز تفتح نافذة الطباعة: اختر الطابعة منها، والمقياس 100%، وبلا هوامش.</p>;
-    return (
-      <div className="labels-service" role="group" aria-label="طابعة الباركود">
-        <strong>{printers.service === "outdated" ? "حدّث خدمة VellPOS لتثبيت طابعة الباركود" : "لتثبيت طابعة الباركود على هذا الكمبيوتر"}</strong>
-        <span>نزّل خدمة VellPOS وشغّلها مرة واحدة، ثم اضغط «تحديث». بعدها تطبع الشاشة على طابعتك مباشرة.</span>
-        <div>
-          <a className="labels-button is-dark" href={SERVICE_SETUP_URL} download><Download aria-hidden="true" />تنزيل الخدمة</a>
-          <button type="button" className="labels-button" onClick={refresh}><RefreshCw aria-hidden="true" />تحديث</button>
-        </div>
-        <small>حتى ذلك الوقت تُفتح نافذة الطباعة: اختر الطابعة، ومقاس ورق الملصقات، والاتجاه «عمودي»، والمقياس 100%.</small>
-      </div>
-    );
-  }
+  if (printers.via === "window") return <p className="labels-hint">الطباعة من هذا الجهاز تفتح نافذة الطباعة: اختر طابعة الباركود منها أول مرة، والمقياس 100%، وبلا هوامش. يتذكر المتصفح عادةً آخر طابعة اخترتها.</p>;
   const found = printers.printers.some((printer) => printer.name === value);
   if (value && !editing) {
     return (
