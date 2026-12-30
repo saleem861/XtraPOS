@@ -310,6 +310,9 @@ public sealed class CentralMigrationRunner
     // تنبيه من يبيع ولم يسجل حضوره، على جواله. نفس الملف على الفرع. Additive.
     public const string StaffPushMigrationId = "108_CentralStaffPush";
     public const string StaffPushMigrationName = "Staff phone notifications and unregistered attendance sale notices";
+    // نسخة القراءة من فواتير الشراء المثبّتة في الأجهزة المستقلة، لبطاقة «تكلفة صنف». Central only. Additive.
+    public const string PurchaseMirrorMigrationId = "109_CentralPurchaseMirror";
+    public const string PurchaseMirrorMigrationName = "Read copy of purchase invoices approved on standalone branch devices";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -422,6 +425,7 @@ public sealed class CentralMigrationRunner
         (PayrollPoliciesMigrationId, PayrollPoliciesMigrationName, "XtraPOS.Api.Data.Shared.PayrollPolicies.sql"),
         (JaafarStaffMigrationId, JaafarStaffMigrationName, "XtraPOS.Api.Data.Central.Migrations.107_CentralJaafarStaff.sql"),
         (StaffPushMigrationId, StaffPushMigrationName, "XtraPOS.Api.Data.Shared.StaffPush.sql"),
+        (PurchaseMirrorMigrationId, PurchaseMirrorMigrationName, "XtraPOS.Api.Data.Central.Migrations.109_CentralPurchaseMirror.sql"),
     ];
 
     private static readonly string ApplicationVersion =

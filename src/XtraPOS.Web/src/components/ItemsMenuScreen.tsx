@@ -1,10 +1,11 @@
-import { Gift, ListChecks, PackagePlus, PackageSearch, Zap } from "lucide-react";
+import { CircleDollarSign, Gift, ListChecks, PackagePlus, PackageSearch, Zap } from "lucide-react";
 import { ScreenHeader } from "./ScreenHeader";
 
-/** قائمة «الأصناف» في الرئيسية: استعراض الأصناف، إضافة صنف، الأصناف السريعة، العروض والحزم. كل بطاقة لمن يملك صلاحيتها. */
-export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onOffers, onLists }: {
+/** قائمة «الأصناف» في الرئيسية: استعراض الأصناف، تكلفة صنف، إضافة صنف، الأصناف السريعة، العروض والحزم. كل بطاقة لمن يملك صلاحيتها. */
+export function ItemsMenuScreen({ onBack, onBrowse, onItemCost, onAddItem, onQuickItems, onOffers, onLists }: {
   onBack: () => void;
   onBrowse: () => void;
+  onItemCost?: () => void;
   onAddItem?: () => void;
   onQuickItems?: () => void;
   onOffers?: () => void;
@@ -18,6 +19,12 @@ export function ItemsMenuScreen({ onBack, onBrowse, onAddItem, onQuickItems, onO
           <span className="home-nav-icon" aria-hidden="true"><PackageSearch /></span>
           <span><strong>استعراض الأصناف</strong><small>بحث وتفاصيل الصنف وأسعاره ومخزونه</small></span>
         </button>
+        {onItemCost ? (
+          <button className="home-nav-card" type="button" data-screen="items.cost" onClick={onItemCost}>
+            <span className="home-nav-icon" aria-hidden="true"><CircleDollarSign /></span>
+            <span><strong>تكلفة صنف</strong><small>بكم ورد الصنف ومن أي تاجر، الأحدث أولاً</small></span>
+          </button>
+        ) : null}
         {onAddItem ? (
           <button className="home-nav-card" type="button" data-screen="items.add" onClick={onAddItem}>
             <span className="home-nav-icon" aria-hidden="true"><PackagePlus /></span>

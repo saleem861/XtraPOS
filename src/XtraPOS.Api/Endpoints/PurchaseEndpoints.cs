@@ -40,6 +40,13 @@ public static class PurchaseEndpoints
             Run(http, auth, permissions, token, actor => service.ReturnSourcesAsync(actor, supplier, itemId, exclude, token)));
         group.MapGet("/items", (string? search, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, actor => service.ItemsAsync(actor, search, token)));
+        // «الأصناف ← تكلفة صنف»: البحث (exact = «مطابقة»)، ثم توريدات الصنف، ثم «عرض الفاتورة».
+        group.MapGet("/item-costs/search", (string? text, bool? exact, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, _ => service.ItemCostSearchAsync(text, exact != false, token)));
+        group.MapGet("/item-costs", (Guid? itemId, string? number, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, actor => service.ItemCostsAsync(actor, itemId, number, token)));
+        group.MapGet("/item-costs/invoices/{invoiceId:guid}", (Guid invoiceId, HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
+            Run(http, auth, permissions, token, actor => service.ItemCostInvoiceAsync(actor, invoiceId, token)));
         group.MapPost("/central/retry", (HttpContext http, AuthService auth, PermissionService permissions, PurchaseService service, CancellationToken token) =>
             Run(http, auth, permissions, token, _ => service.RetryCentralAsync(token)));
     }
