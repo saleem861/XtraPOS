@@ -58,7 +58,14 @@ public class CloudShopFlowTests
 
             Assert.Equal("الصالة", Assert.Single(await ListAsync(sa, database, "SELECT BranchName FROM dbo.Branches")));
 
-            var opened = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows" });
+            // يُسأل عن الفرع دائماً ولو كان واحداً، وبالاسم الذي كتبه صاحبه.
+            var only = Assert.Single((await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows" })).Body.GetProperty("branches").EnumerateArray());
+            Assert.Equal("الصالة", only.GetProperty("branchName").GetString());
+            var opened = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows", branchId = only.GetProperty("branchId").GetGuid() });
+            var pc = opened.Body.GetProperty("session").GetProperty("deviceId").GetGuid();
+            await RenameBranchAsync(app, pc, "الفرع الأول");
+            Assert.Equal("الفرع الأول", Assert.Single(await ListAsync(sa, database, "SELECT BranchName FROM dbo.Branches")));
+            await RenameBranchAsync(app, pc, "الصالة");
             Assert.Equal("Admin", Assert.Single(opened.Body.GetProperty("user").GetProperty("roles").EnumerateArray()).GetProperty("roleCode").GetString());
             // الرسالة لجهاز واحد.
             Assert.Equal(HttpStatusCode.Gone, (await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows" })).Status);
@@ -114,7 +121,7 @@ public class CloudShopFlowTests
             Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(http, $"/api/cloud/entries/{seller.Id}/open", new { platform = "Windows", shopId = Guid.NewGuid() })).Status);
             var ownerPc = opened.Body.GetProperty("session");
             Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(http, $"/api/cloud/entries/{seller.Id}/open", new { platform = "Windows", shopId }, ownerPc)).Status);
-            var sellerPc = await PostAsync(http, $"/api/cloud/entries/{seller.Id}/open", new { platform = "Windows", shopId });
+            var sellerPc = await PostAsync(http, $"/api/cloud/entries/{seller.Id}/open", new { platform = "Windows", shopId, branchId = second });
             Assert.Equal(second, sellerPc.Body.GetProperty("session").GetProperty("branchId").GetGuid());
             Assert.Equal("User", Assert.Single(sellerPc.Body.GetProperty("user").GetProperty("roles").EnumerateArray()).GetProperty("roleCode").GetString());
             // الأجهزة مكتملة: البائع يرى جهازه هو فقط، لا جهاز صاحب المحل.
@@ -258,6 +265,15 @@ public class CloudShopFlowTests
     {
         using var scope = app.Services.CreateScope();
         return (await scope.ServiceProvider.GetRequiredService<CloudService>().AllAsync(CancellationToken.None)).Single(row => row.AccountId == shopId);
+    }
+
+    /// <summary>«اسم الفرع» من إعدادات الجهاز نفسه.</summary>
+    private static async Task RenameBranchAsync(WebApplication app, Guid device, string name)
+    {
+        using var scope = app.Services.CreateScope();
+        var cloud = scope.ServiceProvider.GetRequiredService<CloudService>();
+        var id = Assert.Single(await cloud.AllAsync(CancellationToken.None)).AccountId;
+        await cloud.RenameBranchOfDeviceAsync(await cloud.ByIdAsync(id, CancellationToken.None), device, name, CancellationToken.None);
     }
 
     private static async Task<(Guid Id, JsonElement View)> EnterAsync(HttpClient http, string from)

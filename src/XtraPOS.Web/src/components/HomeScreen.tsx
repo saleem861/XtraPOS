@@ -46,6 +46,7 @@ import { DeviceInitialValuesScreen } from "./DeviceInitialValuesScreen";
 import { DeviceRenameScreen } from "./DeviceRenameScreen";
 import { EmployeeCashErrorsScreen } from "./EmployeeCashErrorsScreen";
 import { CashExpensesReviewScreen } from "./CashExpensesReviewScreen";
+import { renameCloudBranch } from "../api/cloud";
 import { useCloudNotice } from "./CloudNotice";
 import { WhatsAppInboxScreen } from "./WhatsAppInboxScreen";
 import { CashBudgetsReviewScreen } from "./CashBudgetsReviewScreen";
@@ -792,6 +793,8 @@ export function HomeScreen({ session, user, pending, onLogout, onReset, onInvent
         currentName={deviceTitle}
         context={settingsContext}
         onRenamed={setRenamedTo}
+        // الاسم في الهيدر وكل الشاشات من الخادم، فيُعاد التحميل بعد تغييره.
+        branch={cloudShop && isAdmin ? { name: user.branchName, onSave: (name) => renameCloudBranch(session, name).then(() => window.location.reload()) } : undefined}
         onBack={() => setShowRename(false)}
       />
     );

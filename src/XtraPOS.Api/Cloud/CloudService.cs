@@ -331,7 +331,7 @@ public sealed class CloudService(
                 IF EXISTS (SELECT 1 FROM dbo.Branches WHERE BusinessID = @business AND BranchCode = RIGHT(N'0' + CAST(@number AS nvarchar(5)), 2)) CONTINUE;
                 INSERT INTO dbo.Branches (BranchID, BusinessID, BranchCode, BranchName, BranchType, IsActive, CreatedAt)
                 VALUES (NEWID(), @business, RIGHT(N'0' + CAST(@number AS nvarchar(5)), 2),
-                        CASE WHEN @number = 1 THEN N'الفرع الرئيسي' ELSE N'نقطة ' + CAST(@number AS nvarchar(5)) END, N'Retail', 1, SYSUTCDATETIME());
+                        CASE WHEN @number = 1 THEN N'الفرع الرئيسي' ELSE N'فرع ' + CAST(@number AS nvarchar(5)) END, N'Retail', 1, SYSUTCDATETIME());
                 SET @have += 1;
             END;
             INSERT INTO dbo.UserBranchAccess (UserID, BranchID, IsActive, GrantedAt)
@@ -361,7 +361,7 @@ public sealed class CloudService(
         if (CloudRules.CountsProblem(wantedPoints, wantedDevices) is { } problem) throw new PlatformException(problem);
         if (account.Paid && wantedPoints < account.View.Points)
         {
-            throw new PlatformException($"محلك فيه {account.View.Points} نقاط. لتقليلها أوقف النقطة من البرنامج وراسلنا.", StatusCodes.Status409Conflict);
+            throw new PlatformException($"محلك فيه {account.View.Points} فروع. لتقليلها راسلنا على واتساب.", StatusCodes.Status409Conflict);
         }
 
         if (wantedDevices < account.View.UsedDevices)
@@ -406,7 +406,7 @@ public sealed class CloudService(
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await VendorService.LogAsync(connection, null, companyId, "CloudOrder", $"{account.View.ShopName} — {wantedPoints} نقاط، {wantedDevices} أجهزة", address, cancellationToken);
+        await VendorService.LogAsync(connection, null, companyId, "CloudOrder", $"{account.View.ShopName} — {wantedPoints} فروع، {wantedDevices} أجهزة", address, cancellationToken);
         var ordered = await ByIdAsync(account.AccountId, cancellationToken);
         if (!ordered.View.Trusted || ordered.View.Order is not { } order) return ordered;
         await ApplyAsync(order.OrderId, null, address, cancellationToken);
@@ -420,7 +420,7 @@ public sealed class CloudService(
             cancellationToken, ("@points", points), ("@account", account.AccountId));
         await using (var connection = await platform.OpenAsync(cancellationToken))
         {
-            await VendorService.LogAsync(connection, null, account.CompanyId, "CloudPointAdded", $"{account.View.ShopName} — {points} نقاط", address, cancellationToken);
+            await VendorService.LogAsync(connection, null, account.CompanyId, "CloudPointAdded", $"{account.View.ShopName} — {points} فروع", address, cancellationToken);
         }
 
         await SyncPointsAsync(await ByIdAsync(account.AccountId, cancellationToken), cancellationToken);
@@ -453,6 +453,19 @@ public sealed class CloudService(
                 }
             }
         }
+    }
+
+    /// <summary>«اسم الفرع» من داخل البرنامج: فرع الجهاز نفسه.</summary>
+    public async Task RenameBranchOfDeviceAsync(CloudAccount account, Guid deviceId, string? name, CancellationToken cancellationToken)
+    {
+        Guid branch;
+        await using (var central = await hosting.OpenAsync(account.CentralDatabase, cancellationToken))
+        {
+            await using var command = Command(central, null, "SELECT BranchID FROM dbo.CentralMobileDevices WHERE DeviceID = @device;", ("@device", deviceId));
+            branch = await command.ExecuteScalarAsync(cancellationToken) as Guid? ?? throw new PlatformException("هذا الجهاز ليس لمحل سحابي.", StatusCodes.Status404NotFound);
+        }
+
+        await RenamePointAsync(account, branch, name, cancellationToken);
     }
 
     public async Task RenamePointAsync(CloudAccount account, Guid branchId, string? name, CancellationToken cancellationToken)
@@ -632,7 +645,7 @@ public sealed class CloudService(
 
             await transaction.CommitAsync(cancellationToken);
             await VendorService.LogAsync(connection, licenseId, companyId, vendorId is null ? "CloudClaimed" : "CloudPaid",
-                $"{(vendorId is null ? "على الثقة، " : "")}{points} نقاط، {devices} أجهزة، {(until is DateOnly day ? $"حتى {CloudRules.Day(day)}" : "دائماً")}",
+                $"{(vendorId is null ? "على الثقة، " : "")}{points} فروع، {devices} أجهزة، {(until is DateOnly day ? $"حتى {CloudRules.Day(day)}" : "دائماً")}",
                 address, cancellationToken);
         }
 
@@ -690,7 +703,7 @@ public sealed class CloudService(
                 ("@becamePaid", edit.Paid && !account.Paid), ("@renewed", (edit.Paid && !account.Paid) || until is null || until > account.View.Until));
             await update.ExecuteNonQueryAsync(cancellationToken);
             await VendorService.LogAsync(connection, null, companyId, "CloudEdited",
-                $"{name} — {(edit.Paid ? "مدفوع" : "تجربة")}، {edit.Points} نقاط، {edit.Devices} أجهزة، {lasts}", address, cancellationToken);
+                $"{name} — {(edit.Paid ? "مدفوع" : "تجربة")}، {edit.Points} فروع، {edit.Devices} أجهزة، {lasts}", address, cancellationToken);
         }
 
         CompanyCentralResolver.ForgetDevices();

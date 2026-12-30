@@ -8,16 +8,16 @@ import "./cloudStart.css";
 const count = (value: number, one: string, two: string, few: string, many: string) =>
   value === 1 ? one : value === 2 ? two : value <= 10 ? `${value} ${few}` : `${value} ${many}`;
 export const devicesText = (value: number) => count(value, "جهاز واحد", "جهازان", "أجهزة", "جهازاً");
-export const pointsText = (value: number) => count(value, "نقطة واحدة", "نقطتان", "نقاط", "نقطة");
+export const branchesText = (value: number) => count(value, "فرع واحد", "فرعان", "فروع", "فرعاً");
 
 export function stateText(shop: CloudShop): string {
   const until = cloudDay(shop.until);
   const end = shop.cancelled ? " أُلغي التجديد، ويعمل المحل حتى ذلك اليوم." : "";
   switch (shop.state) {
-    case "Trial": return `تجربة مجانية حتى ${until}: جهاز واحد ونقطة واحدة.${end}`;
+    case "Trial": return `تجربة مجانية حتى ${until}: جهاز واحد في فرع واحد.${end}`;
     case "Expired": return `انتهى يوم ${until}. بياناتك محفوظة، وتعود فور وصول الاشتراك.`;
     case "Suspended": return "هذا الاشتراك موقوف. راسلنا على واتساب.";
-    default: return `${until ? `يعمل حتى ${until}: ` : ""}${devicesText(shop.devices)}، ${pointsText(shop.points)}.${end}`;
+    default: return `${until ? `يعمل حتى ${until}: ` : ""}${devicesText(shop.devices)}، ${branchesText(shop.points)}.${end}`;
   }
 }
 
@@ -35,7 +35,7 @@ export function CloudPayment({ shop, transferText, receiptLink }: { shop: CloudS
       {order ? (
         <section className="cloud-order" aria-label="طلب الاشتراك">
           <strong>{order.amount} شيكل</strong>
-          <span>طلب رقم {order.number}: {devicesText(order.devices)}، {pointsText(order.points)}، {order.kind === "Add" ? `عن الأيام الباقية حتى ${cloudDay(shop.until)}` : "لمدة شهر"}</span>
+          <span>طلب رقم {order.number}: {devicesText(order.devices)}، {branchesText(order.points)}، {order.kind === "Add" ? `عن الأيام الباقية حتى ${cloudDay(shop.until)}` : "لمدة شهر"}</span>
           <p>{transferText ? `التحويل ${transferText}` : "نرسل لك طريقة الدفع على واتساب."}</p>
           <p>يعمل هذا الطلب بعد وصول المبلغ.</p>
           {receiptLink ? <a className="mp-button is-whatsapp" href={receiptLink} target="_blank" rel="noreferrer">إرسال إشعار التحويل</a> : null}
@@ -68,10 +68,10 @@ export function CloudOrderForm({ shop, price, maxCount, add = false, busy = fals
         const amount = add ? cloudAddAmount(price, devices - shop.devices, shop.daysLeft ?? 30) : devices * price;
         return (
           <>
-            {add ? <p className="cloud-hint">كاشير ثانٍ في المحل نفسه: زد الأجهزة. محل أو فرع جديد بكمياته وجراره: زد النقاط.</p> : null}
+            {add ? <p className="cloud-hint">نقطة بيع ثانية في الفرع نفسه: زد الأجهزة فقط. فرع أو مخزن جديد ببضاعته وحده: زد الفروع.</p> : null}
             <p className="cloud-state">
               {add
-                ? amount ? `تدفع الآن ${amount} شيكل عن الأيام الباقية حتى ${cloudDay(shop.until)}، ثم ${devices * price} شيكل كل شهر. ` : "النقاط بلا رسوم."
+                ? amount ? `تدفع الآن ${amount} شيكل عن الأيام الباقية حتى ${cloudDay(shop.until)}، ثم ${devices * price} شيكل كل شهر. ` : "الفروع بلا رسوم."
                 : `${devicesText(devices)}: ${amount} شيكل في الشهر، بحوالة. `}
               {amount ? now : null}
             </p>
@@ -89,15 +89,15 @@ export function CloudOrderForm({ shop, price, maxCount, add = false, busy = fals
   );
 }
 
-/** عدد النقاط والأجهزة. كل نقطة تحتاج جهازاً، فزيادة النقاط ترفع الأجهزة معها. */
+/** عدد الأجهزة والفروع. كل فرع يحتاج جهازاً، فزيادة الفروع ترفع الأجهزة معها. */
 export function Counts({ status, points: firstPoints, devices: firstDevices, least = { points: 1, devices: 1 }, render }: { least?: { points: number; devices: number }; status: Pick<CloudStatus, "maxCount">; points: number; devices: number; render: (points: number, devices: number) => ReactNode }) {
   const [points, setPoints] = useState(firstPoints);
   const [devices, setDevices] = useState(Math.max(firstDevices, firstPoints));
   return (
     <>
       <div className="cloud-counts">
-        <Stepper label="نقاط البيع أو التوزيع" value={points} min={least.points} max={status.maxCount} onChange={(value) => { setPoints(value); if (devices < value) setDevices(value); }} />
-        <Stepper label="الأجهزة العاملة" value={devices} min={least.devices} max={status.maxCount} onChange={(value) => { setDevices(value); if (points > value) setPoints(Math.max(value, least.points)); }} />
+        <Stepper label="الأجهزة (نقاط البيع)" value={devices} min={least.devices} max={status.maxCount} onChange={(value) => { setDevices(value); if (points > value) setPoints(Math.max(value, least.points)); }} />
+        <Stepper label="الفروع أو المخازن" value={points} min={least.points} max={status.maxCount} onChange={(value) => { setPoints(value); if (devices < value) setDevices(value); }} />
       </div>
       {render(points, devices)}
     </>

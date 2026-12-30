@@ -72,7 +72,7 @@ function ShopEdit({ row, pay = false, busy, onSave, onClose }: { row: CloudVendo
         {permanent
           ? <div className="field"><span>حتى تاريخ</span><strong className="vendor-cloud-forever">بلا نهاية</strong></div>
           : <label className="field"><span>حتى تاريخ</span><DateInput required value={until} onChange={(event) => setUntil(event.target.value)} /></label>}
-        <label className="field"><span>النقاط</span><input type="number" inputMode="numeric" required min={shop.points} max={50} value={points} onChange={(event) => setPoints(event.target.value)} /></label>
+        <label className="field"><span>الفروع</span><input type="number" inputMode="numeric" required min={shop.points} max={50} value={points} onChange={(event) => setPoints(event.target.value)} /></label>
         <label className="field"><span>الأجهزة</span><input type="number" inputMode="numeric" required min={Math.max(1, shop.usedDevices)} max={50} value={devices} onChange={(event) => setDevices(event.target.value)} /></label>
       </div>
       {!permanent && until && until < isoDay(new Date()) ? <p className="form-notice">هذا التاريخ مضى، فيتوقف المحل عند الحفظ. بياناته تبقى.</p> : null}
@@ -171,7 +171,7 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
               <>
             <dl>
               <div><dt>الهاتف</dt><dd dir="ltr">{phone}</dd></div>
-              <div><dt>النقاط الفعالة</dt><dd>{usedPoints} من {shop.points}</dd></div>
+              <div><dt>الفروع الفعالة</dt><dd>{usedPoints} من {shop.points}</dd></div>
               <div><dt>الأجهزة الفعالة</dt><dd>{shop.usedDevices} من {shop.devices}</dd></div>
               <div><dt>{shop.state === "Expired" ? "انتهى" : "ينتهي"}</dt><dd>{cloudDay(shop.until) || "بلا نهاية"}</dd></div>
               {startsOn ? <div><dt>بدأ</dt><dd>{cloudDay(startsOn)}</dd></div> : null}
@@ -199,7 +199,7 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
             ) : null}
             {shop.order ? (
               <div className="vendor-cloud-order">
-                <p>طلب {shop.order.number}: <strong>{shop.order.amount} شيكل</strong> {shop.order.kind === "Add" ? "إضافة حتى نهاية المدة، ليصبح" : "عن شهر:"} {shop.order.devices} أجهزة و{shop.order.points} نقاط</p>
+                <p>طلب {shop.order.number}: <strong>{shop.order.amount} شيكل</strong> {shop.order.kind === "Add" ? "إضافة حتى نهاية المدة، ليصبح" : "عن شهر:"} {shop.order.devices} أجهزة و{shop.order.points} فروع</p>
                 {confirming === shop.order.orderId ? (
                   <div className="vendor-actions">
                     <button type="button" className="primary-button" disabled={busy} onClick={() => void run(() => send(`/api/vendor/cloud/orders/${shop.order!.orderId}/paid`, { method: "POST" }, "تعذر التأكيد."))}>نعم، وصل {shop.order.amount} شيكل</button>
