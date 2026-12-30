@@ -517,6 +517,25 @@ describe("PurchasesScreen", () => {
     expect(rows[1].textContent).toContain("فاتورة 7");
   });
 
+  it("فاتورة أُدخلت على جهاز آخر: تظهر في القائمة بعلامتها وتُفتح للعرض بلا حذف ولا حفظ ولا إلغاء تثبيت", async () => {
+    const other = { ...invoice("Approved", 10, 11), otherDevice: true };
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      const body = url.startsWith("/api/purchases/invoices/inv1") ? other
+        : url.startsWith("/api/purchases/invoices") ? { invoices: [{ ...other, lineCount: 1 }] }
+          : url.startsWith("/api/purchases/suppliers") ? { centralAvailable: true, suppliers: [] } : {};
+      return Promise.resolve({ ok: true, status: 200, json: async () => body, headers: new Headers() });
+    }));
+    const user = userEvent.setup();
+    render(<PurchasesScreen session={session} onBack={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /استعراض/ }));
+    await user.click(await screen.findByText("من جهاز آخر"));
+    expect(await screen.findByText(/أُدخلت على جهاز آخر/)).toBeTruthy();
+    for (const name of ["حذف", "حفظ", "إلغاء التثبيت", "تحويل الفاتورة"]) {
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect((screen.getByRole("button", { name: "طباعة" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("shows the home card only with the purchases permission", () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => ({}), headers: new Headers() })));
     const { unmount } = render(<HomeScreen session={session} user={makeUser([])} pending={false} onLogout={() => undefined} onReset={() => undefined} />);
