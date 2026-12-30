@@ -35,7 +35,7 @@ afterEach(() => {
 describe("CloudStartPage", () => {
   it("gives a phone a link and a computer a QR code", async () => {
     serve({ "/api/cloud/entries/e1": { status: "Pending" } });
-    const phone = render(<CloudStartPage mobile="Android" />);
+    const phone = render(<CloudStartPage mobile="android" />);
     expect((await screen.findByRole("link", { name: "إرسال رسالة واتساب" })).getAttribute("href")).toBe(link);
     expect(screen.queryByRole("img", { name: /رمز QR/ })).toBeNull();
     phone.unmount();
@@ -73,7 +73,7 @@ describe("CloudStartPage", () => {
     expect(await screen.findByText("شركة ألف")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "ادخل على هذا الجهاز" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
-    expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "Windows", shopId: "s9" });
+    expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "windows", shopId: "s9" });
   });
 
   it("adds a device to a running subscription for the days left", async () => {

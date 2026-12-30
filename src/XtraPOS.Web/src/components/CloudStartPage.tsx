@@ -22,7 +22,7 @@ import {
   type CloudStatus,
   type CloudView,
 } from "../api/cloud";
-import { mobilePlatform } from "../centralHost/mobile";
+import { mobilePlatform, type MobilePlatform } from "../centralHost/mobile";
 import { saveSignedIn } from "../offline/offlineLogin";
 import { MembershipPhoneShell, type MembershipTone } from "./MembershipPhoneShell";
 import "./cloudStart.css";
@@ -54,14 +54,14 @@ const pointsText = (value: number) => count(value, "نقطة واحدة", "نق�
  * بعد وصول الرسالة: عدد النقاط والأجهزة، ثم تجربة أو اشتراك، ثم يعمل هذا الجهاز على المحل. ومن له محل يفتحه أو يجدد أو يلغي من هنا.
  */
 export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: string) => window.location.assign(url) }: {
-  mobile?: "Android" | "iOS" | null;
+  mobile?: MobilePlatform;
   navigate?: (url: string) => void;
 }) {
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [step, setStep] = useState<Step>({ kind: "loading" });
   const [error, setError] = useState("");
   const [qr, setQr] = useState("");
-  const platform = mobile ?? "Windows";
+  const platform = mobile ?? "windows";
   const started = useRef(false);
 
   useEffect(() => {
