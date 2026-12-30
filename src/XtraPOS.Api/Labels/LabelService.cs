@@ -66,7 +66,10 @@ public sealed class LabelService(SqlConnectionFactory connections)
     {
         if (ids.Count == 0) return [];
         // المركز يحفظ حركات كل الفروع في جدول خاص بها، وقاعدة الفرع في جدولها.
-        var movements = CentralFollowerRoute.Current is null ? "dbo.StockMovements" : "dbo.BranchStockMovements";
+        // حركة التحويل تصل المركز مرتين: الأصل ثم صداها من الفرع (Echo)، والصدى لا يُحسب.
+        var follower = CentralFollowerRoute.Current is not null;
+        var movements = follower ? "dbo.BranchStockMovements" : "dbo.StockMovements";
+        var original = follower ? "AND movement.Origin <> N'Echo'" : "";
         var found = new Dictionary<Guid, object>();
         // آخر توريد: آخر فاتورة شراء أو تحويل وارد بقي منه شيء بعد إلغائه أو عكسه. الحركة على الوحدة الداخلية، فتُقسم على ما في العلبة.
         await using var command = new SqlCommand(
@@ -94,7 +97,7 @@ public sealed class LabelService(SqlConnectionFactory connections)
                  SELECT TOP (1) SUM(movement.QuantityDelta) AS Quantity, MAX(movement.OccurredAt) AS OccurredAt
                  FROM {movements} AS movement
                  WHERE movement.BranchID = @branch AND movement.ItemID = stock.ItemID AND movement.SourceDocumentID IS NOT NULL
-                   AND movement.SourceType IN (N'Purchase', N'PurchaseReturn', N'TransferIn', N'TransferReversal')
+                   AND movement.SourceType IN (N'Purchase', N'PurchaseReturn', N'TransferIn', N'TransferReversal') {original}
                  GROUP BY movement.SourceDocumentID
                  HAVING SUM(movement.QuantityDelta) > 0
                  ORDER BY MAX(movement.OccurredAt) DESC

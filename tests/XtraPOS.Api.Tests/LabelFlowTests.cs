@@ -52,6 +52,8 @@ public sealed class LabelFlowTests
                  {Movement(Actor.BranchId, "Purchase", Cancelled, 500, 3)}, {Movement(Actor.BranchId, "PurchaseReturn", Cancelled, -500, 2)},
                  {Movement(FollowerCentralDatabase.OtherBranch, "TransferIn", Other, 77, 1)},
                  {Movement(Actor.BranchId, "Sale", Other, -4, 0)};
+             INSERT INTO dbo.BranchStockMovements (StockMovementID, BranchID, ItemID, ItemNumber, SourceType, SourceDocumentID, SourceLineID, PostingMode, QuantityDelta, OccurredAt, CreatedAt, Origin, AppliedToBalance)
+             VALUES (NEWID(), '{Actor.BranchId}', '{Piece}', N'0100', N'TransferIn', '{Last}', NEWID(), N'Delta', 40, DATEADD(day, -5, SYSUTCDATETIME()), SYSUTCDATETIME(), N'Echo', 0);
              """);
         var labels = new LabelService(central.Connections);
         await central.AsFollowerAsync(async () =>
@@ -61,7 +63,7 @@ public sealed class LabelFlowTests
             Assert.Equal(["0100", "01001"], found.Select(item => item.GetProperty("itemNumber").GetString()));
             Assert.Equal(45.5m, found[0].GetProperty("price").GetDecimal());
             Assert.Equal("250 غرام · أحمر", found[0].GetProperty("details").GetString());
-            // آخر توريد لهذا الفرع 40، والفاتورة الملغاة لا تُحسب، والكرتونة 40 ÷ 10.
+            // آخر توريد لهذا الفرع 40 (صدى التحويل لا يُحسب ثانية)، والفاتورة الملغاة لا تُحسب، والكرتونة 40 ÷ 10.
             Assert.Equal(40, found[0].GetProperty("supplyCount").GetInt32());
             Assert.Equal(4, found[1].GetProperty("supplyCount").GetInt32());
             Assert.Equal(JsonValueKind.Null, found[1].GetProperty("price").ValueKind);
