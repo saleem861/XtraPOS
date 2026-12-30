@@ -2657,6 +2657,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         {growthConfig && !phone ? <SalesGrowthGauges session={session} config={growthConfig} refreshKey={growthRefresh} /> : null}
         <SalesTargetsGauge session={session} refreshKey={growthRefresh} />
         <PosPadCard
+          className="pos-pad-sale"
           onKey={pressPad}
           extra={finePointerShell ? (
             <button
