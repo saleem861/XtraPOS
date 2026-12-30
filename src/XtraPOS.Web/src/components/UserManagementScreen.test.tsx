@@ -99,6 +99,61 @@ describe("cloud company employee", () => {
   });
 });
 
+describe("password reset dialog", () => {
+  it("names the employee whose password will change", async () => {
+    const row = (userId: string, fullName: string, isActive: boolean) => ({ userId, fullName, employeeNumber: userId, username: userId, roleCode: "User", roleName: "مستخدم", isActive, mustChangePassword: false, lastLoginAt: null, branches: [] });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url === "/api/users/catalog"
+      ? { authority: "Central", canManage: true, canReset: true, roles: [], branches: [] }
+      : { authority: "Central", count: 2, users: [row("1", "المدير", true), row("2", "إيناس", false)] }))));
+    render(<UserManagementScreen session={{ deviceId: "d", deviceToken: "t" } as unknown as DeviceSession} onBack={() => undefined} />);
+    await userEvent.click((await screen.findAllByRole("button", { name: "إعادة تعيين كلمة المرور" }))[1]);
+    const dialog = screen.getByRole("dialog", { name: "إعادة تعيين كلمة المرور" });
+    expect(dialog.textContent).toContain("الموظف: إيناس (غير فعال)");
+    expect(screen.getByRole("checkbox", { name: "أؤكد إعادة تعيين كلمة مرور إيناس" })).toBeTruthy();
+  });
+});
+
+describe("employee search", () => {
+  it("stays when the session is renewed", async () => {
+    const lists: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url === "/api/users/catalog") return new Response(JSON.stringify({ authority: "Central", canManage: true, canReset: true, roles: [], branches: [] }));
+      if (url.startsWith("/api/users")) lists.push(decodeURIComponent(url));
+      return new Response(JSON.stringify({ authority: "Central", count: 0, users: [] }));
+    }));
+    const session = () => ({ deviceId: "d", deviceToken: "t" }) as unknown as DeviceSession;
+    const view = render(<UserManagementScreen session={session()} onBack={() => undefined} />);
+    await vi.waitFor(() => expect(lists).toHaveLength(1));
+    await userEvent.type(screen.getByRole("textbox", { name: "بحث" }), "المدير{Enter}");
+    await vi.waitFor(() => expect(lists).toHaveLength(2));
+    view.rerender(<UserManagementScreen session={session()} onBack={() => undefined} />);
+    await vi.waitFor(() => expect(lists).toHaveLength(3));
+    expect(lists[2]).toContain("المدير");
+  });
+});
+
+describe("list after saving", () => {
+  it("keeps the dialog open and the row buttons locked until the rows settle", async () => {
+    const row = { userId: "1", fullName: "المدير", employeeNumber: "1", username: "1", roleCode: "Admin", roleName: "مدير", isActive: true, mustChangePassword: false, lastLoginAt: null, branches: [] };
+    let finish: (() => void) | null = null;
+    let saved = false;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/users/catalog") return new Response(JSON.stringify({ authority: "Central", canManage: true, canReset: true, roles: [], branches: [] }));
+      if (init?.method === "PUT") { saved = true; return new Response(JSON.stringify({ user: row })); }
+      if (saved) await new Promise<void>((resolve) => { finish = resolve; });
+      return new Response(JSON.stringify({ authority: "Central", count: 1, users: [row] }));
+    }));
+    render(<UserManagementScreen session={{ deviceId: "d", deviceToken: "t" } as unknown as DeviceSession} onBack={() => undefined} />);
+    await userEvent.click((await screen.findAllByRole("button", { name: "تعديل" }))[0]);
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await vi.waitFor(() => expect(finish).not.toBeNull());
+    expect(screen.getByRole("dialog", { name: "تعديل مستخدم" })).toBeTruthy();
+    expect(screen.getAllByRole<HTMLButtonElement>("button", { name: "إعادة تعيين كلمة المرور" })[0].disabled).toBe(true);
+    finish!();
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+});
+
 describe("employee permissions dialog", () => {
   it("shows «مشاهدة الأرباح» and toggles it for one employee", async () => {
     const userId = "22222222-2222-2222-2222-222222222222";

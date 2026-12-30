@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createUserClient, type ManagedUser, type ManagedUserPermissions, type UserAdminCatalog, type UserDraft, type UserQuery } from "../api/users";
 import { distinctBy } from "../distinct";
 import { AttendanceError, createAttendanceClient, type StaffPay } from "../api/attendance";
@@ -95,6 +95,8 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
   const [catalog, setCatalog] = useState<UserAdminCatalog | null>(null);
   const [query, setQuery] = useState<UserQuery>(emptyQuery);
   const [applied, setApplied] = useState<UserQuery>(emptyQuery);
+  // تجدد الجلسة يعيد تحميل القائمة: بالبحث المعروض نفسه، لا بكل الموظفين.
+  const shown = useRef<UserQuery>(emptyQuery);
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [count, setCount] = useState(0);
   const [pending, setPending] = useState(false);
@@ -133,7 +135,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
         setPending(true);
         setMessage("");
         try {
-          const [nextCatalog, page] = await Promise.all([client.catalog(), client.list(emptyQuery)]);
+          const [nextCatalog, page] = await Promise.all([client.catalog(), client.list(shown.current)]);
           if (!cancelled) {
             setCatalog(nextCatalog);
             setUsers(page.users);
@@ -227,8 +229,9 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
         // غير المعدّل لا يُرسل: القائمة بلا إنترنت من نسخة الفرع، وليس فيها أرقام الموبايل.
         mobilePhone: (draft.mobilePhone ?? "") === (selected.mobilePhone ?? "") ? undefined : draft.mobilePhone,
       });
-      setPanel(null);
+      // النافذة تُغلق بعد تحديث القائمة: لا تتبدل الصفوف تحت يد المستخدم.
       await load();
+      setPanel(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "تعذر تعديل المستخدم.");
     } finally {
@@ -258,8 +261,8 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
     setMessage("");
     try {
       await client.setRole(selected.userId, draft.roleCode);
-      setPanel(null);
       await load();
+      setPanel(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "تعذر تغيير الدور.");
     } finally {
@@ -275,8 +278,8 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
     setMessage("");
     try {
       await client.setBranches(selected.userId, draft.branchIds);
-      setPanel(null);
       await load();
+      setPanel(null);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "تعذر تغيير الفروع.");
     } finally {
@@ -360,6 +363,7 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
         resetKey={JSON.stringify(applied)}
         onSubmit={() => {
           setApplied(query);
+          shown.current = query;
           void load(query);
         }}
         main={
@@ -532,18 +536,18 @@ function UserActions({
 }) {
   return (
     <div className="action-row">
-      <button className="nav-button" type="button" onClick={() => onOpen(user, "view")}>عرض</button>
-      {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "edit")}>تعديل</button> : null}
+      <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "view")}>عرض</button>
+      {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "edit")}>تعديل</button> : null}
       {canManage ? (
         <button className="nav-button" type="button" disabled={pending} onClick={() => onActive(user)}>
           {user.isActive ? "إيقاف" : "تفعيل"}
         </button>
       ) : null}
-      {canReset ? <button className="nav-button" type="button" onClick={() => onOpen(user, "reset")}>إعادة تعيين كلمة المرور</button> : null}
-      {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "branches")}>إدارة الفروع</button> : null}
-      {canManage ? <button className="nav-button" type="button" onClick={() => onOpen(user, "role")}>إدارة الدور</button> : null}
-      <button className="nav-button" type="button" onClick={() => onPermissions(user)}>صلاحيات</button>
-      {onPay ? <button className="nav-button" type="button" onClick={() => onPay(user)}>طبيعة العمل</button> : null}
+      {canReset ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "reset")}>إعادة تعيين كلمة المرور</button> : null}
+      {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "branches")}>إدارة الفروع</button> : null}
+      {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "role")}>إدارة الدور</button> : null}
+      <button className="nav-button" type="button" disabled={pending} onClick={() => onPermissions(user)}>صلاحيات</button>
+      {onPay ? <button className="nav-button" type="button" disabled={pending} onClick={() => onPay(user)}>طبيعة العمل</button> : null}
     </div>
   );
 }
@@ -594,6 +598,10 @@ function UserPanel({
     <div className="modal-backdrop" role="presentation">
       <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="user-panel-title">
         <h2 id="user-panel-title">{title}</h2>
+        {/* المالك 30 ديسمبر 2026: كلمة مرور حُفظت لموظفة أخرى لأن النافذة لم تذكر صاحبها. */}
+        {selected && panel !== "create" && panel !== "view" ? (
+          <p className="user-panel-who">الموظف: <strong>{selected.fullName}</strong>{selected.isActive ? "" : " (غير فعال)"}</p>
+        ) : null}
         {panel === "view" && selected ? (
           <dl className="details">
             <div><dt>الاسم</dt><dd>{selected.fullName}</dd></div>
@@ -689,7 +697,7 @@ function UserPanel({
             ) : null}
             <label className="check-line">
               <input type="checkbox" checked={confirmedReset} onChange={(event) => onConfirmReset(event.target.checked)} />
-              أؤكد إعادة تعيين كلمة المرور
+              أؤكد إعادة تعيين كلمة مرور {selected?.fullName}
             </label>
           </div>
         ) : null}
