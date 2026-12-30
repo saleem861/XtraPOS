@@ -1,11 +1,9 @@
-import { Minus, MonitorSmartphone, Plus, Store } from "lucide-react";
+import { MonitorSmartphone, Store } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { readFollowerDevice, saveFollowerDevice } from "../api/centralHost";
 import {
   clearCloudEntry,
-  cloudAddAmount,
-  cloudDay,
   CloudEntryExpiredError,
   cloudPoints,
   cloudStatus,
@@ -24,6 +22,7 @@ import {
 } from "../api/cloud";
 import { mobilePlatform, type MobilePlatform } from "../centralHost/mobile";
 import { saveSignedIn } from "../offline/offlineLogin";
+import { CloudOrderForm, CloudPayment, Counts, devicesText, pointsText, stateText } from "./CloudParts";
 import { MembershipPhoneShell, type MembershipTone } from "./MembershipPhoneShell";
 import "./cloudStart.css";
 
@@ -32,7 +31,7 @@ type Step =
   | { kind: "closed"; message: string }
   | { kind: "send"; entry: CloudEntry }
   | { kind: "waiting"; entry: CloudEntry }
-  | { kind: "setup"; entry: CloudEntry }
+  | { kind: "setup"; entry: CloudEntry; back?: Step }
   | { kind: "staff"; entry: CloudEntry; view: CloudView }
   | { kind: "working"; title: string; text: string }
   | { kind: "shop"; entry: CloudEntry; view: CloudView; fresh?: boolean }
@@ -43,12 +42,15 @@ type Step =
 
 type Choice = { shopId?: string; branchId?: string; replaceDeviceId?: string };
 
-const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
-const count = (value: number, one: string, two: string, few: string, many: string) =>
-  value === 1 ? one : value === 2 ? two : value <= 10 ? `${value} ${few}` : `${value} ${many}`;
-const devicesText = (value: number) => count(value, "جهاز واحد", "جهازان", "أجهزة", "جهازاً");
-const pointsText = (value: number) => count(value, "نقطة واحدة", "نقطتان", "نقاط", "نقطة");
+type NewShop = { shopName: string; pointNames: string[]; points: number; devices: number; buy: boolean };
 
+/** المحل المختار من محلات الرقم، بروابطه هو. */
+function pick(view: CloudView, shopId = view.shopId): CloudView {
+  const owned = view.shops?.find((item) => item.shopId === shopId);
+  return owned ? { ...view, ...owned } : view;
+}
+
+const pause = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 /**
  * «افتح محلك» (المالك 30 ديسمبر 2026): رقم الهاتف وحده برسالة واتساب. الهاتف زر يفتح واتساب، والحاسوب رمز QR.
  * بعد وصول الرسالة: عدد النقاط والأجهزة، ثم تجربة أو اشتراك، ثم يعمل هذا الجهاز على المحل. ومن له محل يفتحه أو يجدد أو يلغي من هنا.
@@ -129,7 +131,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
             await pause(3000);
           } else if (view.status === "Verified") {
             setError("");
-            setStep(view.shop && view.shop.state !== "Creating" ? { kind: "shop", entry: waiting, view } : view.staffOf?.length ? { kind: "staff", entry: waiting, view } : { kind: "setup", entry: waiting });
+            setStep(view.shop && view.shop.state !== "Creating" ? { kind: "shop", entry: waiting, view: pick(view) } : view.shops?.length || view.staffOf?.length ? { kind: "staff", entry: waiting, view } : { kind: "setup", entry: waiting });
             return;
           } else {
             // خادم أو وسيط يجيب فوراً بدل الانتظار: لا تُغرقه الأسئلة.
@@ -151,11 +153,11 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     return () => { stop = true; };
   }, [entry?.id]);
 
-  async function create(current: Extract<Step, { kind: "setup" }>, shop: { shopName: string; points: number; devices: number; buy: boolean }) {
+  async function create(current: Extract<Step, { kind: "setup" }>, shop: NewShop) {
     setError("");
     setStep({ kind: "working", title: "نجهّز محلك", text: "ننشئ قاعدة بيانات خاصة بك. لحظات قليلة." });
     try {
-      setStep({ kind: "shop", entry: current.entry, view: await createCloudShop(current.entry.id, shop), fresh: true });
+      setStep({ kind: "shop", entry: current.entry, view: pick(await createCloudShop(current.entry.id, { ...shop, another: Boolean(current.back) })), fresh: true });
     } catch (failure) {
       fail(failure, current);
     }
@@ -163,9 +165,9 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
 
   async function order(current: Extract<Step, { kind: "subscribe" }>, points: number, devices: number) {
     setError("");
-    setStep({ kind: "working", title: "نجهّز طلبك", text: "لحظة واحدة." });
+    setStep({ kind: "working", title: "نفعّل طلبك", text: "لحظة واحدة." });
     try {
-      setStep({ kind: "shop", entry: current.entry, view: await orderCloud(current.entry.id, points, devices, current.add) });
+      setStep({ kind: "shop", entry: current.entry, view: pick(await orderCloud(current.entry.id, points, devices, current.add, current.view.shopId)) });
     } catch (failure) {
       fail(failure, current);
     }
@@ -174,7 +176,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   async function names(current: Extract<Step, { kind: "shop" }>) {
     setError("");
     try {
-      setStep({ kind: "points", entry: current.entry, view: current.view, points: await cloudPoints(current.entry.id) });
+      setStep({ kind: "points", entry: current.entry, view: current.view, points: await cloudPoints(current.entry.id, current.view.shopId) });
     } catch (failure) {
       fail(failure, current);
     }
@@ -184,7 +186,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     setError("");
     setStep({ kind: "working", title: choice.shopId ? "نفتح المحل" : "نفتح محلك", text: "لحظة واحدة." });
     try {
-      const answer = await openCloudShop(entry.id, { platform, ...choice });
+      const answer = await openCloudShop(entry.id, { platform, ...choice, shopId: choice.shopId ?? view.shopId ?? undefined });
       if (answer.full) setStep({ kind: "devices", entry, view, points: answer.points ?? [], shopId: choice.shopId });
       else if (answer.branches) setStep({ kind: "branches", entry, view, branches: answer.branches, shopId: choice.shopId });
       else if (answer.session) {
@@ -271,11 +273,37 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   if (step.kind === "setup") {
     return status?.newShops === false
       ? <Shell tone="info" title="تم التحقق من رقمك"><p className="mp-text">فتح محلات جديدة غير متاح الآن. حاول بعد قليل.</p></Shell>
-      : <Setup status={status!} problem={problem} onCreate={(shop) => void create(step, shop)} />;
+      : <Setup status={status!} problem={problem} onCreate={(shop) => void create(step, shop)} onBack={step.back ? () => { setError(""); setStep(step.back!); } : undefined} />;
   }
 
   if (step.kind === "staff") {
     const shops = step.view.staffOf ?? [];
+    const owned = step.view.shops ?? [];
+    if (owned.length) {
+      return (
+        <Shell tone="success" title="محلاتك">
+          <p className="mp-text">اختر المحل الذي تريد فتحه أو إدارة اشتراكه.</p>
+          {problem}
+          <div className="cloud-list">
+            {owned.map((item) => (
+              <button key={item.shopId} type="button" onClick={() => { setError(""); setStep({ kind: "shop", entry: step.entry, view: pick(step.view, item.shopId) }); }}>
+                <Store aria-hidden="true" />
+                <span><strong>{item.shop.shopName}</strong><small>{stateText(item.shop)}</small></span>
+              </button>
+            ))}
+            {shops.map((item) => (
+              <button key={item.shopId} type="button" onClick={() => void open(step.entry, step.view, step, { shopId: item.shopId })}>
+                <Store aria-hidden="true" />
+                <span><strong>{item.shopName}</strong><small>تعمل فيه موظفاً. يفتح على هذا الجهاز.</small></span>
+              </button>
+            ))}
+          </div>
+          <div className="mp-actions">
+            <button className="mp-button is-outline" type="button" onClick={() => { setError(""); setStep({ kind: "setup", entry: step.entry, back: step }); }}>فتح محل جديد</button>
+          </div>
+        </Shell>
+      );
+    }
     return (
       <Shell tone="success" title="أهلاً بك" shop={shops.length === 1 ? { shopName: shops[0].shopName } : undefined} shopLabel="تعمل في">
         <p className="mp-text">{shops.length === 1 ? "رقمك مسجل عند صاحب المحل." : "رقمك مسجل في أكثر من محل. اختر المحل الذي يعمل عليه هذا الجهاز."}</p>
@@ -300,51 +328,17 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
 
   if (step.kind === "subscribe") {
     const current = step.view.shop!;
-    const back = <button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: "shop", entry: step.entry, view: step.view }); }}>رجوع</button>;
-    if (step.add) {
-      return (
-        <Shell tone="welcome" title="إضافة جهاز أو فرع" shop={current}>
-          <Counts
-            key="add"
-            status={status!}
-            points={current.points}
-            devices={current.devices}
-            least={{ points: current.points, devices: current.devices }}
-            render={(points, devices) => {
-              const amount = cloudAddAmount(status!.pricePerDevice, devices - current.devices, current.daysLeft ?? 30);
-              return (
-                <>
-                  <p className="cloud-hint">كاشير ثانٍ في المحل نفسه: زد الأجهزة. محل أو فرع جديد بكمياته وجراره: زد النقاط.</p>
-                  {amount ? <p className="cloud-state">تدفع الآن {amount} شيكل عن الأيام الباقية حتى {cloudDay(current.until)}، ثم {devices * status!.pricePerDevice} شيكل كل شهر.</p> : null}
-                  {problem}
-                  <div className="mp-actions">
-                    <button className="mp-button" type="button" disabled={points === current.points && devices === current.devices} onClick={() => void order(step, points, devices)}>
-                      {amount ? `اطلب الإضافة: ${amount} شيكل` : "أضف الفرع مجاناً"}
-                    </button>
-                    {back}
-                  </div>
-                </>
-              );
-            }}
-          />
-        </Shell>
-      );
-    }
     return (
-      <Shell tone="welcome" title="اشتراك شهري" shop={current}>
-        <Counts
-          status={status!}
-          points={current.order?.points ?? current.points}
-          devices={Math.max(current.order?.devices ?? current.devices, 1)}
-          render={(points, devices) => (
-            <>
-              {problem}
-              <div className="mp-actions">
-                <button className="mp-button" type="button" onClick={() => void order(step, points, devices)}>اطلب الاشتراك: {devices * status!.pricePerDevice} شيكل في الشهر</button>
-                {back}
-              </div>
-            </>
-          )}
+      <Shell tone="welcome" title={step.add ? "إضافة جهاز أو فرع" : current.state === "Active" ? "تجديد الاشتراك" : "الخدمة المدفوعة"} shop={current}>
+        <CloudOrderForm
+          key={step.add ? "add" : "month"}
+          shop={current}
+          price={status!.pricePerDevice}
+          maxCount={status!.maxCount}
+          add={step.add}
+          problem={problem}
+          onOrder={(points, devices) => void order(step, points, devices)}
+          onBack={() => { setError(""); setStep({ kind: "shop", entry: step.entry, view: step.view }); }}
         />
       </Shell>
     );
@@ -354,7 +348,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     return (
       <Points
         points={step.points}
-        onSave={(branchId, name) => cloudPoints(step.entry.id, { branchId, name })}
+        onSave={(branchId, name) => cloudPoints(step.entry.id, step.view.shopId, { branchId, name })}
         onBack={() => { setError(""); setStep({ kind: "shop", entry: step.entry, view: step.view }); }}
       />
     );
@@ -400,36 +394,36 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   const shop = step.view.shop!;
   const linked = readFollowerDevice();
   const elsewhere = linked && linked.businessId !== step.view.shopId ? linked.businessDisplayName ?? linked.businessName ?? "محل آخر" : null;
+  const many = (step.view.shops?.length ?? 0) + (step.view.staffOf?.length ?? 0) > 1;
+  const permanent = shop.state === "Active" && !shop.until;
   const stopped = shop.state === "Expired" || shop.state === "Suspended";
   return (
     <Shell tone={stopped ? "info" : "success"} title={step.fresh ? "محلك جاهز" : stopped ? "الاشتراك متوقف" : "أهلاً بك"} shop={shop}>
       <p className="cloud-state">{stateText(shop)}</p>
-      {shop.order ? (
-        <section className="cloud-order" aria-label="طلب الاشتراك">
-          <strong>{shop.order.amount} شيكل</strong>
-          <span>طلب رقم {shop.order.number}: {devicesText(shop.order.devices)}، {pointsText(shop.order.points)}، {shop.order.kind === "Add" ? `عن الأيام الباقية حتى ${cloudDay(shop.until)}` : "لمدة شهر"}</span>
-          <p>{step.view.transferText || "نرسل لك طريقة الدفع على واتساب."}</p>
-          {step.view.receiptLink ? <a className="mp-button is-whatsapp" href={step.view.receiptLink} target={mobile ? undefined : "_blank"} rel="noreferrer">إرسال إشعار التحويل</a> : null}
-        </section>
-      ) : null}
+      <CloudPayment shop={shop} transferText={step.view.transferText} receiptLink={step.view.receiptLink} />
       {elsewhere && !stopped ? <p className="cloud-warning">هذا الجهاز مربوط الآن بـ«{elsewhere}». فتح محلك هنا يفصله عنه.</p> : null}
       {problem}
       <div className="mp-actions">
         {stopped ? null : (
           <button className="mp-button" type="button" onClick={() => void open(step.entry, step.view, step)}>{elsewhere ? "افصله وافتح محلي هنا" : "افتح المحل على هذا الجهاز"}</button>
         )}
-        {shop.state !== "Suspended" && !step.fresh ? (
+        {shop.state !== "Suspended" && !step.fresh && !shop.claim && !permanent ? (
           <button className={stopped && !shop.order ? "mp-button" : "mp-button is-outline"} type="button" onClick={() => { setError(""); setStep({ kind: "subscribe", entry: step.entry, view: step.view }); }}>
-            {shop.order?.kind === "Month" ? "تعديل الطلب" : shop.state === "Trial" ? "اشترك الآن" : "تجديد الاشتراك"}
+            {shop.order?.kind === "Month" ? "تعديل الطلب" : shop.state === "Active" ? "تجديد الاشتراك" : "تفعيل الخدمة المدفوعة"}
           </button>
         ) : null}
         {shop.state === "Active" ? (
           <div className="cloud-pair">
-            <button className="mp-button is-outline" type="button" onClick={() => { setError(""); setStep({ kind: "subscribe", entry: step.entry, view: step.view, add: true }); }}>إضافة جهاز أو فرع</button>
+            {permanent ? null : <button className="mp-button is-outline" type="button" onClick={() => { setError(""); setStep({ kind: "subscribe", entry: step.entry, view: step.view, add: true }); }}>إضافة جهاز أو فرع</button>}
             <button className="mp-button is-outline" type="button" onClick={() => void names(step)}>أسماء الفروع</button>
           </div>
         ) : null}
-        {!shop.cancelled && !step.fresh && !stopped && step.view.cancelLink ? (
+        {step.fresh ? null : many ? (
+          <button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: "staff", entry: step.entry, view: step.view }); }}>محلاتي الأخرى</button>
+        ) : (
+          <button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: "setup", entry: step.entry, back: step }); }}>فتح محل جديد</button>
+        )}
+        {!shop.cancelled && !permanent && !step.fresh && !stopped && step.view.cancelLink ? (
           <a className="mp-button is-quiet" href={step.view.cancelLink} target={mobile ? undefined : "_blank"} rel="noreferrer">إلغاء الاشتراك برسالة واتساب</a>
         ) : null}
       </div>
@@ -437,27 +431,19 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
   );
 }
 
-function stateText(shop: CloudShop): string {
-  const until = cloudDay(shop.until);
-  const end = shop.cancelled ? " أُلغي التجديد، ويعمل المحل حتى ذلك اليوم." : "";
-  switch (shop.state) {
-    case "Trial": return `تجربة مجانية حتى ${until}: جهاز واحد ونقطة واحدة.${end}`;
-    case "Expired": return `انتهى يوم ${until}. بياناتك محفوظة، وتعود فور وصول الاشتراك.`;
-    case "Suspended": return "هذا الاشتراك موقوف. راسلنا على واتساب.";
-    default: return `${until ? `يعمل حتى ${until}: ` : ""}${devicesText(shop.devices)}، ${pointsText(shop.points)}.${end}`;
-  }
-}
-
-function Setup({ status, problem, onCreate }: {
+function Setup({ status, problem, onCreate, onBack }: {
   status: CloudStatus;
   problem: ReactNode;
-  onCreate: (shop: { shopName: string; points: number; devices: number; buy: boolean }) => void;
+  onCreate: (shop: NewShop) => void;
+  onBack?: () => void;
 }) {
   const [shopName, setShopName] = useState("");
   const [buy, setBuy] = useState(false);
-  const ready = shopName.trim().length >= 2;
+  const [names, setNames] = useState<string[]>([]);
+  /** اختار التجربة وعنده أكثر من جهاز أو نقطة: يعرف حدودها قبل أن يبدأ. */
+  const [asking, setAsking] = useState(false);
   return (
-    <Shell tone="success" title="تم التحقق من رقمك">
+    <Shell tone="success" title={onBack ? "محل جديد" : "تم التحقق من رقمك"}>
       <label className="cloud-field">
         <span>اسم المحل</span>
         <input value={shopName} maxLength={80} autoComplete="organization" onChange={(event) => setShopName(event.target.value)} />
@@ -466,29 +452,54 @@ function Setup({ status, problem, onCreate }: {
         status={status}
         points={1}
         devices={1}
-        render={(points, devices) => (
-          <>
-            <div className="cloud-plans" role="radiogroup" aria-label="طريقة البدء">
-              <button type="button" role="radio" aria-checked={!buy} onClick={() => setBuy(false)}>
-                <strong>تجربة {status.trialDays} أيام</strong>
-                <span>مجاناً، بجهاز واحد ونقطة واحدة</span>
-              </button>
-              <button type="button" role="radio" aria-checked={buy} onClick={() => setBuy(true)}>
-                <strong>{devices * status.pricePerDevice} شيكل في الشهر</strong>
-                <span>{status.pricePerDevice} شيكل لكل جهاز</span>
-              </button>
-            </div>
-            {!buy && devices + points > 2 ? <p className="cloud-hint">تبدأ التجربة بجهاز واحد ونقطة واحدة، والباقي يعمل بعد الاشتراك.</p> : null}
-            {buy ? <p className="cloud-hint">يعمل محلك الآن بجهاز واحد، والباقي عند وصول المبلغ.</p> : null}
-            {problem}
-            <p className="cloud-hint">موظف في محل؟ اطلب من صاحبه إضافة رقمك في «إدارة المستخدمين»، ثم أعد الدخول.</p>
-            <div className="mp-actions">
-              <button className="mp-button" type="button" disabled={!ready} onClick={() => onCreate({ shopName: shopName.trim(), points: buy ? points : 1, devices: buy ? devices : 1, buy })}>
-                {buy ? "اشترك وافتح المحل" : "ابدأ التجربة"}
-              </button>
-            </div>
-          </>
-        )}
+        render={(points, devices) => {
+          const shown = Array.from({ length: buy ? points : 1 }, (_, index) => names[index] ?? "");
+          const clean = shown.map((name) => name.trim());
+          const ready = shopName.trim().length >= 2 && clean.every((name) => name.length >= 2);
+          const more = devices + points > 2;
+          const amount = devices * status.pricePerDevice;
+          const create = (paid: boolean) => onCreate({ shopName: shopName.trim(), pointNames: clean, points: paid ? points : 1, devices: paid ? devices : 1, buy: paid });
+          return (
+            <>
+              {shown.map((name, index) => (
+                <label key={index} className="cloud-field">
+                  <span>{shown.length > 1 ? `اسم نقطة البيع ${index + 1}` : "اسم نقطة البيع"}</span>
+                  <input value={name} maxLength={80} placeholder={index === 0 ? "مثل: الفرع الرئيسي" : "مثل: المخزن"} onChange={(event) => setNames(Object.assign([...names], { [index]: event.target.value }))} />
+                </label>
+              ))}
+              <div className="cloud-plans" role="radiogroup" aria-label="طريقة البدء">
+                <button type="button" role="radio" aria-checked={!buy} onClick={() => setBuy(false)}>
+                  <strong>تجربة {status.trialDays} أيام</strong>
+                  <span>مجاناً، بجهاز واحد ونقطة واحدة</span>
+                </button>
+                <button type="button" role="radio" aria-checked={buy} onClick={() => setBuy(true)}>
+                  <strong>{amount} شيكل في الشهر</strong>
+                  <span>{status.pricePerDevice} شيكل لكل جهاز</span>
+                </button>
+              </div>
+              {buy ? <p className="cloud-hint">يعمل فوراً، ومعك 24 ساعة لتحويل المبلغ.</p> : null}
+              {problem}
+              <p className="cloud-hint">موظف في محل؟ اطلب من صاحبه إضافة رقمك في «إدارة المستخدمين»، ثم أعد الدخول.</p>
+              <div className="mp-actions">
+                <button className="mp-button" type="button" disabled={!ready} onClick={() => (!buy && more ? setAsking(true) : create(buy))}>
+                  {buy ? "تفعيل الخدمة المدفوعة" : "ابدأ التجربة"}
+                </button>
+                {onBack ? <button className="mp-button is-quiet" type="button" onClick={onBack}>رجوع</button> : null}
+              </div>
+              {asking ? (
+                <div className="cloud-ask">
+                  <section role="alertdialog" aria-modal="true" aria-label="حدود النسخة المجانية">
+                    <h2>النسخة المجانية تعمل على جهاز واحد ونقطة بيع واحدة</h2>
+                    <p>طلبك: {devicesText(devices)}، {pointsText(points)}. يعمل كله بالخدمة المدفوعة: {amount} شيكل في الشهر.</p>
+                    <button className="mp-button" type="button" autoFocus onClick={() => { setAsking(false); setBuy(true); if (points === 1) create(true); }}>{points > 1 ? "اختيار الخدمة المدفوعة" : "تفعيل الخدمة المدفوعة"}</button>
+                    <button className="mp-button is-outline" type="button" onClick={() => { setAsking(false); create(false); }}>أكمل مجاناً بجهاز واحد</button>
+                    <button className="mp-button is-quiet" type="button" onClick={() => setAsking(false)}>رجوع</button>
+                  </section>
+                </div>
+              ) : null}
+            </>
+          );
+        }}
       />
     </Shell>
   );
@@ -529,34 +540,6 @@ function Points({ points: first, onSave, onBack }: { points: CloudPoint[]; onSav
         <button className="mp-button is-quiet" type="button" onClick={onBack}>رجوع</button>
       </div>
     </Shell>
-  );
-}
-
-/** عدد النقاط والأجهزة. كل نقطة تحتاج جهازاً، فزيادة النقاط ترفع الأجهزة معها. */
-function Counts({ status, points: firstPoints, devices: firstDevices, least = { points: 1, devices: 1 }, render }: { least?: { points: number; devices: number }; status: CloudStatus; points: number; devices: number; render: (points: number, devices: number) => ReactNode }) {
-  const [points, setPoints] = useState(firstPoints);
-  const [devices, setDevices] = useState(Math.max(firstDevices, firstPoints));
-  return (
-    <>
-      <div className="cloud-counts">
-        <Stepper label="نقاط البيع أو التوزيع" value={points} min={least.points} max={status.maxCount} onChange={(value) => { setPoints(value); if (devices < value) setDevices(value); }} />
-        <Stepper label="الأجهزة العاملة" value={devices} min={least.devices} max={status.maxCount} onChange={(value) => { setDevices(value); if (points > value) setPoints(Math.max(value, least.points)); }} />
-      </div>
-      {render(points, devices)}
-    </>
-  );
-}
-
-function Stepper({ label, value, min, max, onChange }: { label: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
-  return (
-    <div className="cloud-stepper" role="group" aria-label={label}>
-      <span>{label}</span>
-      <div>
-        <button type="button" aria-label={`إنقاص ${label}`} disabled={value <= min} onClick={() => onChange(value - 1)}><Minus aria-hidden="true" /></button>
-        <output>{value}</output>
-        <button type="button" aria-label={`زيادة ${label}`} disabled={value >= max} onClick={() => onChange(value + 1)}><Plus aria-hidden="true" /></button>
-      </div>
-    </div>
   );
 }
 

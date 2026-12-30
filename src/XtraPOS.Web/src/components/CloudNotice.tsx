@@ -5,16 +5,19 @@ import "./cloudStart.css";
 
 type Notice = Awaited<ReturnType<typeof cloudNotice>>;
 
+/** يفتح «اشتراكي» من أي مكان في البرنامج (CloudAccountButton). */
+export const cloudAccountEvent = "xtrapos-cloud-account";
+
 export const isAdmin = (user: CurrentUser) => user.roles.some((role) => role.roleCode === "Admin");
 
 /** محل سحابي أم لا، وما بقي له. null لأي شركة أخرى. */
-export function useCloudNotice(session: DeviceSession): Notice {
+export function useCloudNotice(session: DeviceSession, version = 0): Notice {
   const [notice, setNotice] = useState<Notice>(null);
   useEffect(() => {
     let alive = true;
     void cloudNotice(session).then((next) => { if (alive) setNotice(next); });
     return () => { alive = false; };
-  }, [session.deviceId]);
+  }, [session.deviceId, version]);
   return notice;
 }
 
@@ -25,7 +28,7 @@ export function CloudNoticeBar({ session }: { session: DeviceSession }) {
   return (
     <div className="cloud-notice" role="status">
       <span>{notice.state === "Trial" ? "تنتهي التجربة" : "ينتهي الاشتراك"} {notice.daysLeft === 0 ? "اليوم" : notice.daysLeft === 1 ? "غداً" : `يوم ${cloudDay(notice.until)}`}.</span>
-      <a href={cloudStartUrl}>{notice.waiting ? "عرض طلب الاشتراك" : notice.state === "Trial" ? "اشترك الآن" : "جدّد الآن"}</a>
+      <button type="button" onClick={() => window.dispatchEvent(new Event(cloudAccountEvent))}>{notice.waiting ? "عرض طلب الاشتراك" : notice.state === "Trial" ? "تفعيل الاشتراك" : "جدّد الآن"}</button>
     </div>
   );
 }

@@ -31,6 +31,15 @@ export interface CloudOrder {
   amount: number;
 }
 
+/** خدمة مدفوعة فُعّلت فوراً، وحوالتها لم تُفحص بعد. */
+export interface CloudClaim {
+  orderId: string;
+  number: number;
+  kind: "Month" | "Add";
+  amount: number;
+  claimedAt: string;
+}
+
 export interface CloudShop {
   shopName: string;
   state: "Creating" | "Trial" | "Active" | "Expired" | "Suspended";
@@ -41,6 +50,17 @@ export interface CloudShop {
   devices: number;
   usedDevices: number;
   order?: CloudOrder | null;
+  claim?: CloudClaim | null;
+  /** يُفعَّل الطلب فوراً قبل وصول المبلغ. */
+  trusted?: boolean;
+}
+
+/** محل من محلات صاحب الرقم. */
+export interface CloudOwned {
+  shopId: string;
+  shop: CloudShop;
+  cancelLink?: string | null;
+  receiptLink?: string | null;
 }
 
 export interface CloudView {
@@ -48,6 +68,8 @@ export interface CloudView {
   phone?: string;
   shopId?: string | null;
   shop?: CloudShop | null;
+  /** كل محلات صاحب الرقم الجاهزة. */
+  shops?: CloudOwned[];
   /** محلات سجّل أصحابها هذا الرقم لموظف عندهم. */
   staffOf?: { shopId: string; shopName: string }[];
   transferText?: string | null;
@@ -136,19 +158,32 @@ export async function startCloudEntry(): Promise<CloudEntry> {
 /** ينتظر وصول الرسالة على الخادم ثوانيَ، فتتبدل الشاشة لحظة وصولها. */
 export const waitCloudEntry = (id: string) => inBackground(() => call<CloudView>(`/api/cloud/entries/${id}?wait=true`));
 
-export const createCloudShop = (id: string, shop: { shopName: string; points: number; devices: number; buy: boolean }) =>
+export const createCloudShop = (id: string, shop: { shopName: string; pointNames: string[]; points: number; devices: number; buy: boolean; another?: boolean }) =>
   call<CloudView>(`/api/cloud/entries/${id}/shop`, shop);
 
-export const orderCloud = (id: string, points: number, devices: number, add = false) =>
-  call<CloudView>(`/api/cloud/entries/${id}/order`, { points, devices, add });
+export const orderCloud = (id: string, points: number, devices: number, add = false, shopId?: string | null) =>
+  call<CloudView>(`/api/cloud/entries/${id}/order`, { points, devices, add, shopId });
+
+/** «اشتراكي» من داخل البرنامج: مدير المحل على جهازه. */
+export interface CloudAccountInfo {
+  shop: CloudShop;
+  pricePerDevice: number;
+  maxCount: number;
+  transferText?: string | null;
+  receiptLink?: string | null;
+  cancelLink?: string | null;
+}
+
+export const cloudAccount = (session: DeviceSession, order?: { points: number; devices: number; add: boolean }) =>
+  call<CloudAccountInfo>(order ? "/api/cloud/account/order" : "/api/cloud/account", order, deviceHeaders({ ...session, follower: true }));
 
 export interface CloudPoint {
   branchId: string;
   branchName: string;
 }
 
-export const cloudPoints = (id: string, rename?: { branchId: string; name: string }) =>
-  call<{ points: CloudPoint[] }>(`/api/cloud/entries/${id}/points`, rename).then((answer) => answer.points);
+export const cloudPoints = (id: string, shopId?: string | null, rename?: { branchId: string; name: string }) =>
+  call<{ points: CloudPoint[] }>(`/api/cloud/entries/${id}/points${shopId && !rename ? `?shopId=${shopId}` : ""}`, rename && { ...rename, shopId }).then((answer) => answer.points);
 
 /** جهاز في منتصف الشهر يُدفع عن الأيام الباقية (CloudRules.AddAmount). */
 export const cloudAddAmount = (price: number, added: number, daysLeft: number) =>

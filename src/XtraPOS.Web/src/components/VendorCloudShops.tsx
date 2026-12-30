@@ -4,9 +4,10 @@ import { send } from "../api/vendor";
 import { DateInput } from "./DateInput";
 
 const states = { Creating: "لم يكتمل", Trial: "تجربة", Active: "مشترك", Expired: "منتهٍ", Suspended: "موقوف" } as const;
-type Filter = "All" | "Waiting" | "Trial" | "Active" | "Expired";
+type Filter = "All" | "Claimed" | "Waiting" | "Trial" | "Active" | "Expired";
 const filters: { id: Filter; label: string }[] = [
   { id: "All", label: "الكل" },
+  { id: "Claimed", label: "حوالات للفحص" },
   { id: "Waiting", label: "بانتظار المبلغ" },
   { id: "Trial", label: "تجربة" },
   { id: "Active", label: "مشترك" },
@@ -14,27 +15,34 @@ const filters: { id: Filter; label: string }[] = [
 ];
 
 const matches = (row: CloudVendorShop, filter: Filter) =>
-  filter === "All" || (filter === "Waiting" ? Boolean(row.shop.order) : row.shop.state === filter);
+  filter === "All" || (filter === "Claimed" ? Boolean(row.shop.claim) : filter === "Waiting" ? Boolean(row.shop.order) : row.shop.state === filter);
 
 const when = (value: string | null | undefined) =>
   value ? new Date(value).toLocaleString("en-GB", { day: "numeric", month: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "لم يفتح بعد";
 
+const transferHours = 24;
+const late = (claimedAt: string) => Date.now() - new Date(claimedAt).getTime() > transferHours * 3_600_000;
+
 const isoDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 /** تعديل صاحب الموقع (المالك 30 ديسمبر 2026): الاسم، وتجربة أو مدفوع، والتواريخ، والأعداد. */
-function ShopEdit({ row, busy, onSave, onClose }: { row: CloudVendorShop; busy: boolean; onSave: (body: object) => void; onClose: () => void }) {
+function ShopEdit({ row, pay = false, busy, onSave, onClose }: { row: CloudVendorShop; pay?: boolean; busy: boolean; onSave: (body: object) => void; onClose: () => void }) {
   const { shop } = row;
   const [shopName, setShopName] = useState(shop.shopName);
   const [paid, setPaid] = useState(row.paid);
   const [startsOn, setStartsOn] = useState(row.startsOn ?? isoDay(new Date(row.createdAt)));
   const [until, setUntil] = useState(shop.until ?? "");
+  /** بلا نهاية: لمحلات يختارها صاحب الموقع. */
+  const [permanent, setPermanent] = useState(row.paid && !shop.until);
+  useEffect(() => { if (pay) choose(true); }, []);
   const [points, setPoints] = useState(String(shop.points));
   const [devices, setDevices] = useState(String(shop.devices));
 
-  function choose(next: boolean) {
-    if (next === paid) return;
+  function choose(next: boolean, forever = false) {
+    setPermanent(forever);
+    if (next === paid && until >= isoDay(new Date())) return;
     setPaid(next);
-    if (next && !row.paid) {
+    if (next && (!row.paid || !shop.until || shop.until.slice(0, 10) < isoDay(new Date()))) {
       // أول تحويل إلى مدفوع: شهر من اليوم، ويغيّره كما يريد.
       const end = new Date();
       const day = end.getDate();
@@ -51,20 +59,23 @@ function ShopEdit({ row, busy, onSave, onClose }: { row: CloudVendorShop; busy: 
   return (
     <form className="vendor-cloud-edit" aria-label={`تعديل ${shop.shopName}`} onSubmit={(event) => {
       event.preventDefault();
-      onSave({ shopName, paid, startsOn: startsOn || null, until: until || null, points: Number(points), devices: Number(devices) });
+      onSave({ shopName, paid, startsOn: startsOn || null, until: permanent ? null : until || null, points: Number(points), devices: Number(devices) });
     }}>
       <label className="field"><span>اسم المحل</span><input required maxLength={80} value={shopName} onChange={(event) => setShopName(event.target.value)} /></label>
       <div className="vendor-cloud-plan" role="group" aria-label="نوع النسخة">
         <button type="button" className={paid ? "ghost-button" : "primary-button"} aria-pressed={!paid} onClick={() => choose(false)}>تجربة</button>
-        <button type="button" className={paid ? "primary-button" : "ghost-button"} aria-pressed={paid} onClick={() => choose(true)}>مدفوع</button>
+        <button type="button" className={paid && !permanent ? "primary-button" : "ghost-button"} aria-pressed={paid && !permanent} onClick={() => choose(true)}>مدفوع</button>
+        <button type="button" className={permanent ? "primary-button" : "ghost-button"} aria-pressed={permanent} onClick={() => choose(true, true)}>دائم</button>
       </div>
       <div className="vendor-cloud-pair">
         <label className="field"><span>من تاريخ</span><DateInput value={startsOn} onChange={(event) => setStartsOn(event.target.value)} /></label>
-        <label className="field"><span>حتى تاريخ</span><DateInput required value={until} onChange={(event) => setUntil(event.target.value)} /></label>
+        {permanent
+          ? <div className="field"><span>حتى تاريخ</span><strong className="vendor-cloud-forever">بلا نهاية</strong></div>
+          : <label className="field"><span>حتى تاريخ</span><DateInput required value={until} onChange={(event) => setUntil(event.target.value)} /></label>}
         <label className="field"><span>النقاط</span><input type="number" inputMode="numeric" required min={shop.points} max={50} value={points} onChange={(event) => setPoints(event.target.value)} /></label>
         <label className="field"><span>الأجهزة</span><input type="number" inputMode="numeric" required min={Math.max(1, shop.usedDevices)} max={50} value={devices} onChange={(event) => setDevices(event.target.value)} /></label>
       </div>
-      {until && until < isoDay(new Date()) ? <p className="form-notice">هذا التاريخ مضى، فيتوقف المحل عند الحفظ. بياناته تبقى.</p> : null}
+      {!permanent && until && until < isoDay(new Date()) ? <p className="form-notice">هذا التاريخ مضى، فيتوقف المحل عند الحفظ. بياناته تبقى.</p> : null}
       {paid && !row.paid && shop.order ? <p className="form-notice">الطلب {shop.order.number} يُغلق مع الحفظ، لأن المحل صار مدفوعاً.</p> : null}
       <div className="vendor-actions">
         <button type="submit" className="primary-button" disabled={busy}>حفظ</button>
@@ -82,6 +93,7 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
   const [filter, setFilter] = useState<Filter>("All");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [paying, setPaying] = useState(false);
   const [busy, setBusy] = useState(false);
   const [transfer, setTransfer] = useState<string | null>(null);
 
@@ -117,13 +129,13 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
       <div className="vendor-cloud-transfer">
         {transfer === null ? (
           <>
-            <p><strong>طريقة الدفع التي يراها المشترك:</strong> {page.transferText || "لم تُكتب بعد."}</p>
+            <p><strong>ما يراه المشترك:</strong> معك 24 ساعة لتحويل المبلغ {page.transferText || "(طريقة الدفع لم تُكتب بعد)"}</p>
             <button type="button" className="ghost-button" onClick={() => setTransfer(page.transferText ?? "")}>تعديل</button>
           </>
         ) : (
           <>
             <label className="field">
-              <span>طريقة الدفع التي يراها المشترك</span>
+              <span>طريقة الدفع، تكملة لجملة «معك 24 ساعة لتحويل المبلغ …»</span>
               <textarea rows={3} maxLength={600} value={transfer} onChange={(event) => setTransfer(event.target.value)} />
             </label>
             <div className="vendor-actions">
@@ -153,7 +165,7 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
               <span className={`vendor-cloud-state is-${shop.state.toLowerCase()}`}>{states[shop.state]}{shop.cancelled ? "، أُلغي التجديد" : ""}</span>
             </header>
             {editing === accountId ? (
-              <ShopEdit row={row} busy={busy} onClose={() => setEditing(null)}
+              <ShopEdit row={row} pay={paying} busy={busy} onClose={() => setEditing(null)}
                 onSave={(body) => void run(() => send(`/api/vendor/cloud/shops/${accountId}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, "تعذر حفظ التعديل."))} />
             ) : (
               <>
@@ -166,6 +178,25 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
               <div><dt>سجّل</dt><dd>{cloudDay(createdAt)}</dd></div>
               <div><dt>آخر عمل</dt><dd dir="auto">{when(lastSeenAt)}</dd></div>
             </dl>
+            {shop.claim ? (
+              <div className="vendor-cloud-order">
+                <p>فُعّل على الثقة، طلب {shop.claim.number}: <strong>{shop.claim.amount} شيكل</strong> {shop.claim.kind === "Add" ? "إضافة أجهزة" : "عن شهر"}. طلبه {when(shop.claim.claimedAt)}.{late(shop.claim.claimedAt) ? <strong> مضت 24 ساعة.</strong> : null}</p>
+                {confirming === shop.claim.orderId ? (
+                  <>
+                    <p>إذا لم تصل الحوالة، يرجع المحل إلى ما كان قبل هذا الطلب، أو يتوقف إن كان تجربة أو منتهياً. بياناته تبقى.</p>
+                    <div className="vendor-actions">
+                      <button type="button" className="primary-button" disabled={busy} onClick={() => void run(() => send(`/api/vendor/cloud/orders/${shop.claim!.orderId}/reject`, { method: "POST" }, "تعذر الإيقاف."))}>نعم، لم تصل</button>
+                      <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirming(null)}>رجوع</button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="vendor-actions">
+                    <button type="button" className="primary-button" disabled={busy} onClick={() => void run(() => send(`/api/vendor/cloud/orders/${shop.claim!.orderId}/paid`, { method: "POST" }, "تعذر التأكيد."))}>وصلت الحوالة</button>
+                    <button type="button" className="ghost-button" disabled={busy} onClick={() => setConfirming(shop.claim!.orderId)}>لم تصل، أوقفه</button>
+                  </div>
+                )}
+              </div>
+            ) : null}
             {shop.order ? (
               <div className="vendor-cloud-order">
                 <p>طلب {shop.order.number}: <strong>{shop.order.amount} شيكل</strong> {shop.order.kind === "Add" ? "إضافة حتى نهاية المدة، ليصبح" : "عن شهر:"} {shop.order.devices} أجهزة و{shop.order.points} نقاط</p>
@@ -182,7 +213,12 @@ export function VendorCloudShops({ onError }: { onError: (error: unknown, fallba
                 )}
               </div>
             ) : null}
-            {shop.state === "Creating" ? null : <button type="button" className="ghost-button" onClick={() => setEditing(accountId)}>تعديل المحل</button>}
+            {shop.state === "Creating" ? null : (
+              <div className="vendor-actions">
+                {row.paid && shop.state !== "Expired" ? null : <button type="button" className="primary-button" onClick={() => { setPaying(true); setEditing(accountId); }}>حوّله إلى مدفوع</button>}
+                <button type="button" className="ghost-button" onClick={() => { setPaying(false); setEditing(accountId); }}>تعديل المحل</button>
+              </div>
+            )}
               </>
             )}
           </article>

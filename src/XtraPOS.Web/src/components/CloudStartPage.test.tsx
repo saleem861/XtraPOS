@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudAddAmount } from "../api/cloud";
 import { readFollowerDevice } from "../api/centralHost";
+import { CloudAccountButton } from "./CloudAccount";
 import { CloudStartPage } from "./CloudStartPage";
 import { VendorCloudShops } from "./VendorCloudShops";
 
@@ -54,12 +55,19 @@ describe("CloudStartPage", () => {
     const navigate = vi.fn();
     render(<CloudStartPage mobile={null} navigate={navigate} />);
     await userEvent.type(await screen.findByLabelText("اسم المحل"), "بقالة النور");
+    const start = () => screen.getByRole("button", { name: "ابدأ التجربة" }) as HTMLButtonElement;
+    expect(start().disabled).toBe(true);
+    await userEvent.type(screen.getByLabelText("اسم نقطة البيع"), "المخزن");
     await userEvent.click(screen.getByRole("button", { name: "زيادة نقاط البيع أو التوزيع" }));
     expect(screen.getByRole("radio", { name: /80 شيكل/ })).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "ابدأ التجربة" }));
+    await userEvent.click(start());
+    // أكثر من جهاز مع التجربة: يعرف حدودها أولاً.
+    expect(screen.getByRole("alertdialog").textContent).toContain("النسخة المجانية تعمل على جهاز واحد ونقطة بيع واحدة");
+    expect(sent["/api/cloud/entries/e1/shop"]).toBeUndefined();
+    await userEvent.click(screen.getByRole("button", { name: "أكمل مجاناً بجهاز واحد" }));
     await userEvent.click(await screen.findByRole("button", { name: "افتح المحل على هذا الجهاز" }));
     await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
-    expect(sent["/api/cloud/entries/e1/shop"]).toEqual({ shopName: "بقالة النور", points: 1, devices: 1, buy: false });
+    expect(sent["/api/cloud/entries/e1/shop"]).toEqual({ shopName: "بقالة النور", pointNames: ["المخزن"], points: 1, devices: 1, buy: false, another: false });
     expect(readFollowerDevice()?.deviceId).toBe("d1");
   });
 
@@ -86,9 +94,27 @@ describe("CloudStartPage", () => {
     await userEvent.click(await screen.findByRole("button", { name: "إضافة جهاز أو فرع" }));
     expect((screen.getByRole("button", { name: "إنقاص الأجهزة العاملة" }) as HTMLButtonElement).disabled).toBe(true);
     await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة العاملة" }));
-    await userEvent.click(screen.getByRole("button", { name: "اطلب الإضافة: 20 شيكل" }));
+    await userEvent.click(screen.getByRole("button", { name: "إضافة: 20 شيكل" }));
     expect(await screen.findByText(/طلب رقم 7/)).toBeTruthy();
-    expect(sent["/api/cloud/entries/e1/order"]).toEqual({ points: 1, devices: 3, add: true });
+    expect(sent["/api/cloud/entries/e1/order"]).toEqual({ points: 1, devices: 3, add: true, shopId: "s1" });
+  });
+
+  it("lists the shops of one number, and activates the paid service of the chosen one at once", async () => {
+    const other = { ...shop, shopName: "معرض السلام" };
+    const shops = [{ shopId: "s1", shop }, { shopId: "s2", shop: other }];
+    const paid = { ...other, state: "Active", until: "2027-02-06", claim: { orderId: "o", number: 9, kind: "Month", amount: 40, claimedAt: "2026-12-30T10:00:00Z" } };
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shopId: null, shop: null, shops, staffOf: [] },
+      "/api/cloud/entries/e1/order": { status: "Verified", shopId: "s2", shop: paid, shops: [shops[0], { shopId: "s2", shop: paid }], transferText: "إلى حساب التجربة" },
+    });
+    render(<CloudStartPage mobile={null} />);
+    expect(await screen.findByRole("button", { name: "فتح محل جديد" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /معرض السلام/ }));
+    await userEvent.click(screen.getByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
+    await userEvent.click(screen.getByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
+    expect((await screen.findByRole("status", { name: "الخدمة المدفوعة" })).textContent).toContain("معك 24 ساعة لتحويل 40 شيكل إلى حساب التجربة");
+    expect(screen.queryByRole("button", { name: "تجديد الاشتراك" })).toBeNull();
+    expect(sent["/api/cloud/entries/e1/order"]).toEqual({ points: 1, devices: 1, add: false, shopId: "s2" });
   });
 
   it("charges like the server", () => {
@@ -96,7 +122,49 @@ describe("CloudStartPage", () => {
   });
 });
 
+describe("CloudAccountButton", () => {
+  it("activates the paid service from inside the program", async () => {
+    const paid = { ...shop, state: "Active", until: "2027-02-06", devices: 2, claim: { orderId: "o", number: 9, kind: "Month", amount: 80, claimedAt: "2026-12-30T10:00:00Z" } };
+    const sent = serve({
+      "/api/cloud/notice": { state: "Trial", daysLeft: 7, until: "2027-01-06", waiting: false },
+      "/api/cloud/account": { shop, pricePerDevice: 40, maxCount: 50, transferText: "إلى حساب التجربة" },
+      "/api/cloud/account/order": { shop: paid, pricePerDevice: 40, maxCount: 50, transferText: "إلى حساب التجربة" },
+    });
+    render(<CloudAccountButton session={session as never} />);
+    await userEvent.click(await screen.findByRole("button", { name: "تفعيل الاشتراك" }));
+    await userEvent.click(await screen.findByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
+    await userEvent.click(screen.getByRole("button", { name: "زيادة الأجهزة العاملة" }));
+    await userEvent.click(screen.getByRole("button", { name: "تفعيل الخدمة المدفوعة" }));
+    expect((await screen.findByRole("status", { name: "الخدمة المدفوعة" })).textContent).toContain("معك 24 ساعة لتحويل 80 شيكل إلى حساب التجربة");
+    expect(sent["/api/cloud/account/order"]).toEqual({ points: 1, devices: 2, add: false });
+  });
+});
+
 describe("VendorCloudShops", () => {
+  it("settles or stops a service activated on trust, and makes a shop permanent", async () => {
+    const claim = { orderId: "o1", number: 5, kind: "Month", amount: 40, claimedAt: "2026-12-01T10:00:00Z" };
+    const calls: string[] = [];
+    const sent = serve({ "/api/vendor/cloud/": { available: true, canReply: true, transferText: "بنك", shops: [
+      { accountId: "a", phone: "0591111111", createdAt: "2026-12-30T10:00:00Z", usedPoints: 1, paid: true, shop: { ...shop, state: "Active", claim } },
+      { accountId: "b", phone: "0592222222", createdAt: "2026-12-30T10:00:00Z", usedPoints: 1, paid: false, shop: { ...shop, shopName: "شركة ألف" } },
+    ] }, "/api/vendor/cloud/orders/o1/reject": {}, "/api/vendor/cloud/shops/b": {} });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) => { calls.push(input); return inner(input, init); });
+    render(<VendorCloudShops onError={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "حوّله إلى مدفوع" }));
+    expect(screen.getByRole("button", { name: "مدفوع" }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(screen.getByRole("button", { name: "دائم" }));
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(sent["/api/vendor/cloud/shops/b"]).toMatchObject({ paid: true, until: null }));
+    await userEvent.click(await screen.findByRole("button", { name: "حوالات للفحص (1)" }));
+    expect(screen.queryByText("شركة ألف")).toBeNull();
+    expect(screen.getByText("مضت 24 ساعة.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "لم تصل، أوقفه" }));
+    expect(calls).not.toContain("/api/vendor/cloud/orders/o1/reject");
+    await userEvent.click(screen.getByRole("button", { name: "نعم، لم تصل" }));
+    await waitFor(() => expect(calls).toContain("/api/vendor/cloud/orders/o1/reject"));
+  });
+
   it("shows who signed up with the active points, and asks before confirming a payment", async () => {
     const sent = vi.fn();
     serve({ "/api/vendor/cloud/": { available: true, canReply: true, transferText: "بنك", shops: [

@@ -38,13 +38,14 @@ public class CloudShopFlowTests
         await app.Services.GetRequiredService<PlatformDatabase>().MigrateAsync(CancellationToken.None);
         using var http = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = new Uri(app.Urls.First()) };
         string? database = null;
+        string? otherDatabase = null;
         try
         {
             // رقم جديد: لا محل له، فيُنشأ بقاعدة خاصة وتجربة بجهاز واحد ونقطة واحدة.
             var entry = await EnterAsync(http, Owner);
             Assert.Null(Shop(entry.View));
             Assert.Empty(entry.View.GetProperty("staffOf").EnumerateArray());
-            var created = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/shop", new { shopName = "بقالة التجربة", points = 1, devices = 1, buy = false });
+            var created = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/shop", new { shopName = "بقالة التجربة", pointNames = new[] { "الصالة" }, points = 1, devices = 1, buy = false });
             Assert.Equal(HttpStatusCode.OK, created.Status);
             var again = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/shop", new { shopName = "اسم آخر", points = 1, devices = 1, buy = false });
             Assert.Equal(created.Body.GetProperty("shopId").GetGuid(), again.Body.GetProperty("shopId").GetGuid());
@@ -54,6 +55,8 @@ public class CloudShopFlowTests
             Assert.Equal("Trial", trial.GetProperty("state").GetString());
             Assert.Equal(7, trial.GetProperty("daysLeft").GetInt32());
             Assert.Equal((1, 1), Counts(trial));
+
+            Assert.Equal("الصالة", Assert.Single(await ListAsync(sa, database, "SELECT BranchName FROM dbo.Branches")));
 
             var opened = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows" });
             Assert.Equal("Admin", Assert.Single(opened.Body.GetProperty("user").GetProperty("roles").EnumerateArray()).GetProperty("roleCode").GetString());
@@ -66,18 +69,17 @@ public class CloudShopFlowTests
             Assert.True(full.Body.GetProperty("full").GetBoolean());
             Assert.Single(full.Body.GetProperty("points").EnumerateArray());
 
-            // الاشتراك من واتساب، ثم «وصل المبلغ» مرة واحدة فقط ولو ضُغط مرتين.
+            // الاشتراك من واتساب يعمل فوراً على الثقة، وإعادته لا تزيد شهراً ثانياً.
             await SendAsync(http, Owner, "اشتراك");
-            var order = Shop((await ReadAsync(http, phone.Id)))!.Value.GetProperty("order");
-            Assert.Equal(40m, order.GetProperty("amount").GetDecimal());
+            await SendAsync(http, Owner, "اشتراك");
+            var claim = Shop(await ReadAsync(http, phone.Id))!.Value.GetProperty("claim");
+            Assert.Equal(40m, claim.GetProperty("amount").GetDecimal());
             var until = trial.GetProperty("until").GetDateTime();
-            await PaidAsync(app, order);
-            await Assert.ThrowsAsync<PlatformException>(() => PaidAsync(app, order));
             var active = Shop(await ReadAsync(http, phone.Id))!.Value;
             Assert.Equal("Active", active.GetProperty("state").GetString());
             Assert.Equal(until.AddMonths(1), active.GetProperty("until").GetDateTime());
 
-            // فرع جديد يحتاج جهازاً: يُدفع عن الأيام الباقية، ولا يتغير موعد الانتهاء.
+            // فرع جديد يحتاج جهازاً، والحوالة الأولى لم تُفحص: ينتظر المبلغ. يُدفع عن الأيام الباقية، ولا يتغير موعد الانتهاء.
             await SendAsync(http, Owner, "فرع جديد");
             await SendAsync(http, Owner, "فرع جديد");
             var added = Shop(await ReadAsync(http, phone.Id))!.Value.GetProperty("order");
@@ -88,6 +90,13 @@ public class CloudShopFlowTests
             var two = Shop(await ReadAsync(http, phone.Id))!.Value;
             Assert.Equal((2, 2), Counts(two));
             Assert.Equal(active.GetProperty("until").GetDateTime(), two.GetProperty("until").GetDateTime());
+
+            // وصلت الحوالة: تُثبَّت مرة واحدة بلا تمديد.
+            await PaidAsync(app, claim);
+            await Assert.ThrowsAsync<PlatformException>(() => PaidAsync(app, claim));
+            var settled = Shop(await ReadAsync(http, phone.Id))!.Value;
+            Assert.Equal(JsonValueKind.Null, settled.GetProperty("claim").ValueKind);
+            Assert.Equal(active.GetProperty("until").GetDateTime(), settled.GetProperty("until").GetDateTime());
 
             var points = (await http.GetFromJsonAsync<JsonElement>($"/api/cloud/entries/{phone.Id}/points")).GetProperty("points");
             Assert.Equal(2, points.GetArrayLength());
@@ -129,8 +138,16 @@ public class CloudShopFlowTests
             var today = DateOnly.FromDateTime(DateTime.UtcNow);
             var asTrial = await EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", false, today, today.AddDays(3), 2, 2));
             Assert.Equal(("Trial", "بقالة السلام"), (asTrial.State, asTrial.ShopName));
+            // حوالة لم تصل: يتوقف المحل، والطلب التالي لهذا الرقم ينتظر المبلغ.
             await SendAsync(http, Owner, "اشتراك");
-            Assert.NotNull((await AccountAsync(app, shopId)).Shop.Order);
+            var trusted = (await AccountAsync(app, shopId)).Shop;
+            Assert.Equal(("Active", true), (trusted.State, trusted.Claim is not null));
+            await RejectAsync(app, trusted.Claim!.OrderId);
+            await Assert.ThrowsAsync<PlatformException>(() => RejectAsync(app, trusted.Claim.OrderId));
+            Assert.Equal("Expired", (await AccountAsync(app, shopId)).Shop.State);
+            await SendAsync(http, Owner, "اشتراك");
+            var waiting = (await AccountAsync(app, shopId)).Shop;
+            Assert.Equal(("Expired", false, true), (waiting.State, waiting.Trusted, waiting.Order is not null));
             await Assert.ThrowsAsync<PlatformException>(() => EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", true, today, today.AddMonths(6), 1, 2)));
             var asPaid = await EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", true, today, today.AddMonths(6), 3, 4));
             Assert.Equal(("Active", today.AddMonths(6), 3, 4), (asPaid.State, asPaid.Until!.Value, asPaid.Points, asPaid.Devices));
@@ -140,12 +157,36 @@ public class CloudShopFlowTests
             Assert.Equal(today, row.StartsOn);
             Assert.Equal("بقالة السلام", Assert.Single(await ListAsync(sa, database, "SELECT BusinessName FROM dbo.Businesses")));
             Assert.Equal("3", Assert.Single(await ListAsync(sa, database, "SELECT CAST(COUNT(*) AS nvarchar(9)) FROM dbo.Branches WHERE IsActive = 1")));
-            Assert.Equal(HttpStatusCode.OK, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows" })).Status);
+
+            // نسخة دائمة بلا نهاية: لا تُطلب لها أشهر.
+            var forever = await EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", true, today, null, 3, 4));
+            Assert.Equal(("Active", null), (forever.State, forever.Until));
+            Assert.Equal(HttpStatusCode.Conflict, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/order", new { points = 3, devices = 5 })).Status);
+
+            // محل ثانٍ على الرقم نفسه: قاعدته وتجربته له وحده، والاسم نفسه مرتين محل واحد.
+            var other = await PostAsync(http, $"/api/cloud/entries/{phone.Id}/shop", new { shopName = "معرض النور", pointNames = new[] { "المعرض" }, points = 1, devices = 1, buy = false, another = true });
+            var otherId = other.Body.GetProperty("shopId").GetGuid();
+            otherDatabase = CloudHosting.DatabaseFor(otherId);
+            Assert.NotEqual(shopId, otherId);
+            Assert.Equal(otherId, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/shop", new { shopName = "معرض النور", points = 1, devices = 1, buy = false, another = true })).Body.GetProperty("shopId").GetGuid());
+            var both = await ReadAsync(http, phone.Id);
+            Assert.Null(Shop(both));
+            Assert.Equal([shopId, otherId], both.GetProperty("shops").EnumerateArray().Select(item => item.GetProperty("shopId").GetGuid()));
+
+            // أوامر واتساب: بلا رقم لا يُلغى شيء، ومع الرقم يُلغى ذلك المحل وحده.
+            await SendAsync(http, Owner, CloudRules.ConfirmCancelText);
+            Assert.False((await AccountAsync(app, shopId)).Shop.Cancelled || (await AccountAsync(app, otherId)).Shop.Cancelled);
+            await SendAsync(http, Owner, CloudRules.ConfirmCancelText + " ٢");
+            Assert.True((await AccountAsync(app, otherId)).Shop.Cancelled);
+            Assert.False((await AccountAsync(app, shopId)).Shop.Cancelled);
+            Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows" })).Status);
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = otherId })).Status);
         }
         finally
         {
             SqlConnection.ClearAllPools();
             if (database is not null) await DropAsync(sa, database);
+            if (otherDatabase is not null) await DropAsync(sa, otherDatabase);
             await DropPlatformAsync(sa);
         }
     }
@@ -199,6 +240,12 @@ public class CloudShopFlowTests
         await vendor.SetVendorUserAsync("vendor", "Vendor-pass-123", CancellationToken.None);
         var vendorId = (await vendor.VerifyVendorAsync("vendor", "Vendor-pass-123", null, CancellationToken.None))!.Value;
         await scope.ServiceProvider.GetRequiredService<CloudService>().ConfirmPaidAsync(order.GetProperty("orderId").GetGuid(), vendorId, null, CancellationToken.None);
+    }
+
+    private static async Task RejectAsync(WebApplication app, Guid orderId)
+    {
+        using var scope = app.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<CloudService>().RejectClaimAsync(orderId, Guid.NewGuid(), null, CancellationToken.None);
     }
 
     private static async Task<CloudAccountView> EditAsync(WebApplication app, Guid shopId, CloudShopEdit edit)

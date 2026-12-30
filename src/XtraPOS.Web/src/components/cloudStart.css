@@ -60,7 +60,7 @@
 
 /* داخل البرنامج: قبل الانتهاء بثلاثة أيام. */
 .cloud-notice { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px; background: #fff4e5; color: #7a3d02; font-weight: 700; text-align: center; }
-.cloud-notice a { color: #0b3f6b; }
+.cloud-notice button { min-height: 36px; padding: 0 6px; border: 0; background: none; color: #0b3f6b; font: inherit; text-decoration: underline; }
 
 @media (max-width: 700px) {
   .cloud-scan { grid-template-columns: 1fr; justify-items: center; }
@@ -76,3 +76,16 @@
 .cloud-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cloud-pair .mp-button { font-size: 15px; }
 .mp-button:disabled { opacity: 0.5; }
+
+/* الخدمة المدفوعة فُعّلت، ومعه 24 ساعة للتحويل. */
+.cloud-order.is-done { border-color: #9fd3b8; background: #e8f7ef; text-align: start; }
+.cloud-order b { font-size: 18px; line-height: 1.6; color: #0b6b42; }
+.cloud-order p strong { font-size: inherit; }
+
+/* نافذة فوق الشاشة: حدود النسخة المجانية، و«اشتراكي» داخل البرنامج. */
+.cloud-ask { position: fixed; inset: 0; z-index: 1200; display: grid; place-items: center; padding: 16px; overflow-y: auto; background: rgb(11 31 53 / 55%); }
+.cloud-ask > section { width: min(480px, 100%); box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; padding: 22px; border-radius: 22px; background: #fff; color: #14365c; text-align: center; }
+.cloud-ask header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cloud-ask h2 { margin: 0; font-size: 21px; line-height: 1.5; color: #0b3f6b; }
+.cloud-ask p { margin: 0; line-height: 1.7; }
+.cloud-close { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 12px; background: #eaf2fa; color: #0b3f6b; }

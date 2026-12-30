@@ -52,6 +52,22 @@ public class CloudRulesTests
     [InlineData(null, CloudCommand.None)]
     public void A_command_is_the_whole_message(string? text, CloudCommand expected) => Assert.Equal(expected, CloudRules.CommandOf(text));
 
+    [Theory]
+    [InlineData("إلغاء 2", CloudCommand.AskCancel, 2)]
+    [InlineData("اشتراك ١٢", CloudCommand.Subscribe, 12)]
+    [InlineData("جهاز جديد 1", CloudCommand.AddDevice, 1)]
+    [InlineData("جهاز جديد", CloudCommand.AddDevice, null)]
+    [InlineData("مرحبا 2", CloudCommand.None, 2)]
+    public void A_command_may_name_the_shop_by_its_number(string text, CloudCommand expected, int? shop) => Assert.Equal((expected, shop), CloudRules.CommandWithShop(text));
+
+    [Fact]
+    public void Point_names_are_written_and_differ()
+    {
+        Assert.Null(CloudRules.PointNamesProblem(["المخزن", "الفرع الأول"]));
+        Assert.NotNull(CloudRules.PointNamesProblem(["المخزن", " المخزن "]));
+        Assert.NotNull(CloudRules.PointNamesProblem([" "]));
+    }
+
     [Fact]
     public void Shop_names_are_cleaned()
     {
@@ -67,7 +83,9 @@ public class CloudRulesTests
         var edit = new CloudShopEdit("محل", true, day, day.AddMonths(1), 2, 3);
         Assert.Null(CloudRules.EditProblem(edit, 2, 3));
         Assert.Null(CloudRules.EditProblem(edit with { StartsOn = null }, 1, 0));
-        Assert.NotNull(CloudRules.EditProblem(edit with { Until = null }, 1, 0));
+        // بلا نهاية للمدفوع فقط.
+        Assert.Null(CloudRules.EditProblem(edit with { Paid = true, Until = null }, 1, 0));
+        Assert.NotNull(CloudRules.EditProblem(edit with { Paid = false, Until = null }, 1, 0));
         Assert.NotNull(CloudRules.EditProblem(edit with { Until = day.AddDays(-1) }, 1, 0));
         Assert.NotNull(CloudRules.EditProblem(edit, 3, 0));
         Assert.NotNull(CloudRules.EditProblem(edit, 1, 4));
