@@ -145,6 +145,15 @@ public sealed class BundleOfferFlowTests
             var row = Json(await shop.Targets.ReportAsync(Actor, null, null, None, seeProfit: true)).GetProperty("rows").EnumerateArray().First(entry => entry.GetProperty("label").GetString() == "العروض المبيوعة");
             Assert.Equal(60m, row.GetProperty("offerSales").GetDecimal());
             Assert.Equal(29m, row.GetProperty("offerProfit").GetDecimal());
+
+            // سعر الزبون يساوي سعر الحزمة: تُحسب بخصم صفر. وشاشة لم تُحدَّث لا تذكرها: لا يُرفض بيعها، وتُحسب أيضاً.
+            var level = await SaveAsync(shop, "وقية وماء", 44m, (1m, [Ounce]), (1m, [Water]));
+            var same = Assert.IsType<CheckoutSucceeded>(await Sell(shop, 44m, [Fixed(Ounce, 1m, 40m), Fixed(Water, 1m, 4m)], [new() { OfferId = level, Count = 1, Discount = 0m }])).Sale;
+            Assert.Equal(44m, same.Total);
+            Assert.Equal(54m, Assert.IsType<CheckoutSucceeded>(await Sell(shop, 54m, [Fixed(Ounce, 1m, 40m), Fixed(Water, 4m, 4m)], [new() { OfferId = three, Count = 1, Discount = 2m }])).Sale.Total);
+            Assert.Equal(2, await central.CountAsync($"SELECT COUNT(*) FROM dbo.SaleOffers WHERE OfferID = '{level}' AND OfferCount = 1 AND DiscountTotal = 0 AND RegularTotal = 44;"));
+            progress = Json(await shop.Targets.ProgressAsync(Actor, None)).GetProperty("items").EnumerateArray().ToDictionary(entry => entry.GetProperty("label").GetString()!, entry => entry.GetProperty("actual").GetDecimal());
+            Assert.Equal(6m, progress["العروض المبيوعة"]);
         });
     }
 

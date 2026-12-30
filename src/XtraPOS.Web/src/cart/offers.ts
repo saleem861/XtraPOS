@@ -125,7 +125,8 @@ export function evaluateOffers(offers: SaleOffer[], lines: OfferLine[]): OfferRe
         const taken = take(offer, lines, units, values);
         if (!taken) continue;
         const saving = taken.total - scale(String(offer.price));
-        if (saving > (best?.saving ?? 0n)) best = { offer, taken, saving };
+        // السعر نفسه (زبون بسعر خاص): يُحسب العرض بخصم صفر، فيدخل في هدف البائع.
+        if (saving > (best?.saving ?? -1n)) best = { offer, taken, saving };
       }
       if (!best) break;
       const tally = tallies.get(best.offer.offerId) ?? { count: 0, discount: 0n, lines: new Set<number>() };
@@ -244,7 +245,7 @@ export function offersJson(cart: CartDraft): string {
 }
 
 export function offerReceiptLines(cart: CartDraft): { name: string; quantity: string; unitPrice: string; total: string }[] {
-  return (cart.offers ?? []).map((offer) => ({
+  return (cart.offers ?? []).filter((offer) => offer.discount !== "0").map((offer) => ({
     name: `عرض: ${offer.name}`,
     quantity: String(offer.count),
     unitPrice: "",

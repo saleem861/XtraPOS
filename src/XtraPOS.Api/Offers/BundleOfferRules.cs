@@ -23,7 +23,8 @@ public sealed record BundleOffer(
 /// والخادم يعيد الحساب عند إتمام البيع. الملف المشترك tests/fixtures/bundle-offers.json يختبر الاثنين معاً،
 /// فأي تعديل هنا يلزمه التعديل نفسه هناك. الحساب بأعداد صحيحة (4 منازل) ليتطابقا رقماً برقم.
 ///
-/// القواعد: العرض لا يرفع سعراً أبداً (يُطبَّق فقط إن وفّر على الزبون)؛ يُختار العرض الأكثر توفيراً أولاً؛
+/// القواعد: العرض لا يرفع سعراً أبداً؛ وزبون سعره الخاص يساوي سعر العرض تماماً يُحسب له العرض بخصم صفر
+/// (بيعت الحزمة بسعرها، فتدخل في هدف البائع)؛ يُختار العرض الأكثر توفيراً أولاً؛
 /// وتؤخذ أعلى الأصناف سعراً أولاً؛ والسطر معدّل السعر يدوياً لا يدخل في عرض؛ وأسطر المرتجع تُحسب وحدها بالعكس.
 /// </summary>
 public static class BundleOfferRules
@@ -85,7 +86,7 @@ public static class BundleOfferRules
         {
             BundleOffer? best = null;
             Taken? bestTaken = null;
-            long bestSaving = 0;
+            long bestSaving = -1;
             foreach (var offer in offers)
             {
                 if (offer.MaxPerSale is int max && tallies.TryGetValue(offer.OfferId, out var tally) && tally.Count >= max) continue;
