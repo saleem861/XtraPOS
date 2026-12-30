@@ -160,6 +160,7 @@ public sealed class PlatformDatabase(Microsoft.Extensions.Options.IOptions<Platf
         ("005_WhatsAppInbox", "XtraPOS.Api.Platform.Migrations.005_WhatsAppInbox.sql"),
         ("006_WhatsAppInboxReplies", "XtraPOS.Api.Platform.Migrations.006_WhatsAppInboxReplies.sql"),
         ("007_CloudAccounts", "XtraPOS.Api.Platform.Migrations.007_CloudAccounts.sql"),
+        ("008_CloudAccountPlan", "XtraPOS.Api.Platform.Migrations.008_CloudAccountPlan.sql"),
     ];
 
     private static async Task<string> ReadResourceAsync(string name)

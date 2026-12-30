@@ -61,6 +61,20 @@ public class CloudRulesTests
     }
 
     [Fact]
+    public void Site_owner_edit_needs_an_end_date_after_the_start_and_keeps_points_and_working_devices()
+    {
+        var day = new DateOnly(2027, 1, 10);
+        var edit = new CloudShopEdit("محل", true, day, day.AddMonths(1), 2, 3);
+        Assert.Null(CloudRules.EditProblem(edit, 2, 3));
+        Assert.Null(CloudRules.EditProblem(edit with { StartsOn = null }, 1, 0));
+        Assert.NotNull(CloudRules.EditProblem(edit with { Until = null }, 1, 0));
+        Assert.NotNull(CloudRules.EditProblem(edit with { Until = day.AddDays(-1) }, 1, 0));
+        Assert.NotNull(CloudRules.EditProblem(edit, 3, 0));
+        Assert.NotNull(CloudRules.EditProblem(edit, 1, 4));
+        Assert.NotNull(CloudRules.EditProblem(edit with { Devices = 1 }, 1, 0));
+    }
+
+    [Fact]
     public async Task The_first_message_verifies_its_sender_and_the_secret_id_is_not_in_the_link()
     {
         var entries = new CloudEntries();

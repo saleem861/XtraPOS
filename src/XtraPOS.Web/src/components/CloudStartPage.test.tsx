@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cloudAddAmount } from "../api/cloud";
@@ -107,11 +107,29 @@ describe("VendorCloudShops", () => {
     vi.stubGlobal("fetch", (input: string, init?: RequestInit) => { sent(input); return inner(input, init); });
     render(<VendorCloudShops onError={() => undefined} />);
     expect(await screen.findByText("3 من 4")).toBeTruthy();
+    expect(screen.getAllByText("30/12/2026")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "تجربة (1)" }));
     expect(screen.queryByText("شركة ألف")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "وصل المبلغ" }));
     expect(sent).not.toHaveBeenCalledWith("/api/vendor/cloud/orders/o1/paid");
     await userEvent.click(screen.getByRole("button", { name: "نعم، وصل 80 شيكل" }));
     await waitFor(() => expect(sent).toHaveBeenCalledWith("/api/vendor/cloud/orders/o1/paid"));
+  });
+
+  it("turns a trial into a paid shop with the dates and the name the site owner writes", async () => {
+    const sent = serve({ "/api/vendor/cloud/": { available: true, canReply: true, transferText: "بنك", shops: [
+      { accountId: "a", phone: "0591111111", createdAt: "2026-12-30T10:00:00Z", usedPoints: 1, paid: false, shop },
+    ] }, "/api/vendor/cloud/shops/a": {} });
+    render(<VendorCloudShops onError={() => undefined} />);
+    await userEvent.click(await screen.findByRole("button", { name: "تعديل المحل" }));
+    await userEvent.click(screen.getByRole("button", { name: "مدفوع" }));
+    expect((screen.getByLabelText("حتى تاريخ") as HTMLInputElement).value > "2026-12-30").toBe(true);
+    fireEvent.change(screen.getByLabelText("من تاريخ"), { target: { value: "2027-01-01" } });
+    fireEvent.change(screen.getByLabelText("حتى تاريخ"), { target: { value: "2027-07-01" } });
+    fireEvent.change(screen.getByLabelText("اسم المحل"), { target: { value: "بقالة السلام" } });
+    fireEvent.change(screen.getByLabelText("الأجهزة"), { target: { value: "3" } });
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await waitFor(() => expect(screen.queryByLabelText("اسم المحل")).toBeNull());
+    expect(sent["/api/vendor/cloud/shops/a"]).toEqual({ shopName: "بقالة السلام", paid: true, startsOn: "2027-01-01", until: "2027-07-01", points: 1, devices: 3 });
   });
 });

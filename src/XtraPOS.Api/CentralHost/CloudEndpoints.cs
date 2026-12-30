@@ -73,6 +73,8 @@ public static partial class CentralHostEndpoints
                 await cloud.SaveTransferTextAsync(body.Text, cancellationToken);
                 return Results.NoContent();
             }));
+        vendor.MapPut("/shops/{accountId:guid}", (Guid accountId, CloudShopEdit body, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
+            VendorAsync(http, async _ => Results.Ok((await cloud.EditAsync(accountId, body, AddressOf(http), cancellationToken)).View)));
         vendor.MapPost("/orders/{orderId:guid}/paid", (Guid orderId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>
             VendorAsync(http, async vendorId => Results.Ok((await cloud.ConfirmPaidAsync(orderId, vendorId, AddressOf(http), cancellationToken)).View)));
         vendor.MapPost("/orders/{orderId:guid}/drop", (Guid orderId, HttpContext http, CloudService cloud, CancellationToken cancellationToken) =>

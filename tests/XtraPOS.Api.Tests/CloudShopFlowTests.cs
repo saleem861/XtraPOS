@@ -124,6 +124,23 @@ public class CloudShopFlowTests
             // انتهت المدة: لا يفتح، وبياناته باقية.
             await ExecuteAsync(sa, Platform, "UPDATE dbo.Licenses SET ExpiresAt = '2026-01-01';");
             Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows" })).Status);
+
+            // صاحب الموقع يعدّل بيده: الاسم والنوع والتواريخ، والطلب المنتظر يُغلق عند التحويل إلى مدفوع.
+            var today = DateOnly.FromDateTime(DateTime.UtcNow);
+            var asTrial = await EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", false, today, today.AddDays(3), 2, 2));
+            Assert.Equal(("Trial", "بقالة السلام"), (asTrial.State, asTrial.ShopName));
+            await SendAsync(http, Owner, "اشتراك");
+            Assert.NotNull((await AccountAsync(app, shopId)).Shop.Order);
+            await Assert.ThrowsAsync<PlatformException>(() => EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", true, today, today.AddMonths(6), 1, 2)));
+            var asPaid = await EditAsync(app, shopId, new CloudShopEdit("بقالة السلام", true, today, today.AddMonths(6), 3, 4));
+            Assert.Equal(("Active", today.AddMonths(6), 3, 4), (asPaid.State, asPaid.Until!.Value, asPaid.Points, asPaid.Devices));
+            Assert.Null(asPaid.Order);
+            var row = await AccountAsync(app, shopId);
+            Assert.True(row.Paid);
+            Assert.Equal(today, row.StartsOn);
+            Assert.Equal("بقالة السلام", Assert.Single(await ListAsync(sa, database, "SELECT BusinessName FROM dbo.Businesses")));
+            Assert.Equal("3", Assert.Single(await ListAsync(sa, database, "SELECT CAST(COUNT(*) AS nvarchar(9)) FROM dbo.Branches WHERE IsActive = 1")));
+            Assert.Equal(HttpStatusCode.OK, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows" })).Status);
         }
         finally
         {
@@ -182,6 +199,18 @@ public class CloudShopFlowTests
         await vendor.SetVendorUserAsync("vendor", "Vendor-pass-123", CancellationToken.None);
         var vendorId = (await vendor.VerifyVendorAsync("vendor", "Vendor-pass-123", null, CancellationToken.None))!.Value;
         await scope.ServiceProvider.GetRequiredService<CloudService>().ConfirmPaidAsync(order.GetProperty("orderId").GetGuid(), vendorId, null, CancellationToken.None);
+    }
+
+    private static async Task<CloudAccountView> EditAsync(WebApplication app, Guid shopId, CloudShopEdit edit)
+    {
+        using var scope = app.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<CloudService>().EditAsync(shopId, edit, null, CancellationToken.None)).View;
+    }
+
+    private static async Task<CloudVendorRow> AccountAsync(WebApplication app, Guid shopId)
+    {
+        using var scope = app.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<CloudService>().AllAsync(CancellationToken.None)).Single(row => row.AccountId == shopId);
     }
 
     private static async Task<(Guid Id, JsonElement View)> EnterAsync(HttpClient http, string from)

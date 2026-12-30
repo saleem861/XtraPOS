@@ -40,6 +40,16 @@ public static class CloudRules
         : devices < points ? "كل نقطة تحتاج جهازاً واحداً على الأقل."
         : null;
 
+    /// <summary>تعديل صاحب الموقع. التاريخ الماضي مسموح: به يوقف المحل الآن.</summary>
+    public static string? EditProblem(CloudShopEdit edit, int currentPoints, int usedDevices) =>
+        CountsProblem(edit.Points, edit.Devices)
+        ?? (edit.Points < currentPoints ? $"المحل فيه {currentPoints} نقاط، ولا تُقلَّل من هنا."
+        : edit.Devices < usedDevices ? $"يعمل في المحل {usedDevices} أجهزة. افصل جهازاً أولاً ثم قلّل العدد."
+        : edit.Until is not DateOnly until ? "اختر تاريخ النهاية."
+        : until.Year is < 2020 or > 2100 ? "تاريخ النهاية غير صحيح."
+        : edit.StartsOn > until ? "تاريخ البداية بعد تاريخ النهاية."
+        : null);
+
     public static string? ShopName(string? value)
     {
         var name = string.Join(' ', (value ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));

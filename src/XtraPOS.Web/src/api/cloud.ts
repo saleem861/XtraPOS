@@ -71,6 +71,8 @@ export interface CloudVendorShop {
   /** نقاط يعمل عليها جهاز الآن، من النقاط المسموحة. */
   usedPoints: number;
   lastSeenAt?: string | null;
+  startsOn?: string | null;
+  paid: boolean;
   shop: CloudShop;
 }
 
@@ -169,6 +171,6 @@ export async function cloudNotice(session: DeviceSession): Promise<{ state: Clou
 
 /** تاريخ الخادم «2027-01-06» كما يقرأه الناس: 6/1/2027. */
 export function cloudDay(date: string | null | undefined): string {
-  const [year, month, day] = (date ?? "").split("-").map(Number);
+  const [year, month, day] = (date ?? "").slice(0, 10).split("-").map(Number);
   return day ? `${day}/${month}/${year}` : "";
 }
