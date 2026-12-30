@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, FileText, List, RotateCcw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   bySupplier,
   costChanges,
@@ -414,7 +415,8 @@ function InvoiceDialog({ row, load, onClose }: { row: CostRow; load: (invoiceId:
     ["ملاحظات", invoice.notes],
   ] : [];
 
-  return (
+  // خارج مساحة العمل حتى لا يغطي هيدر البرنامج أعلى الفاتورة.
+  return createPortal(
     <div className="purchase-dialog-backdrop return-peek-backdrop" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="purchase-dialog return-peek item-cost-invoice" role="dialog" aria-modal="true" aria-label="عرض الفاتورة">
         <header>
@@ -448,6 +450,7 @@ function InvoiceDialog({ row, load, onClose }: { row: CostRow; load: (invoiceId:
         ) : null}
         <div className="purchase-dialog-actions"><button type="button" onClick={onClose}>إغلاق</button></div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
