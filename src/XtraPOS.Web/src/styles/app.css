@@ -4841,8 +4841,67 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   color: #5d7384;
 }
 
+/* النافذة بارتفاع الشاشة كاملاً، والجدول يأخذ كل ما يبقى بعد لوحة المفاتيح (الفرع الثاني، 30 ديسمبر 2026).
+   داخل التصغير (zoom) تصغر dvh/vw بنفس النسبة، فالأبعاد هناك من ‎--pos-fit-height‎ (انظر html.pos-fit .pos-modal). */
 .pos-search-desktop {
-  height: min(760px, calc(100dvh - 70px));
+  --search-screen: 100dvh;
+  width: min(1280px, calc(100vw - 40px));
+  height: min(960px, calc(var(--search-screen) - 24px));
+  max-height: none;
+}
+
+html.pos-fit .pos-search-desktop {
+  --search-screen: var(--pos-fit-height);
+  width: min(1400px, calc(100vw / var(--pos-fit) - 40px));
+  max-height: none;
+}
+
+/* خط النتائج لا يصغر مع تصغير الشاشة: نحو 15px فعلية. */
+html.pos-fit .pos-search-desktop .pos-search-body button {
+  font-size: clamp(16px, calc(15px / var(--pos-fit)), 24px);
+}
+
+.pos-search-desktop .pos-search-headbar {
+  flex: 0 0 auto;
+  height: 46px;
+}
+
+.pos-search-desktop .pos-search-table {
+  flex: 1 1 0;
+}
+
+.pos-search-desktop .pos-search-columns {
+  flex: 0 0 auto;
+}
+
+.pos-search-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.pos-search-foot .primary-button {
+  flex: 1 1 auto;
+}
+
+.pos-search-desktop .pos-search-foot .primary-button,
+.pos-search-desktop .pos-search-foot .nav-button {
+  height: 44px;
+  min-height: 44px;
+  padding-block: 0;
+}
+
+.pos-search-desktop .pos-search-foot .nav-button {
+  min-width: 140px;
+}
+
+.pos-search-foot .sales-review-keyboard-toggle {
+  flex: 0 0 auto;
+  height: 44px;
+  padding: 0 16px;
+  border: 1px solid #d5e1ee;
+  border-radius: 10px;
 }
 
 .pos-search-desktop .pos-search-body {
@@ -4856,7 +4915,7 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   gap: 14px;
   width: 100%;
   min-width: 0;
-  height: clamp(220px, 30vh, 290px);
+  height: clamp(150px, calc(var(--search-screen, 100dvh) * 0.25), 230px);
   flex: 0 0 auto;
   direction: ltr;
 }
@@ -4889,7 +4948,7 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
 .pos-search-num button {
   width: 100%;
   min-width: 0;
-  min-height: 44px;
+  min-height: 0;
   border: 1px solid #d5e2ea;
   border-radius: 8px;
   background: #fff;
@@ -4918,7 +4977,7 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
 
 .pos-search-num {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: repeat(5, minmax(44px, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
 }
 
 @media (max-height: 820px) and (min-width: 1000px) {
@@ -4927,7 +4986,6 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   }
 
   .pos-search-desktop .pos-search-keys {
-    height: clamp(200px, 34vh, 240px);
     gap: 10px;
   }
 

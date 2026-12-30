@@ -1183,8 +1183,7 @@ html.is-phone .purchase-search-dialog .pos-search-card-extra {
   font-size: 13px;
   color: #5d7384;
 }
-html.is-phone .purchase-search-dialog > .pos-search > .primary-button,
-html.is-phone .purchase-search-dialog .pos-search > .primary-button { flex: 0 0 auto; height: 50px; }
+html.is-phone .purchase-search-dialog .pos-search-foot .primary-button { height: 50px; }
 
 /* شريط العضوية على الموبايل: على سطر كامل تحت المجموع حتى لا تُقص أزرار «إظهار» و«الزبون رفض». */
 html.is-phone .pos-summary:has(.pos-member-bar) { flex-wrap: wrap; row-gap: 8px; }

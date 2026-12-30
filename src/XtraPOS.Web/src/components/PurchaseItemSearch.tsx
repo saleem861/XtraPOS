@@ -1,4 +1,5 @@
 import { Search, X } from "lucide-react";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScanWrap } from "./ScanButton";
 import { useRef, useState } from "react";
 import type { PurchaseItemInfo } from "../api/purchases";
@@ -58,6 +59,7 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
   const inputRef = useRef<HTMLInputElement>(null);
   // الهاتف: لوحة النظام بدل لوحة الشاشة، وكل نتيجة بطاقة فيها الرقم والاسم كاملين والسعر.
   const phone = isPhoneUi();
+  const [keyboardOpen] = useFullKeyboardVisible();
 
   async function run() {
     const query = text.trim();
@@ -150,7 +152,7 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
               {done && !error && results.length === 0 ? <p className="pos-search-empty">لا توجد أصناف مطابقة للبحث</p> : null}
             </div>
           </div>
-          {phone ? null : <div className="pos-search-keys">
+          {phone || !keyboardOpen ? null : <div className="pos-search-keys">
             <div className="pos-search-letters">
               {(lang === "ar" ? ARABIC_ROWS : ENGLISH_ROWS).map((row) => (
                 <div key={row.join("")} style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>
@@ -175,7 +177,10 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
               <button type="button" className="is-enter" onMouseDown={(event) => event.preventDefault()} onClick={() => void run()}>Enter</button>
             </div>
           </div>}
-          <button className="primary-button" type="button" disabled={selected < 0 || !results[selected]} onClick={() => { const item = results[selected]; if (item) onPick(item); }}>إدخال</button>
+          <div className="pos-search-foot">
+            <KeyboardToggle />
+            <button className="primary-button" type="button" disabled={selected < 0 || !results[selected]} onClick={() => { const item = results[selected]; if (item) onPick(item); }}>إدخال</button>
+          </div>
         </form>
       </div>
     </div>
