@@ -30,6 +30,7 @@ import {
   login,
   logout,
   sendHeartbeat,
+  DeviceStoppedError,
   SetupClientError,
 } from "./api/client";
 import { AdminSetupScreen } from "./components/AdminSetupScreen";
@@ -45,6 +46,7 @@ import { SetupLicenseDone } from "./components/SetupLicenseDone";
 import { SetupProgressScreen } from "./components/SetupProgressScreen";
 import { SetupWizard } from "./components/SetupWizard";
 import { StatusScreen } from "./components/StatusScreen";
+import { StoppedDeviceScreen } from "./components/StoppedDeviceScreen";
 import { UnregisteredDeviceScreen } from "./components/UnregisteredDeviceScreen";
 import { asDeviceSession } from "./storage/deviceSession";
 import { clearPersistedDevice, loadPersistedDevice, savePersistedDevice } from "./storage/deviceConfig";
@@ -88,6 +90,7 @@ type Phase =
   | { kind: "followerSetup"; linkTicket?: string }
   | { kind: "offline" }
   | { kind: "error"; message: string }
+  | { kind: "stopped"; message: string }
   | { kind: "choice"; configuredBranch?: LocalBranchConfiguration | null; localAppUrl?: string | null }
   | { kind: "wizard" }
   | {
@@ -397,7 +400,12 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         return;
       }
       user = await orUnreachable(getCurrentUser({ ...device, deviceToken: stored.deviceToken, follower: true }));
-    } catch {
+    } catch (error) {
+      if (error instanceof DeviceStoppedError) {
+        await saveSignedIn(stored.deviceId, null).catch(() => undefined);
+        setPhase({ kind: "stopped", message: error.message });
+        return;
+      }
       await openFollowerOffline(stored);
       return;
     }
@@ -661,6 +669,10 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
         // المركز رفض الدخول: لا دخول دون اتصال بهذا الاسم حتى يدخل متصلاً من جديد.
         await forgetOfflineLogin(session.deviceId, username).catch(() => undefined);
       }
+      if (error instanceof DeviceStoppedError) {
+        setPhase({ kind: "stopped", message: error.message });
+        return;
+      }
       const message = error instanceof SetupClientError ? error.message : "تعذر تسجيل الدخول.";
       setPhase({ kind: "login", session, pending: false, error: message });
     }
@@ -801,6 +813,7 @@ export default function App({ onNavigate = defaultNavigate }: { onNavigate?: (ur
             onAction={() => void refresh()}
           />
         ) : null}
+        {phase.kind === "stopped" ? <StoppedDeviceScreen message={phase.message} onRetry={() => void refresh()} /> : null}
         {phase.kind === "choice" ? (
           <SetupChoiceScreen
             configuredBranch={phase.configuredBranch}

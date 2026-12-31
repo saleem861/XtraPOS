@@ -34,7 +34,7 @@ import {
   type Pairing,
   type PreviousPoint,
 } from "../api/centralHost";
-import { SetupClientError } from "../api/client";
+import { DeviceStoppedError, SetupClientError } from "../api/client";
 import { staffEntryFromUrl, staffEntryPending } from "../api/staffEntry";
 import { isMobileDevice, isPhoneUi, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import { isOnline, reportUnreachable } from "../offline/connection";
@@ -53,7 +53,7 @@ import { useFollowerOffline } from "../offline/useFollowerOffline";
 import { RECONNECT_LOGIN_MESSAGE, useFollowerReconnect } from "../offline/useFollowerReconnect";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CloudAccountButton } from "./CloudAccount";
-import { CloudNoticeBar, isAdmin } from "./CloudNotice";
+import { CloudLoginLink, CloudNoticeBar, isAdmin } from "./CloudNotice";
 import { BranchCardPicker } from "./BranchCardPicker";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
@@ -72,10 +72,12 @@ import { SetupChoiceScreen } from "./SetupChoiceScreen";
 import { prepareAppleInstall, takeInstalledLink } from "../pwa/iosInstall";
 import { StaffPhoneEntryScreen } from "./StaffPhoneEntryScreen";
 import { StatusScreen } from "./StatusScreen";
+import { StoppedDeviceScreen } from "./StoppedDeviceScreen";
 
 type View =
   | { kind: "loading" }
   | { kind: "error"; message: string }
+  | { kind: "stopped"; message: string }
   | { kind: "setup"; admin: boolean }
   | { kind: "landing" }
   | { kind: "choice" }
@@ -209,6 +211,11 @@ export function CentralHostApp({
         await openOffline(linked);
         return;
       }
+      if (error instanceof DeviceStoppedError) {
+        if (linked) await saveSignedIn(linked.deviceId, null).catch(() => undefined);
+        setView({ kind: "stopped", message: error.message });
+        return;
+      }
       setView({ kind: "error", message: errorText(error, "تعذر الاتصال بخادم المركز.") });
     }
   }
@@ -289,6 +296,7 @@ export function CentralHostApp({
         {view.kind === "error" ? (
           <StatusScreen title="VellPOS" message={view.message} actionLabel="إعادة المحاولة" onAction={() => void refresh()} />
         ) : null}
+        {view.kind === "stopped" ? <StoppedDeviceScreen message={view.message} onRetry={() => void refresh()} /> : null}
         {view.kind === "setup" ? (
           <CentralHostSetupScreen
             admin={view.admin}
@@ -359,6 +367,7 @@ export function CentralHostApp({
           <FollowerLoginScreen
             session={view.session}
             notice={view.notice}
+            onStopped={(message) => setView({ kind: "stopped", message })}
             onStaffPhone={staffPhone ? () => setView({ kind: "staff", session: view.session }) : undefined}
             onSignedIn={(signedIn, withPassword) => {
               if (withPassword) offerFingerprint(view.session, signedIn);
@@ -701,7 +710,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   );
 }
 
-function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }: { session: DeviceSession; notice?: string; onStaffPhone?: () => void; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
+function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, onSignedIn }: { session: DeviceSession; notice?: string; onStopped: (message: string) => void; onStaffPhone?: () => void; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
@@ -738,6 +747,7 @@ function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }:
       await saveSignedIn(session.deviceId, user.userId).catch(() => undefined);
       onSignedIn(user, false);
     } catch (failure) {
+      if (failure instanceof DeviceStoppedError) { onStopped(failure.message); return; }
       setError(errorText(failure, "تعذر الدخول بالبصمة."));
       if (!fingerprintOwner(session.deviceId)) setFingerprint(null);
       setPending(false);
@@ -769,6 +779,7 @@ function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }:
       }
       // المركز رفض الدخول: لا دخول دون اتصال بهذا الاسم حتى يدخل متصلاً من جديد.
       await forgetOfflineLogin(session.deviceId, username).catch(() => undefined);
+      if (failure instanceof DeviceStoppedError) { onStopped(failure.message); return; }
       setError(errorText(failure, "تعذر تسجيل الدخول."));
       setPending(false);
     }
@@ -793,6 +804,7 @@ function FollowerLoginScreen({ session, notice = "", onStaffPhone, onSignedIn }:
           </button>
         ) : null}
         {onStaffPhone ? <button className="ghost-button" type="button" disabled={pending} onClick={onStaffPhone}>الدخول برسالة واتساب</button> : null}
+        <CloudLoginLink session={session} otherOnly={Boolean(onStaffPhone)} />
         <InstallAppButton />
       </form>
     </section>

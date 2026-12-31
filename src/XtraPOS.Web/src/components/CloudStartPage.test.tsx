@@ -100,6 +100,26 @@ describe("CloudStartPage", () => {
     expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "windows", shopId: "s9" });
   });
 
+  it("names an unused branch beside it, without leaving «أين يعمل هذا الجهاز؟»", async () => {
+    const active = { ...shop, state: "Active", devices: 2, points: 2 };
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shopId: "s1", shop: active },
+      "/api/cloud/entries/e1/open": { canRename: true, branches: [{ branchId: "b1", branchName: "الفرع الأول", isNew: false }, { branchId: "b2", branchName: "نقطة 2", isNew: true }] },
+      "/api/cloud/entries/e1/points": { points: [{ branchId: "b1", branchName: "الفرع الأول" }, { branchId: "b2", branchName: "المخزن" }] },
+    });
+    render(<CloudStartPage mobile={null} />);
+    await userEvent.click(await screen.findByRole("button", { name: "افتح المحل على هذا الجهاز" }));
+    expect((await screen.findByRole("button", { name: /^نقطة 2/ })).textContent).toContain("(غير معد حتى الآن)");
+    expect(screen.getByRole("button", { name: "الفرع الأول" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "إعادة تسمية نقطة 2" }));
+    await userEvent.clear(screen.getByLabelText("اسم الفرع"));
+    await userEvent.type(screen.getByLabelText("اسم الفرع"), "المخزن");
+    await userEvent.click(screen.getByRole("button", { name: "حفظ" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^المخزن/ }));
+    expect(sent["/api/cloud/entries/e1/points"]).toEqual({ branchId: "b2", name: "المخزن", shopId: "s1" });
+    await waitFor(() => expect(sent["/api/cloud/entries/e1/open"]).toMatchObject({ branchId: "b2" }));
+  });
+
   it("adds a device to a running subscription for the days left", async () => {
     const active = { ...shop, state: "Active", daysLeft: 15, devices: 2, points: 1 };
     const sent = serve({

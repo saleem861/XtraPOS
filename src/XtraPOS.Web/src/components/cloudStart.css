@@ -53,10 +53,14 @@
 .cloud-order p { margin: 4px 0 6px; line-height: 1.7; white-space: pre-line; overflow-wrap: anywhere; }
 
 .cloud-list { width: 100%; display: flex; flex-direction: column; gap: 10px; }
-.cloud-list button { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; border: 1px solid #c3d3e4; border-radius: 14px; background: #fff; color: #14365c; font: inherit; text-align: start; }
+.cloud-list button:not(.mp-button) { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 8px 14px; border: 1px solid #c3d3e4; border-radius: 14px; background: #fff; color: #14365c; font: inherit; text-align: start; }
 .cloud-list svg { flex: none; width: 24px; height: 24px; color: #0b3f6b; }
 .cloud-list span { display: flex; flex-direction: column; }
 .cloud-list small { color: #51677f; }
+.cloud-branch { display: flex; gap: 8px; }
+.cloud-branch > button:first-child { flex: 1; min-width: 0; }
+.cloud-list .cloud-branch-rename { flex: none; justify-content: center; width: 60px; padding: 0; }
+.cloud-branch-edit { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid #c3d3e4; border-radius: 14px; }
 
 /* داخل البرنامج: قبل الانتهاء بثلاثة أيام. */
 .cloud-notice { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; padding: 8px 16px; background: #fff4e5; color: #7a3d02; font-weight: 700; text-align: center; }

@@ -69,6 +69,21 @@ describe("central host (note 21)", () => {
     expect(normalizeAddress("https://app.vellpos.com/x")).toBeNull();
   });
 
+  it("offers another shop on a device its manager stopped, instead of a dead end", async () => {
+    asPhone();
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify({ ...device, follower: true }));
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: "https://app.vellpos.com", databaseName: "c", setupTokenPending: false });
+      if (call.url === "/api/central-host/devices/current") return reply({ message: "أوقف المدير هذا الجهاز" }, 423);
+      if (call.url === "/api/cloud/status") return reply({ available: true, newShops: true });
+      return undefined;
+    });
+    render(<CentralHostApp phone mobile />);
+    expect((await screen.findByRole("link", { name: "استخدام هذا الجهاز في محل آخر" })).getAttribute("href")).toBe("/start");
+    expect(screen.getByText("أوقف المدير هذا الجهاز")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "إعادة المحاولة" })).toBeTruthy();
+  });
+
   it("first setup sends the database address and name the user entered, with the setup token", async () => {
     const calls = stub((call) => {
       if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: false, publicOrigin: null, databaseName: null, setupTokenPending: true });
