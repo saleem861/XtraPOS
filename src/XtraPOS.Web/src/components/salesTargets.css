@@ -200,7 +200,6 @@ html.is-phone .settings-screen.st-screen { width: 100%; }
 .cf-actions { display: flex; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
 .cf-actions button { min-width: 120px; min-height: 48px; }
 .cf-dialog > .sales-review-keyboard-toggle { flex: 0 0 auto; align-self: center; margin: 2px 0; }
-.cf-dialog > .new-customer-keys { flex: 0 0 auto; height: clamp(200px, 32vh, 290px); max-height: none; }
 
 /* ---------------------------------------------------------------- شكاوى الزبائن */
 .cf-filter { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

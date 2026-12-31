@@ -6441,16 +6441,18 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   grid-column: 1 / -1;
 }
 
-.sales-review.has-keyboard .full-keyboard-screen-keyboard {
-  flex: 0 0 33%;
-  height: 33%;
-  max-height: 33%;
-}
-
 /* لوحة المفاتيح بشكل لوحة اللمس في ويندوز: مفاتيح بيضاء حادة الزوايا على خلفية رمادية وخط رفيع. */
+/* المالك 31 ديسمبر 2026: ارتفاع واحد في كل الشاشات، هو ارتفاعها في «مراجعة المبيعات» (ثلث الشاشة).
+   شاشة البيع مصغّرة (zoom)، فتُقسم المقاسات فيها على نسبة التصغير لتبقى اللوحة بالحجم نفسه أمام العين. */
+:root { --full-keyboard-height: calc(33vh / var(--pos-fit, 1)); }
+
 .new-customer-keys.sales-keyboard {
-  gap: 14px;
-  padding: 6px;
+  --key-unit: calc(1px / var(--pos-fit, 1));
+  flex: 0 0 auto;
+  height: var(--full-keyboard-height);
+  max-height: none;
+  gap: calc(14 * var(--key-unit));
+  padding: calc(6 * var(--key-unit));
   border-top-color: #c3c5c9;
   background: #d3d5d9;
 }
@@ -6460,7 +6462,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 
 .sales-keyboard .nc-letters,
 .sales-keyboard .nc-letters > div,
-.sales-keyboard .nc-pad { gap: 4px; }
+.sales-keyboard .nc-pad { gap: calc(4 * var(--key-unit)); }
 
 .sales-keyboard .is-sales-actions { grid-template-columns: 1.5fr 8fr 1fr 1fr 1.5fr; }
 
@@ -6472,7 +6474,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   background: #fbfbfc;
   color: #000;
   font-family: "Segoe UI", Tahoma, "Noto Naskh Arabic", Arial, sans-serif;
-  font-size: 25px;
+  font-size: calc(25 * var(--key-unit));
   font-weight: 400;
 }
 
@@ -6480,7 +6482,7 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .new-customer-keys.sales-keyboard .sales-pad .is-enter { background: #e6e7ea; }
 
 .new-customer-keys.sales-keyboard .is-text,
-.new-customer-keys.sales-keyboard .sales-pad .is-enter { font-size: 18px; }
+.new-customer-keys.sales-keyboard .sales-pad .is-enter { font-size: calc(18 * var(--key-unit)); }
 
 .new-customer-keys.sales-keyboard button:hover { background: #eeeff1; }
 .new-customer-keys.sales-keyboard .is-special[aria-pressed="true"] { background: #0067c0; color: #fff; }
@@ -6488,10 +6490,10 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 
 .sales-keyboard button > small {
   position: absolute;
-  top: 5px;
-  left: 8px;
+  top: calc(5 * var(--key-unit));
+  left: calc(8 * var(--key-unit));
   color: #6b6e74;
-  font-size: 13px;
+  font-size: calc(13 * var(--key-unit));
   line-height: 1;
 }
 
@@ -8167,19 +8169,13 @@ a.primary-button { display: flex; align-items: center; justify-content: center; 
   flex: 0 0 32px;
 }
 
-.keyboard-dock > .new-customer-keys {
-  flex: 0 0 auto;
-  height: clamp(190px, 30vh, 280px);
-  max-height: none;
-}
-
 .keyboard-dock-spacer {
   flex: 0 0 auto;
   height: 32px;
 }
 
 .keyboard-dock-spacer.is-open {
-  height: calc(32px + clamp(190px, 30vh, 280px));
+  height: calc(32px + var(--full-keyboard-height));
 }
 
 /* ملاحظة 3 (8 ديسمبر): كل الحسابات المرتبطة بالزبون، ولكل حساب إلغاء ربط مستقل. */
