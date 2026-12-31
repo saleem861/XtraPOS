@@ -1,4 +1,4 @@
-import { MonitorSmartphone, Store } from "lucide-react";
+import { MonitorSmartphone, Pencil, Store } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { readFollowerDevice, saveFollowerDevice } from "../api/centralHost";
@@ -38,7 +38,7 @@ type Step =
   | { kind: "subscribe"; entry: CloudEntry; view: CloudView; add?: boolean }
   | { kind: "points"; entry: CloudEntry; view: CloudView; points: CloudPoint[] }
   | { kind: "devices"; entry: CloudEntry; view: CloudView; points: NonNullable<CloudOpened["points"]>; shopId?: string }
-  | { kind: "branches"; entry: CloudEntry; view: CloudView; branches: NonNullable<CloudOpened["branches"]>; shopId?: string };
+  | { kind: "branches"; entry: CloudEntry; view: CloudView; branches: NonNullable<CloudOpened["branches"]>; canRename: boolean; shopId?: string };
 
 type Choice = { shopId?: string; branchId?: string; replaceDeviceId?: string };
 
@@ -190,7 +190,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     try {
       const answer = await openCloudShop(entry.id, { platform, ...choice, shopId: choice.shopId ?? view.shopId ?? undefined });
       if (answer.full) setStep({ kind: "devices", entry, view, points: answer.points ?? [], shopId: choice.shopId });
-      else if (answer.branches) setStep({ kind: "branches", entry, view, branches: answer.branches, shopId: choice.shopId });
+      else if (answer.branches) setStep({ kind: "branches", entry, view, branches: answer.branches, canRename: Boolean(answer.canRename), shopId: choice.shopId });
       else if (answer.session) {
         clearCloudEntry();
         const session = { ...answer.session, follower: true };
@@ -394,10 +394,19 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
         {problem}
         <div className="cloud-list">
           {step.branches.map((branch) => (
-            <button key={branch.branchId} type="button" onClick={() => void open(step.entry, step.view, step, { shopId: step.shopId, branchId: branch.branchId })}>
-              <Store aria-hidden="true" />
-              <span><strong>{branch.branchName}</strong></span>
-            </button>
+            <BranchChoice
+              key={branch.branchId}
+              name={branch.branchName}
+              unused={step.branches.length > 1 && Boolean(branch.isNew)}
+              onChoose={() => void open(step.entry, step.view, step, { shopId: step.shopId, branchId: branch.branchId })}
+              onRename={step.canRename ? async (name) => {
+                const renamed = await cloudPoints(step.entry.id, step.shopId ?? step.view.shopId, { branchId: branch.branchId, name });
+                setStep((current) => current.kind !== "branches" ? current : {
+                  ...current,
+                  branches: current.branches.map((item) => ({ ...item, branchName: renamed.find((point) => point.branchId === item.branchId)?.branchName ?? item.branchName })),
+                });
+              } : undefined}
+            />
           ))}
         </div>
         <div className="mp-actions"><button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: step.shopId ? "staff" : "shop", entry: step.entry, view: step.view }); }}>رجوع</button></div>
@@ -519,6 +528,53 @@ function Setup({ status, problem, number, onCreate, onBack }: {
         }}
       />
     </Shell>
+  );
+}
+
+/** فرع في «أين يعمل هذا الجهاز؟»، وتسميته بجانبه دون الخروج من الشاشة (المالك 31 ديسمبر 2026). */
+function BranchChoice({ name, unused, onChoose, onRename }: { name: string; unused: boolean; onChoose: () => void; onRename?: (name: string) => Promise<void> }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save() {
+    const next = draft!.trim();
+    if (next === name) return setDraft(null);
+    setSaving(true);
+    setError("");
+    try {
+      await onRename!(next);
+      setDraft(null);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "تعذر الحفظ.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (draft !== null) {
+    return (
+      <form className="cloud-branch-edit" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <label className="cloud-field">
+          <span>اسم الفرع</span>
+          <input autoFocus value={draft} maxLength={80} onFocus={(event) => event.target.select()} onChange={(event) => setDraft(event.target.value)} />
+        </label>
+        {error ? <p className="cloud-error" role="alert">{error}</p> : null}
+        <div className="cloud-pair">
+          <button className="mp-button" type="submit" disabled={saving || draft.trim().length < 2}>{saving ? "جاري الحفظ..." : "حفظ"}</button>
+          <button className="mp-button is-outline" type="button" disabled={saving} onClick={() => { setError(""); setDraft(null); }}>إلغاء</button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="cloud-branch">
+      <button type="button" onClick={onChoose}>
+        <Store aria-hidden="true" />
+        <span><strong>{name}</strong>{unused ? <small>(غير معد حتى الآن)</small> : null}</span>
+      </button>
+      {onRename ? <button className="cloud-branch-rename" type="button" aria-label={`إعادة تسمية ${name}`} title="إعادة التسمية" onClick={() => setDraft(name)}><Pencil aria-hidden="true" /></button> : null}
+    </div>
   );
 }
 

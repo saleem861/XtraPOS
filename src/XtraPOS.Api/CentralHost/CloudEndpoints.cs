@@ -302,7 +302,12 @@ public static partial class CentralHostEndpoints
                 var branch = branches.FirstOrDefault(item => item.BranchId == (replaced?.BranchId ?? body?.BranchId));
                 if (branch is null)
                 {
-                    return Results.Ok(new { branches = branches.Select(item => new { branchId = item.BranchId, branchName = item.BranchName }).ToArray() });
+                    var unused = await UnusedBranchesAsync(central, cancellationToken);
+                    return Results.Ok(new
+                    {
+                        canRename = !staff,
+                        branches = branches.Select(item => new { branchId = item.BranchId, branchName = item.BranchName, isNew = unused.Contains(item.BranchId) }).ToArray(),
+                    });
                 }
 
                 if (replaced is not null && replaced.Computer == CentralHostRules.IsComputer(platform))
@@ -336,6 +341,22 @@ public static partial class CentralHostEndpoints
             if (!staff) replies.Add(new CloudReply(e164, $"{account.View.ShopName} مفتوح الآن على «{device.DeviceName}». إن لم تكن أنت، أوقفه من «أجهزة الشركة»."));
             return Results.Ok(new { session = SessionView(device, token), user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
         });
+
+    /// <summary>فروع لم يعمل عليها جهاز بعد ولا بضاعة فيها: «غير معد حتى الآن» (المالك 31 ديسمبر 2026).</summary>
+    private static async Task<HashSet<Guid>> UnusedBranchesAsync(SqlConnection central, CancellationToken cancellationToken)
+    {
+        await using var command = new SqlCommand(
+            """
+            SELECT branch.BranchID FROM dbo.Branches AS branch
+            WHERE NOT EXISTS (SELECT 1 FROM dbo.CentralMobileDevices AS device WHERE device.BranchID = branch.BranchID)
+              AND NOT EXISTS (SELECT 1 FROM dbo.BranchStockSnapshots AS stock WHERE stock.BranchID = branch.BranchID AND stock.OnHandQuantity <> 0);
+            """,
+            central);
+        var unused = new HashSet<Guid>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) unused.Add(reader.GetGuid(0));
+        return unused;
+    }
 
     private static async Task StopReplacedAsync(SqlConnection central, CompanyCentralResolver companies, CompanyCentral company, PreviousPoint point, CancellationToken cancellationToken)
     {

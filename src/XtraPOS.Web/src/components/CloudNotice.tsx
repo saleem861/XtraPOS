@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { cloudDay, cloudNotice, cloudStartUrl } from "../api/cloud";
+import { cloudDay, cloudNotice, cloudStartUrl, cloudStatus } from "../api/cloud";
 import type { CurrentUser, DeviceSession } from "../types/setup";
 import "./cloudStart.css";
 
@@ -33,9 +33,24 @@ export function CloudNoticeBar({ session }: { session: DeviceSession }) {
   );
 }
 
-/** صاحب المحل السحابي سجّل برقمه بلا كلمة مرور، وموظفوه مسجلون بأرقامهم: كلهم يدخلون برسالة واتساب من أي جهاز. */
-export function CloudLoginLink({ session }: { session: DeviceSession }) {
-  return useCloudNotice(session)
-    ? <a className="ghost-button cloud-login-link" href={cloudStartUrl}>الدخول برسالة واتساب</a>
-    : null;
+/** التسجيل السحابي متاح: على الموقع العام فقط، وبرنامج الفرع لا يعرف هذا العنوان. */
+export function useCloudAvailable(): boolean {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    void cloudStatus().then((status) => { if (alive) setAvailable(Boolean(status.available)); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  return available;
+}
+
+/**
+ * صاحب المحل السحابي سجّل برقمه بلا كلمة مرور، وموظفوه مسجلون بأرقامهم: كلهم يدخلون برسالة واتساب من أي جهاز.
+ * وجهاز شركة أخرى ينتقل منه إلى محل صاحب الرقم (المالك 31 ديسمبر 2026).
+ */
+export function CloudLoginLink({ session, otherOnly = false }: { session: DeviceSession; /** في الشاشة زر واتساب لمحل الجهاز نفسه. */ otherOnly?: boolean }) {
+  const cloudShop = useCloudNotice(session);
+  const available = useCloudAvailable();
+  if (cloudShop ? otherOnly : !available) return null;
+  return <a className="ghost-button cloud-login-link" href={cloudStartUrl}>{cloudShop ? "الدخول برسالة واتساب" : "الدخول إلى محل آخر برسالة واتساب"}</a>;
 }

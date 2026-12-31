@@ -1,5 +1,5 @@
 import type { CurrentUser, DeviceSession, SetupStreamEvent } from "../types/setup";
-import { deviceHeaders, readSetupStream, SetupClientError } from "./client";
+import { deviceHeaders, readSetupStream, DeviceStoppedError, SetupClientError } from "./client";
 import { isGatewayFailure } from "../offline/connection";
 import { offlinePasskeys, rememberPasskeyLogin } from "../offline/offlineLogin";
 
@@ -157,7 +157,7 @@ async function send<T>(url: string, init: RequestInit, fallback: string): Promis
     throw new CentralUnreachableError();
   }
   if (isGatewayFailure(response.status)) throw new CentralUnreachableError();
-  if (!response.ok) throw new SetupClientError(await message(response, fallback));
+  if (!response.ok) throw new (response.status === 423 ? DeviceStoppedError : SetupClientError)(await message(response, fallback));
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
@@ -272,7 +272,7 @@ export async function currentFollower(session: DeviceSession): Promise<DeviceSes
   }
   if (isGatewayFailure(response.status)) throw new CentralUnreachableError();
   if (response.status === 401) return null;
-  if (!response.ok) throw new SetupClientError(await message(response, "تعذر التحقق من هذا الجهاز."));
+  if (!response.ok) throw new (response.status === 423 ? DeviceStoppedError : SetupClientError)(await message(response, "تعذر التحقق من هذا الجهاز."));
   return (await response.json()) as DeviceSession;
 }
 
