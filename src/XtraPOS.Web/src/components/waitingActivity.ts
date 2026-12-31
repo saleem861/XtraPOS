@@ -72,6 +72,11 @@ export function inBackground<T>(run: () => T): T {
   }
 }
 
+/** داخل inBackground الآن: الطلب الذي يبدأ هنا لم يطلبه المستخدم ولو جاء بعد ضغطة. */
+export function isRunningInBackground() {
+  return backgroundDepth > 0;
+}
+
 /** طلبات الحفظ الجارية (كل ما ليس قراءة)، عدا الدورية في الخلفية. */
 export function pendingWrites() {
   return writes;

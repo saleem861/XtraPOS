@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Console;
 using XtraPOS.Api.Ai;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -66,7 +67,11 @@ var centralHostMode = isCentralHost
     : null;
 
 builder.Logging.ClearProviders();
-builder.Logging.AddConsole();
+// قرص الخادم يتأخر أحياناً ثواني، وكتابة السجل كانت توقف الطلبات معه: عند امتلاء صف السجل يُسقط السطر ولا ينتظر الموقع،
+// وسطور كل طلب (نحو 45 سطراً في الثانية) موجودة أصلاً في سجل nginx.
+builder.Logging.AddConsole(options => options.QueueFullMode = ConsoleLoggerQueueFullMode.DropWrite);
+builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
 builder.Services.ConfigureHttpJsonOptions(options =>
 {

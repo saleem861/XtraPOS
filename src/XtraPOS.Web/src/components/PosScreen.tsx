@@ -105,6 +105,7 @@ import { createDeviceSettingsClient, CUSTOMER_DISPLAY_ENABLED, settingValue } fr
 import { createPricingClient, PricingClientError } from "../api/pricing";
 import { offlineCheckoutClient, offlineItemClient, offlinePricingClient, OFFLINE_SAVED_MESSAGE } from "../offline/offlineSale";
 import { connectionState, subscribeConnection } from "../offline/connection";
+import { useWorksOffline } from "../offline/worksOffline";
 import { cartAfterSuccessfulHold, cartFromHeldSale, claimSingleHold, currentInvoiceNeedsGuard, holdSaveRequest } from "../cart/heldInvoice";
 import { createIndexedDbDraftDatabase, loadDraft, publishCartRestoreView, recordCartStorageEvent, saveDraft } from "../cart/draftStore";
 import { isSoldCart, rememberSoldCart } from "../cart/soldCart";
@@ -493,6 +494,9 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const heldSales = useMemo(() => createHeldSaleClient(session), [session]);
   const holdBusy = useRef({ busy: false });
   const [heldOpen, setHeldOpen] = useState(false);
+  // البيع يعمل دون اتصال فلا يُذكر الانقطاع هنا؛ النوافذ التي تقرأ من المركز أو تحفظ عليه تُظهره.
+  useWorksOffline(Boolean(session.follower) && !(drawerOpen || drawerTransfer || salesOpen || heldOpen || inventoryOpen || wifiOpen
+    || creditOpen || collectOpen || purchasesOpen || feedbackOpen || membershipOpen || otpOpen || linkDialog));
 
   // «اختصارات»: يُفتح الإجراء المطلوب مرة عند الدخول، وبعد إغلاقه يعود المستخدم للرئيسية لا لشاشة البيع.
   const shortcutShown = useRef(false);
@@ -2340,7 +2344,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
         </form>
         <button className="nav-button pos-item-search" type="button" aria-keyshortcuts={phone ? undefined : "F2"} onClick={() => setSearchOpen((open) => !open)}><Search className="pos-pro-icon" aria-hidden="true" />بحث عن صنف{phone ? null : <kbd className="pos-key-hint pos-key-hint-big" aria-hidden="true">F2</kbd>}</button>
         <p className="pos-meta">{!cart.customerId ? "الزبون: زبون عادي · " : customerIdentity ? `الزبون: ${customerIdentity} · ` : null}{session.follower
-          ? <span className={centre.online ? "status-ok" : "status-error"}>{centre.online ? "متصل بالمركز" : "دون اتصال — البيع النقدي من الأصناف المحفوظة"}</span>
+          ? centre.online ? <span className="status-ok">متصل بالمركز</span> : null
           : <span className={connected ? "status-ok" : "status-error"}>{connected ? "متصل بخادم الفرع" : "خادم الفرع غير متاح. السلة محفوظة."}</span>}</p>
       </div>
       <p id="pos-fast-help" className="pos-help">من 1 إلى 300 تُحسب قيمة ميزان. لإضافة صنف برقمه استخدم # مثل #224.</p>
