@@ -61,6 +61,7 @@ public class CloudShopFlowTests
             // يُسأل عن الفرع دائماً ولو كان واحداً، وبالاسم الذي كتبه صاحبه.
             var only = Assert.Single((await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows" })).Body.GetProperty("branches").EnumerateArray());
             Assert.Equal("الصالة", only.GetProperty("branchName").GetString());
+            Assert.True(only.GetProperty("isNew").GetBoolean());
             var opened = await PostAsync(http, $"/api/cloud/entries/{entry.Id}/open", new { platform = "Windows", branchId = only.GetProperty("branchId").GetGuid() });
             var pc = opened.Body.GetProperty("session").GetProperty("deviceId").GetGuid();
             await RenameBranchAsync(app, pc, "الفرع الأول");

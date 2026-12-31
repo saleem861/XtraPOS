@@ -17,6 +17,9 @@ export class SetupClientError extends Error {
   }
 }
 
+/** 423: أوقف المدير هذا الجهاز من «أجهزة الشركة». ليس انقطاعاً، فلا يكمل من المحفوظ. */
+export class DeviceStoppedError extends SetupClientError {}
+
 export function deviceHeaders(session: DeviceSession): HeadersInit {
   return session.follower
     ? { "X-Device-Id": session.deviceId, "X-Device-Token": session.deviceToken, "X-Device-Kind": "Follower" }
@@ -352,7 +355,7 @@ export async function login(session: DeviceSession, username: string, password: 
   });
 
   if (!response.ok) {
-    throw new SetupClientError(await readMessage(response, "تعذر تسجيل الدخول."));
+    throw new (session.follower && response.status === 423 ? DeviceStoppedError : SetupClientError)(await readMessage(response, "تعذر تسجيل الدخول."));
   }
 
   const body = (await response.json()) as CurrentUser | { user: CurrentUser };

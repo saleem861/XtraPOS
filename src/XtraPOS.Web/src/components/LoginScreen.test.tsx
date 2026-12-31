@@ -26,6 +26,14 @@ describe("login update button", () => {
     vi.unstubAllGlobals();
   });
 
+  it("offers another shop by WhatsApp on a follower of any shop", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => String(input).startsWith("/api/cloud/status")
+      ? new Response(JSON.stringify({ available: true }))
+      : new Response("null", { status: 404 })));
+    render(<LoginScreen session={{ ...session, follower: true } as DeviceSession} pending={false} error="" onSubmit={() => undefined} />);
+    expect((await screen.findByRole("link", { name: /محل آخر برسالة واتساب/ })).getAttribute("href")).toBe("/start");
+  });
+
   it("names each updater stage", () => {
     expect(updateStageText("Downloading", "20261121-000042")).toBe("جاري تنزيل النسخة 20261121-000042");
     expect(updateStageText("RollingBack", "")).toBe("فشل التحديث، جاري إرجاع النسخة السابقة");

@@ -83,7 +83,10 @@ export interface CloudOpened {
   /** اكتمل عدد الأجهزة: يأخذ هذا الجهاز مكان واحد منها. */
   full?: boolean;
   points?: PreviousPoint[];
-  branches?: { branchId: string; branchName: string }[];
+  /** isNew: لم يعمل عليه جهاز بعد. */
+  branches?: (CloudPoint & { isNew?: boolean })[];
+  /** صاحب المحل يسمّي فروعه من القائمة نفسها. */
+  canRename?: boolean;
 }
 
 export interface CloudVendorShop {
@@ -128,14 +131,17 @@ export function clearCloudEntry(): void {
   }
 }
 
+/** خادم متجمد لا يرد ولا يقطع: لا تبقى الشاشة «لحظة واحدة» بلا نهاية. إنشاء المحل أطول الطلبات وينتهي في ثوانٍ. */
+const answerTimeoutMs = 60_000;
+
 async function call<T>(url: string, body?: unknown, headers: HeadersInit = {}): Promise<T> {
   let response: Response;
   try {
     response = await fetch(url, body === undefined
-      ? { headers: { Accept: "application/json", ...headers }, cache: "no-store" }
-      : { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", ...headers }, body: JSON.stringify(body) });
+      ? { headers: { Accept: "application/json", ...headers }, cache: "no-store", signal: AbortSignal.timeout(answerTimeoutMs) }
+      : { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(answerTimeoutMs) });
   } catch {
-    throw new SetupClientError("لا يوجد اتصال بالإنترنت. تأكد منه ثم أعد المحاولة.");
+    throw new SetupClientError(navigator.onLine === false ? "لا يوجد اتصال بالإنترنت. تأكد منه ثم أعد المحاولة." : "خادم VellPOS لا يرد الآن. انتظر دقيقة ثم أعد المحاولة.");
   }
   const answer = await response.json().catch(() => null) as (T & { message?: string }) | null;
   if (response.ok && answer) return answer;
