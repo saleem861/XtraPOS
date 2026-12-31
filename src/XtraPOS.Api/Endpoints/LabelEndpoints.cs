@@ -1,3 +1,4 @@
+using System.Text.Json;
 using XtraPOS.Api.Inventory;
 using XtraPOS.Api.Labels;
 using XtraPOS.Api.Security;
@@ -10,6 +11,7 @@ namespace XtraPOS.Api.Endpoints;
 /// POST /api/labels/items        أصناف بمعرّفاتها وبسعر اليوم
 /// GET  /api/labels/jobs         سجل الطباعة
 /// POST /api/labels/jobs         تسجيل ما أُرسل إلى الطابعة
+/// /api/labels/tickets           تسليم الملصقات لأداة ويندوز (LabelTickets). بعد الإنشاء يكفي الرمز السري، لأن الأداة بلا دخول.
 /// </summary>
 public static class LabelEndpoints
 {
@@ -24,6 +26,25 @@ public static class LabelEndpoints
             ViewerAsync(http, auth, permissions, actor => labels.JobsAsync(actor, before, token), token));
         group.MapPost("/jobs", (LabelJobRequest? body, HttpContext http, AuthService auth, PermissionService permissions, LabelService labels, CancellationToken token) =>
             ViewerAsync(http, auth, permissions, actor => labels.SaveJobAsync(actor, body ?? new(Guid.Empty, null, null, null, null, null), token), token));
+        group.MapPost("/tickets", (JsonElement body, HttpContext http, AuthService auth, PermissionService permissions, CancellationToken token) =>
+            ViewerAsync(http, auth, permissions, _ => LabelTickets.Issue(body, DateTime.UtcNow) is { } ticket
+                ? Task.FromResult<object>(new { ticket })
+                : throw new InventoryException("الملصقات أكثر من المسموح في المرة الواحدة. اطبعها على دفعات.", StatusCodes.Status400BadRequest), token));
+        MapTicketEndpoints(group);
+    }
+
+    public static void MapTicketEndpoints(RouteGroupBuilder group)
+    {
+        group.MapGet("/tickets/{ticket}", (string ticket) =>
+            LabelTickets.Take(ticket, DateTime.UtcNow) is { } body ? Results.Text(body, "application/json", System.Text.Encoding.UTF8) : Results.NotFound());
+        group.MapPost("/tickets/{ticket}/result", (string ticket, LabelTicketResult body) =>
+            LabelTickets.Finish(ticket, body, DateTime.UtcNow) ? Results.NoContent() : Results.NotFound());
+        group.MapGet("/tickets/{ticket}/state", (string ticket) =>
+        {
+            var (state, result) = LabelTickets.State(ticket, DateTime.UtcNow);
+            return Results.Ok(new { state, result });
+        });
+        group.MapPost("/tickets/{ticket}/cancel", (string ticket) => Results.Ok(new { cancelled = LabelTickets.Cancel(ticket, DateTime.UtcNow) }));
     }
 
     public sealed record ItemsBody(IReadOnlyList<Guid>? ItemIds);

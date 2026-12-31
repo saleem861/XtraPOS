@@ -34,11 +34,12 @@ function shape(paper: LabelPaper): LabelPaper {
 }
 
 /** «إعداد الورق والطابعة»: مرة واحدة لكل جهاز. يُحفظ على الجهاز نفسه لأن لكل جهاز طابعته. */
-export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters, onPin, onSave, onBack }: {
+export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters, onSetup, onPin, onSave, onBack }: {
   client: LabelsClient;
   settings: LabelSettings;
   printers: LabelPrinters | null;
   onRefreshPrinters: () => Promise<void>;
+  onSetup: (stopped: () => boolean) => Promise<string>;
   /** التثبيت يُحفظ فوراً، دون انتظار «حفظ على هذا الجهاز». */
   onPin: (paperId: string, name: string) => void;
   onSave: (settings: LabelSettings) => boolean;
@@ -96,6 +97,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
   async function test() {
     if (problem || busy) return;
     if (!printers) { setError("جاري قراءة الطابعات. انتظر لحظة ثم اطبع."); return; }
+    if (printers.canSetup && paper.kind === "roll") { setError("فعّل طباعة الباركود على هذا الكمبيوتر أولاً."); return; }
     if (printers.via !== "window" && !draft.printers[paper.id]) { setError("اختر طابعة الباركود واضغط «تثبيت الطابعة» أولاً."); return; }
     setBusy("جاري إرسال ورقة التجربة…");
     setError("");
@@ -162,7 +164,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
         </div>
         <aside className="labels-side labels-panel" aria-label="الطابعة والتجربة">
           <header><strong>الطابعة لهذا الورق</strong><button type="button" onClick={() => void onRefreshPrinters()}><RefreshCw aria-hidden="true" />تحديث</button></header>
-          <PrinterPin key={paper.id} printers={printers} value={draft.printers[paper.id] ?? ""} onRefresh={onRefreshPrinters}
+          <PrinterPin key={paper.id} printers={printers} value={draft.printers[paper.id] ?? ""} onRefresh={onRefreshPrinters} onSetup={onSetup}
             onPin={(name) => { setError(""); onPin(paper.id, name); setDraft((current) => ({ ...current, printers: { ...current.printers, [paper.id]: name } })); }} />
           {drawable ? (
             <div className="labels-preview">
