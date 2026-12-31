@@ -313,7 +313,7 @@ function LicenseList({
       {licenses?.length === 0 ? <p className="form-notice">لا تراخيص بعد.</p> : null}
       {licenses && licenses.length > 0 ? (
         <div className="vendor-table-wrap">
-          <table className="vendor-table">
+          <table className="vendor-table vendor-cards">
             <thead>
               <tr>
                 <th>الشركة</th>
@@ -331,17 +331,17 @@ function LicenseList({
               {licenses.map((license) => (
                 <Fragment key={license.licenseId}>
                 <tr>
-                  <td>
+                  <td className="vendor-card-title">
                     <strong>{license.companyName}</strong>
                     {license.note ? <div className="vendor-muted">{license.note}</div> : null}
                   </td>
-                  <td>{kindLabel[license.kind]}</td>
-                  <td><span className={`vendor-status vendor-status-${license.status.toLowerCase()}`}>{statusLabel[license.status]}</span></td>
-                  <td dir="ltr">{license.codeHint}</td>
-                  <td>{license.usedBranches} / {license.maxBranches}</td>
-                  <td>{license.usedDevices} / {license.maxDevices}</td>
-                  <td>{license.expiresAt ?? "بلا انتهاء"}</td>
-                  <td dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</td>
+                  <td data-label="النوع">{kindLabel[license.kind]}</td>
+                  <td data-label="الحالة"><span className={`vendor-status vendor-status-${license.status.toLowerCase()}`}>{statusLabel[license.status]}</span></td>
+                  <td data-label="الرمز"><bdi dir="ltr">{license.codeHint}</bdi></td>
+                  <td data-label="الفروع">{license.usedBranches} / {license.maxBranches}</td>
+                  <td data-label="الأجهزة">{license.usedDevices} / {license.maxDevices}</td>
+                  <td data-label="ينتهي">{license.expiresAt ?? "بلا انتهاء"}</td>
+                  <td className="vendor-card-wide" data-label="قاعدة المركز"><bdi dir="ltr">{license.centralDatabase ? `${license.centralDatabase} @ ${license.centralServer}${license.centralPort ? `,${license.centralPort}` : ""}` : "—"}</bdi></td>
                   <td className="vendor-actions">
                     <button type="button" className="ghost-button" onClick={() => onEdit(license)}>تعديل</button>
                     {license.activatedAt ? (
@@ -465,7 +465,7 @@ function deviceState(device: VendorDevice): string {
 function DeviceList({ rows, companyName }: { rows: VendorDevice[]; companyName: string }) {
   if (rows.length === 0) return <p className="form-notice">لا أجهزة مسجّلة لشركة «{companyName}» بعد.</p>;
   return (
-    <table className="vendor-table" aria-label={`أجهزة ${companyName}`}>
+    <table className="vendor-table vendor-cards" aria-label={`أجهزة ${companyName}`}>
       <thead>
         <tr>
           <th>الجهاز</th>
@@ -480,13 +480,13 @@ function DeviceList({ rows, companyName }: { rows: VendorDevice[]; companyName: 
       <tbody>
         {rows.map((device) => (
           <tr key={device.deviceId}>
-            <td>{device.name}</td>
-            <td>{device.kind === "Phone" ? "موبايل" : "حاسوب"}</td>
-            <td>{device.branchName ?? "—"}</td>
-            <td>{device.posNumber ?? "—"}</td>
-            <td>{deviceState(device)}</td>
-            <td>{device.lastSeenAt ? `${formatDateTime(device.lastSeenAt)}${device.lastSeenIp ? ` (${device.lastSeenIp})` : ""}` : "لم يتصل"}</td>
-            <td>
+            <td className="vendor-card-title"><strong>{device.name}</strong></td>
+            <td data-label="النوع">{device.kind === "Phone" ? "موبايل" : "حاسوب"}</td>
+            <td data-label="الفرع">{device.branchName ?? "—"}</td>
+            <td data-label="النقطة">{device.posNumber ?? "—"}</td>
+            <td data-label="الحالة">{deviceState(device)}</td>
+            <td data-label="آخر اتصال">{device.lastSeenAt ? `${formatDateTime(device.lastSeenAt)}${device.lastSeenIp ? ` (${device.lastSeenIp})` : ""}` : "لم يتصل"}</td>
+            <td data-label="البصمة">
               {device.kind === "Phone" ? "—" : device.fingerprintBound ? "مربوطة" : "غير مربوطة"}
               {device.duplicateFlaggedAt ? <div className="vendor-muted">نسخة مشبوهة: {formatDateTime(device.duplicateFlaggedAt)}</div> : null}
             </td>
@@ -735,7 +735,7 @@ function EventList({ onError }: { onError: (error: unknown, fallback: string) =>
       {events?.length === 0 ? <p className="form-notice">لا أحداث بعد.</p> : null}
       {events && events.length > 0 ? (
         <div className="vendor-table-wrap">
-          <table className="vendor-table">
+          <table className="vendor-table vendor-cards">
             <thead>
               <tr>
                 <th>الوقت</th>
@@ -748,11 +748,11 @@ function EventList({ onError }: { onError: (error: unknown, fallback: string) =>
             <tbody>
               {events.map((item) => (
                 <tr key={item.eventId}>
-                  <td>{dateText(item.occurredAt)}</td>
-                  <td>{eventLabel[item.eventType] ?? item.eventType}</td>
-                  <td>{item.companyName ?? "—"}</td>
-                  <td>{item.detail ?? "—"}</td>
-                  <td dir="ltr">{item.address ?? "—"}</td>
+                  <td data-label="الوقت">{dateText(item.occurredAt)}</td>
+                  <td data-label="الحدث">{eventLabel[item.eventType] ?? item.eventType}</td>
+                  <td data-label="الشركة">{item.companyName ?? "—"}</td>
+                  <td className="vendor-card-wide" data-label="التفاصيل">{item.detail ?? "—"}</td>
+                  <td data-label="العنوان"><bdi dir="ltr">{item.address ?? "—"}</bdi></td>
                 </tr>
               ))}
             </tbody>
