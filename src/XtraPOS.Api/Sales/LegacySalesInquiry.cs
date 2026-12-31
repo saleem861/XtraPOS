@@ -5,7 +5,8 @@ namespace XtraPOS.Api.Sales;
 
 /// <summary>
 /// مبيعات النظام القديم (أرشيف المركز LegacySalesInvoices/LegacySalesLines) في شاشة مراجعة المبيعات.
-/// قرار المالك 14 ديسمبر 2026: عند تحديد فرع تظهر مبيعاته القديمة بعد مبيعات VellPOS، بالفلاتر نفسها، للقراءة فقط.
+/// قرار المالك 14 ديسمبر 2026: عند تحديد فرع تظهر مبيعاته القديمة مع مبيعات VellPOS، بالفلاتر نفسها، للقراءة فقط.
+/// قرار المالك 31 ديسمبر 2026: تظهر كأي مبيعات، وبلا تحديد فرع أيضاً (مبيعات فرع الجهاز المرتبط بالمركز).
 /// أوقات الأرشيف محلية (توقيت فلسطين)، بخلاف مبيعات VellPOS المخزّنة UTC.
 /// </summary>
 public static class LegacySalesInquiry
@@ -26,7 +27,7 @@ public static class LegacySalesInquiry
     /// </summary>
     public const string SortableColumns =
         """
-        SELECT CAST('00000000-0000-0000-0000-000000000000' AS uniqueidentifier), CAST(legacy.LegacyOrderID AS bigint),
+        SELECT CAST('00000000-0000-0000-0000-' + RIGHT('000000000000' + CAST(legacy.LegacyInvoiceID AS varchar(20)), 12) AS uniqueidentifier), CAST(legacy.LegacyOrderID AS bigint),
                COALESCE(legacyLine.ItemNumber, N'') COLLATE DATABASE_DEFAULT, COALESCE(legacyLine.ItemName, N'') COLLATE DATABASE_DEFAULT, legacyLine.Quantity,
                COALESCE(legacyLine.OriginalPrice, legacyLine.UnitPrice, 0), COALESCE(legacyLine.CustomerPrice, legacyLine.UnitPrice, 0), COALESCE(legacyLine.UnitPrice, 0),
                legacyLine.UnitCost, legacyLine.LineTotal, legacyLine.LineCost, legacyLine.LineProfit,
@@ -70,14 +71,20 @@ public static class LegacySalesInquiry
         string? CustomerName,
         long? SaleNumber,
         IReadOnlyList<string> Classes,
-        bool ModifiedOnly);
+        bool ModifiedOnly,
+        Guid? BranchId = null);
 
     public static (string Where, List<SqlParameter> Parameters) Build(Criteria criteria)
     {
         var clauses = new List<string> { "legacy.BusinessID = @lgBusiness" };
         var parameters = new List<SqlParameter> { new("@lgBusiness", SqlDbType.UniqueIdentifier) { Value = criteria.BusinessId } };
 
-        if (!string.IsNullOrWhiteSpace(criteria.SelectedCode))
+        if (criteria.BranchId is Guid branchId)
+        {
+            clauses.Add("legacy.BranchID = @lgBranch");
+            parameters.Add(new("@lgBranch", SqlDbType.UniqueIdentifier) { Value = branchId });
+        }
+        else if (!string.IsNullOrWhiteSpace(criteria.SelectedCode))
         {
             clauses.Add("branch.BranchCode = @lgBranchCode");
             parameters.Add(new("@lgBranchCode", SqlDbType.NVarChar, 50) { Value = criteria.SelectedCode.Trim() });
@@ -164,6 +171,28 @@ public static class LegacySalesInquiry
         if (criteria.ModifiedOnly) clauses.Add("legacyLine.IsModified = 1");
         return (string.Join(" AND ", clauses), parameters);
     }
+
+    /// <summary>
+    /// معرّف فاتورة الأرشيف على شكل Guid (كما في SortableColumns)، لتُفتح من الشاشة كأي طلبية. null إن لم يكن منها.
+    /// </summary>
+    public static long? LegacyInvoiceId(Guid saleId)
+    {
+        var text = saleId.ToString("D");
+        return text.StartsWith("00000000-0000-0000-0000-", StringComparison.Ordinal)
+            && long.TryParse(text.AsSpan(24), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id)
+            && id > 0
+                ? id
+                : null;
+    }
+
+    public static Guid SaleId(long legacyInvoiceId) =>
+        Guid.Parse("00000000-0000-0000-0000-" + legacyInvoiceId.ToString("D12", System.Globalization.CultureInfo.InvariantCulture));
+
+    /// <summary>
+    /// هل تتداخل أيام المصدرين؟ عندها تُدمج السطور حسب الوقت، وإلا تأتي المبيعات القديمة كلها بعد الجديدة (أسرع).
+    /// </summary>
+    public static bool Overlaps(DateOnly? oldestNew, DateOnly? newestLegacy) =>
+        oldestNew is DateOnly first && newestLegacy is DateOnly last && last >= first;
 
     /// <summary>
     /// تقسيم صفحة واحدة بين مبيعات VellPOS (الأحدث، أولاً) والأرشيف القديم بعدها.

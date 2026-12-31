@@ -158,19 +158,21 @@ public static class SalesInquiryEndpoints
     {
         var shape = await LoadShapeAsync(connection, cancellationToken);
         var filter = BuildFilter(context, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, selectedBranch, selectedCode);
-        var (total, salesTotal, earnTotal) = await SummariesAsync(connection, filter, seeEarns, shape, cancellationToken);
+        var (total, salesTotal, earnTotal, oldestNew) = await SummariesAsync(connection, filter, seeEarns, shape, cancellationToken);
         var pageSkip = Math.Max(0, skip ?? 0);
         var pageTake = Math.Clamp(take ?? PageSize, 1, PageSize);
 
-        // مبيعات النظام القديم (أرشيف المركز) للفرع المحدد: تُضاف بعد مبيعات VellPOS بالفلاتر نفسها.
+        // مبيعات النظام القديم (أرشيف المركز) للفرع المحدد، وبلا تحديد لفرع الجهاز المرتبط بالمركز، بالفلاتر نفسها.
+        // قاعدة الجهاز المستقل ليس فيها أرشيف، فلا يتغير عرضها.
         (string Where, List<SqlParameter> Parameters)? legacyFilter = null;
         var legacyTotal = 0;
-        if (centralScope && await LegacyArchiveExistsAsync(connection, cancellationToken))
+        if (await LegacyArchiveExistsAsync(connection, cancellationToken))
         {
-            var legacyWhere = LegacySalesInquiry.Build(LegacyCriteria(context, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, selectedBranch, selectedCode));
+            var legacyWhere = LegacySalesInquiry.Build(LegacyCriteria(context, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, centralScope, selectedBranch, selectedCode));
             try
             {
-                var (count, sales, earn) = await LegacySummariesAsync(connection, legacyWhere, seeEarns, cancellationToken);
+                var (count, sales, earn, newestLegacy) = await LegacySummariesAsync(connection, legacyWhere, seeEarns, cancellationToken);
+                if (LegacySalesInquiry.Overlaps(oldestNew, newestLegacy)) sort ??= SalesInquirySort.Newest;
                 legacyFilter = legacyWhere;
                 legacyTotal = count;
                 salesTotal += sales;
@@ -295,10 +297,24 @@ public static class SalesInquiryEndpoints
             var centralScope = exportCentral is not null;
             var shape = await LoadShapeAsync(source, cancellationToken);
             filter = BuildFilter(actor.Context!, BusinessZone(), useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, shape.PriceOverride, centralScope, centralScope ? branchName : null, centralScope ? exportCode : null);
-            (total, _, _) = await SummariesAsync(source, filter, false, shape, cancellationToken);
+            (total, _, _, _) = await SummariesAsync(source, filter, false, shape, cancellationToken);
+            // الملف يطابق الشاشة: مبيعات النظام القديم معها إن كان المصدر هو المركز.
+            (string Where, List<SqlParameter> Parameters)? legacyFilter = null;
+            if (await LegacyArchiveExistsAsync(source, cancellationToken))
+            {
+                var legacyWhere = LegacySalesInquiry.Build(LegacyCriteria(actor.Context!, useDate, dateFrom, dateTo, useTime, timeFrom, timeTo, useStation, stationNumber, useItem, matchItem, itemNumber, useName, itemName, useUser, userId, useCustomer, customerNumber, useCustomerName, customerName, useSaleNumber, saleNumber, useClass, classifications, modifiedOnly, centralScope, centralScope ? branchName : null, centralScope ? exportCode : null));
+                var (legacyCount, _, _, _) = await LegacySummariesAsync(source, legacyWhere, false, cancellationToken);
+                if (legacyCount > 0)
+                {
+                    legacyFilter = legacyWhere;
+                    total += legacyCount;
+                    sort ??= SalesInquirySort.Newest;
+                }
+            }
+
             lines = sort is null
                 ? await LinesAsync(source, filter, seeEarns, shape, 0, ExportCap, cancellationToken)
-                : await SortedLinesAsync(source, filter, null, sort, seeEarns, shape, 0, ExportCap, cancellationToken);
+                : await SortedLinesAsync(source, filter, legacyFilter, sort, seeEarns, shape, 0, ExportCap, cancellationToken);
         }
         catch (SqlException exception)
         {
@@ -385,6 +401,15 @@ public static class SalesInquiryEndpoints
         }
 
         await using var connection = opened;
+        if (LegacySalesInquiry.LegacyInvoiceId(saleId) is long legacyInvoice)
+        {
+            // بيعة من النظام القديم: تُفتح كأي طلبية.
+            var legacyDocument = await LegacyArchiveExistsAsync(connection, cancellationToken)
+                ? await XtraPOS.Api.Customers.CustomerPurchasesService.ReadLegacyInvoiceAsync(connection, actor.Context!.BusinessId, legacyInvoice, cancellationToken)
+                : null;
+            return legacyDocument is null ? Results.NotFound(new { message = "الطلبية غير موجودة." }) : Results.Ok(legacyDocument);
+        }
+
         await using var header = new SqlCommand(
             """
             SELECT sale.SaleNumber, customer.CustomerNumber, customer.Name, branch.BranchName, station.StationNumber,
@@ -506,20 +531,23 @@ public static class SalesInquiryEndpoints
         return branches;
     }
 
-    private static async Task<(int Total, decimal Sales, decimal? Earn)> SummariesAsync(SqlConnection connection, Filter filter, bool seeEarns, SaleShape shape, CancellationToken cancellationToken)
+    private static async Task<(int Total, decimal Sales, decimal? Earn, DateOnly? Oldest)> SummariesAsync(SqlConnection connection, Filter filter, bool seeEarns, SaleShape shape, CancellationToken cancellationToken)
     {
         var cost = CostOf(shape);
         var earn = shape.LineProfit
             ? "COALESCE(line.LineProfitSnapshot, CASE WHEN " + cost + " IS NULL THEN NULL ELSE line.LineTotal - " + cost + " END)"
             : "CASE WHEN " + cost + " IS NULL THEN NULL ELSE line.LineTotal - " + cost + " END";
         var sumSql = seeEarns
-            ? "SELECT COUNT(*), COALESCE(SUM(line.LineTotal), 0), SUM(" + earn + ") "
-            : "SELECT COUNT(*), COALESCE(SUM(line.LineTotal), 0) ";
+            ? "SELECT COUNT(*), COALESCE(SUM(line.LineTotal), 0), MIN(sale.CompletedAt), SUM(" + earn + ") "
+            : "SELECT COUNT(*), COALESCE(SUM(line.LineTotal), 0), MIN(sale.CompletedAt) ";
         await using var sums = new SqlCommand(sumSql + Source(shape) + filter.Where, connection);
         foreach (var parameter in Clone(filter.Parameters)) sums.Parameters.Add(parameter);
         await using var reader = await sums.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return (0, 0m, null);
-        return (reader.GetInt32(0), reader.GetDecimal(1), seeEarns && !reader.IsDBNull(2) ? reader.GetDecimal(2) : null);
+        if (!await reader.ReadAsync(cancellationToken)) return (0, 0m, null, null);
+        DateOnly? oldest = reader.IsDBNull(2)
+            ? null
+            : DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(reader.GetDateTime(2), DateTimeKind.Utc), BusinessZone()));
+        return (reader.GetInt32(0), reader.GetDecimal(1), seeEarns && !reader.IsDBNull(3) ? reader.GetDecimal(3) : null, oldest);
     }
 
     /// <summary>أعمدة سطر البيع بلا ترقيم ولا مصدر، مشتركة بين العرض العادي والعرض المرتَّب.</summary>
@@ -646,6 +674,7 @@ public static class SalesInquiryEndpoints
         bool? useSaleNumber, string? saleNumber,
         bool? useClass, string? classifications,
         bool? modifiedOnly,
+        bool centralScope,
         string? selectedBranch,
         string? selectedCode)
     {
@@ -680,21 +709,23 @@ public static class SalesInquiryEndpoints
             useCustomerName == true && !string.IsNullOrWhiteSpace(customerName) ? customerName : null,
             useSaleNumber == true && long.TryParse(saleNumber, out var saleNo) ? saleNo : null,
             useClass == true ? SalesInquiryLocal.SplitClasses(classifications) : [],
-            modifiedOnly == true);
+            modifiedOnly == true,
+            centralScope ? null : context.BranchId);
     }
 
-    private static async Task<(int Total, decimal Sales, decimal? Earn)> LegacySummariesAsync(SqlConnection connection, (string Where, List<SqlParameter> Parameters) filter, bool seeEarns, CancellationToken cancellationToken)
+    private static async Task<(int Total, decimal Sales, decimal? Earn, DateOnly? Newest)> LegacySummariesAsync(SqlConnection connection, (string Where, List<SqlParameter> Parameters) filter, bool seeEarns, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
-            "SELECT COUNT(*), COALESCE(SUM(legacyLine.LineTotal), 0), SUM(legacyLine.LineProfit) " + LegacySalesInquiry.From + filter.Where,
+            "SELECT COUNT(*), COALESCE(SUM(legacyLine.LineTotal), 0), SUM(legacyLine.LineProfit), MAX(legacyLine.SaleDate) " + LegacySalesInquiry.From + filter.Where,
             connection)
         {
             CommandTimeout = 120,
         };
         foreach (var parameter in Clone(filter.Parameters)) command.Parameters.Add(parameter);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        if (!await reader.ReadAsync(cancellationToken)) return (0, 0m, null);
-        return (reader.GetInt32(0), reader.GetDecimal(1), seeEarns && !reader.IsDBNull(2) ? reader.GetDecimal(2) : null);
+        if (!await reader.ReadAsync(cancellationToken)) return (0, 0m, null, null);
+        return (reader.GetInt32(0), reader.GetDecimal(1), seeEarns && !reader.IsDBNull(2) ? reader.GetDecimal(2) : null,
+            reader.IsDBNull(3) ? null : DateOnly.FromDateTime(reader.GetDateTime(3)));
     }
 
     private static async Task<List<InquiryLine>> LegacyLinesAsync(SqlConnection connection, (string Where, List<SqlParameter> Parameters) filter, bool seeEarns, int skip, int take, CancellationToken cancellationToken)
@@ -706,7 +737,7 @@ public static class SalesInquiryEndpoints
                    legacyLine.UnitCost, legacyLine.LineTotal, legacyLine.LineCost, legacyLine.LineProfit,
                    COALESCE(legacy.SoldAtLocal, DATEADD(second, COALESCE(DATEDIFF(second, CAST('00:00:00' AS time(0)), legacyLine.SaleTime), 0), CAST(legacyLine.SaleDate AS datetime2(0)))) AS SoldAt,
                    COALESCE(customer.Name, legacy.CustomerName) AS CustomerName, COALESCE(customer.CustomerNumber, legacy.CustomerPhone) AS CustomerNumber,
-                   COALESCE(cashier.DisplayName, legacy.CashierName, N'') AS CashierName, COALESCE(legacy.LegacyPOSNumber, 0) AS StationNumber, CAST(COALESCE(legacyLine.IsModified, 0) AS int) AS PriceModified,
+                   COALESCE(cashier.DisplayName, legacy.CashierName, N'') AS CashierName, COALESCE(legacy.LegacyPOSNumber, 0) AS StationNumber, CAST(COALESCE(legacyLine.IsModified, 0) AS int) AS PriceModified, legacy.LegacyInvoiceID,
                    ROW_NUMBER() OVER (ORDER BY legacyLine.SaleDate DESC, legacyLine.SaleTime DESC, legacy.LegacyOrderID DESC, legacyLine.LegacySalesSerial) AS RowNum
             """ + "\n" + LegacySalesInquiry.From + filter.Where), connection)
         {
@@ -724,7 +755,7 @@ public static class SalesInquiryEndpoints
             var executed = reader.GetDecimal(6);
             lines.Add(new InquiryLine
             {
-                saleId = Guid.Empty,
+                saleId = LegacySalesInquiry.SaleId(reader.GetInt64(17)),
                 legacy = true,
                 saleNumber = reader.GetInt32(0),
                 itemNumber = reader.GetString(1),
