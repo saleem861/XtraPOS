@@ -255,14 +255,20 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
         setStart(0);
         setNotice({ id: Date.now(), title: status === "Window" ? "فُتحت نافذة الطباعة" : "أُرسلت إلى الطابعة", detail: labelsText(count) });
       }
-      try {
+      // الحفظ في السجل لا يُبقي رسالة الانتظار على الشاشة.
+      void (async () => {
+        const final = await answer.later;
+        if (final && !final.ok) {
+          status = "Failed";
+          problem = final.message || "تعذر الإرسال إلى الطابعة.";
+          setNotice(null);
+          setError(`لم تُطبع: ${problem}`);
+        }
         await inBackground(() => client.saveJob({
           jobId, status, statusNote: problem, paperName: `${paper.name} · ${paperNote(paper)}`, printerName: usedPrinter,
           lines: list.map((row) => ({ itemId: row.itemId, itemNumber: row.itemNumber, itemName: row.itemName, details: row.details || null, count: row.count })),
         }));
-      } catch {
-        if (!problem) setError("أُرسلت الملصقات، لكن لم تُحفظ في سجل الطباعة.");
-      }
+      })().catch(() => { if (!problem) setError("أُرسلت الملصقات، لكن لم تُحفظ في سجل الطباعة."); });
     } finally {
       setBusy("");
       window.setTimeout(() => { sending.current = false; }, 800);

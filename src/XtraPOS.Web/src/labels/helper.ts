@@ -13,6 +13,8 @@ import { readLabelSettings, saveLabelSettings } from "./settings";
 const KEY = "vellpos.labels.helper.v1";
 const PENDING = "vellpos.labels.helper.pending";
 const POLL_MS = 700;
+/** اتصال معلّق لا يوقف المتابعة: يُترك ويُسأل من جديد. */
+const ANSWER_MS = 4000;
 const TAKE_MS = 60_000;
 const PRINT_MS = 120_000;
 const SETUP_MS = 9 * 60_000;
@@ -53,15 +55,15 @@ function openLink(ticket: string) {
   document.body.appendChild(frame);
 }
 
-async function follow(ticket: string, takeMs: number, stopped?: () => boolean): Promise<TicketResult | "untaken" | "silent"> {
+async function follow(ticket: string, takeMs: number, stopped?: () => boolean, onTaken?: () => void): Promise<TicketResult | "untaken" | "silent"> {
   const start = Date.now();
   let takenAt = 0;
   for (;;) {
     await new Promise((resolve) => window.setTimeout(resolve, POLL_MS));
-    const answer = await inBackground(() => fetch(`/api/labels/tickets/${ticket}/state`)).then((response) => response.ok ? response.json() as Promise<TicketState> : null).catch(() => null);
+    const answer = await inBackground(() => fetch(`/api/labels/tickets/${ticket}/state`, { signal: AbortSignal.timeout(ANSWER_MS) })).then((response) => response.ok ? response.json() as Promise<TicketState> : null).catch(() => null);
     if (answer?.state === "done" && answer.result) { keep(answer.result.printers); return answer.result; }
     if (answer?.state === "gone") return takenAt ? "silent" : "untaken";
-    if (answer?.state === "taken") takenAt ||= Date.now();
+    if (answer?.state === "taken" && !takenAt) { takenAt = Date.now(); onTaken?.(); }
     if (takenAt ? Date.now() - takenAt > PRINT_MS : stopped?.() || Date.now() - start > takeMs) {
       if (takenAt) return "silent";
       const cancel = await fetch(`/api/labels/tickets/${ticket}/cancel`, { method: "POST" }).then((response) => response.json() as Promise<{ cancelled: boolean }>).catch(() => null);
@@ -71,6 +73,8 @@ async function follow(ticket: string, takeMs: number, stopped?: () => boolean): 
   }
 }
 
+const UNTAKEN = "لم تعمل أداة طباعة الباركود. إن سألك المتصفح فاضغط «فتح»، وإن لم يسألك ففعّل طباعة الباركود من جديد.";
+const SENT: DirectPrintResult = { ok: true, message: "", unsupported: false };
 const failed = (message: string): DirectPrintResult => ({ ok: false, message, unsupported: false });
 
 async function run(session: DeviceSession, body: unknown): Promise<DirectPrintResult> {
@@ -78,7 +82,7 @@ async function run(session: DeviceSession, body: unknown): Promise<DirectPrintRe
     const ticket = await issue(session, body);
     openLink(ticket);
     const answer = await follow(ticket, TAKE_MS);
-    if (answer === "untaken") return failed("لم تعمل أداة طباعة الباركود. إن سألك المتصفح فاضغط «فتح»، وإن لم يسألك ففعّل طباعة الباركود من جديد.");
+    if (answer === "untaken") return failed(UNTAKEN);
     if (answer === "silent") return failed("بدأت الطباعة ولم يصل جواب الطابعة. تأكد من الملصقات قبل أن تعيد الطباعة.");
     return { ok: answer.ok, message: answer.message ?? "", unsupported: false };
   } catch (cause) {
@@ -86,7 +90,28 @@ async function run(session: DeviceSession, body: unknown): Promise<DirectPrintRe
   }
 }
 
-export const printWithHelper = (session: DeviceSession, request: unknown) => run(session, { kind: "print", job: request });
+/**
+ * الشاشة لا تنتظر انتهاء الورق: متى أخذت الأداة الملصقات تُعدّ مُرسلة، ويصل الجواب النهائي في later
+ * (المالك 31 ديسمبر 2026: طبعت والرسالة بقيت على الشاشة وقتاً طويلاً).
+ */
+export async function printWithHelper(session: DeviceSession, request: unknown): Promise<DirectPrintResult> {
+  try {
+    const ticket = await issue(session, { kind: "print", job: request });
+    openLink(ticket);
+    return await new Promise<DirectPrintResult>((resolve, reject) => {
+      let taken = false;
+      const later: Promise<DirectPrintResult> = follow(ticket, TAKE_MS, undefined, () => { taken = true; resolve({ ...SENT, later }); }).then((answer): DirectPrintResult => {
+        if (answer === "untaken") return failed(UNTAKEN);
+        // أخذت الملصقات ولم يصل جوابها: الورق أمام المستخدم، فلا نقول له إنها فشلت.
+        if (answer === "silent") return SENT;
+        return { ok: answer.ok, message: answer.message ?? "", unsupported: false };
+      });
+      later.then((answer) => { if (!taken) resolve(answer); }, reject);
+    });
+  } catch (cause) {
+    return failed(cause instanceof Error ? cause.message : "تعذر الإرسال إلى الطابعة.");
+  }
+}
 
 /** يعيد قراءة طابعات الكمبيوتر عبر الأداة المفعّلة. */
 export const readHelperPrinters = (session: DeviceSession) => run(session, { kind: "printers" });
