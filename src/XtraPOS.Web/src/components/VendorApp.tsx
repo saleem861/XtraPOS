@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import QRCode from "qrcode";
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
 import {
@@ -70,7 +71,7 @@ function dateText(value: string | null): string {
  * صفحة البائع (المسار 1): دخول البائع، إصدار ترخيص (مركزي أو مستقل) يظهر رمزه مرة واحدة،
  * الحدود والانتهاء، الإيقاف والاستئناف، وسجل الأحداث.
  */
-export function VendorApp() {
+export function VendorApp({ navigate = (url: string) => window.location.assign(url) }: { navigate?: (url: string) => void }) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [username, setUsername] = useState("");
   const [error, setError] = useState("");
@@ -104,6 +105,14 @@ export function VendorApp() {
     setView(next);
   };
 
+  // «رجوع» (المالك 31 ديسمبر 2026): الصفحة تُفتح داخل التطبيق بلا شريط متصفح. من نموذج الترخيص إلى القائمة، ومن غيره إلى التطبيق.
+  const inForm = view.kind === "new" || view.kind === "issued" || view.kind === "edit";
+  const back = (
+    <button type="button" className="ghost-button vendor-back" onClick={() => (inForm ? go({ kind: "licenses" }) : navigate("/"))}>
+      <ArrowLeft aria-hidden="true" />رجوع
+    </button>
+  );
+
   if (view.kind === "loading") {
     return <main className="vendor-page" dir="rtl"><p className="form-notice">جاري التحميل…</p></main>;
   }
@@ -111,6 +120,7 @@ export function VendorApp() {
   if (view.kind === "login") {
     return (
       <main className="vendor-page" dir="rtl">
+        <header className="vendor-bar"><h1>VellPOS — البائع</h1>{back}</header>
         <VendorLogin
           initialError={error}
           onDone={(name) => {
@@ -146,6 +156,7 @@ export function VendorApp() {
             خروج ({username})
           </button>
         </nav>
+        {back}
       </header>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {view.kind === "licenses" ? (

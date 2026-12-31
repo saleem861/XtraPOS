@@ -37,6 +37,31 @@ const license = {
 };
 
 describe("VendorApp", () => {
+  it("goes back from a form to the licenses, and from the licenses to the app", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => (
+      String(input) === "/api/vendor/me" ? reply(200, { username: "saleem" }) : reply(200, [license])
+    )));
+    const navigate = vi.fn();
+    render(<VendorApp navigate={navigate} />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "ترخيص جديد" }));
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(await screen.findByText("شركة الوحدة")).toBeTruthy();
+    expect(navigate).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(navigate).toHaveBeenCalledWith("/");
+  });
+
+  it("offers the way back on the sign-in page too", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => reply(401, { message: "يرجى تسجيل دخول البائع." })));
+    const navigate = vi.fn();
+    render(<VendorApp navigate={navigate} />);
+    await screen.findByRole("heading", { name: "دخول البائع" });
+    await userEvent.click(screen.getByRole("button", { name: "رجوع" }));
+    expect(navigate).toHaveBeenCalledWith("/");
+  });
+
   it("asks the vendor to sign in, then lists licenses", async () => {
     let signedIn = false;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
