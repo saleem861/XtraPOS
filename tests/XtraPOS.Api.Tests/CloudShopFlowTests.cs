@@ -189,6 +189,25 @@ public class CloudShopFlowTests
             Assert.False((await AccountAsync(app, shopId)).Shop.Cancelled);
             Assert.Equal(HttpStatusCode.NotFound, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows" })).Status);
             Assert.Equal(HttpStatusCode.OK, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = otherId })).Status);
+
+            // شركة قديمة ليست محلاً سحابياً: تظهر لصاحب الرقم مع محلاته. الحاسوب لصاحبها وحده، والبيع يفتح بلا كلمة مرور.
+            await ExecuteAsync(sa, Platform, $"DELETE FROM dbo.CloudOrders WHERE AccountID = '{otherId}'; DELETE FROM dbo.CloudAccounts WHERE AccountID = '{otherId}';");
+            var old = Assert.Single((await ReadAsync(http, phone.Id)).GetProperty("staffOf").EnumerateArray());
+            Assert.Equal(("معرض النور", false), (old.GetProperty("shopName").GetString(), old.GetProperty("owner").GetBoolean()));
+            var companyId = old.GetProperty("shopId").GetGuid();
+            Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId })).Status);
+            await ExecuteAsync(sa, Platform, $"INSERT INTO dbo.CompanyOwners (CompanyID, Phone) VALUES ('{companyId}', N'0{Owner[3..]}');");
+            Assert.True(Assert.Single((await ReadAsync(http, phone.Id)).GetProperty("staffOf").EnumerateArray()).GetProperty("owner").GetBoolean());
+            var hall = Assert.Single((await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId })).Body.GetProperty("branches").EnumerateArray());
+            var hallPc = await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId, branchId = hall.GetProperty("branchId").GetGuid() });
+            Assert.Equal("Admin", Assert.Single(hallPc.Body.GetProperty("user").GetProperty("roles").EnumerateArray()).GetProperty("roleCode").GetString());
+
+            // هاتف صاحب الشركة: يعود وحده إلى نقطته المسماة له، برقمها، بلا سؤال عن الفرع.
+            await ExecuteAsync(sa, otherDatabase, "UPDATE dbo.CentralMobileDevices SET Platform = N'Android', DeviceName = N'موبايل د.';");
+            await ExecuteAsync(sa, Platform, "UPDATE dbo.CompanyOwners SET PointNumber = 1;");
+            var own = await EnterAsync(http, Owner);
+            var ownPhone = (await PostAsync(http, $"/api/cloud/entries/{own.Id}/open", new { platform = "Android", shopId = companyId })).Body.GetProperty("session");
+            Assert.Equal("موبايل د.", ownPhone.GetProperty("deviceName").GetString());
         }
         finally
         {

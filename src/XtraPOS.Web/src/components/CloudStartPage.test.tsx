@@ -100,6 +100,31 @@ describe("CloudStartPage", () => {
     expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "windows", shopId: "s9" });
   });
 
+  it("lists the owner's older company beside the cloud shops and returns to its point on this device", async () => {
+    const sent = serve({
+      "/api/cloud/entries/e1": { status: "Verified", shopId: null, shop: null, shops: [{ shopId: "s1", shop }], staffOf: [{ shopId: "c9", shopName: "شركة ألف", owner: true }] },
+      "/api/cloud/entries/e1/open": { session: { ...session, deviceId: "d17", deviceToken: "t17", businessId: "s9" }, user: { userId: "u1", roles: [] } },
+    });
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify(session));
+    const navigate = vi.fn();
+    const first = render(<CloudStartPage mobile="android" navigate={navigate} />);
+    expect(await screen.findByRole("button", { name: /بقالة النور/ })).toBeTruthy();
+    const company = screen.getByRole("button", { name: /شركة ألف/ });
+    expect(company.textContent).toContain("شركتك");
+    await userEvent.click(company);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
+    expect(sent["/api/cloud/entries/e1/open"]).toMatchObject({ shopId: "c9" });
+    expect(readFollowerDevice()?.deviceId).toBe("d17");
+    first.unmount();
+    // العودة إلى المحل الأول: برمز نقطته المحفوظة، لا بنقطة جديدة.
+    render(<CloudStartPage mobile="android" navigate={navigate} />);
+    await userEvent.click(await screen.findByRole("button", { name: /بقالة النور/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /افتح|افصله/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+    const opens = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/open"));
+    expect(new Headers(opens[1][1]?.headers).get("X-Device-Id")).toBe("d1");
+  });
+
   it("names an unused branch beside it, without leaving «أين يعمل هذا الجهاز؟»", async () => {
     const active = { ...shop, state: "Active", devices: 2, points: 2 };
     const sent = serve({

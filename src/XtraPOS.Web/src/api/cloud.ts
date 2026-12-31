@@ -71,7 +71,7 @@ export interface CloudView {
   /** كل محلات صاحب الرقم الجاهزة. */
   shops?: CloudOwned[];
   /** محلات سجّل أصحابها هذا الرقم لموظف عندهم. */
-  staffOf?: { shopId: string; shopName: string }[];
+  staffOf?: { shopId: string; shopName: string; /** شركته هو، ليست محلاً سحابياً. */ owner?: boolean }[];
   transferText?: string | null;
   cancelLink?: string | null;
   receiptLink?: string | null;
@@ -199,8 +199,33 @@ export const cloudPoints = (id: string, shopId?: string | null, rename?: { branc
 export const cloudAddAmount = (price: number, added: number, daysLeft: number) =>
   added <= 0 ? 0 : Math.min(price * added, Math.max(1, Math.ceil(price * added * Math.max(1, daysLeft) / 30)));
 
+const devicesKey = "vellpos-shop-devices";
+
+/** نقطة هذا الجهاز في كل محل فُتح عليه: من يتنقل بين محلاته يعود إلى نقطته، ولا تُسجَّل نقطة جديدة كل مرة. */
+function rememberedDevices(): Record<string, DeviceSession | undefined> {
+  try {
+    return JSON.parse(localStorage.getItem(devicesKey) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** يُحفظ الجهاز المفتوح الآن، والجهاز الذي يحل محله. */
+export function rememberShopDevice(shopId: string | null | undefined, session: DeviceSession): void {
+  const before = readFollowerDevice();
+  try {
+    localStorage.setItem(devicesKey, JSON.stringify({
+      ...rememberedDevices(),
+      ...(before?.businessId ? { [before.businessId]: before } : {}),
+      [shopId ?? session.businessId]: session,
+    }));
+  } catch {
+    // بلا تخزين: يُسأل عن الفرع من جديد.
+  }
+}
+
 export function openCloudShop(id: string, body: { platform: string; shopId?: string; branchId?: string; replaceDeviceId?: string }): Promise<CloudOpened> {
-  const linked = readFollowerDevice();
+  const linked = (body.shopId ? rememberedDevices()[body.shopId] : undefined) ?? readFollowerDevice();
   return call(`/api/cloud/entries/${id}/open`, body, linked ? deviceHeaders({ ...linked, follower: true }) : {});
 }
 

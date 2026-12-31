@@ -196,7 +196,7 @@ public static partial class CentralHostEndpoints
         var shops = await cloud.ShopsOfAsync(phone, cancellationToken);
         var ready = shops.Where(shop => shop.CompanyId is not null).ToList();
         // الرقم نفسه قد يكون صاحب محل وموظفاً عند غيره.
-        var staffOf = await cloud.StaffOfAsync(phone, cancellationToken);
+        var staffOf = await cloud.WorkplacesAsync(phone, cancellationToken);
         object[] owned = [.. ready.Select(shop => new
         {
             shopId = shop.AccountId,
@@ -213,7 +213,7 @@ public static partial class CentralHostEndpoints
             shopId = account?.AccountId,
             shop = account?.View,
             shops = owned,
-            staffOf = staffOf.Select(item => new { shopId = item.Account.AccountId, shopName = item.Account.View.ShopName }).ToArray(),
+            staffOf = staffOf.Select(item => new { shopId = item.ShopId, shopName = item.ShopName, owner = item.Owner }).ToArray(),
             transferText = await cloud.TransferTextAsync(cancellationToken),
         };
     }
@@ -254,19 +254,30 @@ public static partial class CentralHostEndpoints
     private static Task<IResult> OpenCloudShopAsync(Guid id, CloudOpenBody? body, HttpContext http, CentralHostIdentity identity, CompanyCentralResolver companies, CloudService cloud, CloudReplies replies, CancellationToken cancellationToken) =>
         CloudEntryAsync(id, http, async (phone, e164) =>
         {
-            var (account, userId) = Chosen(await cloud.ShopsOfAsync(phone, cancellationToken), body?.ShopId) is { } own
-                ? (own, own.OwnerUserId)
+            var place = Chosen(await cloud.ShopsOfAsync(phone, cancellationToken), body?.ShopId) is { } own
+                ? own.CompanyId is Guid ownCompany ? new CloudWorkplace(own.AccountId, ownCompany, own.View.ShopName, own.OwnerUserId, true, own) : null
                 : body?.ShopId is Guid shopId
-                    ? (await cloud.StaffOfAsync(phone, cancellationToken)).FirstOrDefault(item => item.Account.AccountId == shopId)
-                    : default;
-            if (account is not { CompanyId: { } companyId }) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
-            var staff = userId != account.OwnerUserId;
-            var company = await companies.ForCompanyAsync(companyId, cancellationToken);
-            await cloud.SyncPointsAsync(account, cancellationToken);
+                    ? (await cloud.WorkplacesAsync(phone, cancellationToken)).FirstOrDefault(item => item.ShopId == shopId)
+                    : null;
+            if (place is null) return Problem("لا يوجد محل لهذا الرقم.", StatusCodes.Status404NotFound);
+            var userId = place.UserId;
+            var staff = !place.Owner;
+            // شركة قديمة: رسالة الموظف تربط الموبايل فقط، كما في ربطها من شاشتها؛ والحاسوب لصاحبها.
+            if (place.Account is null && staff && CentralHostRules.IsComputer(CentralHostRules.NormalizePlatform(body?.Platform)))
+            {
+                return Problem("ربط الحاسوب بهذه الشركة لصاحبها. ادخل من هاتفك، أو اطلب منه ربط هذا الحاسوب.", StatusCodes.Status403Forbidden);
+            }
+
+            var company = await companies.ForCompanyAsync(place.CompanyId, cancellationToken);
+            if (place.Account is not null) await cloud.SyncPointsAsync(place.Account, cancellationToken);
             await using var central = new SqlConnection(company.Central.BuildConnectionString(company.Central.DatabaseName));
             await central.OpenAsync(cancellationToken);
             var user = await CentralHostIdentity.ReadUserAsync(central, userId, cancellationToken);
             if (user is null) return Problem("هذا الحساب موقوف في «إدارة المستخدمين».", StatusCodes.Status403Forbidden);
+            if (place.Account is null && staff && user.MustChangePassword)
+            {
+                return Problem("يجب تغيير كلمة المرور أولاً من جهاز الفرع، ثم الدخول من الموبايل.", StatusCodes.Status409Conflict);
+            }
 
             var permissions = await CentralHostIdentity.PermissionsAsync(central, userId, cancellationToken);
             var admin = !staff || permissions.Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
@@ -282,6 +293,12 @@ public static partial class CentralHostEndpoints
                 {
                     replaced = (await FollowerRelink.ListAsync(central, branches, userId, staff, cancellationToken)).FirstOrDefault(point => point.DeviceId == replace);
                     if (replaced is null) return Problem(FollowerRelink.TakenBack, StatusCodes.Status409Conflict);
+                }
+                else if (place.PointNumber is int ownPoint && !CentralHostRules.IsComputer(platform)
+                    && (await FollowerRelink.ListAsync(central, branches, userId, false, cancellationToken)).FirstOrDefault(point => point.PosNumber == ownPoint && !point.Computer) is { } ownPhone)
+                {
+                    // «اذا اخترت عالم المدخن بختار تلقائي موبايل د.» (المالك 31 ديسمبر 2026).
+                    replaced = ownPhone;
                 }
                 else
                 {
@@ -305,7 +322,7 @@ public static partial class CentralHostEndpoints
                     var unused = await UnusedBranchesAsync(central, cancellationToken);
                     return Results.Ok(new
                     {
-                        canRename = !staff,
+                        canRename = !staff && place.Account is not null,
                         branches = branches.Select(item => new { branchId = item.BranchId, branchName = item.BranchName, isNew = unused.Contains(item.BranchId) }).ToArray(),
                     });
                 }
@@ -338,7 +355,7 @@ public static partial class CentralHostEndpoints
             await identity.SignInAsync(http, user, device);
             await CentralHostIdentity.RecordLoginAsync(central, device.DeviceId, user.UserId, cancellationToken);
             // من فُتح محله من جهاز لا يعرفه يعلم بذلك فوراً.
-            if (!staff) replies.Add(new CloudReply(e164, $"{account.View.ShopName} مفتوح الآن على «{device.DeviceName}». إن لم تكن أنت، أوقفه من «أجهزة الشركة»."));
+            if (!staff) replies.Add(new CloudReply(e164, $"{place.ShopName} مفتوح الآن على «{device.DeviceName}». إن لم تكن أنت، أوقفه من «أجهزة الشركة»."));
             return Results.Ok(new { session = SessionView(device, token), user = await CentralHostIdentity.ProfileAsync(central, user, device, permissions, cancellationToken) });
         });
 
