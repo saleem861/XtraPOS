@@ -235,20 +235,6 @@ function appendMoney(current: string, digit: string, fresh = false): string {
   return next.replace(/^0+(?=\d)/, "");
 }
 
-const ARABIC_KEY_ROWS = [
-  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-  ["ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج"],
-  ["ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"],
-  ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"],
-];
-
-const ENGLISH_KEY_ROWS = [
-  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-  ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
-  ["z", "x", "c", "v", "b", "n", "m"],
-];
-
 export function customerSyncLabel(state: string | null): string {
   switch (state) {
     case "Current": return "محدث";
@@ -454,7 +440,6 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   const [search, setSearch] = useState("");
   const [searchDone, setSearchDone] = useState(false);
   const [selectedResult, setSelectedResult] = useState(-1);
-  const [searchLang, setSearchLang] = useState<"ar" | "en">("ar");
   const [results, setResults] = useState<ItemListItem[]>([]);
   const [visibleResults, setVisibleResults] = useState(POS_SEARCH_PAGE_SIZE);
   const [searchPage, setSearchPage] = useState(1);
@@ -1135,31 +1120,6 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
     setSearchPage(1);
     setSearchTotal(0);
     focusEntry();
-  }
-
-  function placeSearchCaret(next: string, caret: number) {
-    setSearch(next);
-    requestAnimationFrame(() => {
-      const input = searchInputRef.current;
-      input?.focus({ preventScroll: true });
-      input?.setSelectionRange(caret, caret);
-    });
-  }
-
-  function writeSearch(value: string) {
-    const input = searchInputRef.current;
-    const start = input?.selectionStart ?? search.length;
-    const end = input?.selectionEnd ?? search.length;
-    placeSearchCaret(search.slice(0, start) + value + search.slice(end), start + value.length);
-  }
-
-  function backspaceSearch() {
-    const input = searchInputRef.current;
-    const start = input?.selectionStart ?? search.length;
-    const end = input?.selectionEnd ?? search.length;
-    if (start !== end) placeSearchCaret(search.slice(0, start) + search.slice(end), start);
-    else if (start > 0) placeSearchCaret(search.slice(0, start - 1) + search.slice(end), start - 1);
-    else searchInputRef.current?.focus({ preventScroll: true });
   }
 
   function toggleSearchSort(column: SearchSortColumn) {
@@ -2964,30 +2924,8 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
               </div>
             </div>
             {desktopKeyboard && keyboardOpen ? (
-              <div className="pos-search-keys">
-                <div className="pos-search-letters">
-                  {(searchLang === "ar" ? ARABIC_KEY_ROWS : ENGLISH_KEY_ROWS).map((row) => (
-                    <div key={row.join("")} style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>
-                      {row.map((key) => (
-                        <button key={key} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => writeSearch(key)}>{key}</button>
-                      ))}
-                    </div>
-                  ))}
-                  <div className="is-actions">
-                    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setSearchLang(searchLang === "ar" ? "en" : "ar")}>{searchLang === "ar" ? "EN" : "AR"}</button>
-                    <button type="button" className="is-space" onMouseDown={(event) => event.preventDefault()} onClick={() => writeSearch(" ")}>مسافة</button>
-                    <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={backspaceSearch}>BS</button>
-                    <button type="button" className="is-enter" aria-label="تنفيذ البحث" onMouseDown={(event) => event.preventDefault()} onClick={() => void searchItems(1)}>إدخال</button>
-                  </div>
-                </div>
-                <div className="pos-search-num" dir="ltr">
-                  <button type="button" className="is-del" onMouseDown={(event) => event.preventDefault()} onClick={() => placeSearchCaret("", 0)}>Del</button>
-                  <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={backspaceSearch}>BS</button>
-                  {["7", "8", "9", "4", "5", "6", "1", "2", "3", "0"].map((key) => (
-                    <button key={key} type="button" className={key === "0" ? "is-wide" : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => writeSearch(key)}>{key}</button>
-                  ))}
-                  <button type="button" className="is-enter" onMouseDown={(event) => event.preventDefault()} onClick={() => void searchItems(1)}>Enter</button>
-                </div>
+              <div className="pos-search-keys" onMouseDown={() => searchInputRef.current?.focus({ preventScroll: true })}>
+                <FullKeyboard onEnter={() => void searchItems(1)} />
               </div>
             ) : null}
             <div className="pos-search-foot">
