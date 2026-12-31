@@ -192,11 +192,14 @@ public sealed class CloudService(
     private async Task<IReadOnlyList<CloudWorkplace>> CompaniesOfAsync(string phone, CancellationToken cancellationToken)
     {
         var cloud = new HashSet<Guid>();
+        var names = new Dictionary<Guid, string>();
         await using (var connection = await platform.OpenAsync(cancellationToken))
         {
-            await using var command = Command(connection, null, "SELECT CompanyID FROM dbo.CloudAccounts WHERE CompanyID IS NOT NULL;");
+            await using var command = Command(connection, null, "SELECT CompanyID FROM dbo.CloudAccounts WHERE CompanyID IS NOT NULL; SELECT CompanyID, DisplayName FROM dbo.Companies WHERE DisplayName <> N'';");
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken)) cloud.Add(reader.GetGuid(0));
+            await reader.NextResultAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) names[reader.GetGuid(0)] = reader.GetString(1);
         }
 
         var others = (await companies.CentralCompaniesAsync(cancellationToken)).Where(company => !cloud.Contains(company.CompanyId)).ToList();
@@ -213,9 +216,8 @@ public sealed class CloudService(
                 if (await XtraPOS.Api.CentralHost.StaffPhones.FindAsync(central, phone, token) is not Guid userId) return;
                 var owner = owned.TryGetValue(company.CompanyId, out var point)
                     && (await XtraPOS.Api.CentralHost.CentralHostIdentity.PermissionsAsync(central, userId, token)).Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
-                await using var name = new SqlCommand("SELECT TOP (1) COALESCE(NULLIF(BusinessDisplayName, N''), BusinessName) FROM dbo.Businesses WHERE IsActive = 1 ORDER BY CreatedAt;", central);
                 found.Add(new CloudWorkplace(
-                    company.CompanyId, company.CompanyId, await name.ExecuteScalarAsync(token) as string ?? company.CompanyName, userId, owner, null, owner ? point : null));
+                    company.CompanyId, company.CompanyId, names.GetValueOrDefault(company.CompanyId) ?? company.CompanyName, userId, owner, null, owner ? point : null));
             }
             catch (SqlException exception)
             {

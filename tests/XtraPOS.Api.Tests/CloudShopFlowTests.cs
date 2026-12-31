@@ -197,7 +197,9 @@ public class CloudShopFlowTests
             var companyId = old.GetProperty("shopId").GetGuid();
             Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId })).Status);
             await ExecuteAsync(sa, Platform, $"INSERT INTO dbo.CompanyOwners (CompanyID, Phone) VALUES ('{companyId}', N'0{Owner[3..]}');");
-            Assert.True(Assert.Single((await ReadAsync(http, phone.Id)).GetProperty("staffOf").EnumerateArray()).GetProperty("owner").GetBoolean());
+            await ExecuteAsync(sa, Platform, $"UPDATE dbo.Companies SET DisplayName = N'اسم الصاحب' WHERE CompanyID = '{companyId}';");
+            var mineNow = Assert.Single((await ReadAsync(http, phone.Id)).GetProperty("staffOf").EnumerateArray());
+            Assert.Equal(("اسم الصاحب", true), (mineNow.GetProperty("shopName").GetString(), mineNow.GetProperty("owner").GetBoolean()));
             var hall = Assert.Single((await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId })).Body.GetProperty("branches").EnumerateArray());
             var hallPc = await PostAsync(http, $"/api/cloud/entries/{phone.Id}/open", new { platform = "Windows", shopId = companyId, branchId = hall.GetProperty("branchId").GetGuid() });
             Assert.Equal("Admin", Assert.Single(hallPc.Body.GetProperty("user").GetProperty("roles").EnumerateArray()).GetProperty("roleCode").GetString());
