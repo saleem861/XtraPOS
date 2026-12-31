@@ -6,7 +6,7 @@ import { inBackground } from "./waitingActivity";
 /** يُحدَّث المؤشران كل 5 دقائق، وبعد كل بيعة (refreshKey) بعد مهلة قصيرة. */
 const REFRESH_MS = 5 * 60 * 1000;
 const AFTER_SALE_MS = 15 * 1000;
-/** مدة حركة الإبرة والقوس والرقم. */
+/** مدة حركة الشريط والرقم. */
 const ANIMATION_MS = 1200;
 
 const money = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
@@ -30,19 +30,6 @@ export function growthTone(percent: number | null): "up" | "near" | "down" | "no
 
 export function growthText(percent: number | null) {
   return percent === null ? "—" : `${percent}%`;
-}
-
-/** نقطة على نصف الدائرة: 0% يسار، 100% يمين؛ ما زاد على 100% يقف عند الطرف ويظهر رقمه. */
-function point(percent: number, radius: number) {
-  const clamped = Math.max(0, Math.min(100, percent));
-  const angle = Math.PI * (1 - clamped / 100);
-  return { x: 60 + radius * Math.cos(angle), y: 60 - radius * Math.sin(angle) };
-}
-
-function arc(from: number, to: number, radius: number) {
-  const a = point(from, radius);
-  const b = point(to, radius);
-  return `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${radius} ${radius} 0 0 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}`;
 }
 
 /** يعدّ الرقم من القيمة السابقة إلى الجديدة خلال مدة الحركة (يتوقف إن طلب النظام تقليل الحركة). */
@@ -79,17 +66,16 @@ export function targetPercent(gauge: Pick<GrowthGauge, "actual" | "baselineFull"
 }
 
 /**
- * العقرب والرقم = ما تحقق من هدف اليوم كاملاً (أو الوردية كاملة)، كما في النظام القديم، فيختلف مؤشر اليوم عن مؤشر الوردية.
+ * الشريط والرقم = ما تحقق من هدف اليوم كاملاً (أو الوردية كاملة)، كما في النظام القديم، فيختلف مؤشر اليوم عن مؤشر الوردية.
  * اللون = الوتيرة مقابل أيام المقارنة حتى نفس الساعة: أخضر إن سبقناها، أصفر قريب، أحمر متأخر.
  */
 function Gauge({ gauge, title, target, note }: { gauge: GrowthGauge; title: string; target: string; note: string }) {
   const percent = targetPercent(gauge);
   const pace = achievementPercent(gauge);
   const tone = growthTone(pace);
-  // العقرب والقوس بمقدار النسبة: يتحركان من الصفر إليها عند الظهور، ومن القديمة إلى الجديدة عند كل تحديث.
+  // الشريط بمقدار النسبة (يقف عند 100% ويظهر الرقم الأكبر): يتحرك من الصفر إليها عند الظهور، ومن القديمة إلى الجديدة عند كل تحديث.
   const moving = useAnimatedNumber(Math.max(0, Math.min(100, percent ?? 0)));
   const shown = useAnimatedNumber(percent ?? 0);
-  const needle = point(moving, 40);
   return (
     <div
       className={`pos-growth-gauge is-${tone}`}
@@ -97,28 +83,27 @@ function Gauge({ gauge, title, target, note }: { gauge: GrowthGauge; title: stri
       aria-label={`${title}: ${growthText(percent)}`}
       title={[title, percent === null ? "" : target, pace === null ? "" : `حتى هذه الساعة: ${pace}% من المعتاد`, note].filter(Boolean).join("\n")}
     >
-      <span className="pos-growth-title">{title}</span>
-      <svg viewBox="0 0 120 68" aria-hidden="true">
-        <path className="pos-growth-track" d={arc(0, 100, 48)} />
-        {percent !== null && moving >= 0.5 ? <path className="pos-growth-fill" d={arc(0, moving, 48)} /> : null}
-        {percent !== null ? <line className="pos-growth-needle" x1="60" y1="60" x2={needle.x.toFixed(2)} y2={needle.y.toFixed(2)} /> : null}
-        <circle className="pos-growth-hub" cx="60" cy="60" r="4" />
-      </svg>
-      <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
-      {percent === null ? (
-        <small>لا مبيعات سابقة</small>
-      ) : (
-        <small>
-          <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
-        </small>
-      )}
+      <span className="pos-growth-head">
+        <span className="pos-growth-title">{title}</span>
+        <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
+      </span>
+      <span className="pos-growth-bar">
+        {percent !== null ? <i className="pos-growth-fill" style={{ width: `${moving.toFixed(1)}%` }} aria-hidden="true" /> : null}
+        {percent === null ? (
+          <small>لا مبيعات سابقة</small>
+        ) : (
+          <small>
+            <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
+          </small>
+        )}
+      </span>
     </div>
   );
 }
 
 /**
  * «مؤشر النمو اليومي والوردية» بين أزرار الإجراءات ولوحة الأرقام: مؤشر لليوم كاملاً ومؤشر للوردية الحالية كاملة.
- * بلا عنوان ولا سطر أساس حتى يبقى قصيراً (المالك 30 ديسمبر)؛ التفاصيل في تلميح كل مؤشر.
+ * شريط أفقي بدل شكل الساعة، بلا عنوان ولا سطر أساس حتى يبقى قصيراً (المالك 30 و31 ديسمبر)؛ التفاصيل في تلميح كل مؤشر.
  */
 export function SalesGrowthGauges({ session, config, refreshKey }: {
   session: DeviceSession;
