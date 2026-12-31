@@ -409,59 +409,26 @@ export function UserManagementScreen({ session, onBack }: UserManagementScreenPr
         </div>
       ) : null}
       {message && !panel ? <p className="form-error" role="alert">{message}</p> : null}
-      <div className="user-scroll">
-        <div className="user-table-wrap">
-          <table className="user-table">
-            <thead>
-              <tr>
-                <th>الاسم</th>
-                <th>رقم الموظف</th>
-                <th>اسم المستخدم</th>
-                <th>الدور</th>
-                {pay ? <th>طبيعة العمل</th> : null}
-                <th>الحالة</th>
-                <th>الفروع المسموحة</th>
-                <th>يحتاج تغيير كلمة المرور؟</th>
-                <th>آخر دخول</th>
-                <th>إجراءات</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((user) => (
-                <tr key={user.userId}>
-                  <td>{user.fullName}</td>
-                  <td>{user.employeeNumber || "—"}</td>
-                  <td>{user.username}</td>
-                  <td>{user.roleName || "—"}</td>
-                  {pay ? <td className="staff-pay-cell">{payOf(user.userId)}</td> : null}
-                  <td>{user.isActive ? "فعال" : "غير فعال"}</td>
-                  <td>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</td>
-                  <td>{user.mustChangePassword ? "نعم" : "لا"}</td>
-                  <td>{formatLogin(user.lastLoginAt)}</td>
-                  <td><UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} onPay={openPay} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="user-cards">
-          {users.map((user) => (
-            <article className="user-card" key={user.userId}>
+      {/* المالك 31 ديسمبر 2026: بطاقات متجانبة على كل الأجهزة بدل جدول أزراره فوق بعضها. */}
+      <div className="user-cards">
+        {users.map((user) => (
+          <article className={user.isActive ? "user-card" : "user-card is-off"} key={user.userId}>
+            <header>
               <h2>{user.fullName}</h2>
-              <dl>
-                <div><dt>رقم الموظف</dt><dd>{user.employeeNumber || "—"}</dd></div>
-                <div><dt>اسم المستخدم</dt><dd>{user.username}</dd></div>
-                <div><dt>الدور</dt><dd>{user.roleName || "—"}</dd></div>
-                {pay ? <div><dt>طبيعة العمل</dt><dd>{payOf(user.userId)}</dd></div> : null}
-                <div><dt>الحالة</dt><dd>{user.isActive ? "فعال" : "غير فعال"}</dd></div>
-                <div><dt>الفروع المسموحة</dt><dd>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</dd></div>
-                <div><dt>يحتاج تغيير كلمة المرور؟</dt><dd>{user.mustChangePassword ? "نعم" : "لا"}</dd></div>
-                <div><dt>آخر دخول</dt><dd>{formatLogin(user.lastLoginAt)}</dd></div>
-              </dl>
-              <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} onPay={openPay} />
-            </article>
-          ))}
-        </div>
+              <span className={user.isActive ? "user-card-state is-on" : "user-card-state"}>{user.isActive ? "فعال" : "غير فعال"}</span>
+            </header>
+            <dl>
+              <div><dt>الدور</dt><dd>{user.roleName || "—"}</dd></div>
+              <div><dt>رقم الموظف</dt><dd>{user.employeeNumber || "—"}</dd></div>
+              <div><dt>اسم المستخدم</dt><dd>{user.username}</dd></div>
+              {pay ? <div><dt>طبيعة العمل</dt><dd>{payOf(user.userId)}</dd></div> : null}
+              <div><dt>آخر دخول</dt><dd>{formatLogin(user.lastLoginAt)}</dd></div>
+              <div><dt>يحتاج تغيير كلمة المرور؟</dt><dd>{user.mustChangePassword ? "نعم" : "لا"}</dd></div>
+              <div className="user-card-wide"><dt>الفروع المسموحة</dt><dd>{user.branches.map((branch) => branch.branchName).join("، ") || "—"}</dd></div>
+            </dl>
+            <UserActions user={user} canManage={canManage} canReset={canReset} pending={pending} onOpen={openUser} onActive={(item) => void submitActive(item)} onPermissions={(item) => void openPermissions(item)} onPay={openPay} />
+          </article>
+        ))}
       </div>
       {panel ? (
         <UserPanel
@@ -535,7 +502,7 @@ function UserActions({
   onPay?: (user: ManagedUser) => void;
 }) {
   return (
-    <div className="action-row">
+    <div className="user-actions">
       <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "view")}>عرض</button>
       {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "edit")}>تعديل</button> : null}
       {canManage ? (
@@ -543,11 +510,11 @@ function UserActions({
           {user.isActive ? "إيقاف" : "تفعيل"}
         </button>
       ) : null}
-      {canReset ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "reset")}>إعادة تعيين كلمة المرور</button> : null}
       {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "branches")}>إدارة الفروع</button> : null}
       {canManage ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "role")}>إدارة الدور</button> : null}
       <button className="nav-button" type="button" disabled={pending} onClick={() => onPermissions(user)}>صلاحيات</button>
       {onPay ? <button className="nav-button" type="button" disabled={pending} onClick={() => onPay(user)}>طبيعة العمل</button> : null}
+      {canReset ? <button className="nav-button" type="button" disabled={pending} onClick={() => onOpen(user, "reset")}>إعادة تعيين كلمة المرور</button> : null}
     </div>
   );
 }
