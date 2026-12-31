@@ -2313,7 +2313,7 @@ export function PosScreen({ session, user, onBack, initialAction }: PosScreenPro
   return (
     <section className="card pos-screen pos-workspace" data-idle-screen={idleForUpdate ? "pos" : undefined} onPointerDown={onWorkspacePointerDown} onPointerMove={onWorkspacePointerMove} onPointerUp={onWorkspacePointerUp} onPointerCancel={onWorkspacePointerCancel}>
       <SaleAttendanceNotice session={session} userId={user.userId} selling={cart.lines.length > 0} />
-      <div className="pos-desktop-shell">
+      <div className="pos-desktop-shell pos-sale-shell">
       <div className="pos-main-workspace">
       <div className="pos-top">
       {creditOpen || collectOpen || salesOpen || drawerOpen || purchasesOpen || registerOpen || inventoryOpen ? null : <ScreenHeader title={heldOpen ? "استرجاع المسودات المحفوظة" : "نقطة البيع"} badge={heldOpen ? undefined : <span className="topbar-station" title={`النقطة: ${session.stationName || "—"}`}><Store aria-hidden="true" />{session.stationName || "—"}</span>} onBack={heldOpen ? () => { setHeldOpen(false); setHeldGuard(null); } : onBack} />}
