@@ -1,9 +1,9 @@
 import { deviceHeaders } from "../api/client";
 import { inBackground } from "../components/waitingActivity";
-import { cmdFile, saveCmdFile } from "../pos/directPrint";
+import { cmdFile, DIRECT_PRINT_FILE, directPrintFile, saveCmdFile } from "../pos/directPrint";
 import type { DirectPrintResult, LocalPrinter } from "../pos/receiptPrinter";
 import type { DeviceSession } from "../types/setup";
-import { HELPER_SCRIPT } from "./helperScript";
+import { installHelper } from "./helperScript";
 
 /**
  * أداة طباعة الباركود على ويندوز للمحل السحابي: ملف يُفتح مرة واحدة، فيربط الروابط vellpos-labels: بنص صغير على الكمبيوتر.
@@ -12,6 +12,7 @@ import { HELPER_SCRIPT } from "./helperScript";
  */
 export const LABEL_HELPER_FILE = "VellPOS-Barcode-Print.cmd";
 const KEY = "vellpos.labels.helper.v1";
+const PENDING = "vellpos.labels.helper.pending";
 const POLL_MS = 700;
 const TAKE_MS = 60_000;
 const PRINT_MS = 120_000;
@@ -91,6 +92,28 @@ export const printWithHelper = (session: DeviceSession, request: unknown) => run
 /** يعيد قراءة طابعات الكمبيوتر عبر الأداة المفعّلة. */
 export const readHelperPrinters = (session: DeviceSession) => run(session, { kind: "printers" });
 
+/** طابعة الوصولات: تصبح الافتراضية في ويندوز، والوصل المباشر يستعملها دائماً (--use-system-default-printer). */
+export const setReceiptPrinter = (session: DeviceSession, printer: string) => run(session, { kind: "default", printer });
+
+/** ملف «تفعيل الطباعة المباشرة» للوصل. يعيد فتح المتصفح، فتُقرأ الطابعات بعد العودة (resumeSetup). */
+export async function downloadReceiptSetup(session: DeviceSession): Promise<void> {
+  const ticket = await issue(session, { kind: "printers" }).catch(() => "");
+  try { localStorage.setItem(PENDING, ticket); } catch { /* تصفح خاص */ }
+  saveCmdFile(DIRECT_PRINT_FILE, directPrintFile(ticket));
+}
+
+/** true: وصلت الطابعات من ملف الوصل. */
+export async function resumeSetup(): Promise<boolean> {
+  let ticket: string | null = null;
+  try { ticket = localStorage.getItem(PENDING); } catch { /* تصفح خاص */ }
+  if (!ticket) return false;
+  const answer = await inBackground(() => fetch(`/api/labels/tickets/${ticket}/state`)).then((response) => response.ok ? response.json() as Promise<TicketState> : null).catch(() => null);
+  if (answer?.state !== "done" && answer?.state !== "gone") return false;
+  localStorage.removeItem(PENDING);
+  keep(answer.result?.printers);
+  return answer.result?.ok === true;
+}
+
 /** ينزّل ملف التفعيل، وينتظر أن يفتحه المستخدم. true: وصلت طابعات هذا الكمبيوتر. */
 export async function setupHelper(session: DeviceSession, stopped: () => boolean): Promise<boolean> {
   const ticket = await issue(session, { kind: "printers" });
@@ -100,10 +123,9 @@ export async function setupHelper(session: DeviceSession, stopped: () => boolean
 }
 
 export function helperFile(ticket: string, site = window.location.origin): string {
-  return cmdFile(INSTALL.replace("__SCRIPT__", () => HELPER_SCRIPT.trim()).replace("__SITE__", new URL(site).origin).replace("__TICKET__", ticket.replace(/[^A-Za-z0-9]/g, "")));
+  return cmdFile(INSTALL.replace("__HELPER__", () => installHelper(site)).replaceAll("__TICKET__", ticket.replace(/[^A-Za-z0-9]/g, "")));
 }
 
-// اسم التطبيق في سؤال المتصفح يُقرأ من Application، وإلا ظهر اسم برنامج من ويندوز.
 const INSTALL = String.raw`$quiet = $env:VELLPOS_QUIET -eq '1'
 Add-Type -AssemblyName System.Windows.Forms
 function Say($text, $buttons = 'OK') {
@@ -112,22 +134,8 @@ function Say($text, $buttons = 'OK') {
   return [Windows.Forms.MessageBox]::Show($text, 'VellPOS', $buttons, 'Information', 'Button1', $rtl)
 }
 if ((Say 'تفعيل طباعة الباركود على هذا الكمبيوتر. لا يُغلق المتصفح، ولا تتغير طباعة الوصل. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
-$script = @'
-__SCRIPT__
-'@
 try {
-  $folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'VellPOS'
-  [void](New-Item -ItemType Directory -Force -Path $folder)
-  $file = Join-Path $folder 'barcode-print.ps1'
-  [IO.File]::WriteAllText($file, $script, (New-Object Text.UTF8Encoding $true))
-  $root = 'HKCU:\Software\Classes\vellpos-labels'
-  [void](New-Item -Force -Path "$root\shell\open\command")
-  [void](New-Item -Force -Path "$root\Application")
-  Set-Item -Path $root -Value 'URL:VellPOS'
-  Set-ItemProperty -Path $root -Name 'URL Protocol' -Value ''
-  Set-ItemProperty -Path "$root\Application" -Name 'ApplicationName' -Value 'VellPOS'
-  $system = [Environment]::GetFolderPath('System')
-  Set-Item -Path "$root\shell\open\command" -Value ('"{0}\conhost.exe" --headless "{0}\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}" "%1"' -f $system, $file)
+__HELPER__
 } catch { [void](Say "تعذر التفعيل: $($_.Exception.Message)"); exit 1 }
 & ([scriptblock]::Create($script)) 'vellpos-labels:__TICKET__'
 [void](Say 'تم التفعيل. ارجع إلى شاشة الباركود واختر طابعة الباركود.')

@@ -2,7 +2,7 @@
  * النص الذي يعمل على ويندوز عند كل طباعة، ثم يُغلق. يرسم ما يرسمه LabelPrinter.cs في برنامج الفرع وبالأماكن نفسها:
  * عند تعديل أحدهما عدّل الآخر. المقاس يُرسل مع كل طباعة، فلا يحتاج تعريف الطابعة إلى ضبط ورق.
  */
-export const HELPER_SCRIPT = String.raw`param([string]$link)
+const HELPER_SCRIPT = String.raw`param([string]$link)
 $ErrorActionPreference = 'Stop'
 if ($link -notmatch '^vellpos-labels:/*([A-Za-z0-9]{32,64})/?$') { return }
 $url = '__SITE__/api/labels/tickets/' + $Matches[1]
@@ -97,6 +97,13 @@ function DrawPage($g, $job, $page, $left, $top) {
   }
 }
 
+function UsePrinter($name) {
+  # ويندوز لا يبدّلها وحده بعدها إلى آخر طابعة استُعملت.
+  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows' -Name LegacyDefaultPrinterMode -Type DWord -Value 1
+  (New-Object -ComObject WScript.Network).SetDefaultPrinter($name)
+  if ((New-Object Drawing.Printing.PrinterSettings).PrinterName -ne $name) { throw 'لم يقبل ويندوز تغيير الطابعة الافتراضية.' }
+}
+
 function PrintJob($job) {
   $doc = New-Object Drawing.Printing.PrintDocument
   $doc.DocumentName = 'VellPOS labels'
@@ -113,18 +120,23 @@ function PrintJob($job) {
   foreach ($size in $doc.PrinterSettings.PaperSizes) {
     if ([Math]::Abs($size.Width - $w) -le 3 -and [Math]::Abs($size.Height - $h) -le 3) { $paper = $size; break }
   }
-  if (-not $paper) { $paper = New-Object Drawing.Printing.PaperSize 'VellPOS label', $w, $h; $paper.RawKind = 256 }
-  $doc.DefaultPageSettings.PaperSize = $paper
   $doc.DefaultPageSettings.Landscape = [bool]$job.turn
   $doc.DefaultPageSettings.Margins = New-Object Drawing.Printing.Margins 0, 0, 0, 0
-
-  $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings)
-  $probe.PageUnit = 'Millimeter'
-  $seen = $probe.VisibleClipBounds
-  $dpi = $probe.DpiX
-  $probe.Dispose()
+  # تعريفات الطابعات تختلف في رقم الورق المخصّص، فنأخذ أول ما يقبله التعريف بالمقاس الصحيح.
+  $tries = @($paper)
+  if (-not $paper) { $tries = @(0, 256 | ForEach-Object { $custom = New-Object Drawing.Printing.PaperSize 'VellPOS label', $w, $h; $custom.RawKind = $_; $custom }) }
+  $fits = $false
+  foreach ($try in $tries) {
+    $doc.DefaultPageSettings.PaperSize = $try
+    $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings)
+    $probe.PageUnit = 'Millimeter'
+    $seen = $probe.VisibleClipBounds
+    $dpi = $probe.DpiX
+    $probe.Dispose()
+    if ($seen.Height -le $job.pageHeight + 12 -and $seen.Width -ge $job.pageWidth - 20) { $fits = $true; break }
+  }
   # تعريف تجاهل المقاس يمشي ملصقات فارغة بعد كل صف: نتوقف قبل أن يضيع الورق.
-  if ($seen.Height -gt $job.pageHeight + 12 -or $seen.Width -lt $job.pageWidth - 20) {
+  if (-not $fits) {
     throw ('الطابعة لم تقبل مقاس الورق {0}×{1} ملم، ومقاسها الآن {2:0}×{3:0} ملم. عرّف هذا المقاس في تفضيلات الطابعة ثم اطبع.' -f $job.pageWidth, $job.pageHeight, $seen.Width, $seen.Height)
   }
   foreach ($box in $job.boxes) {
@@ -154,6 +166,7 @@ try { $body = $web.DownloadString($url) } catch { return }
 $answer = @{ ok = $true; message = 'أُرسلت إلى الطابعة.'; printer = $null; printers = $null }
 try {
   $ticket = $body | ConvertFrom-Json
+  if ($ticket.kind -eq 'default') { $answer.printer = $ticket.printer; UsePrinter $ticket.printer }
   $default = (New-Object Drawing.Printing.PrinterSettings).PrinterName
   $answer.printers = @([Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { @{ name = "$_"; isDefault = "$_" -eq $default } })
   if ($ticket.kind -eq 'print') { $answer.printer = $ticket.job.printerName; PrintJob $ticket.job }
@@ -164,3 +177,22 @@ try {
 $web.Headers['Content-Type'] = 'application/json; charset=utf-8'
 try { [void]$web.UploadString("$url/result", ($answer | ConvertTo-Json -Depth 5 -Compress)) } catch { }
 `;
+
+/** أوامر تثبيت الأداة داخل ملف التفعيل. اسم التطبيق في سؤال المتصفح يُقرأ من Application، وإلا ظهر اسم برنامج من ويندوز. */
+export const installHelper = (site: string) => INSTALL.replace("__SCRIPT__", () => HELPER_SCRIPT.trim()).replace("__SITE__", new URL(site).origin);
+
+const INSTALL = String.raw`$script = @'
+__SCRIPT__
+'@
+$folder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'VellPOS'
+[void](New-Item -ItemType Directory -Force -Path $folder)
+$file = Join-Path $folder 'barcode-print.ps1'
+[IO.File]::WriteAllText($file, $script, (New-Object Text.UTF8Encoding $true))
+$root = 'HKCU:\Software\Classes\vellpos-labels'
+[void](New-Item -Force -Path "$root\shell\open\command")
+[void](New-Item -Force -Path "$root\Application")
+Set-Item -Path $root -Value 'URL:VellPOS'
+Set-ItemProperty -Path $root -Name 'URL Protocol' -Value ''
+Set-ItemProperty -Path "$root\Application" -Name 'ApplicationName' -Value 'VellPOS'
+$system = [Environment]::GetFolderPath('System')
+Set-Item -Path "$root\shell\open\command" -Value ('"{0}\conhost.exe" --headless "{0}\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}" "%1"' -f $system, $file)`;

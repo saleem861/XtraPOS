@@ -208,13 +208,23 @@ describe("DeviceInitialValuesScreen", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
     const current = point("d1", "فرع نابلس", 1, false, true);
     current.settings = [...current.settings, { key: RECEIPT_PRINTER_ENABLED, label: "", kind: "boolean", value: true, isDefault: false, updatedAtUtc: null, updatedByName: null, source: null }];
-    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve({ ok: true, status: 200, json: async () =>
-      url === "/api/device-settings/points" ? { points: [current], canManageAll: false, notice: null } : { supported: false, message: "x", printers: [] } })));
+    const tickets: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => Promise.resolve({ ok: true, status: 200, json: async () =>
+      url === "/api/device-settings/points" ? { points: [current], canManageAll: false, notice: null }
+        : url === "/api/labels/tickets" ? (tickets.push(JSON.parse(String(init?.body))), { ticket: "AB12" })
+          : url.endsWith("/state") ? { state: "done", result: { ok: true, message: null, printer: null, printers: [{ name: "TSC", isDefault: true }, { name: "Receipt", isDefault: false }] } }
+            : { supported: false, message: "x", printers: [] } })));
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
     await openSection(/^طابعة الوصولات ودرج النقود/);
     await userEvent.click(await screen.findByRole("button", { name: "تفعيل الطباعة المباشرة" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("نزل الملف"));
     expect(click).toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toContain("نزل الملف");
+    window.dispatchEvent(new Event("focus"));
+    await userEvent.selectOptions(await screen.findByLabelText("طابعة الوصولات على هذا الجهاز"), "Receipt");
+    await userEvent.click(screen.getByRole("button", { name: "تثبيت الطابعة" }));
+    await waitFor(() => expect(tickets).toContainEqual({ kind: "default", printer: "Receipt" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("ثُبّتت طابعة الوصولات: Receipt"), { timeout: 3000 });
+    localStorage.clear();
     agent.mockRestore();
     click.mockRestore();
   });

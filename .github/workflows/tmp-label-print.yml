@@ -12,12 +12,22 @@ jobs:
           Start-Process python -ArgumentList 'tmp-ci/server.py' -WindowStyle Hidden; Start-Sleep 2
           $env:VELLPOS_QUIET = '1'
           "== barcode"
+          New-Item -ItemType Directory C:\p | Out-Null
+          Get-PrinterDriver | ForEach-Object { 'have ' + $_.Name }
+          $n = 0
+          foreach ($dr in 'Microsoft PS Class Driver','MS Publisher Color Printer','MS Publisher Imagesetter','Generic / Text Only','Microsoft PCL6 Class Driver','Microsoft XPS Document Writer v4') {
+            try { Add-PrinterDriver -Name $dr -ErrorAction Stop } catch { "no $dr"; continue }
+            $n++; Add-PrinterPort -Name "C:\p\$n.prn"; Add-Printer -Name "Labels$n" -DriverName $dr -PortName "C:\p\$n.prn"; "printer $n = $dr"
+          }
           cmd /c "tmp-ci\setup.cmd"; "setup exit $LASTEXITCODE"
-          (Get-Item 'HKCU:\Software\Classes\vellpos-labels\shell\open\command').GetValue('')
-          $env:VELLPOS_PRINT_FILE = "$pwd\out.pdf"
-          foreach ($t in 'B','C') { Start-Process ('vellpos-labels:' + $t * 48); Start-Sleep 15 }
+          $env:VELLPOS_PRINT_FILE = $null
+          foreach ($t in 'B','C','E') { Start-Process ('vellpos-labels:' + $t * 48); Start-Sleep 12 }
           Get-Content tmp-ci\results.txt -Encoding utf8
-          if (Test-Path out.pdf) { "PDF " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\out.pdf")) } else { 'no pdf' }
+          Get-ChildItem C:\p | ForEach-Object {
+            $_.Name + ' ' + $_.Length
+            $ms = New-Object IO.MemoryStream; $gz = New-Object IO.Compression.GZipStream $ms, ([IO.Compression.CompressionMode]::Compress); $by = [IO.File]::ReadAllBytes($_.FullName); $gz.Write($by, 0, $by.Length); $gz.Close()
+            if ($by.Length) { "FILE $($_.BaseName) " + [Convert]::ToBase64String($ms.ToArray()) }
+          }
           "== receipts"
           $sh = New-Object -ComObject WScript.Shell
           $d = [Environment]::GetFolderPath('Desktop')
