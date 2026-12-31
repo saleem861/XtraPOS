@@ -322,7 +322,6 @@
 
 /* لوحة المفاتيح بعرض جدول الأصناف فقط (الأحرف)، ولوحة الأرقام ثابتة في الشريط الجانبي. */
 .purchase-main > .sales-review-keyboard-toggle { flex: 0 0 32px; border: 1px solid #d5e1ee; border-radius: 10px; }
-.purchase-main > .new-customer-keys { flex: 0 0 auto; height: clamp(190px, 30vh, 280px); border-radius: 12px; }
 .new-customer-keys.is-letters-only { grid-template-columns: minmax(0, 1fr); }
 
 /* أزرار النوافذ بحجم وشكل واحد: عرض متساوٍ وارتفاع واحد، واللون وحده يميّز الرئيسي. */
