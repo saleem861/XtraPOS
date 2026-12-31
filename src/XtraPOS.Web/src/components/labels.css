@@ -71,8 +71,11 @@
 .labels-show { display: flex; flex-wrap: wrap; gap: 0 18px; }
 .labels-show label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 700; cursor: pointer; }
 .labels-show input { width: 22px; height: 22px; margin: 0; accent-color: #0d63d8; }
+.labels-company { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-weight: 700; }
+.labels-company input { flex: 1 1 180px; }
 .labels-printer { display: flex; align-items: center; gap: 10px; font-weight: 700; }
 .labels-printer select,
+.labels-company input,
 .labels-fields select,
 .labels-fields input { box-sizing: border-box; flex: 1 1 auto; width: 100%; min-width: 0; height: 46px; padding: 0 12px; border: 1px solid #c9d7e8; border-radius: 10px; background: #fff; color: #14365c; font: inherit; font-weight: 700; }
 .labels-pin { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #c9d7e8; border-radius: 12px; background: #f4f8fc; }

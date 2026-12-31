@@ -5,7 +5,8 @@ import { addItem } from "./rows";
 import { defaultSettings, readLabelSettings, saveLabelSettings } from "./settings";
 
 const [roll, round, a4] = PRESETS;
-const all = { name: true, details: true, price: true };
+const all = { company: true, name: true, details: true, price: true };
+const shirt = { name: "بلوزة N&C Kids عمر 6-12", details: "", number: "010225003", price: 30 };
 
 describe("باركود Code 128", () => {
   it("encodes digit pairs, single characters, and mixed text with the right checksum", () => {
@@ -50,8 +51,8 @@ describe("ورق الملصقات", () => {
 
   it("keeps every part inside the label, and inside the circle", () => {
     for (const paper of PRESETS) {
-      for (const show of [all, { name: false, details: false, price: false }, { name: true, details: false, price: true }]) {
-        const boxes = labelBoxes(paper, show);
+      for (const show of [all, { company: false, name: false, details: false, price: false }, { company: true, name: true, details: false, price: true }]) {
+        const boxes = labelBoxes(paper, show, [{ ...shirt, details: "أحمر" }], "أزياء شاربل");
         for (const box of boxes) {
           for (const [x, y] of [[box.x, box.y], [box.x + box.w, box.y], [box.x, box.y + box.h], [box.x + box.w, box.y + box.h]]) {
             if (paper.round) expect(Math.hypot(x - 27.5, y - 27.5)).toBeLessThanOrEqual(27.5);
@@ -64,8 +65,8 @@ describe("ورق الملصقات", () => {
   });
 
   it("never squeezes a long number into unreadable bars", () => {
-    expect(labelProblem("01231932", roll, all)).toBeNull();
-    expect(labelProblem("ABCDEFGHIJKLMNOP", roll, all)).toMatch(/طويل/);
+    expect(labelProblem("01231932", labelBoxes(roll, all, [shirt]))).toBeNull();
+    expect(labelProblem("ABCDEFGHIJKLMNOP", labelBoxes(roll, all, [shirt]))).toMatch(/طويل/);
     expect(moduleWidth(code128("01231932"), 47)).toBeCloseTo(3 * 25.4 / 203, 5);
   });
 
@@ -86,7 +87,27 @@ describe("ورق الملصقات", () => {
     const request = agentRequest("job", "", { paper: roll, show: all, labels: [{ name: "صنف", details: "", number: "01231932", price: 5 }], pages: [[0, 0]] });
     expect(request).toMatchObject({ printerName: null, pageWidth: 105, pageHeight: 25, cells: [{ x: 54, y: 0 }, { x: 1, y: 0 }], pages: [[0, 0]] });
     expect(request.labels[0].bars).toBe(code128("01231932"));
-    expect(request.boxes).toEqual(labelBoxes(roll, all));
+    expect(request.boxes).toEqual(labelBoxes(roll, all, request.labels.map((label) => ({ ...label, price: 5 }))));
+  });
+
+  it("puts the company on top and the item name right above the bars", () => {
+    const boxes = labelBoxes(roll, all, [shirt], "أزياء شاربل");
+    expect(boxes.map((box) => box.kind)).toEqual(["company", "name", "bars", "number", "price"]);
+    expect(boxes[1].y + boxes[1].h).toBeCloseTo(boxes[2].y, 1);
+    expect(boxes[1]).toMatchObject({ lines: 1 });
+    expect(boxes[1].h).toBeLessThan(5);
+    expect(labelBoxes(roll, all, [{ ...shirt, name: "اسم صنف طويل جداً ".repeat(4) }])[0]).toMatchObject({ kind: "name", lines: 2 });
+    expect(labelsHtml({ paper: roll, show: all, company: "أزياء شاربل", labels: [shirt], pages: [[0, 0]] })).toContain("أزياء شاربل");
+  });
+
+  it("sends the company to installed tools in a place they already draw", () => {
+    const job = { paper: roll, show: all, company: "أزياء شاربل", labels: [shirt, { ...shirt, details: "أحمر" }], pages: [[0, 1]] };
+    const request = agentRequest("job", "TSC", job);
+    expect(request.boxes.map((box) => box.kind)).toEqual(["details", "name", "bars", "number", "price"]);
+    expect(request.boxes[1]).toMatchObject({ lines: 2 });
+    // الصنف بلا «حجم ولون» ينزل سطراً ليبقى ملاصقاً للباركود.
+    expect(request.boxes[1].y + request.boxes[1].h).toBeCloseTo(request.boxes[2].y, 1);
+    expect(request.labels.map(({ name, details }) => [name, details])).toEqual([[`\u00a0\n${shirt.name}`, "أزياء شاربل"], [`${shirt.name}\nأحمر`, "أزياء شاربل"]]);
   });
 });
 
@@ -112,7 +133,7 @@ describe("قائمة الملصقات وإعداد الجهاز", () => {
   });
 
   it("states the page size for phones, A4 and a turned roll", () => {
-    const job = (paper: LabelPaper) => ({ paper, show: { name: true, details: true, price: true }, labels: [{ name: "صنف", details: "", number: "01231932", price: 5 }], pages: [[0, -1]] });
+    const job = (paper: LabelPaper) => ({ paper, show: all, labels: [{ name: "صنف", details: "", number: "01231932", price: 5 }], pages: [[0, -1]] });
     expect(labelsHtml(job(PRESETS[0]), true)).toContain("@page{size:105mm 25mm;margin:0}");
     expect(labelsHtml(job({ ...PRESETS[0], turn: true }), false)).toContain("@page{size:105mm 25mm;margin:0}");
     expect(labelsHtml(job(PRESETS[2]), false)).toContain("@page{size:210mm 297mm;margin:0}");
