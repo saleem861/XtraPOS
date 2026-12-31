@@ -1,4 +1,5 @@
 import { Search, X } from "lucide-react";
+import { FullKeyboard } from "./FullKeyboard";
 import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
 import { ScanWrap } from "./ScanButton";
 import { useRef, useState } from "react";
@@ -11,20 +12,6 @@ interface SearchItem {
   itemNumber: string;
   itemName: string;
 }
-
-const ARABIC_ROWS = [
-  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-  ["ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح", "ج"],
-  ["ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك", "ط"],
-  ["ئ", "ء", "ؤ", "ر", "لا", "ى", "ة", "و", "ز", "ظ"],
-];
-
-const ENGLISH_ROWS = [
-  ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
-  ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
-  ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
-  ["z", "x", "c", "v", "b", "n", "m"],
-];
 
 const money = (value: number | null | undefined) =>
   value === null || value === undefined ? "—" : value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -55,7 +42,6 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(-1);
-  const [lang, setLang] = useState<"ar" | "en">("ar");
   const inputRef = useRef<HTMLInputElement>(null);
   // الهاتف: لوحة النظام بدل لوحة الشاشة، وكل نتيجة بطاقة فيها الرقم والاسم كاملين والسعر.
   const phone = isPhoneUi();
@@ -77,17 +63,6 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
       setBusy(false);
       inputRef.current?.focus();
     }
-  }
-
-  function write(key: string) {
-    setText((current) => current + key);
-    setDone(false);
-    inputRef.current?.focus();
-  }
-
-  function backspace() {
-    setText((current) => current.slice(0, -1));
-    setDone(false);
   }
 
   return (
@@ -152,31 +127,11 @@ export function PurchaseItemSearch<T extends SearchItem = PurchaseItemInfo>({ cl
               {done && !error && results.length === 0 ? <p className="pos-search-empty">لا توجد أصناف مطابقة للبحث</p> : null}
             </div>
           </div>
-          {phone || !keyboardOpen ? null : <div className="pos-search-keys">
-            <div className="pos-search-letters">
-              {(lang === "ar" ? ARABIC_ROWS : ENGLISH_ROWS).map((row) => (
-                <div key={row.join("")} style={{ gridTemplateColumns: `repeat(${row.length}, minmax(0, 1fr))` }}>
-                  {row.map((key) => (
-                    <button key={key} type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => write(key)}>{key}</button>
-                  ))}
-                </div>
-              ))}
-              <div className="is-actions">
-                <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setLang(lang === "ar" ? "en" : "ar")}>{lang === "ar" ? "EN" : "AR"}</button>
-                <button type="button" className="is-space" onMouseDown={(event) => event.preventDefault()} onClick={() => write(" ")}>مسافة</button>
-                <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={backspace}>BS</button>
-                <button type="button" className="is-enter" aria-label="تنفيذ البحث" onMouseDown={(event) => event.preventDefault()} onClick={() => void run()}>إدخال</button>
-              </div>
+          {phone || !keyboardOpen ? null : (
+            <div className="pos-search-keys" onMouseDown={() => inputRef.current?.focus({ preventScroll: true })}>
+              <FullKeyboard onEnter={() => void run()} />
             </div>
-            <div className="pos-search-num" dir="ltr">
-              <button type="button" className="is-del" onMouseDown={(event) => event.preventDefault()} onClick={() => { setText(""); setDone(false); }}>Del</button>
-              <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={backspace}>BS</button>
-              {["7", "8", "9", "4", "5", "6", "1", "2", "3", "0"].map((key) => (
-                <button key={key} type="button" className={key === "0" ? "is-wide" : undefined} onMouseDown={(event) => event.preventDefault()} onClick={() => write(key)}>{key}</button>
-              ))}
-              <button type="button" className="is-enter" onMouseDown={(event) => event.preventDefault()} onClick={() => void run()}>Enter</button>
-            </div>
-          </div>}
+          )}
           <div className="pos-search-foot">
             <KeyboardToggle />
             <button className="primary-button" type="button" disabled={selected < 0 || !results[selected]} onClick={() => { const item = results[selected]; if (item) onPick(item); }}>إدخال</button>

@@ -332,7 +332,7 @@ describe("POS cashier screen", () => {
     expect(css).toContain("flex-direction: column");
     expect(css).toContain("position: sticky");
     expect(css).toContain("direction: ltr");
-    expect(css).toContain("grid-template-columns: minmax(0, 1fr) clamp(260px, 24%, 330px)");
+    expect(css).toContain("grid-template-columns: minmax(0, 1fr) var(--number-pad-width)");
 
     expect(calls.some((call) => /\/api\/(stock|sales|payments)/.test(call))).toBe(false);
     view.unmount();

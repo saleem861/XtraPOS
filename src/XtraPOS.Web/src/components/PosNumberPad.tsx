@@ -21,8 +21,8 @@ export function PosNumberPad({ onKey }: { onKey: (key: string) => void }) {
   );
 }
 
-// بطاقة «لوحة الأرقام» الموحّدة: حجم ثابت، ملتصقة بأسفل الشريط الأيمن في كل الشاشات.
-// الشكل والموضع في app.css (.pos-sidebar.pos-pro > .pos-pad-card)، فلا تُضاف أنماط خاصة بشاشة (الاستثناء: شاشة البيع pos-pad-sale، لوحتها أعلى وأرقامها أكبر).
+// بطاقة «لوحة الأرقام» الموحّدة: بشكل وقياس لوحة الأرقام في FullKeyboard، ملتصقة بأسفل الشريط الأيمن في كل الشاشات.
+// الشكل والموضع في app.css (.pos-sidebar.pos-pro > .pos-pad-card)، فلا تُضاف أنماط خاصة بشاشة (الاستثناء: شاشة البيع pos-pad-sale على التابلت، أزرارها أعلى للمس).
 export function PosPadCard({ onKey, extra, className }: {
   onKey: (key: string) => void;
   extra?: ReactNode;
