@@ -162,7 +162,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
         </div>
         <aside className="labels-side labels-panel" aria-label="الطابعة والتجربة">
           <header><strong>الطابعة لهذا الورق</strong><button type="button" onClick={() => void onRefreshPrinters()}><RefreshCw aria-hidden="true" />تحديث</button></header>
-          <PrinterPin key={paper.id} printers={printers} value={draft.printers[paper.id] ?? ""} onRefresh={onRefreshPrinters}
+          <PrinterPin key={paper.id} paper={paper} printers={printers} value={draft.printers[paper.id] ?? ""} onRefresh={onRefreshPrinters}
             onPin={(name) => { setError(""); onPin(paper.id, name); setDraft((current) => ({ ...current, printers: { ...current.printers, [paper.id]: name } })); }} />
           {drawable ? (
             <div className="labels-preview">

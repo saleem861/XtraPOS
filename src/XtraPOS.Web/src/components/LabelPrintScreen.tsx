@@ -344,7 +344,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
               <label key={key}><input type="checkbox" checked={settings.show[key]} onChange={(event) => change({ show: { ...settings.show, [key]: event.target.checked } })} />{label}</label>
             ))}
           </div>
-          <PrinterPin key={paper.id} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} />
+          <PrinterPin key={paper.id} paper={paper} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} />
           <button type="button" className="labels-print" disabled={total === 0 || !!busy} onClick={() => print(rows)}>
             <Printer aria-hidden="true" />{total ? `طباعة ${labelsText(total)}` : "طباعة"}
           </button>

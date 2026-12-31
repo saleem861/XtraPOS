@@ -180,11 +180,24 @@ describe("طباعة الباركود", () => {
     expect(screen.getByRole("group", { name: "طابعة الباركود" }).textContent).toContain("TSC");
   });
 
+  it("sends a wide roll on a cloud Windows PC to the Windows print window, and offers the one-time file", async () => {
+    windows();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+    stub({ ok: true }, { supported: false });
+    show();
+    const help = await screen.findByRole("group", { name: "طابعة الباركود" });
+    expect(help.textContent).toContain("العرض 105 ملم، الارتفاع 25 ملم");
+    fireEvent.click(within(help).getByRole("button", { name: "افتح نافذة ويندوز دائماً" }));
+    expect(click).toHaveBeenCalled();
+    expect(within(help).getByRole("status").textContent).toContain("نزل الملف");
+  });
+
   it("never asks a cloud shop PC to download a service", async () => {
     windows();
     stub({ ok: true }, { supported: false });
     show();
-    expect(await screen.findByText(/تفتح نافذة الطباعة/)).toBeTruthy();
+    expect(await screen.findByText("اطبع من نافذة ويندوز")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /تنزيل/ })).toBeNull();
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("127.0.0.1"))).toBe(false);
   });

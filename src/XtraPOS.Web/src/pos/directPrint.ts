@@ -3,9 +3,19 @@
  * اختصارات Chrome وEdge، ويضع اختصار VellPOS على سطح المكتب، ثم يعيد فتح المتصفح. لا خدمة ولا برنامج يبقى يعمل.
  * الموقع لا يستطيع تعديل ويندوز بنفسه، ولذلك يفتح المستخدم الملف بيده.
  */
-export const DIRECT_PRINT_FILE = "VellPOS-Direct-Print.cmd";
+const MODES = {
+  /** الوصل: يخرج مباشرة بلا نافذة. */
+  receipts: { file: "VellPOS-Direct-Print.cmd", flag: "--kiosk-printing", done: "تم تفعيل الطباعة المباشرة. افتح البرنامج دائماً من أيقونة VellPOS على سطح المكتب، واطبع وصلاً للتجربة." },
+  /**
+   * الباركود: نافذة ويندوز بدل نافذة Chrome. معاينة Chrome تقلب كل ورق عرضه أكبر من طوله (صف الرول 105×25 يصبح 25×105)،
+   * فيطلع الباركود بالطول أو تمشي ملصقات فارغة (المالك 31 ديسمبر 2026، TSC TTP-244 Pro). نافذة ويندوز تأخذ ورق الطابعة كما هو.
+   */
+  labels: { file: "VellPOS-Label-Print.cmd", flag: "--disable-print-preview", done: "تم. افتح البرنامج دائماً من أيقونة VellPOS على سطح المكتب، واطبع ملصقين للتجربة." },
+};
+export type DirectPrintMode = keyof typeof MODES;
 
-const SCRIPT = String.raw`$flag = '--kiosk-printing'
+const SCRIPT = String.raw`$flag = '__FLAG__'
+$other = '__OTHER__'
 $site = '__SITE__'
 $quiet = $env:VELLPOS_QUIET -eq '1'
 Add-Type -AssemblyName System.Windows.Forms
@@ -22,7 +32,7 @@ foreach ($key in "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\$nam
 }
 if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { [void](Say 'لم أجد المتصفح على هذا الكمبيوتر.'); exit 1 }
 
-if ((Say 'سيُغلق المتصفح ويُفتح من جديد لتفعيل الطباعة المباشرة. أكمل أي بيعة مفتوحة أولاً. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
+if ((Say 'سيُغلق المتصفح ويُفتح من جديد لتفعيل طريقة الطباعة. أكمل أي بيعة مفتوحة أولاً. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
 
 $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
@@ -34,7 +44,7 @@ foreach ($folder in $folders) {
     try {
       $link = $shell.CreateShortcut($file.FullName)
       if ($link.TargetPath -match "\\($name|$($name)_proxy)\.exe$" -and $link.Arguments -notlike "*$flag*") {
-        $link.Arguments = "$($link.Arguments) $flag".Trim()
+        $link.Arguments = "$($link.Arguments.Replace($other, '').Trim()) $flag".Trim()
         $link.Save()
       }
     } catch { }
@@ -54,7 +64,7 @@ Start-Sleep -Seconds 3
 Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 Start-Process -FilePath $exe -ArgumentList $flag, $site
-[void](Say 'تم تفعيل الطباعة المباشرة. افتح البرنامج دائماً من أيقونة VellPOS على سطح المكتب، واطبع وصلاً للتجربة.')
+[void](Say '__DONE__')
 exit 0
 `;
 
@@ -69,16 +79,17 @@ const LAUNCHER = [
 
 export const isWindows = () => /windows nt/i.test(navigator.userAgent);
 
-export function directPrintFile(site = window.location.origin, agent = navigator.userAgent): string {
-  const text = `${LAUNCHER}\n${SCRIPT.replace("__SITE__", new URL(site).origin).replace("__BROWSER__", /\bEdg\//.test(agent) ? "msedge" : "chrome")}`;
+export function directPrintFile(mode: DirectPrintMode = "receipts", site = window.location.origin, agent = navigator.userAgent): string {
+  const { flag, done } = MODES[mode];
+  const text = `${LAUNCHER}\n${SCRIPT.replace("__FLAG__", flag).replace("__OTHER__", MODES[mode === "labels" ? "receipts" : "labels"].flag).replace("__DONE__", done).replace("__SITE__", new URL(site).origin).replace("__BROWSER__", /\bEdg\//.test(agent) ? "msedge" : "chrome")}`;
   return text.replace(/\r?\n/g, "\r\n");
 }
 
-export function downloadDirectPrintFile() {
-  const url = URL.createObjectURL(new Blob([directPrintFile()], { type: "application/octet-stream" }));
+export function downloadDirectPrintFile(mode: DirectPrintMode = "receipts") {
+  const url = URL.createObjectURL(new Blob([directPrintFile(mode)], { type: "application/octet-stream" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = DIRECT_PRINT_FILE;
+  link.download = MODES[mode].file;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
