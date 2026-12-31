@@ -611,7 +611,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
                     <td>{money(line.total)}</td>
                     {seeEarns ? <><td>{money(line.unitCost)}</td><td className="is-earn">{money(line.unitProfit)}</td><td>{money(line.cost)}</td><td className="is-earn">{money(line.earn)}</td></> : null}
                     <td className="sales-review-datetime">{line.completedAt ? <><span>{formatDate(line.completedAt)}</span><span>{formatTime(line.completedAt)}</span></> : "—"}</td>
-                    <td>{line.customerName || "—"}</td>
+                    <td className="is-customer">{line.customerName || "—"}</td>
                     <td>{line.customerNumber || "—"}</td>
                     <td>{line.stationNumber}</td>
                     <td className={line.modified ? "is-yes" : "is-no"}>{line.modified ? "نعم" : "لا"}</td>
