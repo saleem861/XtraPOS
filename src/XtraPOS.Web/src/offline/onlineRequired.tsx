@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { FailureDialog } from "../components/FailureDialog";
-import { isApiRequest, isBackgroundRequest, isUserInitiatedNow, requestUrl } from "../components/waitingActivity";
-import { isGatewayFailure, probeHealth, reportReachable, reportUnreachable } from "./connection";
+import { isApiRequest, isBackgroundRequest, isRunningInBackground, isUserInitiatedNow, requestUrl } from "../components/waitingActivity";
+import { isGatewayFailure, probeHealth, reachedSince, reportReachable, reportUnreachable } from "./connection";
+import { screenWorksOffline } from "./worksOffline";
 
 /**
  * قاعدة المالك (21 ديسمبر 2026): إن طلب المستخدم عملية أو جلسة تحتاج بيانات غير محفوظة على الجهاز،
@@ -9,6 +10,8 @@ import { isGatewayFailure, probeHealth, reportReachable, reportUnreachable } fro
  */
 export const ONLINE_REQUIRED_TITLE = "هذه العملية تحتاج اتصالاً بالمركز";
 export const DEFAULT_ONLINE_REASON = "لا اتصال بالإنترنت أو بالمركز الآن، وهذه العملية لا تعمل من البيانات المحفوظة على الجهاز. تأكد من الاتصال ثم أعد المحاولة.";
+/** الشبكة سليمة لكن الموقع نفسه يعيد التشغيل (502 أثناء نشر تحديث): لا يُقال للمستخدم إن الإنترنت مقطوع. */
+export const SITE_RESTARTING_REASON = "الإنترنت يعمل، لكن موقع البرنامج لا يرد الآن (غالباً تحديث يستغرق أقل من دقيقة). انتظر قليلاً ثم أعد المحاولة.";
 
 const EVENT = "vellpos-online-required";
 
@@ -73,6 +76,11 @@ export function requireOnline(reason: string = DEFAULT_ONLINE_REASON): void {
   window.dispatchEvent(new CustomEvent<string>(EVENT, { detail: reason }));
 }
 
+/** النافذة العامة لطلب فشل: لا تظهر فوق شاشة تعمل دون اتصال (البيع)، فلا شيء مطلوب من البائع. */
+function announce(reason: string = DEFAULT_ONLINE_REASON): void {
+  if (!screenWorksOffline()) requireOnline(reason);
+}
+
 /** نافذة «تحتاج اتصالاً»: تُركَّب مرة واحدة في واجهة الجهاز التابع. */
 export function OnlineRequiredHost() {
   const [reason, setReason] = useState<string | null>(null);
@@ -85,10 +93,31 @@ export function OnlineRequiredHost() {
 }
 
 const STALLED_MS = 6000;
+const STALLED = "stalled";
+
+/** انقطاع عابر (إعادة تشغيل الموقع عند النشر نحو 10 ثوانٍ): قراءة المستخدم تُعاد بصمت بهذه المهل قبل أي نافذة. */
+const RETRY_DELAYS_MS = [1000, 2000, 4000, 5000];
+/** رد الخادم خلال هذه المدة: الانقطاع جديد وقد يكون عابراً. أقدم منها: انقطاع معروف، يُخبَر المستخدم فوراً. */
+const RECENT_CONTACT_MS = 60_000;
+
+function pause(ms: number, signal: AbortSignal | null | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const stop = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException("aborted", "AbortError"));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+  });
+}
 
 /**
  * شبكة ضعيفة أو Wi-Fi بلا إنترنت: الطلب لا يفشل بل يبقى معلقاً دقائق. بعد 6 ثوانٍ يُفحص الموقع؛
- * إن لم يرد يُعدّ الطلب منقطعاً فتكمل الشاشة من المحفوظ، وإن رد يُنتظر الطلب كالمعتاد.
+ * إن لم يرد، ولم يصل رد على أي طلب آخر في هذه الأثناء، يُعدّ الطلب منقطعاً فتكمل الشاشة من المحفوظ، وإن رد يُنتظر الطلب كالمعتاد.
  * للقراءة والبيع وإرسال الطابور في الخلفية: كلها تُعاد بالمعرّف نفسه بلا تكرار، أما حفظ آخر فلا يُقطع حتى لا يُحفظ مرتين.
  */
 async function cutWhenStalled(input: RequestInfo | URL, init: RequestInit | undefined, method: string, send: typeof fetch): Promise<Response> {
@@ -103,12 +132,16 @@ async function cutWhenStalled(input: RequestInfo | URL, init: RequestInit | unde
   let timer = 0;
   let finished = false;
   const stalled = new Promise<never>((_, reject) => {
+    let waitingSince = Date.now();
     const check = async () => {
-      const reachable = await probeHealth().catch(() => false);
+      // خط مزدحم أو تقرير بطيء: رد على أي طلب آخر أثناء الانتظار دليل أن الشبكة تعمل، ولو تأخر الفحص نفسه.
+      const since = waitingSince;
+      waitingSince = Date.now();
+      const reachable = reachedSince(since) || await probeHealth().catch(() => false) || reachedSince(since);
       if (finished) return;
       if (reachable) timer = window.setTimeout(() => void check(), STALLED_MS);
       else {
-        reject(new TypeError("stalled"));
+        reject(new TypeError(STALLED));
         controller.abort();
       }
     };
@@ -151,26 +184,36 @@ function wrapFetch(): () => void {
     const api = isApiRequest(input);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     // يُقرأ عند بدء الطلب: طلب بدأه المستخدم (ضغطة حفظ، فتح شاشة) لا تحميل في الخلفية.
-    const byUser = api && !isBackgroundRequest(input, init) && isUserInitiatedNow() && !handledOffline(requestUrl(input))
+    const byUser = api && !isBackgroundRequest(input, init) && !isRunningInBackground() && isUserInitiatedNow() && !handledOffline(requestUrl(input))
       && !quietOffline(requestUrl(input), method);
     if (!api && !requestUrl(input).includes("/health")) return original(input, init);
-    try {
-      const response = api
-        ? await cutWhenStalled(input, init, method, original)
-        : await original(input, init);
-      if (isGatewayFailure(response.status)) {
+    const mayRetry = byUser && method === "GET" && reachedSince(Date.now() - RECENT_CONTACT_MS);
+    for (let attempt = 0; ; attempt += 1) {
+      const retry = mayRetry && attempt < RETRY_DELAYS_MS.length && navigator.onLine !== false;
+      try {
+        const response = api
+          ? await cutWhenStalled(input, init, method, original)
+          : await original(input, init);
+        if (!isGatewayFailure(response.status)) {
+          reportReachable();
+          return response;
+        }
         reportUnreachable();
-        if (byUser) requireOnline();
-      } else {
-        reportReachable();
+        if (!retry) {
+          if (byUser) announce(response.status === 502 ? SITE_RESTARTING_REASON : DEFAULT_ONLINE_REASON);
+          return response;
+        }
+      } catch (error) {
+        // إلغاء مقصود (AbortController) ليس انقطاعاً.
+        if (error instanceof DOMException && error.name === "AbortError") throw error;
+        reportUnreachable();
+        // المعلّق انتُظر 11 ثانية وفُحص الموقع: لا فائدة من إعادته.
+        if (!retry || (error instanceof TypeError && error.message === STALLED)) {
+          if (byUser) announce();
+          throw error;
+        }
       }
-      return response;
-    } catch (error) {
-      // إلغاء مقصود (AbortController) ليس انقطاعاً.
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      reportUnreachable();
-      if (byUser) requireOnline();
-      throw error;
+      await pause(RETRY_DELAYS_MS[attempt], init?.signal);
     }
   };
   window.fetch = wrapped;

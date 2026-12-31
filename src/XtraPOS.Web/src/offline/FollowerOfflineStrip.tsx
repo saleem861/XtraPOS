@@ -3,6 +3,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { localTransferOutboxCount, subscribeTransferOutbox } from "../inventory/transferOutbox";
 import { connectionState, subscribeConnection } from "./connection";
 import { followerConnectionLabel } from "./FollowerConnectionBadge";
+import { screenWorksOffline, subscribeWorksOffline } from "./worksOffline";
 import { outboxCounts, refreshOutboxCounts, subscribeOutbox } from "./outbox";
 
 export const PREPARING_TEXT = "جاري حفظ الأصناف والأسعار والزبائن على هذا الجهاز ليعمل دون اتصال…";
@@ -13,6 +14,7 @@ export const PREPARING_TEXT = "جاري حفظ الأصناف والأسعار �
  */
 export function FollowerOfflineStrip({ lastSyncAt, signedIn }: { lastSyncAt: string | null; signedIn: boolean }) {
   const connection = useSyncExternalStore(subscribeConnection, connectionState);
+  const quiet = useSyncExternalStore(subscribeWorksOffline, screenWorksOffline);
   const counts = useSyncExternalStore(subscribeOutbox, outboxCounts);
   const [transfers, setTransfers] = useState(localTransferOutboxCount);
   useEffect(() => {
@@ -24,7 +26,8 @@ export function FollowerOfflineStrip({ lastSyncAt, signedIn }: { lastSyncAt: str
     if (!signedIn || lastSyncAt) return null;
     return <p className="follower-strip is-preparing" role="status"><Download aria-hidden="true" />{PREPARING_TEXT}</p>;
   }
-  const { tone, text } = followerConnectionLabel(connection.online, pending, counts.rejected);
+  const { tone, text } = followerConnectionLabel(connection.online, pending, counts.rejected, quiet);
+  if (!text) return null;
   const Icon = tone === "disconnected" ? WifiOff : counts.rejected > 0 ? TriangleAlert : CloudUpload;
   return <p className={`follower-strip is-${counts.rejected > 0 ? "rejected" : tone}`} role="status"><Icon aria-hidden="true" />{text}</p>;
 }

@@ -1,8 +1,9 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { markInteractionForTests } from "../components/waitingActivity";
-import { connectionState, isOnline, resetConnectionForTests } from "./connection";
-import { followerConnectionLabel } from "./FollowerConnectionBadge";
+import { inBackground, markInteractionForTests } from "../components/waitingActivity";
+import { connectionState, isOnline, reportReachable, resetConnectionForTests, startConnectionWatch } from "./connection";
+import { FollowerConnectionBadge, followerConnectionLabel } from "./FollowerConnectionBadge";
+import { useWorksOffline } from "./worksOffline";
 import { installOfflineGuard, OnlineRequiredHost, ONLINE_REQUIRED_TITLE, requireOnline } from "./onlineRequired";
 
 let remove = () => undefined as void;
@@ -10,6 +11,7 @@ beforeEach(() => resetConnectionForTests(true));
 afterEach(() => {
   remove();
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -46,6 +48,95 @@ describe("online required", () => {
     await act(async () => { await fetch("/health"); });
     expect(isOnline()).toBe(true);
     expect(connectionState().lastReachableAt).not.toBeNull();
+  });
+
+  it("a poll started right after a tap does not interrupt", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 502 })));
+    remove = installOfflineGuard();
+    render(<OnlineRequiredHost />);
+    markInteractionForTests();
+    await act(async () => { await inBackground(() => fetch("/api/pos/whatsapp-entry/1")); });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("a site restart is retried silently for a read, and explained for a save", async () => {
+    vi.useFakeTimers();
+    let restarting = true;
+    const send = vi.fn(async () => new Response("{}", { status: restarting ? 502 : 200 }));
+    vi.stubGlobal("fetch", send);
+    remove = installOfflineGuard();
+    render(<OnlineRequiredHost />);
+    reportReachable();
+
+    markInteractionForTests();
+    const read = fetch("/api/reports/sales");
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    restarting = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect((await read).status).toBe(200);
+    expect(isOnline()).toBe(true);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    restarting = true;
+    send.mockClear();
+    markInteractionForTests();
+    await act(async () => { await fetch("/api/pos/wifi", { method: "PUT" }); });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alertdialog").textContent).toContain("الإنترنت يعمل");
+  });
+
+  it("a slow report is not cut while the site answers other requests, even if the health check is late", async () => {
+    vi.useFakeTimers();
+    let finish: (response: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      if (url === "/health") return Promise.reject(new DOMException("late", "AbortError"));
+      if (url === "/api/reports/sales") return new Promise<Response>((resolve) => { finish = resolve; });
+      return Promise.resolve(new Response("{}"));
+    }));
+    remove = installOfflineGuard();
+    render(<OnlineRequiredHost />);
+    markInteractionForTests();
+    const report = fetch("/api/reports/sales");
+    for (let second = 0; second < 20; second += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+        await inBackground(() => fetch("/api/pos/membership-counter/result"));
+      });
+    }
+    finish(new Response("{}"));
+    expect((await report).status).toBe(200);
+    expect(isOnline()).toBe(true);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("one late health check does not turn the badge offline, two do", async () => {
+    vi.useFakeTimers();
+    const probe = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValue(false);
+    const stop = startConnectionWatch(probe);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(isOnline()).toBe(true);
+    await vi.advanceTimersByTimeAsync(63_000);
+    expect(isOnline()).toBe(false);
+    stop();
+  });
+
+  it("says nothing about the connection over a screen that sells offline", async () => {
+    function Sale({ overlay }: { overlay: boolean }) { useWorksOffline(!overlay); return null; }
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    remove = installOfflineGuard();
+    const view = (overlay: boolean) => <><Sale overlay={overlay} /><OnlineRequiredHost /><FollowerConnectionBadge /></>;
+    const { rerender } = render(view(false));
+    markInteractionForTests();
+    await act(async () => { await fetch("/api/reports/sales").catch(() => undefined); });
+    expect(isOnline()).toBe(false);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.queryByText(/دون اتصال/)).toBeNull();
+
+    rerender(view(true));
+    expect(screen.getByText(/دون اتصال/)).toBeTruthy();
+    markInteractionForTests();
+    await act(async () => { await fetch("/api/reports/sales").catch(() => undefined); });
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
   });
 
   it("labels the connection with what waits to be sent", () => {

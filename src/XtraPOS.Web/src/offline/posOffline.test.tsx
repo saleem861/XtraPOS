@@ -9,6 +9,7 @@ import { OFFLINE_SAVED_MESSAGE, rememberNextSaleNumber, type OfflineSalePayload 
 import { pendingEntries, resetOutboxForTests } from "./outbox";
 import { syncItems } from "./snapshot";
 import { setOfflineStoreForTests } from "./store";
+import { screenWorksOffline } from "./worksOffline";
 
 vi.mock("../cart/draftStore", () => ({
   createIndexedDbDraftDatabase: () => ({ get: async () => null, put: async () => undefined, remove: async () => undefined }),
@@ -55,7 +56,9 @@ it("sells for cash without internet from the saved items and queues the invoice"
   const cashier = userEvent.setup();
   render(<PosScreen session={session} user={user} onBack={() => undefined} />);
 
-  expect(await screen.findByText("دون اتصال — البيع النقدي من الأصناف المحفوظة")).toBeTruthy();
+  await screen.findByLabelText("رقم الصنف");
+  expect(screenWorksOffline()).toBe(true);
+  expect(screen.queryByText(/دون اتصال/)).toBeNull();
   await cashier.type(await screen.findByLabelText("رقم الصنف"), "#224{Enter}");
   expect(await screen.findByText(/معسل تفاحتين/)).toBeTruthy();
   await cashier.keyboard("{F9}");

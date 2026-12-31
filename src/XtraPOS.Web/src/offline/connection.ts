@@ -41,6 +41,11 @@ export function reportUnreachable(): void {
   emit({ ...state, online: false });
 }
 
+/** هل رد الخادم على أي طلب بعد هذا الوقت؟ رد واحد يكفي دليلاً على أن الشبكة تعمل، ولو تأخر طلب غيره. */
+export function reachedSince(time: number): boolean {
+  return state.lastReachableAt !== null && Date.parse(state.lastReachableAt) >= time;
+}
+
 /** للاختبارات. */
 export function resetConnectionForTests(online = true): void {
   state = { online, lastReachableAt: null };
@@ -54,6 +59,8 @@ export function isGatewayFailure(status: number): boolean {
 
 const ONLINE_PROBE_MS = 60_000;
 const OFFLINE_PROBE_MS = 10_000;
+/** فحص واحد تأخر لا يعني انقطاعاً (خط مزدحم برفع أو تنزيل): يُعاد مرة بعد هذه المهلة قبل إعلان «دون اتصال». */
+const RECHECK_MS = 2000;
 
 /** فحص دوري لـ /health (طلب خلفي لا يظهر انتظاراً): كل 10 ثوانٍ دون اتصال، وكل دقيقة مع الاتصال. */
 export function startConnectionWatch(probe: () => Promise<boolean> = probeHealth): () => void {
@@ -61,7 +68,13 @@ export function startConnectionWatch(probe: () => Promise<boolean> = probeHealth
   let timer = 0;
   const check = async () => {
     window.clearTimeout(timer);
-    const reachable = await probe().catch(() => false);
+    const started = Date.now();
+    const answered = async () => await probe().catch(() => false) || reachedSince(started);
+    let reachable = await answered();
+    if (!reachable && !stopped && state.online && navigator.onLine !== false) {
+      await new Promise((resolve) => window.setTimeout(resolve, RECHECK_MS));
+      reachable = reachedSince(started) || await answered();
+    }
     if (stopped) return;
     if (reachable) reportReachable();
     else reportUnreachable();
