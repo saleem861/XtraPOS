@@ -6447,46 +6447,57 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   max-height: 33%;
 }
 
-.sales-keyboard .nc-letters {
-  grid-template-rows: repeat(6, minmax(0, 1fr));
+/* لوحة المفاتيح بشكل لوحة اللمس في ويندوز: مفاتيح بيضاء حادة الزوايا على خلفية رمادية وخط رفيع. */
+.new-customer-keys.sales-keyboard {
+  gap: 14px;
+  padding: 6px;
+  border-top-color: #c3c5c9;
+  background: #d3d5d9;
 }
 
-.sales-keyboard .nc-pad {
-  grid-template-rows: repeat(5, minmax(0, 1fr));
+.sales-keyboard .nc-letters { grid-template-rows: repeat(4, minmax(0, 1fr)); }
+.sales-keyboard .nc-pad { grid-template-rows: repeat(5, minmax(0, 1fr)); }
+
+.sales-keyboard .nc-letters,
+.sales-keyboard .nc-letters > div,
+.sales-keyboard .nc-pad { gap: 4px; }
+
+.sales-keyboard .is-sales-actions { grid-template-columns: 1.5fr 8fr 1fr 1fr 1.5fr; }
+
+.new-customer-keys.sales-keyboard button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #fbfbfc;
+  color: #000;
+  font-family: "Segoe UI", Tahoma, "Noto Naskh Arabic", Arial, sans-serif;
+  font-size: 25px;
+  font-weight: 400;
 }
 
-.sales-keyboard .is-sales-actions {
-  grid-template-columns: 0.9fr 0.9fr 3.2fr 0.55fr;
-}
+.new-customer-keys.sales-keyboard .is-special,
+.new-customer-keys.sales-keyboard .sales-pad .is-enter { background: #e6e7ea; }
 
-.sales-keyboard .is-case {
-  display: flex;
-  flex-direction: column;
+.new-customer-keys.sales-keyboard .is-text,
+.new-customer-keys.sales-keyboard .sales-pad .is-enter { font-size: 18px; }
+
+.new-customer-keys.sales-keyboard button:hover { background: #eeeff1; }
+.new-customer-keys.sales-keyboard .is-special[aria-pressed="true"] { background: #0067c0; color: #fff; }
+.new-customer-keys.sales-keyboard button:active { transform: none; background: #a9acb2; }
+
+.sales-keyboard button > small {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  color: #6b6e74;
   font-size: 13px;
-  line-height: 1.05;
+  line-height: 1;
 }
-
-.sales-keyboard .is-lang,
-.sales-keyboard .is-case,
-.sales-keyboard .is-letter-side .is-special {
-  background: #1e3a5f;
-  color: #fff;
-}
-
-.sales-keyboard .is-hide,
-.sales-keyboard .is-space {
-  color: #fff;
-  border-color: transparent;
-}
-
-.sales-keyboard .is-hide { background: #0b3f6b; }
-.sales-keyboard .is-space { background: #0f766e; }
 
 .sales-keyboard .sales-pad .is-enter {
   grid-column: 4;
   grid-row: 4 / span 2;
-  background: #0f766e;
-  color: #fff;
 }
 
 .sales-keyboard .sales-pad .is-wide { grid-column: span 2; }
