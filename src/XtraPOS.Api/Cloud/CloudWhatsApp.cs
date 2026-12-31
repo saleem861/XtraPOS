@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using XtraPOS.Api.Customers;
 using XtraPOS.Api.Platform;
 
@@ -201,6 +202,8 @@ public static class CloudServices
         services.AddSingleton<CloudWhatsAppLinks>();
         services.AddScoped<CloudHosting>();
         services.AddScoped<CloudSender>();
+        // CloudService يحتاجه على كل مضيف (ويب هوك واتساب مثلاً)؛ بلا منصّة مهيأة يبقى Enabled=false.
+        services.TryAddScoped<CompanyCentralResolver>();
         services.AddScoped<CloudService>();
         services.AddScoped<CloudWhatsApp>();
     }
