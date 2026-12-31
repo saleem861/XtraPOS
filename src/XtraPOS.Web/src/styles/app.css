@@ -7717,6 +7717,13 @@ html.pos-fit-smart .pos-quick-card.is-expanded .pos-quick-grid {
   gap: 12px;
 }
 .vendor-bar h1 { margin: 0; font-size: 26px; }
+.vendor-bar .vendor-tabs { margin-inline-start: auto; }
+.vendor-back { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.vendor-back svg { width: 20px; height: 20px; }
+@media (max-width: 900px) {
+  .vendor-bar h1 { flex: 1; min-width: 0; font-size: 22px; }
+  .vendor-bar .vendor-tabs { order: 1; width: 100%; margin: 0; }
+}
 .vendor-tabs,
 .vendor-actions {
   display: flex;
