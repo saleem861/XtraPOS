@@ -46,6 +46,11 @@ public sealed record CloudVendorRow(Guid AccountId, string Phone, DateTime Creat
 /// <summary>ما يكتبه صاحب الموقع بيده لمحل. StartsOn للعرض فقط؛ المحل يعمل حتى نهاية يوم Until.</summary>
 public sealed record CloudShopEdit(string? ShopName, bool Paid, DateOnly? StartsOn, DateOnly? Until, int Points, int Devices);
 
+/// <summary>محل أو شركة سُجّل فيها هذا الرقم. Account فارغ: شركة قديمة ليست محلاً سحابياً، ومعرّفها ShopId هو CompanyID.</summary>
+/// <param name="Owner">صاحب الشركة القديمة: رسالته تكفي بلا كلمة مرور، كصاحب المحل السحابي.</param>
+/// <param name="PointNumber">نقطة هاتف صاحب الشركة القديمة: يعود إليها وحده.</param>
+public sealed record CloudWorkplace(Guid ShopId, Guid CompanyId, string ShopName, Guid UserId, bool Owner, CloudAccount? Account, int? PointNumber = null);
+
 /// <summary>
 /// حسابات المحلات السحابية: الإنشاء (قاعدة خاصة وترخيص تجربة)، وطلبات الاشتراك، وتأكيد وصول المبلغ، والإلغاء.
 /// كل خطوة آمنة للإعادة: انقطاع في منتصف الإنشاء يكمله الضغط مرة أخرى على القاعدة نفسها.
@@ -57,7 +62,9 @@ public sealed class CloudService(
     LicenseService licenses,
     PasswordService passwords,
     IDataProtectionProvider protection,
-    CloudSender sender)
+    CloudSender sender,
+    CompanyCentralResolver companies,
+    ILogger<CloudService> logger)
 {
     public const string Unavailable = "التسجيل غير متاح الآن. حاول بعد قليل.";
     private const string TransferKey = "TransferText";
@@ -155,10 +162,73 @@ public sealed class CloudService(
 
     /// <summary>هل هذا الموظف هو صاحب المحل السحابي نفسه برقمه؟ لا كلمة مرور له، فرسالته تكفي.</summary>
     public async Task<bool> IsOwnerAsync(string phone, Guid userId, Guid companyId, CancellationToken cancellationToken) =>
-        (await ShopsOfAsync(phone, cancellationToken)).Any(account => account.OwnerUserId == userId && account.CompanyId == companyId);
+        (await ShopsOfAsync(phone, cancellationToken)).Any(account => account.OwnerUserId == userId && account.CompanyId == companyId)
+        || (await OwnedCompaniesAsync(phone, cancellationToken)).ContainsKey(companyId);
+
+    private async Task<Dictionary<Guid, int?>> OwnedCompaniesAsync(string phone, CancellationToken cancellationToken)
+    {
+        await using var connection = await platform.OpenAsync(cancellationToken);
+        await using var command = Command(connection, null, "SELECT CompanyID, PointNumber FROM dbo.CompanyOwners WHERE Phone = @phone;", ("@phone", phone));
+        var owned = new Dictionary<Guid, int?>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken)) owned[reader.GetGuid(0)] = reader.IsDBNull(1) ? null : reader.GetInt32(1);
+        return owned;
+    }
+
+    /// <summary>كل محل أو شركة لهذا الرقم فيها موظف فعال، غير محلاته السحابية (المالك 31 ديسمبر 2026: يختار أي محل أو شركة بعد التحقق).</summary>
+    public async Task<IReadOnlyList<CloudWorkplace>> WorkplacesAsync(string phone, CancellationToken cancellationToken)
+    {
+        var cloud = StaffOfAsync(phone, cancellationToken);
+        var others = CompaniesOfAsync(phone, cancellationToken);
+        await Task.WhenAll(cloud, others);
+        return
+        [
+            .. (await others).OrderBy(item => item.ShopName, StringComparer.CurrentCulture),
+            .. (await cloud).Select(item => new CloudWorkplace(item.Account.AccountId, item.Account.CompanyId!.Value, item.Account.View.ShopName, item.UserId, false, item.Account)),
+        ];
+    }
+
+    /// <summary>الشركات التي ليست محلات سحابية. مركزها قد يكون عند صاحبها ومطفأً: لا يمنع غيره من الدخول، فيُتجاوز.</summary>
+    private async Task<IReadOnlyList<CloudWorkplace>> CompaniesOfAsync(string phone, CancellationToken cancellationToken)
+    {
+        var cloud = new HashSet<Guid>();
+        var names = new Dictionary<Guid, string>();
+        await using (var connection = await platform.OpenAsync(cancellationToken))
+        {
+            await using var command = Command(connection, null, "SELECT CompanyID FROM dbo.CloudAccounts WHERE CompanyID IS NOT NULL; SELECT CompanyID, DisplayName FROM dbo.Companies WHERE DisplayName <> N'';");
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) cloud.Add(reader.GetGuid(0));
+            await reader.NextResultAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken)) names[reader.GetGuid(0)] = reader.GetString(1);
+        }
+
+        var others = (await companies.CentralCompaniesAsync(cancellationToken)).Where(company => !cloud.Contains(company.CompanyId)).ToList();
+        if (others.Count == 0) return [];
+        var owned = await OwnedCompaniesAsync(phone, cancellationToken);
+        var found = new ConcurrentBag<CloudWorkplace>();
+        await Parallel.ForEachAsync(others, new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = cancellationToken }, async (company, token) =>
+        {
+            try
+            {
+                await using var central = new SqlConnection(
+                    new SqlConnectionStringBuilder(company.Central.BuildConnectionString(company.Central.DatabaseName)) { ConnectTimeout = 5 }.ConnectionString);
+                await central.OpenAsync(token);
+                if (await XtraPOS.Api.CentralHost.StaffPhones.FindAsync(central, phone, token) is not Guid userId) return;
+                var owner = owned.TryGetValue(company.CompanyId, out var point)
+                    && (await XtraPOS.Api.CentralHost.CentralHostIdentity.PermissionsAsync(central, userId, token)).Contains(PermissionCodes.SystemAdminister, StringComparer.Ordinal);
+                found.Add(new CloudWorkplace(
+                    company.CompanyId, company.CompanyId, names.GetValueOrDefault(company.CompanyId) ?? company.CompanyName, userId, owner, null, owner ? point : null));
+            }
+            catch (SqlException exception)
+            {
+                logger.LogWarning("Company central did not answer a phone lookup: SQL error {Number}.", exception.Number);
+            }
+        });
+        return found.ToList();
+    }
 
     /// <summary>محلات سحابية سجّل صاحبها هذا الرقم لموظف فعال. تُسأل قواعدها معاً، ومحل تعذر سؤاله يُعاد السؤال عنه لا يُهمل.</summary>
-    public async Task<IReadOnlyList<(CloudAccount Account, Guid UserId)>> StaffOfAsync(string phone, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<(CloudAccount Account, Guid UserId)>> StaffOfAsync(string phone, CancellationToken cancellationToken)
     {
         var accounts = (await ReadAsync($"{AccountSql} WHERE account.Status = N'Ready' AND account.CompanyID IS NOT NULL AND account.Phone <> @phone;", cancellationToken, ("@phone", phone)))
             .Select(row => row.Account).ToList();

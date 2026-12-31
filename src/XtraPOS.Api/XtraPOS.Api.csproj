@@ -552,6 +552,9 @@
     <EmbeddedResource Include="Cloud\CloudSeed.sql">
       <LogicalName>XtraPOS.Api.Cloud.CloudSeed.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Platform\Migrations\009_CompanyOwners.sql">
+      <LogicalName>XtraPOS.Api.Platform.Migrations.009_CompanyOwners.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Platform\Migrations\008_CloudAccountPlan.sql">
       <LogicalName>XtraPOS.Api.Platform.Migrations.008_CloudAccountPlan.sql</LogicalName>
     </EmbeddedResource>

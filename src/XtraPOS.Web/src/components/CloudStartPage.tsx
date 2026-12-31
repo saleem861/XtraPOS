@@ -9,6 +9,7 @@ import {
   cloudStatus,
   createCloudShop,
   openCloudShop,
+  rememberShopDevice,
   orderCloud,
   savedCloudEntry,
   startCloudEntry,
@@ -194,6 +195,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
       else if (answer.session) {
         clearCloudEntry();
         const session = { ...answer.session, follower: true };
+        rememberShopDevice(choice.shopId ?? view.shopId, session);
         saveFollowerDevice(session);
         // بلا مستخدم: مدير أضافه صاحب المحل، يكتب كلمة مروره بعد ربط الجهاز.
         if (answer.user) await saveSignedIn(session.deviceId, answer.user.userId).catch(() => undefined);
@@ -293,7 +295,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
       return (
         <Shell tone="success" title="محلاتك">
           {otherNumber}
-          <p className="mp-text">اختر المحل الذي تريد فتحه أو إدارة اشتراكه.</p>
+          <p className="mp-text">اختر المحل أو الشركة التي تريد فتحها.</p>
           {problem}
           <div className="cloud-list">
             {owned.map((item) => (
@@ -305,7 +307,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
             {shops.map((item) => (
               <button key={item.shopId} type="button" onClick={() => void open(step.entry, step.view, step, { shopId: item.shopId })}>
                 <Store aria-hidden="true" />
-                <span><strong>{item.shopName}</strong><small>تعمل فيه موظفاً. يفتح على هذا الجهاز.</small></span>
+                <span><strong>{item.shopName}</strong><small>{item.owner ? "شركتك. تفتح على هذا الجهاز." : "تعمل فيه موظفاً. يفتح على هذا الجهاز."}</small></span>
               </button>
             ))}
           </div>
@@ -316,9 +318,9 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
       );
     }
     return (
-      <Shell tone="success" title="أهلاً بك" shop={shops.length === 1 ? { shopName: shops[0].shopName } : undefined} shopLabel="تعمل في">
+      <Shell tone="success" title="أهلاً بك" shop={shops.length === 1 ? { shopName: shops[0].shopName } : undefined} shopLabel={shops[0]?.owner ? "شركتك" : "تعمل في"}>
         {otherNumber}
-        <p className="mp-text">{shops.length === 1 ? "رقمك مسجل عند صاحب المحل." : "رقمك مسجل في أكثر من محل. اختر المحل الذي يعمل عليه هذا الجهاز."}</p>
+        <p className="mp-text">{shops.length === 1 ? (shops[0].owner ? "رقمك مسجل لصاحب هذه الشركة." : "رقمك مسجل عند صاحب المحل.") : "رقمك مسجل في أكثر من محل. اختر المحل الذي يعمل عليه هذا الجهاز."}</p>
         {problem}
         {shops.length > 1 ? (
           <div className="cloud-list">
