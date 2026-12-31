@@ -7846,6 +7846,31 @@ html.pos-fit-smart .pos-quick-card.is-expanded .pos-quick-grid {
 .vendor-table .vendor-actions .primary-button,
 .vendor-table .vendor-actions .danger-button { min-height: 40px; padding: 6px 12px; }
 .vendor-muted { color: var(--muted); font-size: 14px; margin: 0; }
+/* الموبايل: كل سطر بطاقة كاملة بعرض الشاشة، بلا سحب جانبي يخفي اسم الشركة (31 ديسمبر 2026) */
+@media (max-width: 900px) {
+  .vendor-cards, .vendor-cards > tbody { display: block; }
+  .vendor-cards > thead { display: none; }
+  .vendor-cards > tbody > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    padding: 14px;
+    margin-bottom: 12px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+  .vendor-cards > tbody > tr:last-child { margin-bottom: 0; }
+  .vendor-cards > tbody > tr > td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; font-weight: 700; }
+  .vendor-cards > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; font-size: 13px; font-weight: 400; color: var(--muted); }
+  .vendor-cards > tbody > tr > .vendor-card-title,
+  .vendor-cards > tbody > tr > .vendor-card-wide,
+  .vendor-cards > tbody > tr > .vendor-actions,
+  .vendor-cards > tbody > tr > td[colspan] { grid-column: 1 / -1; }
+  .vendor-cards > tbody > tr > .vendor-card-title { font-size: 18px; }
+  .vendor-cards > tbody > tr > .vendor-card-wide { order: 1; }
+  .vendor-cards > tbody > tr > .vendor-actions { order: 2; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .vendor-table.vendor-cards .vendor-actions button { min-height: 48px; }
+}
 /* QR ربط جهاز (صفحة البائع) */
 .vendor-link-qr {
   display: flex;
