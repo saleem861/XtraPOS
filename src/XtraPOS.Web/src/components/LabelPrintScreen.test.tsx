@@ -8,13 +8,14 @@ const session = { deviceId: "device", deviceToken: "token", branchName: "الف�
 const blue = { itemId: "i1", itemNumber: "01231932", itemName: "وينستون أزرق", details: "عادي", price: 32, supplyCount: 24, supplyAt: null };
 const clip = { itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: "250 غرام", price: 45.5, supplyCount: null, supplyAt: null };
 
-function stub(print: object, options: { supported?: boolean; helper?: object } = {}) {
+function stub(print: object, options: { supported?: boolean; helper?: object; states?: string[] } = {}) {
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
     const url = decodeURIComponent(input);
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     if (init?.method === "POST") sent.push({ url, body });
     const answer = url.endsWith("/labels/tickets") ? { ticket: "ABC123" }
+      : url.endsWith("/state") && options.states?.length ? { state: options.states.length > 1 ? options.states.shift() : options.states[0], result: null }
       : url.endsWith("/state") ? { state: "done", result: { ok: true, message: null, printer: null, printers: [{ name: "TSC 244", isDefault: false }], ...options.helper } }
       : url.includes("/printers") ? { supported: options.supported ?? true, message: null, printers: [{ name: "TSC", isDefault: true, paperSources: [] }] }
       : url.includes("print-labels") ? print
@@ -222,6 +223,24 @@ describe("طباعة الباركود", () => {
     expect(prints).toHaveLength(1);
     expect(prints[0].body.job).toMatchObject({ printerName: "TSC 244", pageWidth: 105, pageHeight: 25, turn: false });
   });
+
+  it("frees the screen as soon as the labels are taken, and still shows a later refusal", async () => {
+    windows();
+    localStorage.setItem("vellpos.labels.helper.v1", JSON.stringify([{ name: "TSC", isDefault: false }]));
+    localStorage.setItem("vellpos.labels.v1", JSON.stringify({ papers: PRESETS, paperId: "roll", printers: { roll: "TSC" } }));
+    const states = ["waiting", "taken"];
+    const sent = stub({ ok: true }, { supported: false, states, helper: { ok: false, message: "نفد الورق" } });
+    show();
+    await scan("معسل");
+    fireEvent.click(await screen.findByRole("button", { name: "طباعة ملصق واحد" }));
+    expect(screen.getByText(/جاري الإرسال إلى الطابعة/)).toBeTruthy();
+    expect(await screen.findByText("أُرسلت إلى الطابعة", {}, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByText(/جاري الإرسال إلى الطابعة/)).toBeNull();
+    expect(sent.some((entry) => entry.url.endsWith("/labels/jobs"))).toBe(false);
+    states.length = 0;
+    expect((await screen.findByRole("alert", {}, { timeout: 4000 })).textContent).toContain("نفد الورق");
+    await waitFor(() => expect(sent.find((entry) => entry.url.endsWith("/labels/jobs"))?.body).toMatchObject({ status: "Failed", statusNote: "نفد الورق" }));
+  }, 15_000);
 
   it("shows why the printer refused, and never says it was sent", async () => {
     windows();

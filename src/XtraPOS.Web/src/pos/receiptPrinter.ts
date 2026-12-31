@@ -359,6 +359,8 @@ export interface DirectPrintResult {
   message: string;
   /** الجهاز ليس عليه برنامج الفرع: تُستخدم طباعة المتصفح بدلاً منه. */
   unsupported: boolean;
+  /** الطباعة بدأت ولم تنتهِ بعد: النتيجة النهائية تصل هنا والشاشة حرة. */
+  later?: Promise<DirectPrintResult>;
 }
 
 export async function postLocal(session: DeviceSession, path: string, payload: unknown): Promise<DirectPrintResult> {

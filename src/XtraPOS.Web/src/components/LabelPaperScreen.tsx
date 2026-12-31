@@ -114,7 +114,8 @@ export function LabelPaperScreen({ company, client, settings, printers, onRefres
       const direct = await client.print(agentRequest(crypto.randomUUID(), draft.printers[paper.id] ?? "", job), printers);
       const opened = direct.unsupported && openLabelsWindow(labelsHtml(job));
       if (direct.ok || opened) setNotice({ id: Date.now(), title: opened ? "فُتحت نافذة الطباعة" : "أُرسلت ورقة التجربة إلى الطابعة", detail: "إن لم تقع الحدود على الملصقات، حرّك الطباعة بالأسهم." });
-      else setError(`لم تُرسل: ${direct.unsupported ? "تعذر فتح نافذة الطباعة." : direct.message}`);
+      if (direct.later) void direct.later.then((final) => { if (!final.ok) { setNotice(null); setError(`لم تُطبع: ${final.message}`); } });
+      if (!direct.ok && !opened) setError(`لم تُرسل: ${direct.unsupported ? "تعذر فتح نافذة الطباعة." : direct.message}`);
     } finally {
       setBusy("");
     }
