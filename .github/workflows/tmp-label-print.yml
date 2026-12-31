@@ -1,0 +1,34 @@
+name: tmp-label-print
+on: { push: { branches: [claude/project-thread-skbyit] } }
+jobs:
+  win:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.Encoding]::UTF8
+          Start-Process python -ArgumentList 'tmp-ci/server.py' -WindowStyle Hidden; Start-Sleep 2
+          $env:VELLPOS_QUIET = '1'
+          "== barcode"
+          cmd /c "tmp-ci\setup.cmd"; "setup exit $LASTEXITCODE"
+          (Get-Item 'HKCU:\Software\Classes\vellpos-labels\shell\open\command').GetValue('')
+          $env:VELLPOS_PRINT_FILE = "$pwd\out.pdf"
+          foreach ($t in 'B','C') { Start-Process ('vellpos-labels:' + $t * 48); Start-Sleep 15 }
+          Get-Content tmp-ci\results.txt -Encoding utf8
+          if (Test-Path out.pdf) { "PDF " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\out.pdf")) } else { 'no pdf' }
+          "== receipts"
+          $sh = New-Object -ComObject WScript.Shell
+          $d = [Environment]::GetFolderPath('Desktop')
+          $exe = (Get-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe').GetValue('').Trim('"')
+          $h = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes('http://127.0.0.1:8123/'))
+          $id = -join ($h[0..15] | ForEach-Object { [char](97 + ($_ -shr 4)); [char](97 + ($_ -band 15)) }); "id $id"
+          cmd /c "tmp-ci\receipts.cmd"; "no app: exit $LASTEXITCODE"; $sh.CreateShortcut("$d\VellPOS.lnk").Arguments
+          $l = $sh.CreateShortcut("$env:TEMP\a.lnk"); $l.TargetPath = (Split-Path $exe) + '\chrome_proxy.exe'; $l.Arguments = "--profile-directory=Default --app-id=$id"; $l.Save()
+          Copy-Item "$env:TEMP\a.lnk" "$d\VellPOS نقاط البيع.lnk"
+          foreach ($n in 1,2) {
+            cmd /c "tmp-ci\receipts.cmd"; "app: exit $LASTEXITCODE"
+            Get-ChildItem $d -Filter *.lnk | ForEach-Object { Copy-Item -LiteralPath $_.FullName "$env:TEMP\b.lnk" -Force; $_.Name + ' => ' + $sh.CreateShortcut("$env:TEMP\b.lnk").Arguments }
+            Get-CimInstance Win32_Process -Filter "name='chrome.exe'" | Where-Object { $_.CommandLine -notmatch '--type=' } | ForEach-Object CommandLine
+          }

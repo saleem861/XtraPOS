@@ -10,6 +10,7 @@ import { agentRequest, labelProblem, labelsHtml, pagesFor, paperNote, perPage, p
 import { openLabelsWindow } from "../labels/printWindow";
 import { addItem, ASK_ABOVE, clamp, itemsText, labelsText, lineText, MANUAL, MAX_LABELS, MAX_PER_ITEM, sheetsText, type LabelRow } from "../labels/rows";
 import { readLabelSettings, saveLabelSettings, type LabelSettings } from "../labels/settings";
+import { readHelperPrinters, setupHelper } from "../labels/helper";
 import { readLabelPrinters, type LabelPrinters } from "../labels/printers";
 import type { DeviceSession } from "../types/setup";
 import { LabelLogScreen } from "./LabelLogScreen";
@@ -58,7 +59,24 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   const request = useRef(0);
   const sending = useRef(false);
 
-  const loadPrinters = useCallback(async () => { setPrinters(await inBackground(() => readLabelPrinters(session))); }, [session]);
+  const loadPrinters = useCallback(async () => {
+    if (printers && (printers.via === "helper" || printers.canSetup)) {
+      setBusy("جاري قراءة الطابعات… إن سألك المتصفح فاضغط «فتح».");
+      const answer = await readHelperPrinters(session);
+      setBusy("");
+      setError(answer.ok ? "" : answer.message);
+    }
+    setPrinters(await inBackground(() => readLabelPrinters(session)));
+  }, [session, printers]);
+  const setup = useCallback(async (stopped: () => boolean) => {
+    try {
+      if (!await setupHelper(session, stopped)) return "لم يكتمل التفعيل. اضغط الزر من جديد وافتح الملف.";
+      setPrinters(await inBackground(() => readLabelPrinters(session)));
+      return "";
+    } catch (cause) {
+      return errorText(cause, "تعذر التفعيل. أعد المحاولة.");
+    }
+  }, [session]);
   useEffect(() => {
     let live = true;
     void inBackground(() => readLabelPrinters(session)).then((list) => { if (live) setPrinters(list); });
@@ -190,6 +208,8 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
       if (problem) { setPicked(row.itemId); setError(`${row.itemNumber} ${row.itemName}: ${problem}`); return; }
     }
     if (!printers) { setError("جاري قراءة الطابعات. انتظر لحظة ثم اطبع."); return; }
+    // نافذة Chrome تقلب الرول العريض وتمشي ملصقات فارغة، فلا تُفتح له.
+    if (printers.canSetup && paper.kind === "roll") { setError("فعّل طباعة الباركود على هذا الكمبيوتر أولاً. الخطوات فوق زر الطباعة."); return; }
     if (direct && !printer) { setError("اختر طابعة الباركود واضغط «تثبيت الطابعة» أولاً."); return; }
     const unpriced = settings.show.price ? list.find((row) => row.price === null) : undefined;
     if (unpriced) { setPicked(unpriced.itemId); setError(`${unpriced.itemNumber} ${unpriced.itemName}: بلا سعر. اضغط «تسعير»، أو أخفِ السعر من الملصق.`); return; }
@@ -201,7 +221,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
     // ضغطتان متتاليتان لا ترسلان الملصقات مرتين.
     sending.current = true;
     setAsking(null);
-    setBusy("جاري الإرسال إلى الطابعة…");
+    setBusy(printers?.via === "helper" ? "جاري الإرسال إلى الطابعة… إن سألك المتصفح فضع إشارة «السماح دائماً» واضغط «فتح»." : "جاري الإرسال إلى الطابعة…");
     const jobId = crypto.randomUUID();
     const job = {
       paper,
@@ -250,6 +270,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
         settings={settings}
         printers={printers}
         onRefreshPrinters={loadPrinters}
+        onSetup={setup}
         onPin={pinPrinter}
         onSave={(next) => { setSettings(next); setStart(0); return saveLabelSettings(next); }}
         onBack={() => setView("")}
@@ -344,7 +365,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
               <label key={key}><input type="checkbox" checked={settings.show[key]} onChange={(event) => change({ show: { ...settings.show, [key]: event.target.checked } })} />{label}</label>
             ))}
           </div>
-          <PrinterPin key={paper.id} paper={paper} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} />
+          <PrinterPin key={paper.id} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} onSetup={setup} />
           <button type="button" className="labels-print" disabled={total === 0 || !!busy} onClick={() => print(rows)}>
             <Printer aria-hidden="true" />{total ? `طباعة ${labelsText(total)}` : "طباعة"}
           </button>

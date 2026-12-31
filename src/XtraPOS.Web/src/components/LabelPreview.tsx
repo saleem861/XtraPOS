@@ -1,9 +1,8 @@
 import { Lock, Pencil, RefreshCw } from "lucide-react";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LabelItem } from "../api/labels";
 import { labelBoxes, labelHtml, labelProblem, type LabelPaper, type LabelShow } from "../labels/layout";
 import type { LabelPrinters } from "../labels/printers";
-import { downloadDirectPrintFile, isWindows } from "../pos/directPrint";
 import { WaitingText } from "./Waiting";
 
 const EXAMPLE = { itemName: "اسم الصنف", details: "الحجم واللون", itemNumber: "01234567", price: 25 };
@@ -55,29 +54,42 @@ export function LabelSheet({ paper, filled, start, onStart }: { paper: LabelPape
   );
 }
 
-/** رول أعرض من طوله على كمبيوتر بلا برنامج فرع: نافذة Chrome تقلب هذا الورق، فالطباعة من نافذة ويندوز. */
-function WideRollHelp({ paper }: { paper: LabelPaper }) {
-  const [sent, setSent] = useState(false);
+/** تفعيل طباعة الباركود مرة واحدة على كمبيوتر المحل السحابي (labels/helper.ts). */
+function HelperSetup({ onSetup, onRefresh }: { onSetup: (stopped: () => boolean) => Promise<string>; onRefresh: () => Promise<void> }) {
+  const [waiting, setWaiting] = useState(false);
+  const [problem, setProblem] = useState("");
+  const gone = useRef(false);
+  useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
+  const activate = () => {
+    setWaiting(true);
+    setProblem("");
+    void onSetup(() => gone.current).then((text) => { if (!gone.current) { setProblem(text); setWaiting(false); } });
+  };
   return (
-    <div className="labels-pin is-help" role="group" aria-label="طابعة الباركود">
-      <b>اطبع من نافذة ويندوز</b>
-      <p className="labels-hint">نافذة Chrome تقلب ورق الرول. اضغط فيها <kbd dir="ltr">Ctrl+Shift+P</kbd> لتفتح نافذة ويندوز، أو اضغط الزر مرة واحدة وافتح الملف الذي ينزل، فتفتح نافذة ويندوز وحدها.</p>
-      <p className="labels-hint">مقاس الورق في إعدادات الطابعة: العرض {paper.pageWidth} ملم، الارتفاع {paper.pageHeight} ملم، والاتجاه عمودي (Portrait).</p>
-      <button type="button" className="labels-button is-dark" onClick={() => { downloadDirectPrintFile("labels"); setSent(true); }}>افتح نافذة ويندوز دائماً</button>
-      {sent ? <p className="labels-hint" role="status">نزل الملف. افتحه من تنزيلات المتصفح، واضغط «نعم».</p> : null}
-      <small>على كمبيوتر الباركود فقط: بعدها يفتح الوصل أيضاً نافذة ويندوز على هذا الكمبيوتر.</small>
+    <div className="labels-pin is-help" role="group" aria-label="تفعيل طباعة الباركود">
+      <b>فعّل طباعة الباركود على هذا الكمبيوتر، مرة واحدة</b>
+      <ol className="labels-steps">
+        <li>اضغط «تفعيل طباعة الباركود»، وافتح الملف الذي ينزل، واضغط «نعم».</li>
+        <li>اختر طابعة الباركود من القائمة التي تظهر هنا، وثبّتها.</li>
+        <li>عند أول طباعة يسألك المتصفح: ضع إشارة «السماح دائماً» واضغط «فتح».</li>
+      </ol>
+      <button type="button" className="labels-button is-dark" disabled={waiting} onClick={activate}>تفعيل طباعة الباركود</button>
+      {waiting ? <p className="labels-hint" role="status">نزل الملف. افتحه من تنزيلات المتصفح، وستظهر الطابعات هنا وحدها.</p> : null}
+      {problem ? <p className="labels-none" role="alert">{problem}</p> : null}
+      <button type="button" className="labels-link" disabled={waiting} onClick={() => void onRefresh()}>فعّلته من قبل؟ اقرأ الطابعات</button>
+      <small>ليست خدمة ولا برنامجاً يبقى شغالاً، ولا تتغير طباعة الوصل.</small>
     </div>
   );
 }
 
 /** طابعة الباركود: تُختار وتُثبَّت مرة على هذا الجهاز، و«تغيير» يعدّلها لاحقاً. */
-export function PrinterPin({ paper, printers, value, onPin, onRefresh }: { paper: LabelPaper; printers: LabelPrinters | null; value: string; onPin: (name: string) => void; onRefresh: () => Promise<void> }) {
+export function PrinterPin({ printers, value, onPin, onRefresh, onSetup }: { printers: LabelPrinters | null; value: string; onPin: (name: string) => void; onRefresh: () => Promise<void>; onSetup: (stopped: () => boolean) => Promise<string> }) {
   const [editing, setEditing] = useState(false);
   const [choice, setChoice] = useState("");
   const [reading, setReading] = useState(false);
   if (!printers || reading) return <WaitingText className="labels-hint">جاري قراءة الطابعات…</WaitingText>;
   const refresh = () => { setReading(true); void onRefresh().finally(() => setReading(false)); };
-  if (printers.via === "window" && paper.kind === "roll" && paper.pageWidth > paper.pageHeight && isWindows()) return <WideRollHelp paper={paper} />;
+  if (printers.canSetup) return <HelperSetup onSetup={onSetup} onRefresh={onRefresh} />;
   if (printers.via === "window") return <p className="labels-hint">الطباعة من هذا الجهاز تفتح نافذة الطباعة: اختر طابعة الباركود منها أول مرة، والمقياس 100%، وبلا هوامش. يتذكر المتصفح عادةً آخر طابعة اخترتها.</p>;
   const found = printers.printers.some((printer) => printer.name === value);
   if (value && !editing) {
@@ -99,6 +111,7 @@ export function PrinterPin({ paper, printers, value, onPin, onRefresh }: { paper
         </select>
       </label>
       <button type="button" className="labels-button is-dark" disabled={!choice} onClick={() => { onPin(choice); setEditing(false); }}><Lock aria-hidden="true" />تثبيت الطابعة</button>
+      {printers.via === "helper" ? <button type="button" className="labels-button" onClick={refresh}><RefreshCw aria-hidden="true" />تحديث القائمة</button> : null}
       {value ? <button type="button" className="labels-button" onClick={() => setEditing(false)}>إلغاء</button> : null}
     </div>
   );

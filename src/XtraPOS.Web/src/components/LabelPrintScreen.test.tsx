@@ -8,13 +8,15 @@ const session = { deviceId: "device", deviceToken: "token", branchName: "الف�
 const blue = { itemId: "i1", itemNumber: "01231932", itemName: "وينستون أزرق", details: "عادي", price: 32, supplyCount: 24, supplyAt: null };
 const clip = { itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: "250 غرام", price: 45.5, supplyCount: null, supplyAt: null };
 
-function stub(print: object, options: { supported?: boolean } = {}) {
+function stub(print: object, options: { supported?: boolean; helper?: object } = {}) {
   const sent: { url: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn((input: string, init?: RequestInit) => {
     const url = decodeURIComponent(input);
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     if (init?.method === "POST") sent.push({ url, body });
-    const answer = url.includes("/printers") ? { supported: options.supported ?? true, message: null, printers: [{ name: "TSC", isDefault: true, paperSources: [] }] }
+    const answer = url.endsWith("/labels/tickets") ? { ticket: "ABC123" }
+      : url.endsWith("/state") ? { state: "done", result: { ok: true, message: null, printer: null, printers: [{ name: "TSC 244", isDefault: false }], ...options.helper } }
+      : url.includes("/printers") ? { supported: options.supported ?? true, message: null, printers: [{ name: "TSC", isDefault: true, paperSources: [] }] }
       : url.includes("print-labels") ? print
         : url.includes("/labels/jobs") ? (init?.method === "POST" ? { saved: true } : { more: false, jobs: [{ jobId: "j", userName: "طارق", deviceName: "PC1", status: "Failed", statusNote: "الطابعة مطفأة", paperName: "رول", printerName: "TSC", labelCount: 7, itemCount: 1, createdAt: "2026-12-30T10:00:00Z", lines: [{ itemId: "i2", itemNumber: "10450225", itemName: "معسل عنب", details: null, count: 7 }] }] })
           : url.includes("/labels/items?") ? { items: url.includes("01231932") ? [blue, { ...blue, itemId: "i9", itemNumber: "012319321" }] : url.includes("معسل") ? [clip] : url.includes("وين") ? [blue, clip] : [] }
@@ -180,25 +182,37 @@ describe("طباعة الباركود", () => {
     expect(screen.getByRole("group", { name: "طابعة الباركود" }).textContent).toContain("TSC");
   });
 
-  it("sends a wide roll on a cloud Windows PC to the Windows print window, and offers the one-time file", async () => {
+  it("activates barcode printing once on a cloud Windows PC, then prints on the pinned printer without a window", async () => {
     windows();
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    localStorage.clear();
+    const file = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
-    stub({ ok: true }, { supported: false });
+    const sent = stub({ ok: true }, { supported: false });
     show();
-    const help = await screen.findByRole("group", { name: "طابعة الباركود" });
-    expect(help.textContent).toContain("العرض 105 ملم، الارتفاع 25 ملم");
-    fireEvent.click(within(help).getByRole("button", { name: "افتح نافذة ويندوز دائماً" }));
-    expect(click).toHaveBeenCalled();
-    expect(within(help).getByRole("status").textContent).toContain("نزل الملف");
+    await scan("معسل");
+    fireEvent.click(await screen.findByRole("button", { name: "طباعة ملصق واحد" }));
+    expect(screen.getAllByRole("alert").some((entry) => entry.textContent?.includes("فعّل طباعة الباركود"))).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "تفعيل طباعة الباركود" }));
+    const select = await screen.findByLabelText("طابعة الباركود", { selector: "select" }, { timeout: 3000 });
+    expect(file).toHaveBeenCalledTimes(1);
+    fireEvent.change(select, { target: { value: "TSC 244" } });
+    fireEvent.click(screen.getByRole("button", { name: "تثبيت الطابعة" }));
+    fireEvent.click(screen.getByRole("button", { name: "طباعة ملصق واحد" }));
+    expect(await screen.findByText("أُرسلت إلى الطابعة", {}, { timeout: 3000 })).toBeTruthy();
+    expect(document.querySelector<HTMLIFrameElement>("#vellpos-labels-link")?.getAttribute("src")).toBe("vellpos-labels:ABC123");
+    const prints = sent.filter((entry) => entry.body.kind === "print");
+    expect(prints).toHaveLength(1);
+    expect(prints[0].body.job).toMatchObject({ printerName: "TSC 244", pageWidth: 105, pageHeight: 25, turn: false });
   });
 
-  it("never asks a cloud shop PC to download a service", async () => {
+  it("shows why the printer refused, and never says it was sent", async () => {
     windows();
-    stub({ ok: true }, { supported: false });
+    localStorage.setItem("vellpos.labels.helper.v1", JSON.stringify([{ name: "TSC", isDefault: false }]));
+    stub({ ok: true }, { supported: false, helper: { ok: false, message: "الطابعة لم تقبل مقاس الورق" } });
     show();
-    expect(await screen.findByText("اطبع من نافذة ويندوز")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /تنزيل/ })).toBeNull();
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("127.0.0.1"))).toBe(false);
+    await scan("معسل");
+    fireEvent.click(await screen.findByRole("button", { name: "طباعة ملصق واحد" }));
+    expect((await screen.findByRole("alert", {}, { timeout: 3000 })).textContent).toContain("لم تقبل مقاس الورق");
+    expect(screen.queryByText("أُرسلت إلى الطابعة")).toBeNull();
   });
 });

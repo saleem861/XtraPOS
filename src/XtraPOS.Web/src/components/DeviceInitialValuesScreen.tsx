@@ -491,7 +491,7 @@ export function DeviceInitialValuesScreen({ session, user, onBack }: {
               <div className="iv-tool-buttons">
                 <button type="button" className="primary-button" onClick={() => { downloadDirectPrintFile(); setDeviceNote("نزل الملف. افتحه من تنزيلات المتصفح، واضغط «نعم»."); }}>تفعيل الطباعة المباشرة</button>
               </div>
-              <small>ليست خدمة ولا برنامجاً. بعد التفعيل يخرج كل ما يُطبع من هذا المتصفح مباشرة على طابعة الوصولات، ومنه الباركود.</small>
+              <small>ليست خدمة ولا برنامجاً. بعد التفعيل يخرج كل ما يُطبع من هذا المتصفح مباشرة على طابعة الوصولات، إلا الباركود إذا فعّلت طباعته من شاشة «طباعة الباركود».</small>
             </div>
           ) : null}
 
