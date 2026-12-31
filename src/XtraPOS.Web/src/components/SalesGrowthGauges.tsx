@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { CalendarDays, Clock3, type LucideIcon } from "lucide-react";
 import type { DeviceSession } from "../types/setup";
 import { fetchSalesGrowth, type GrowthConfig, type GrowthGauge, type SalesGrowth } from "../api/salesGrowth";
 import { inBackground } from "./waitingActivity";
@@ -69,7 +70,7 @@ export function targetPercent(gauge: Pick<GrowthGauge, "actual" | "baselineFull"
  * الشريط والرقم = ما تحقق من هدف اليوم كاملاً (أو الوردية كاملة)، كما في النظام القديم، فيختلف مؤشر اليوم عن مؤشر الوردية.
  * اللون = الوتيرة مقابل أيام المقارنة حتى نفس الساعة: أخضر إن سبقناها، أصفر قريب، أحمر متأخر.
  */
-function Gauge({ gauge, title, target, note }: { gauge: GrowthGauge; title: string; target: string; note: string }) {
+function Gauge({ gauge, icon: Icon, title, target, note }: { gauge: GrowthGauge; icon: LucideIcon; title: string; target: string; note: string }) {
   const percent = targetPercent(gauge);
   const pace = achievementPercent(gauge);
   const tone = growthTone(pace);
@@ -83,27 +84,27 @@ function Gauge({ gauge, title, target, note }: { gauge: GrowthGauge; title: stri
       aria-label={`${title}: ${growthText(percent)}`}
       title={[title, percent === null ? "" : target, pace === null ? "" : `حتى هذه الساعة: ${pace}% من المعتاد`, note].filter(Boolean).join("\n")}
     >
-      <span className="pos-growth-head">
-        <span className="pos-growth-title">{title}</span>
+      <div className="pos-growth-body">
+        <span className="pos-growth-title"><Icon aria-hidden="true" />{title}</span>
         <strong className="pos-growth-value" dir="ltr">{growthText(percent === null ? null : Math.round(shown))}</strong>
-      </span>
-      <span className="pos-growth-bar">
-        {percent !== null ? <i className="pos-growth-fill" style={{ width: `${moving.toFixed(1)}%` }} aria-hidden="true" /> : null}
         {percent === null ? (
           <small>لا مبيعات سابقة</small>
         ) : (
           <small>
-            <span dir="ltr">{money.format(gauge.actual)}</span> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
+            <b dir="ltr">{money.format(gauge.actual)}</b> من <span dir="ltr">{money.format(gauge.baselineFull ?? 0)}</span>
           </small>
         )}
-      </span>
+        <span className="pos-growth-bar" aria-hidden="true">
+          {percent !== null ? <i className="pos-growth-fill" style={{ width: `${moving.toFixed(1)}%` }} /> : null}
+        </span>
+      </div>
     </div>
   );
 }
 
 /**
  * «مؤشر النمو اليومي والوردية» بين أزرار الإجراءات ولوحة الأرقام: مؤشر لليوم كاملاً ومؤشر للوردية الحالية كاملة.
- * شريط أفقي بدل شكل الساعة، بلا عنوان ولا سطر أساس حتى يبقى قصيراً (المالك 30 و31 ديسمبر)؛ التفاصيل في تلميح كل مؤشر.
+ * بطاقتان كحليتان بشريط مضيء بلون الوتيرة، بلا عنوان ولا سطر أساس حتى يبقى قصيراً (المالك 30 و31 ديسمبر)؛ التفاصيل في تلميح كل مؤشر.
  */
 export function SalesGrowthGauges({ session, config, refreshKey }: {
   session: DeviceSession;
@@ -140,8 +141,8 @@ export function SalesGrowthGauges({ session, config, refreshKey }: {
     <section className="pos-side-card pos-growth-card" aria-label="مؤشر النمو">
       {data ? (
         <div className="pos-growth-row">
-          <Gauge gauge={data.day} title="اليوم كاملاً" target="من معدل مبيعات اليوم كاملاً" note={note} />
-          <Gauge gauge={data.shift} title={data.shift.label} target="من معدل مبيعات هذه الوردية كاملة" note={note} />
+          <Gauge icon={CalendarDays} gauge={data.day} title="اليوم كاملاً" target="من معدل مبيعات اليوم كاملاً" note={note} />
+          <Gauge icon={Clock3} gauge={data.shift} title={data.shift.label} target="من معدل مبيعات هذه الوردية كاملة" note={note} />
         </div>
       ) : (
         <small className="pos-growth-basis">{failed ? "مؤشر النمو: تعذر قراءة المبيعات الآن." : "مؤشر النمو: جاري الحساب…"}</small>

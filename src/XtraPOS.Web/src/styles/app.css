@@ -8907,31 +8907,45 @@ a.primary-button { display: flex; align-items: center; justify-content: center; 
 }
 
 /* «مؤشر النمو» (اليوم والوردية) بين أزرار الإجراءات والأهداف. المالك 30 ديسمبر 2026: المؤشر والأهداف كانا يأخذان
-   ارتفاع لوحة الأرقام، فصار كل منهما شريطاً قصيراً (31 ديسمبر: شريط أفقي والمبلغ داخله بدل شكل الساعة) في كل أوضاع العرض، والارتفاع للوحة الأرقام.
+   ارتفاع لوحة الأرقام، فصار كل منهما شريطاً قصيراً (31 ديسمبر: بطاقة كحلية بشريط مضيء بلون الوتيرة بدل شكل الساعة) في كل أوضاع العرض، والارتفاع للوحة الأرقام.
    وقت القراءة وأساس المقارنة والوتيرة تظهر عند الوقوف على المؤشر. */
 .pos-sidebar.pos-pro > .pos-side-card.pos-growth-card { flex: 0 0 auto; margin-top: 0; padding: 0; border: 0; background: transparent; overflow: visible; }
 .pos-growth-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .pos-growth-gauge {
-  --growth-fill: #c9d5dd;
-  --growth-text: #4b6375;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  --growth-from: #7c93a6;
+  --growth-to: #b9c9d6;
+  container: growth / inline-size;
   min-width: 0;
-  padding: 4px 8px 6px;
-  border: 1px solid #d9e4ea;
-  border-radius: 12px;
-  background: #fff;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #1d4a72, #0c2744 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 2px 6px rgba(12, 39, 68, 0.22);
 }
-.pos-growth-gauge.is-up { --growth-fill: #8fdcb4; --growth-text: #1a8a55; }
-.pos-growth-gauge.is-near { --growth-fill: #f8d36b; --growth-text: #946900; }
-.pos-growth-gauge.is-down { --growth-fill: #f6b0b0; --growth-text: #c43c3c; }
-.pos-growth-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-.pos-growth-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #17324d; font-size: 15px; font-weight: 800; line-height: 1.25; }
-.pos-growth-value { flex: 0 0 auto; color: var(--growth-text); font-size: 24px; font-weight: 900; line-height: 1; }
-.pos-growth-bar { position: relative; display: block; height: 22px; border-radius: 999px; background: #e8eef2; overflow: hidden; }
-.pos-growth-fill { position: absolute; inset-block: 0; inset-inline-start: 0; border-radius: inherit; background: var(--growth-fill); }
-.pos-growth-bar small { position: relative; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #0b2440; font-size: 14px; font-weight: 800; line-height: 22px; text-align: center; }
+.pos-growth-gauge.is-up { --growth-from: #12b886; --growth-to: #6ff0b8; }
+.pos-growth-gauge.is-near { --growth-from: #f59f00; --growth-to: #ffe066; }
+.pos-growth-gauge.is-down { --growth-from: #ff5d6c; --growth-to: #ffaf9e; }
+.pos-growth-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title value" "amount value" "bar bar";
+  align-items: center;
+  column-gap: 6px;
+  padding: 5px 10px 7px;
+}
+.pos-growth-title { grid-area: title; display: flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; color: #fff; font-size: 14px; font-weight: 800; line-height: 1.3; }
+.pos-growth-title svg { flex: 0 0 auto; width: 15px; height: 15px; color: var(--growth-to); stroke-width: 2.4; }
+.pos-growth-body small { grid-area: amount; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c3d5e4; font-size: 13px; font-weight: 600; line-height: 1.3; }
+.pos-growth-body small b { color: #fff; font-weight: 800; }
+.pos-growth-value { grid-area: value; color: var(--growth-to); font-size: 28px; font-weight: 900; line-height: 1; letter-spacing: -0.5px; }
+.pos-growth-bar { grid-area: bar; display: block; height: 7px; margin-top: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); }
+.pos-growth-fill { display: block; height: 100%; min-width: 7px; border-radius: inherit; background: linear-gradient(to left, var(--growth-from), var(--growth-to)); box-shadow: 0 0 8px color-mix(in srgb, var(--growth-to) 60%, transparent); }
+/* البطاقة الضيقة (تابلت أو شاشة متوسطة): بلا أيقونة ورقم أصغر حتى يظهر الاسم والمبلغ كاملين. */
+@container growth (max-width: 205px) {
+  .pos-growth-body { grid-template-areas: "title value" "amount amount" "bar bar"; column-gap: 3px; padding-inline: 8px; }
+  .pos-growth-title { font-size: 13px; }
+  .pos-growth-title svg { display: none; }
+  .pos-growth-body small { font-size: 12px; }
+  .pos-growth-value { font-size: 21px; }
+}
 .pos-growth-basis { display: block; color: #34495a; font-size: 14px; font-weight: 600; text-align: center; }
 html.is-phone .pos-growth-card { display: none; }
 
@@ -8962,10 +8976,6 @@ html.is-phone .pos-growth-card { display: none; }
 @media (pointer: coarse) and (orientation: landscape) and (min-width: 1000px) and (min-height: 640px) {
   html .pos-desktop-shell.pos-sale-shell.pos-sale-shell { grid-template-columns: minmax(0, 1fr) clamp(310px, 26%, 440px); }
   .pos-growth-row { gap: 6px; }
-  .pos-growth-gauge { padding-inline: 6px; }
-  .pos-growth-head { gap: 3px; }
-  .pos-growth-title { font-size: 13px; }
-  .pos-growth-value { font-size: 20px; }
 }
 
 /* نتيجة العد الثاني: المبلغ المفترض والفارق والحالة ثم تبرير اختياري */
