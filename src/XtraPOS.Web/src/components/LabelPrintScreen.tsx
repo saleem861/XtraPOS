@@ -6,7 +6,7 @@ import { isoDay } from "../api/paymentRegister";
 import { createPurchaseClient, type PurchaseInvoiceSummary } from "../api/purchases";
 import { formatDate } from "../dateFormat";
 import { normalizeDigits } from "../inventory/inventoryRules";
-import { agentRequest, labelProblem, labelsHtml, pagesFor, paperNote, perPage, priceText } from "../labels/layout";
+import { agentRequest, labelBoxes, labelProblem, labelsHtml, pagesFor, paperNote, perPage, priceText } from "../labels/layout";
 import { openLabelsWindow } from "../labels/printWindow";
 import { addItem, ASK_ABOVE, clamp, itemsText, labelsText, lineText, MANUAL, MAX_LABELS, MAX_PER_ITEM, sheetsText, type LabelRow } from "../labels/rows";
 import { readLabelSettings, saveLabelSettings, type LabelSettings } from "../labels/settings";
@@ -24,6 +24,8 @@ import { inBackground } from "./waitingActivity";
 import "./employeeCashErrors.css";
 import "./purchases.css";
 import "./labels.css";
+
+const contents = (rows: LabelRow[]) => rows.map((row) => ({ name: row.itemName, details: row.details, number: row.itemNumber, price: row.price }));
 
 const errorText = (cause: unknown, fallback: string) => (cause instanceof Error && cause.message ? cause.message : fallback);
 
@@ -89,6 +91,9 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   const direct = printers !== null && printers.via !== "window";
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   const pages = Math.ceil((total + (paper.kind === "sheet" ? start : 0)) / perPage(paper));
+  const registered = session.businessDisplayName || session.businessName || "";
+  const company = settings.company ?? registered;
+  const batch = useMemo(() => contents(rows), [rows]);
   const sample = rows.find((row) => row.itemId === picked) ?? rows[0];
 
   function change(patch: Partial<LabelSettings>) {
@@ -204,8 +209,9 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
     setError("");
     const count = list.reduce((sum, row) => sum + row.count, 0);
     if (count > MAX_LABELS) { setError(`أقصى عدد في المرة الواحدة ${MAX_LABELS} ملصق. اطبعها على دفعات.`); return; }
+    const boxes = labelBoxes(paper, settings.show, contents(list), company);
     for (const row of list) {
-      const problem = labelProblem(row.itemNumber, paper, settings.show);
+      const problem = labelProblem(row.itemNumber, boxes);
       if (problem) { setPicked(row.itemId); setError(`${row.itemNumber} ${row.itemName}: ${problem}`); return; }
     }
     if (!printers) { setError("جاري قراءة الطابعات. انتظر لحظة ثم اطبع."); return; }
@@ -227,7 +233,8 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
     const job = {
       paper,
       show: settings.show,
-      labels: list.map((row) => ({ name: row.itemName, details: row.details, number: row.itemNumber, price: row.price })),
+      company,
+      labels: contents(list),
       pages: pagesFor(list.map((row) => row.count), paper, start),
     };
     let status: LabelJobStatus = "Sent";
@@ -267,6 +274,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   if (view === "paper") {
     return (
       <LabelPaperScreen
+        company={company}
         client={client}
         settings={settings}
         printers={printers}
@@ -354,7 +362,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
             ))}
           </div>
           <div className="labels-preview">
-            <LabelFace paper={paper} show={settings.show} item={sample} />
+            <LabelFace paper={paper} show={settings.show} company={company} batch={batch} item={sample} />
             <div className="labels-sheet-box">
               <LabelSheet paper={paper} filled={total} start={start} onStart={paper.kind === "sheet" ? setStart : undefined} />
               <span>{total === 0 ? "لا ملصقات بعد" : paper.kind === "sheet" ? sheetsText(pages) : lineText(pages)}</span>
@@ -362,10 +370,20 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
           </div>
           {paper.kind === "sheet" ? <p className="labels-hint">ورقة مستعملة؟ اضغط أول ملصق فارغ فيها، وتبدأ الطباعة منه.</p> : null}
           <div className="labels-show" role="group" aria-label="ما يظهر على الملصق">
-            {([["name", "الاسم"], ["details", "الحجم واللون"], ["price", "السعر"]] as const).map(([key, label]) => (
+            {([["company", "اسم الشركة"], ["name", "اسم الصنف"], ["details", "الحجم واللون"], ["price", "السعر"]] as const).map(([key, label]) => (
               <label key={key}><input type="checkbox" checked={settings.show[key]} onChange={(event) => change({ show: { ...settings.show, [key]: event.target.checked } })} />{label}</label>
             ))}
           </div>
+          {settings.show.company ? (
+            <label className="labels-company">الاسم المطبوع فوق
+              <input
+                value={company}
+                maxLength={60}
+                onChange={(event) => change({ company: event.target.value })}
+                onBlur={() => { if (!company.trim() || company.trim() === registered) change({ company: undefined }); }}
+              />
+            </label>
+          ) : null}
           <PrinterPin key={paper.id} printers={printers} value={printer} onPin={(name) => pinPrinter(paper.id, name)} onRefresh={loadPrinters} onSetup={setup} />
           <button type="button" className="labels-print" disabled={total === 0 || !!busy} onClick={() => print(rows)}>
             <Printer aria-hidden="true" />{total ? `طباعة ${labelsText(total)}` : "طباعة"}

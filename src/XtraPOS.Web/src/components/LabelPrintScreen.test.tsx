@@ -65,6 +65,24 @@ describe("طباعة الباركود", () => {
     expect(screen.getByRole("list", { name: "الأصناف" }).textContent).toContain("لا توريد سابق");
   });
 
+  it("prints the registered company by default, an edited one instead, and none when unchecked", async () => {
+    stub({ ok: true });
+    show({ session: { ...session, businessName: "أزياء شاربل" } as DeviceSession });
+    await scan("01231932");
+    const face = await screen.findByRole("img", { name: "معاينة الملصق: وينستون أزرق" });
+    const field = () => screen.getByLabelText<HTMLInputElement>("الاسم المطبوع فوق");
+    expect(field().value).toBe("أزياء شاربل");
+    expect(face.textContent).toContain("أزياء شاربل");
+    fireEvent.change(field(), { target: { value: "شاربل كيدز" } });
+    expect(face.textContent).toContain("شاربل كيدز");
+    fireEvent.change(field(), { target: { value: "" } });
+    fireEvent.blur(field());
+    expect(field().value).toBe("أزياء شاربل");
+    fireEvent.click(screen.getByLabelText("اسم الشركة"));
+    expect(face.textContent).not.toContain("أزياء شاربل");
+    expect(screen.queryByLabelText("الاسم المطبوع فوق")).toBeNull();
+  });
+
   it("sends once to the printer on a double click, and logs it", async () => {
     const sent = stub({ ok: true, message: "أُرسلت إلى الطابعة." });
     show();

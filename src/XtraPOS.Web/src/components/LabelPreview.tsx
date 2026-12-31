@@ -1,19 +1,20 @@
 import { Lock, Pencil, RefreshCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { LabelItem } from "../api/labels";
-import { labelBoxes, labelHtml, labelProblem, type LabelPaper, type LabelShow } from "../labels/layout";
+import { labelBoxes, labelHtml, labelProblem, type LabelContent, type LabelPaper, type LabelShow } from "../labels/layout";
 import type { LabelPrinters } from "../labels/printers";
 import { WaitingText } from "./Waiting";
 
 const EXAMPLE = { itemName: "اسم الصنف", details: "الحجم واللون", itemNumber: "01234567", price: 25 };
 
-export function LabelFace({ paper, show, item = EXAMPLE }: { paper: LabelPaper; show: LabelShow; item?: Pick<LabelItem, "itemName" | "details" | "itemNumber" | "price"> }) {
+/** batch: ملصقات الدفعة كلها، لأن توزيع الأسطر واحد لها. */
+export function LabelFace({ paper, show, company, batch, item = EXAMPLE }: { paper: LabelPaper; show: LabelShow; company: string; batch?: LabelContent[]; item?: Pick<LabelItem, "itemName" | "details" | "itemNumber" | "price"> }) {
   const scale = Math.min(250 / paper.width, 190 / paper.height);
-  const problem = labelProblem(item.itemNumber, paper, show);
-  const html = useMemo(
-    () => labelHtml({ name: item.itemName, details: item.details, number: item.itemNumber, price: item.price }, labelBoxes(paper, show)),
-    [paper, show, item.itemName, item.details, item.itemNumber, item.price],
-  );
+  const { html, problem } = useMemo(() => {
+    const content = { name: item.itemName, details: item.details, number: item.itemNumber, price: item.price };
+    const boxes = labelBoxes(paper, show, batch?.length ? batch : [content], company);
+    return { html: labelHtml(content, boxes, show, company), problem: labelProblem(content.number, boxes) };
+  }, [paper, show, company, batch, item.itemName, item.details, item.itemNumber, item.price]);
   return (
     <div className="labels-face-box">
       <div

@@ -7,11 +7,13 @@ export interface LabelSettings {
   /** طابعة لكل ورق: الرول على طابعة الملصقات، وA4 على طابعة المكتب. */
   printers: Record<string, string>;
   show: LabelShow;
+  /** اسم الشركة كما عدّله المستخدم للملصقات، وبدونه يُطبع الاسم المسجل في البرنامج. */
+  company?: string;
 }
 
 const KEY = "vellpos.labels.v1";
 
-export const defaultSettings = (): LabelSettings => ({ papers: PRESETS.map((paper) => ({ ...paper })), paperId: "roll", printers: {}, show: { name: true, details: true, price: true } });
+export const defaultSettings = (): LabelSettings => ({ papers: PRESETS.map((paper) => ({ ...paper })), paperId: "roll", printers: {}, show: { company: true, name: true, details: true, price: true } });
 
 export function readLabelSettings(): LabelSettings {
   const base = defaultSettings();
@@ -25,6 +27,7 @@ export function readLabelSettings(): LabelSettings {
       paperId: papers.some((paper) => paper.id === saved.paperId) ? saved.paperId! : papers[0].id,
       printers: saved.printers && typeof saved.printers === "object" ? saved.printers : {},
       show: { ...base.show, ...saved.show },
+      ...(typeof saved.company === "string" && saved.company.trim() ? { company: saved.company } : {}),
     };
   } catch {
     return base;

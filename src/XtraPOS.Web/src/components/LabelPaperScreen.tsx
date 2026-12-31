@@ -34,7 +34,8 @@ function shape(paper: LabelPaper): LabelPaper {
 }
 
 /** «إعداد الورق والطابعة»: مرة واحدة لكل جهاز. يُحفظ على الجهاز نفسه لأن لكل جهاز طابعته. */
-export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters, onSetup, onPin, onSave, onBack }: {
+export function LabelPaperScreen({ company, client, settings, printers, onRefreshPrinters, onSetup, onPin, onSave, onBack }: {
+  company: string;
   client: LabelsClient;
   settings: LabelSettings;
   printers: LabelPrinters | null;
@@ -103,7 +104,8 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
     setError("");
     const job = {
       paper,
-      show: { name: true, details: true, price: true },
+      company,
+      show: { company: true, name: true, details: true, price: true },
       labels: [{ name: "تجربة المقاس", details: paper.name, number: "01234567", price: 25 }],
       pages: [Array<number>(perPage(paper)).fill(0)],
       outline: true,
@@ -168,7 +170,7 @@ export function LabelPaperScreen({ client, settings, printers, onRefreshPrinters
             onPin={(name) => { setError(""); onPin(paper.id, name); setDraft((current) => ({ ...current, printers: { ...current.printers, [paper.id]: name } })); }} />
           {drawable ? (
             <div className="labels-preview">
-              <LabelFace paper={paper} show={draft.show} />
+              <LabelFace paper={paper} show={draft.show} company={company} />
               <div className="labels-sheet-box"><LabelSheet paper={paper} filled={perPage(paper) * 4} start={0} /></div>
             </div>
           ) : null}
