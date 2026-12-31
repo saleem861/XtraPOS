@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, Calendar, ChevronsUpDown, Clock, Database, FileSpreadsheet, Filter, RefreshCw, Search, Sigma, Trash2, TrendingUp, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Calendar, ChevronsUpDown, Clock, Database, FileSpreadsheet, RefreshCw, Search, Sigma, Trash2, TrendingUp } from "lucide-react";
 import { ScanWrap } from "./ScanButton";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { deviceHeaders } from "../api/client";
@@ -471,7 +471,6 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
       <ScreenHeader title={openedOrder ? "تفاصيل الطلبية" : "مراجعة المبيعات"} onBack={openedOrder ? () => setOpenedOrder(null) : onBack} />
       <div className="sales-review-body">
         <aside className="sales-review-actions" aria-label="إجراءات سريعة">
-          <h3><Zap aria-hidden="true" />إجراءات سريعة</h3>
           <div className="sales-review-action-split">
           <div className="sales-review-action-buttons">
           {phone ? null : <button type="button" className={stale ? "is-stale" : undefined} onClick={applyFilters}><RefreshCw aria-hidden="true" />تحديث{stale ? <span className="sales-refresh-dot" aria-hidden="true" /> : null}</button>}
@@ -535,8 +534,7 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
             </div>
           </FloatingFilters>
         ) : (
-        <div className="sales-review-main">
-          <h3 className="sales-review-panel-title"><Filter aria-hidden="true" />فلاتر</h3>
+        <div className="sales-review-main" role="group" aria-label="فلاتر">
           {when}
           <div className="sales-review-filters">
             <div className="sales-review-line is-single">
@@ -546,13 +544,11 @@ export function SalesInquiryScreen({ session, onBack }: { session: DeviceSession
             {itemNameCheck}
             {userCheck}
             </div>
-            <div className="sales-review-line is-four">
+            <div className="sales-review-line is-six">
             {branchCheck}
             {stationCheck}
             {customerNumberCheck}
             {customerNameCheck}
-            </div>
-            <div className="sales-review-line is-two">
             {classCheck}
             {modifiedCheck}
             </div>

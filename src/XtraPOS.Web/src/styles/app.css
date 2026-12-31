@@ -6506,7 +6506,6 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   padding: 6px;
 }
 
-.sales-review-panel-title,
 .sales-review-actions h3 {
   display: flex;
   align-items: center;
@@ -6520,31 +6519,19 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   font-size: 16px;
 }
 
+/* الارتفاع لجدول المبيعات (المالك 31 ديسمبر 2026): بلا عناوين للوحات، والأزرار اثنان في كل سطر، والمجموعان بجانب بعض إن اتسع العرض وإلا كلٌّ بسطر. */
 .sales-review-action-split {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  direction: ltr;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   min-height: 0;
   flex: 1 1 auto;
 }
 
-.sales-review-action-buttons,
-.sales-review-action-split .sales-review-cards {
-  direction: rtl;
-  min-width: 0;
-}
-
 .sales-review-action-buttons {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
-}
-
-.sales-review-action-split .sales-review-cards {
-  margin-top: 0;
-  border-right: 1px solid #c9d9ef;
-  padding-right: 8px;
 }
 
 .sales-review-actions h3 {
@@ -6640,27 +6627,40 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 
 .sales-review-cards {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   gap: 6px;
-  margin-top: 8px;
 }
 
 .sales-review-cards article {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-height: 48px;
-  padding: 6px 8px;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 2px 6px;
   border-radius: 10px;
 }
 
+.sales-review-cards article > svg { flex: 0 0 auto; width: 16px; height: 16px; }
+
+.sales-review-cards article > div {
+  flex: 1 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 4px;
+  min-width: 0;
+  line-height: 1.3;
+}
+
 .sales-review-cards span { font-size: 12px; }
-.sales-review-cards strong { font-size: 16px; }
 
 .sales-review-cards .is-profit { background: #e8f8ee; color: #067647; }
 .sales-review-cards .is-sales { background: #e7f1fb; color: #0b3f6b; }
-.sales-review-cards strong { display: block; font-size: 20px; }
+.sales-review-cards strong { font-size: 17px; white-space: nowrap; }
 
 .sales-review-when {
   flex: 0 0 42px;
@@ -6739,6 +6739,10 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
   flex: 1 1 190px;
   max-width: 280px;
 }
+
+/* ستة فلاتر بسطر واحد على شاشات الكمبيوتر، وتلتف على الأضيق. */
+.sales-review-line.is-six > .sales-review-filter { flex-basis: 150px; }
+.sales-review-line.is-six > .sales-review-check { flex: 0 0 auto; }
 
 .sales-review-line > .is-wide {
   flex: 2 1 340px;
