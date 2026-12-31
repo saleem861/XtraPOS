@@ -1,16 +1,15 @@
 import { deviceHeaders } from "../api/client";
 import { inBackground } from "../components/waitingActivity";
-import { cmdFile, DIRECT_PRINT_FILE, directPrintFile, saveCmdFile } from "../pos/directPrint";
+import { directPrintFile, PRINT_SETUP_FILE, saveCmdFile } from "../pos/directPrint";
 import type { DirectPrintResult, LocalPrinter } from "../pos/receiptPrinter";
 import type { DeviceSession } from "../types/setup";
-import { installHelper } from "./helperScript";
+import { readLabelSettings, saveLabelSettings } from "./settings";
 
 /**
  * أداة طباعة الباركود على ويندوز للمحل السحابي: ملف يُفتح مرة واحدة، فيربط الروابط vellpos-labels: بنص صغير على الكمبيوتر.
  * عند كل طباعة يفتح المتصفح الرابط، فيأخذ النص الملصقات من الموقع ويطبعها على الطابعة المثبّتة بمقاس الرول نفسه ثم يُغلق.
  * لا خدمة تبقى شغالة، ولا علاقة لها بنافذة Chrome ولا بطباعة الوصل المباشرة (المالك 31 ديسمبر 2026: الاثنان على الجهاز نفسه).
  */
-export const LABEL_HELPER_FILE = "VellPOS-Barcode-Print.cmd";
 const KEY = "vellpos.labels.helper.v1";
 const PENDING = "vellpos.labels.helper.pending";
 const POLL_MS = 700;
@@ -95,49 +94,45 @@ export const readHelperPrinters = (session: DeviceSession) => run(session, { kin
 /** طابعة الوصولات: تصبح الافتراضية في ويندوز، والوصل المباشر يستعملها دائماً (--use-system-default-printer). */
 export const setReceiptPrinter = (session: DeviceSession, printer: string) => run(session, { kind: "default", printer });
 
-/** ملف «تفعيل الطباعة المباشرة» للوصل. يعيد فتح المتصفح، فتُقرأ الطابعات بعد العودة (resumeSetup). */
-export async function downloadReceiptSetup(session: DeviceSession): Promise<void> {
-  const ticket = await issue(session, { kind: "printers" }).catch(() => "");
-  try { localStorage.setItem(PENDING, ticket); } catch { /* تصفح خاص */ }
-  saveCmdFile(DIRECT_PRINT_FILE, directPrintFile(ticket));
+/** طابعة الباركود لكل ورق الرول على هذا الجهاز. */
+export function setLabelPrinter(name: string) {
+  const settings = readLabelSettings();
+  const rolls = settings.papers.filter((paper) => paper.kind === "roll").map((paper) => [paper.id, name]);
+  saveLabelSettings({ ...settings, printers: { ...settings.printers, ...Object.fromEntries(rolls) } });
 }
 
-/** true: وصلت الطابعات من ملف الوصل. */
+export function labelPrinter(): string {
+  const settings = readLabelSettings();
+  return settings.papers.filter((paper) => paper.kind === "roll").map((paper) => settings.printers[paper.id]).find(Boolean) ?? "";
+}
+
+function setupArrived(answer: TicketResult | null): boolean {
+  try { localStorage.removeItem(PENDING); } catch { /* تصفح خاص */ }
+  if (!answer?.ok) return false;
+  keep(answer.printers);
+  if (answer.printer) setLabelPrinter(answer.printer);
+  return true;
+}
+
+/** ملف التفعيل الواحد للوصل والباركود. قد يعيد فتح المتصفح، فتُقرأ الطابعات بعد العودة (resumeSetup). */
+export async function downloadSetup(session: DeviceSession): Promise<string> {
+  const ticket = await issue(session, { kind: "printers" });
+  try { localStorage.setItem(PENDING, ticket); } catch { /* تصفح خاص */ }
+  saveCmdFile(PRINT_SETUP_FILE, directPrintFile(ticket));
+  return ticket;
+}
+
+/** true: وصلت الطابعات من ملف التفعيل. */
 export async function resumeSetup(): Promise<boolean> {
   let ticket: string | null = null;
   try { ticket = localStorage.getItem(PENDING); } catch { /* تصفح خاص */ }
   if (!ticket) return false;
   const answer = await inBackground(() => fetch(`/api/labels/tickets/${ticket}/state`)).then((response) => response.ok ? response.json() as Promise<TicketState> : null).catch(() => null);
-  if (answer?.state !== "done" && answer?.state !== "gone") return false;
-  localStorage.removeItem(PENDING);
-  keep(answer.result?.printers);
-  return answer.result?.ok === true;
+  return (answer?.state === "done" || answer?.state === "gone") && setupArrived(answer.result);
 }
 
-/** ينزّل ملف التفعيل، وينتظر أن يفتحه المستخدم. true: وصلت طابعات هذا الكمبيوتر. */
+/** ينزّل الملف وينتظر أن يفتحه المستخدم. */
 export async function setupHelper(session: DeviceSession, stopped: () => boolean): Promise<boolean> {
-  const ticket = await issue(session, { kind: "printers" });
-  saveCmdFile(LABEL_HELPER_FILE, helperFile(ticket));
-  const answer = await follow(ticket, SETUP_MS, stopped);
-  return typeof answer === "object" && answer.ok;
+  const answer = await follow(await downloadSetup(session), SETUP_MS, stopped);
+  return typeof answer === "object" && setupArrived(answer);
 }
-
-export function helperFile(ticket: string, site = window.location.origin): string {
-  return cmdFile(INSTALL.replace("__HELPER__", () => installHelper(site)).replaceAll("__TICKET__", ticket.replace(/[^A-Za-z0-9]/g, "")));
-}
-
-const INSTALL = String.raw`$quiet = $env:VELLPOS_QUIET -eq '1'
-Add-Type -AssemblyName System.Windows.Forms
-function Say($text, $buttons = 'OK') {
-  if ($quiet) { return 'Yes' }
-  $rtl = [Windows.Forms.MessageBoxOptions]'RtlReading, RightAlign'
-  return [Windows.Forms.MessageBox]::Show($text, 'VellPOS', $buttons, 'Information', 'Button1', $rtl)
-}
-if ((Say 'تفعيل طباعة الباركود على هذا الكمبيوتر. لا يُغلق المتصفح، ولا تتغير طباعة الوصل. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
-try {
-__HELPER__
-} catch { [void](Say "تعذر التفعيل: $($_.Exception.Message)"); exit 1 }
-& ([scriptblock]::Create($script)) 'vellpos-labels:__TICKET__'
-[void](Say 'تم التفعيل. ارجع إلى شاشة الباركود واختر طابعة الباركود.')
-exit 0
-`;

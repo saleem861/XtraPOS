@@ -2,7 +2,7 @@
  * النص الذي يعمل على ويندوز عند كل طباعة، ثم يُغلق. يرسم ما يرسمه LabelPrinter.cs في برنامج الفرع وبالأماكن نفسها:
  * عند تعديل أحدهما عدّل الآخر. المقاس يُرسل مع كل طباعة، فلا يحتاج تعريف الطابعة إلى ضبط ورق.
  */
-const HELPER_SCRIPT = String.raw`param([string]$link)
+const HELPER_SCRIPT = String.raw`param([string]$link, [string]$labels)
 $ErrorActionPreference = 'Stop'
 if ($link -notmatch '^vellpos-labels:/*([A-Za-z0-9]{32,64})/?$') { return }
 $url = '__SITE__/api/labels/tickets/' + $Matches[1]
@@ -126,9 +126,10 @@ function PrintJob($job) {
   $tries = @($paper)
   if (-not $paper) { $tries = @(0, 256 | ForEach-Object { $custom = New-Object Drawing.Printing.PaperSize 'VellPOS label', $w, $h; $custom.RawKind = $_; $custom }) }
   $fits = $false
+  $seen = New-Object Drawing.RectangleF
   foreach ($try in $tries) {
     $doc.DefaultPageSettings.PaperSize = $try
-    $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings)
+    try { $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings) } catch { continue }
     $probe.PageUnit = 'Millimeter'
     $seen = $probe.VisibleClipBounds
     $dpi = $probe.DpiX
@@ -163,7 +164,7 @@ function PrintJob($job) {
 }
 
 try { $body = $web.DownloadString($url) } catch { return }
-$answer = @{ ok = $true; message = 'أُرسلت إلى الطابعة.'; printer = $null; printers = $null }
+$answer = @{ ok = $true; message = 'أُرسلت إلى الطابعة.'; printer = $labels; printers = $null }
 try {
   $ticket = $body | ConvertFrom-Json
   if ($ticket.kind -eq 'default') { $answer.printer = $ticket.printer; UsePrinter $ticket.printer }

@@ -7,6 +7,7 @@ it("makes a file for the browser and site in use, with Windows line ends", () =>
   expect(chrome).toContain("$name = 'chrome'");
   expect(chrome).toContain("'vellpos-labels:AB12'");
   expect(chrome).toContain("'https://app.vellpos.com/api/labels/tickets/'");
+  expect(chrome.match(/\n'@/g)).toHaveLength(1);
   expect(/__[A-Z]+__/.test(chrome)).toBe(false);
   expect(chrome.split("#VELLPOS#")).toHaveLength(2);
   expect(/[^\r]\n/.test(chrome)).toBe(false);

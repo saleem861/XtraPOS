@@ -70,14 +70,14 @@ function HelperSetup({ onSetup, onRefresh }: { onSetup: (stopped: () => boolean)
       <b>فعّل طباعة الباركود على هذا الكمبيوتر، مرة واحدة</b>
       <ol className="labels-steps">
         <li>اضغط «تفعيل طباعة الباركود»، وافتح الملف الذي ينزل، واضغط «نعم».</li>
-        <li>اختر طابعة الباركود من القائمة التي تظهر هنا، وثبّتها.</li>
+        <li>اختر طابعة الباركود وطابعة الوصولات في النافذة الصغيرة. قد يُغلق البرنامج ويُفتح من جديد.</li>
         <li>عند أول طباعة يسألك المتصفح: ضع إشارة «السماح دائماً» واضغط «فتح».</li>
       </ol>
       <button type="button" className="labels-button is-dark" disabled={waiting} onClick={activate}>تفعيل طباعة الباركود</button>
       {waiting ? <p className="labels-hint" role="status">نزل الملف. افتحه من تنزيلات المتصفح، وستظهر الطابعات هنا وحدها.</p> : null}
       {problem ? <p className="labels-none" role="alert">{problem}</p> : null}
       <button type="button" className="labels-link" disabled={waiting} onClick={() => void onRefresh()}>فعّلته من قبل؟ اقرأ الطابعات</button>
-      <small>ليست خدمة ولا برنامجاً يبقى شغالاً، ولا تتغير طباعة الوصل.</small>
+      <small>ملف واحد للوصل والباركود. ليس خدمة ولا برنامجاً يبقى شغالاً.</small>
     </div>
   );
 }

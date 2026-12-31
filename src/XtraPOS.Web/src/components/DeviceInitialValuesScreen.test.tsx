@@ -212,7 +212,7 @@ describe("DeviceInitialValuesScreen", () => {
     vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => Promise.resolve({ ok: true, status: 200, json: async () =>
       url === "/api/device-settings/points" ? { points: [current], canManageAll: false, notice: null }
         : url === "/api/labels/tickets" ? (tickets.push(JSON.parse(String(init?.body))), { ticket: "AB12" })
-          : url.endsWith("/state") ? { state: "done", result: { ok: true, message: null, printer: null, printers: [{ name: "TSC", isDefault: true }, { name: "Receipt", isDefault: false }] } }
+          : url.endsWith("/state") ? { state: "done", result: { ok: true, message: null, printer: "TSC", printers: [{ name: "TSC", isDefault: true }, { name: "Receipt", isDefault: false }] } }
             : { supported: false, message: "x", printers: [] } })));
     render(<DeviceInitialValuesScreen session={session} user={makeUser(["Devices.ConfigureCurrent"])} onBack={() => {}} />);
     await openSection(/^طابعة الوصولات ودرج النقود/);
@@ -221,9 +221,10 @@ describe("DeviceInitialValuesScreen", () => {
     expect(click).toHaveBeenCalled();
     window.dispatchEvent(new Event("focus"));
     await userEvent.selectOptions(await screen.findByLabelText("طابعة الوصولات على هذا الجهاز"), "Receipt");
-    await userEvent.click(screen.getByRole("button", { name: "تثبيت الطابعة" }));
+    await userEvent.click(screen.getByRole("button", { name: "تثبيت طابعة الوصولات" }));
     await waitFor(() => expect(tickets).toContainEqual({ kind: "default", printer: "Receipt" }));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("ثُبّتت طابعة الوصولات: Receipt"), { timeout: 3000 });
+    expect(screen.getByLabelText<HTMLSelectElement>("طابعة الباركود على هذا الجهاز").value).toBe("TSC");
     localStorage.clear();
     agent.mockRestore();
     click.mockRestore();

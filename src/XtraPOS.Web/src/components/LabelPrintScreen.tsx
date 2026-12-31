@@ -71,6 +71,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   const setup = useCallback(async (stopped: () => boolean) => {
     try {
       if (!await setupHelper(session, stopped)) return "لم يكتمل التفعيل. اضغط الزر من جديد وافتح الملف.";
+      setSettings(readLabelSettings());
       setPrinters(await inBackground(() => readLabelPrinters(session)));
       return "";
     } catch (cause) {
@@ -79,7 +80,7 @@ export function LabelPrintScreen({ session, canSetup, canUseInvoices, renderItem
   }, [session]);
   useEffect(() => {
     let live = true;
-    void inBackground(() => readLabelPrinters(session)).then((list) => { if (live) setPrinters(list); });
+    void inBackground(() => readLabelPrinters(session)).then((list) => { if (live) { setSettings(readLabelSettings()); setPrinters(list); } });
     return () => { live = false; };
   }, [session]);
 

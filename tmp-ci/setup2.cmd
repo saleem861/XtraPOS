@@ -20,34 +20,51 @@ foreach ($key in "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\$nam
 }
 if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { [void](Say 'لم أجد المتصفح على هذا الكمبيوتر.'); exit 1 }
 
-if ((Say 'سيُغلق المتصفح ويُفتح من جديد لتفعيل الطباعة المباشرة. أكمل أي بيعة مفتوحة أولاً. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
+if ((Say 'تفعيل طباعة الوصل والباركود على هذا الكمبيوتر. قد يُغلق البرنامج ويُفتح من جديد، فأكمل أي بيعة مفتوحة أولاً. هل نتابع؟' 'YesNo') -ne 'Yes') { exit 2 }
 
 $shell = New-Object -ComObject WScript.Shell
 $desktop = [Environment]::GetFolderPath('Desktop')
 # طابعة الوصولات: تصبح الافتراضية في ويندوز، ومنها يأخذ المتصفح طابعته دائماً. تُغيَّر لاحقاً من القيم الأولية.
 Add-Type -AssemblyName System.Drawing
+$none = 'لا توجد على هذا الجهاز'
 $printers = @([Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { "$_" })
-if ($printers.Count -and -not $quiet) {
-  $form = New-Object Windows.Forms.Form -Property @{ Text = 'VellPOS'; RightToLeft = 'Yes'; RightToLeftLayout = $true; ClientSize = '420,150'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; TopMost = $true; Font = (New-Object Drawing.Font 'Segoe UI', 11) }
-  $text = New-Object Windows.Forms.Label -Property @{ Text = 'اختر طابعة الوصولات:'; Location = '16,14'; AutoSize = $true }
-  $list = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Location = '16,46'; Width = 388 }
-  $list.Items.AddRange($printers)
-  $list.SelectedItem = (New-Object Drawing.Printing.PrinterSettings).PrinterName
-  if ($list.SelectedIndex -lt 0) { $list.SelectedIndex = 0 }
-  $ok = New-Object Windows.Forms.Button -Property @{ Text = 'متابعة'; Location = '16,96'; Size = '120,38'; DialogResult = 'OK' }
+$receipts = $env:VELLPOS_RECEIPTS
+$labels = $env:VELLPOS_LABELS
+if (-not $quiet) {
+  $form = New-Object Windows.Forms.Form -Property @{ Text = 'VellPOS'; RightToLeft = 'Yes'; RightToLeftLayout = $true; ClientSize = '440,240'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; TopMost = $true; Font = (New-Object Drawing.Font 'Segoe UI', 11) }
+  function AddList($title, $y, $first) {
+    $form.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $title; Location = "16,$y"; AutoSize = $true }))
+    $list = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; Location = "16,$($y + 28)"; Width = 408 }
+    [void]$list.Items.Add($none)
+    foreach ($printer in $printers) { [void]$list.Items.Add($printer) }
+    $list.SelectedItem = $first
+    if ($list.SelectedIndex -lt 0) { $list.SelectedIndex = 0 }
+    $form.Controls.Add($list)
+    return $list
+  }
+  $guess = $printers | Where-Object { $_ -match 'TSC|TTP|Zebra|ZDesigner|Label|Barcode|Godex|Argox|Xprinter XP-(3|4)' } | Select-Object -First 1
+  $default = (New-Object Drawing.Printing.PrinterSettings).PrinterName
+  if ($default -eq $guess) { $default = $none }
+  $receiptList = AddList 'طابعة الوصولات' 14 $default
+  $labelList = AddList 'طابعة الباركود' 96 $guess
+  $ok = New-Object Windows.Forms.Button -Property @{ Text = 'حفظ ومتابعة'; Location = '16,186'; Size = '150,40'; DialogResult = 'OK' }
   $form.AcceptButton = $ok
-  $form.Controls.AddRange(@($text, $list, $ok))
+  $form.Controls.Add($ok)
   if ($form.ShowDialog() -ne 'OK') { exit 2 }
+  $receipts = "$($receiptList.SelectedItem)".Replace($none, '')
+  $labels = "$($labelList.SelectedItem)".Replace($none, '')
+}
+if ($receipts) {
   try {
     Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Windows' -Name LegacyDefaultPrinterMode -Type DWord -Value 1
-    (New-Object -ComObject WScript.Network).SetDefaultPrinter([string]$list.SelectedItem)
-  } catch { [void](Say "تعذر اختيار الطابعة: $($_.Exception.Message)"); exit 1 }
+    (New-Object -ComObject WScript.Network).SetDefaultPrinter($receipts)
+  } catch { [void](Say "تعذر اختيار طابعة الوصولات: $($_.Exception.Message)"); exit 1 }
 }
 
 # أداة الباركود واختيار الطابعات من داخل البرنامج (labels/helperScript.ts). تعذرها لا يوقف الوصل المباشر.
 try {
 $script = @'
-param([string]$link)
+param([string]$link, [string]$labels)
 $ErrorActionPreference = 'Stop'
 if ($link -notmatch '^vellpos-labels:/*([A-Za-z0-9]{32,64})/?$') { return }
 $url = 'http://127.0.0.1:8123/api/labels/tickets/' + $Matches[1]
@@ -171,9 +188,10 @@ function PrintJob($job) {
   $tries = @($paper)
   if (-not $paper) { $tries = @(0, 256 | ForEach-Object { $custom = New-Object Drawing.Printing.PaperSize 'VellPOS label', $w, $h; $custom.RawKind = $_; $custom }) }
   $fits = $false
+  $seen = New-Object Drawing.RectangleF
   foreach ($try in $tries) {
     $doc.DefaultPageSettings.PaperSize = $try
-    $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings)
+    try { $probe = $doc.PrinterSettings.CreateMeasurementGraphics($doc.DefaultPageSettings) } catch { continue }
     $probe.PageUnit = 'Millimeter'
     $seen = $probe.VisibleClipBounds
     $dpi = $probe.DpiX
@@ -208,7 +226,7 @@ function PrintJob($job) {
 }
 
 try { $body = $web.DownloadString($url) } catch { return }
-$answer = @{ ok = $true; message = 'أُرسلت إلى الطابعة.'; printer = $null; printers = $null }
+$answer = @{ ok = $true; message = 'أُرسلت إلى الطابعة.'; printer = $labels; printers = $null }
 try {
   $ticket = $body | ConvertFrom-Json
   if ($ticket.kind -eq 'default') { $answer.printer = $ticket.printer; UsePrinter $ticket.printer }
@@ -234,8 +252,14 @@ Set-ItemProperty -Path $root -Name 'URL Protocol' -Value ''
 Set-ItemProperty -Path "$root\Application" -Name 'ApplicationName' -Value 'VellPOS'
 $system = [Environment]::GetFolderPath('System')
 Set-Item -Path "$root\shell\open\command" -Value ('"{0}\conhost.exe" --headless "{0}\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "{1}" "%1"' -f $system, $file)
-  if ('DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD') { & ([scriptblock]::Create($script)) 'vellpos-labels:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD' }
-} catch { }
+  if ('DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD') { & ([scriptblock]::Create($script)) 'vellpos-labels:DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD' $labels }
+} catch { [void](Say "تعذر تفعيل طباعة الباركود: $($_.Exception.Message)") }
+
+if (-not $receipts) {
+  # كمبيوتر للباركود فقط: لا طباعة مباشرة من المتصفح ولا حاجة إلى إغلاقه.
+  [void](Say 'تم. ارجع إلى البرنامج واطبع الباركود.')
+  exit 0
+}
 
 $copy = Join-Path $env:TEMP 'vellpos-link.lnk'
 $appCopy = Join-Path $env:TEMP 'vellpos-app.lnk'
@@ -292,5 +316,5 @@ Start-Sleep -Seconds 3
 Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
 Start-Process -FilePath $exe -ArgumentList $open
-[void](Say 'تم تفعيل الطباعة المباشرة. افتح البرنامج دائماً من أيقونة VellPOS على سطح المكتب، واطبع وصلاً للتجربة.')
+[void](Say 'تم التفعيل. افتح البرنامج دائماً من أيقونته على سطح المكتب، واطبع وصلاً للتجربة.')
 exit 0
