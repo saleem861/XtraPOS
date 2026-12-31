@@ -60,6 +60,10 @@ public class SalesInquirySortTests
         Assert.Equal(["أحمد", "أحمد", "سعاد", "", ""], await ReadAsync(database, "customerName", false, "customerName"));
         Assert.Equal(["سعاد", "أحمد", "أحمد", "", ""], await ReadAsync(database, "customerName", true, "customerName"));
 
+        // بلا ترتيب مختار: الأحدث أولاً مع دمج النظامين، وبلا تحديد فرع أيضاً (فرع الجهاز).
+        Assert.Equal(["3000", "200", "A5", "9", "10"], await ReadAsync(database, "", false, "itemNumber"));
+        Assert.Equal(["3000", "200", "A5", "9", "10"], await ReadAsync(database, "", false, "itemNumber", branchSelected: false));
+
         foreach (var column in AllColumns)
         {
             foreach (var descending in new[] { false, true })
@@ -71,7 +75,7 @@ public class SalesInquirySortTests
         }
     }
 
-    private static async Task<List<string>> ReadAsync(FollowerCentralDatabase database, string column, bool descending, string field)
+    private static async Task<List<string>> ReadAsync(FollowerCentralDatabase database, string column, bool descending, string field, bool branchSelected = true)
     {
         var values = new List<string>();
         for (var skip = 0; skip < 6; skip += 2)
@@ -81,7 +85,7 @@ public class SalesInquirySortTests
                 connection, FollowerCentralDatabase.Actor, true, Array.Empty<object>(), false, skip, 2,
                 SalesInquirySort.Parse(column, descending, true),
                 true, "2026-12-01", "2026-12-31", false, null, null, false, null, false, false, null, false, null, false, null,
-                false, null, false, null, false, null, false, null, false, true, "Shop1", "01", CancellationToken.None);
+                false, null, false, null, false, null, false, null, false, branchSelected, branchSelected ? "Shop1" : null, branchSelected ? "01" : null, CancellationToken.None);
             using var body = JsonDocument.Parse(JsonSerializer.Serialize(((IValueHttpResult)result).Value));
             Assert.Equal(5, body.RootElement.GetProperty("total").GetInt32());
             values.AddRange(body.RootElement.GetProperty("lines").EnumerateArray().Select(line => line.GetProperty(field).ToString()));

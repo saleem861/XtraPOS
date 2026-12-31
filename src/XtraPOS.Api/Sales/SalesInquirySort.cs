@@ -29,6 +29,9 @@ public sealed record SalesInquirySort(string Column, bool Descending)
         ["modified"] = ("PriceModified", Kind.Value, false),
     };
 
+    /// <summary>الأحدث أولاً، لدمج مبيعات النظامين حسب الوقت.</summary>
+    public static readonly SalesInquirySort Newest = new("completedAt", true);
+
     /// <summary>من لا يرى التكلفة والربح لا يرتّب بهما أيضاً، لأن الترتيب يكشف قيمتهما.</summary>
     public static SalesInquirySort? Parse(string? column, bool? descending, bool seeEarns)
     {

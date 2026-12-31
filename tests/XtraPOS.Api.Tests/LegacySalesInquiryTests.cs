@@ -20,6 +20,33 @@ public class LegacySalesInquiryTests
     }
 
     [Fact]
+    public void Build_WithoutASelectedBranchUsesTheDeviceBranch()
+    {
+        var device = LegacySalesInquiry.Build(Criteria() with { BranchId = Guid.NewGuid() });
+        Assert.Contains("legacy.BranchID = @lgBranch", device.Where);
+        Assert.DoesNotContain("BranchCode", device.Where);
+    }
+
+    [Fact]
+    public void SaleId_RoundTripsAndNeverMatchesARealSale()
+    {
+        Assert.Equal(46889, LegacySalesInquiry.LegacyInvoiceId(LegacySalesInquiry.SaleId(46889)));
+        Assert.Null(LegacySalesInquiry.LegacyInvoiceId(Guid.Empty));
+        Assert.Null(LegacySalesInquiry.LegacyInvoiceId(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void Overlaps_OnlyWhenOldSalesReachTheFirstNewDay()
+    {
+        var day = new DateOnly(2026, 12, 30);
+        Assert.True(LegacySalesInquiry.Overlaps(day, day.AddDays(1)));
+        Assert.True(LegacySalesInquiry.Overlaps(day, day));
+        Assert.False(LegacySalesInquiry.Overlaps(day, day.AddDays(-1)));
+        Assert.False(LegacySalesInquiry.Overlaps(null, day));
+        Assert.False(LegacySalesInquiry.Overlaps(day, null));
+    }
+
+    [Fact]
     public void Build_UsesLocalSaleDatesAndOptionalFilters()
     {
         var filter = LegacySalesInquiry.Build(Criteria(item: "36510", day: new DateOnly(2026, 12, 1), modified: true, classes: ["ألبان"]));

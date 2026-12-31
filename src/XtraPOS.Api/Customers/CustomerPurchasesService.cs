@@ -933,6 +933,11 @@ public sealed class CustomerPurchasesService(
         var (connection, _, _) = await OpenReadAsync(cancellationToken);
         await using var lease = connection;
         if (!await LegacyArchiveExistsAsync(connection, cancellationToken)) return null;
+        return await ReadLegacyInvoiceAsync(connection, actor.BusinessId, invoiceId, cancellationToken);
+    }
+
+    internal static async Task<object?> ReadLegacyInvoiceAsync(SqlConnection connection, Guid businessId, long invoiceId, CancellationToken cancellationToken)
+    {
         await using var header = new SqlCommand(
             """
             SELECT invoice.LegacyOrderID, COALESCE(customer.CustomerNumber, invoice.CustomerPhone), COALESCE(customer.Name, invoice.CustomerName),
@@ -947,7 +952,7 @@ public sealed class CustomerPurchasesService(
             """,
             connection);
         header.Parameters.Add("@invoice", SqlDbType.BigInt).Value = invoiceId;
-        header.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = actor.BusinessId;
+        header.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
         string saleNumber;
         string? customerNumber;
         string customerName;
