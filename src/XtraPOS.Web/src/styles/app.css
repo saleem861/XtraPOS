@@ -1742,8 +1742,17 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
 
 }
 
-.user-screen {
-  width: min(1100px, calc(100% - 24px));
+.card.user-screen {
+  width: 100%;
+  padding: 20px;
+}
+
+.workspace:has(> .user-screen) {
+  padding: 12px;
+}
+
+html.is-phone .user-screen > .form-notice {
+  margin-top: var(--phone-pad);
 }
 
 .user-filters,
@@ -1752,6 +1761,31 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   display: grid;
   gap: 10px;
   margin-top: 12px;
+}
+
+/* الفلاتر سطر واحد: البحث أعرضها، وتلتف على الشاشة الأضيق. */
+.user-filters {
+  grid-template-columns: minmax(0, 2.4fr) repeat(3, minmax(0, 1fr)) auto;
+}
+
+.user-filters select {
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+
+.user-filters .nav-button {
+  min-width: 110px;
+}
+
+@media (max-width: 900px) {
+  .user-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .user-filters > :is(input, button) {
+    grid-column: 1 / -1;
+  }
 }
 
 .user-toolbar,
@@ -1763,62 +1797,109 @@ html:not(.is-phone) .card:is(.settings-screen, .device-settings):has(> .home-nav
   margin: 12px 0;
 }
 
-.user-scroll {
-  max-height: min(70dvh, 720px);
-  overflow: auto;
-  scrollbar-gutter: stable;
-  scrollbar-width: auto;
-  scrollbar-color: var(--navy) #d7e1ea;
-}
-
-.user-scroll::-webkit-scrollbar,
 .modal-card::-webkit-scrollbar {
   width: 16px;
   height: 16px;
 }
 
-.user-scroll::-webkit-scrollbar-thumb,
 .modal-card::-webkit-scrollbar-thumb {
   background: var(--navy);
   border: 3px solid #d7e1ea;
   border-radius: 10px;
 }
 
-.user-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.user-table th,
-.user-table td {
-  border-bottom: 1px solid var(--line);
-  padding: 8px;
-  text-align: right;
-  vertical-align: top;
-}
-
+/* بطاقات المستخدمين متجانبة: عددها في السطر حسب عرض الشاشة، وبطاقات السطر بارتفاع واحد وأزرارها على خط واحد. */
 .user-cards {
-  display: none;
-}
-
-/* على الشاشات الضيقة: بطاقات بدل الجدول. القاعدة هنا بعد .user-cards { display: none }
-   وإلا تغلبها وتختفي القائمة كلها (إدارة المستخدمين على الموبايل، المالك 17 ديسمبر 2026). */
-@media (max-width: 640px) {
-  .user-table-wrap {
-    display: none;
-  }
-
-  .user-cards {
-    display: grid;
-    gap: 12px;
-  }
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+  gap: 14px;
 }
 
 .user-card {
-  border: 2px solid var(--line);
-  border-radius: 14px;
-  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 14px;
+  background: #fff;
+  box-shadow: 0 2px 8px rgb(20 48 73 / 7%);
   text-align: right;
+}
+
+.user-card.is-off {
+  background: #f6f8fa;
+}
+
+.user-card > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.user-card h2 {
+  min-width: 0;
+  margin: 0;
+  color: var(--navy);
+  font-size: 20px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.user-card-state {
+  flex: none;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.user-card-state.is-on {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.user-card dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.user-card .user-card-wide {
+  grid-column: 1 / -1;
+}
+
+.user-card dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.user-card dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.user-actions .nav-button {
+  flex: 1 1 calc((100% - 16px) / 3);
+  min-height: 44px;
+  padding: 4px 8px;
+  border-width: 1px;
+  font-size: 15px;
+  white-space: nowrap;
 }
 
 .user-form input,
@@ -7717,6 +7798,13 @@ html.pos-fit-smart .pos-quick-card.is-expanded .pos-quick-grid {
   gap: 12px;
 }
 .vendor-bar h1 { margin: 0; font-size: 26px; }
+.vendor-bar .vendor-tabs { margin-inline-start: auto; }
+.vendor-back { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.vendor-back svg { width: 20px; height: 20px; }
+@media (max-width: 900px) {
+  .vendor-bar h1 { flex: 1; min-width: 0; font-size: 22px; }
+  .vendor-bar .vendor-tabs { order: 1; width: 100%; margin: 0; }
+}
 .vendor-tabs,
 .vendor-actions {
   display: flex;
@@ -8708,7 +8796,6 @@ a.primary-button { display: flex; align-items: center; justify-content: center; 
 .staff-pay-types legend { margin-bottom: 6px; font-weight: 700; }
 .staff-pay-types button { min-height: 48px; padding: 6px; background: #fff; border: 2px solid var(--line); border-radius: 12px; font: inherit; font-weight: 700; color: inherit; }
 .staff-pay-types button[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
-.staff-pay-cell { white-space: nowrap; }
 .staff-pay-history { margin: 12px 0 0; padding: 0; list-style: none; color: #5b6b7f; }
 .staff-pay-history li { padding: 4px 0; border-top: 1px solid var(--line); }
 

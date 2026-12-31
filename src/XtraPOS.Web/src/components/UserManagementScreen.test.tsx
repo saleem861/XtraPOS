@@ -115,7 +115,11 @@ describe("password reset dialog", () => {
       ? { authority: "Central", canManage: true, canReset: true, roles: [], branches: [] }
       : { authority: "Central", count: 2, users: [row("1", "المدير", true), row("2", "إيناس", false)] }))));
     render(<UserManagementScreen session={{ deviceId: "d", deviceToken: "t" } as unknown as DeviceSession} onBack={() => undefined} />);
-    await userEvent.click((await screen.findAllByRole("button", { name: "إعادة تعيين كلمة المرور" }))[1]);
+    const resets = await screen.findAllByRole("button", { name: "إعادة تعيين كلمة المرور" });
+    // بطاقة واحدة لكل موظف على كل الأجهزة، بلا جدول يكرر الأزرار.
+    expect(resets).toHaveLength(2);
+    expect(screen.queryByRole("table")).toBeNull();
+    await userEvent.click(resets[1]);
     const dialog = screen.getByRole("dialog", { name: "إعادة تعيين كلمة المرور" });
     expect(dialog.textContent).toContain("الموظف: إيناس (غير فعال)");
     expect(screen.getByRole("checkbox", { name: "أؤكد إعادة تعيين كلمة مرور إيناس" })).toBeTruthy();
