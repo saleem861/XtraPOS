@@ -1,7 +1,7 @@
 import { leaveOnLogout } from "../attendance/autoPunch";
 import { Home, LogOut, UserRound } from "lucide-react";
 import QRCode from "qrcode";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   CentralUnreachableError,
   clearFollowerDevice,
@@ -55,6 +55,7 @@ import type { CurrentUser, DeviceSession } from "../types/setup";
 import { CloudAccountButton } from "./CloudAccount";
 import { CloudLoginLink, CloudNoticeBar, isAdmin } from "./CloudNotice";
 import { BranchCardPicker } from "./BranchCardPicker";
+import { EmployeeNumberField } from "./EmployeeNumberField";
 import { FollowerStartScreen } from "./FollowerStartScreen";
 import { GlobalWaiting } from "./GlobalWaiting";
 import { HomeScreen } from "./HomeScreen";
@@ -713,6 +714,7 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
 function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, onSignedIn }: { session: DeviceSession; notice?: string; onStopped: (message: string) => void; onStaffPhone?: () => void; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(notice);
   const [fingerprint, setFingerprint] = useState<string | null>(null);
@@ -792,8 +794,16 @@ function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, on
         <p>{session.branchName} — {session.stationName} (نقطة رقم {session.stationNumber})</p>
       </header>
       <form className="form" onSubmit={(event) => void submit(event)}>
-        <label className="field"><span>اسم المستخدم</span><input id="employee-login-username" name="username" value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" autoCapitalize="off" spellCheck={false} disabled={pending} /></label>
-        <label className="field"><span>كلمة المرور</span><input id="employee-login-password" name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
+        <EmployeeNumberField
+          id="employee-login-username"
+          label="اسم المستخدم"
+          session={session}
+          value={username}
+          onChange={setUsername}
+          onPicked={() => passwordRef.current?.focus()}
+          disabled={pending}
+        />
+        <label className="field"><span>كلمة المرور</span><input id="employee-login-password" ref={passwordRef} name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "دخول"}</button>

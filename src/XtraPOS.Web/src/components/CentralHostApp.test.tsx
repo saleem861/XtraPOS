@@ -84,6 +84,29 @@ describe("central host (note 21)", () => {
     expect(screen.getByRole("button", { name: "إعادة المحاولة" })).toBeTruthy();
   });
 
+  it("suggests the employees of the follower device while typing, and never completes the text itself", async () => {
+    asPhone();
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify({ ...device, follower: true }));
+    const calls = stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: "https://app.vellpos.com", databaseName: "c", setupTokenPending: false });
+      if (call.url === "/api/central-host/devices/current") return reply(device);
+      if (call.url === "/api/central-host/auth/me") return reply({}, 401);
+      if (call.url === "/api/auth/login-employees") return reply([{ number: "1", name: "المدير" }, { number: "0591111111", name: "ميسا" }, { number: "0592222222", name: "أريج" }]);
+      return undefined;
+    });
+    render(<CentralHostApp phone mobile />);
+    const field = await screen.findByRole("combobox", { name: /اسم المستخدم/ }) as HTMLInputElement;
+    await userEvent.type(field, "059");
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["0591111111ميسا", "0592222222أريج"]);
+    expect(field.value).toBe("059");
+    await userEvent.click(screen.getByRole("option", { name: /أريج/ }));
+    expect(field.value).toBe("0592222222");
+    expect(document.activeElement?.id).toBe("employee-login-password");
+    const requests = calls.filter((call) => call.url === "/api/auth/login-employees");
+    expect(requests).toHaveLength(1);
+    expect(requests[0].headers["x-device-kind"]).toBe("Follower");
+  });
+
   it("first setup sends the database address and name the user entered, with the setup token", async () => {
     const calls = stub((call) => {
       if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: false, publicOrigin: null, databaseName: null, setupTokenPending: true });
