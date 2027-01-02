@@ -46,11 +46,11 @@ export function useCloudAvailable(): boolean {
 
 /**
  * صاحب المحل السحابي سجّل برقمه بلا كلمة مرور، وموظفوه مسجلون بأرقامهم: كلهم يدخلون برسالة واتساب من أي جهاز.
- * وجهاز شركة أخرى ينتقل منه إلى محل صاحب الرقم (المالك 31 ديسمبر 2026).
+ * ومن أي جهاز ينتقل إلى حساب آخر أو شركة أخرى: بعد الرسالة تظهر أسماء شركات الرقم (المالك 2 يناير 2027).
  */
 export function CloudLoginLink({ session, otherOnly = false }: { session: DeviceSession; /** في الشاشة زر واتساب لمحل الجهاز نفسه. */ otherOnly?: boolean }) {
   const cloudShop = useCloudNotice(session);
   const available = useCloudAvailable();
-  if (cloudShop ? otherOnly : !available) return null;
-  return <a className="ghost-button cloud-login-link" href={cloudStartUrl}>{cloudShop ? "الدخول برسالة واتساب" : "الدخول إلى محل آخر برسالة واتساب"}</a>;
+  if (!cloudShop && !available) return null;
+  return <a className="ghost-button cloud-login-link" href={cloudStartUrl}>{cloudShop && !otherOnly ? "الدخول برسالة واتساب" : "الدخول إلى حساب آخر أو شركة أخرى برسالة واتساب"}</a>;
 }

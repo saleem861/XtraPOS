@@ -35,6 +35,7 @@ import {
   type PreviousPoint,
 } from "../api/centralHost";
 import { DeviceStoppedError, SetupClientError } from "../api/client";
+import { cloudEntrySent, cloudStartUrl } from "../api/cloud";
 import { staffEntryFromUrl, staffEntryPending } from "../api/staffEntry";
 import { isMobileDevice, isPhoneUi, mobilePlatform, normalizeAddress } from "../centralHost/mobile";
 import { isOnline, reportUnreachable } from "../offline/connection";
@@ -150,6 +151,13 @@ export function CentralHostApp({
     setView(user ? homeView(session, user) : { kind: "login", session });
   }
 
+  /** أُرسلت رسالة «حساب آخر أو شركة أخرى» ثم أُغلق التطبيق: يعود إلى قائمة الشركات لا إلى شاشة الدخول. */
+  function resumeCloudEntry(): boolean {
+    if (!phone || mobilePlatform() === null || !cloudEntrySent()) return false;
+    onNavigate(cloudStartUrl);
+    return true;
+  }
+
   async function refresh() {
     setView({ kind: "loading" });
     const linked = readFollowerDevice();
@@ -185,6 +193,7 @@ export function CentralHostApp({
           setView({ kind: "staff", session: null });
           return;
         }
+        if (resumeCloudEntry()) return;
         // رابط QR من حاسوب الشركة (‎/?join=‎): مباشرة إلى ربط الجهاز برمز الشركة.
         if (next.companyJoin && joinCodeFromUrl()) {
           setView({ kind: "pair" });
@@ -206,6 +215,7 @@ export function CentralHostApp({
       const user = await limit(followerMe(session));
       if (user) await confirmUserOnline(session.deviceId, user).catch(() => undefined);
       await saveSignedIn(session.deviceId, user?.userId ?? null).catch(() => undefined);
+      if (!user && !staffEntryPending() && resumeCloudEntry()) return;
       setView(user ? homeView(session, user) : { kind: next.staffEntry && staffEntryPending() ? "staff" : "login", session });
     } catch (error) {
       if (linked && error instanceof CentralUnreachableError) {

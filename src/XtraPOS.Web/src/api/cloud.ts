@@ -123,6 +123,24 @@ export function savedCloudEntry(): CloudEntry | null {
   }
 }
 
+/** فُتح واتساب لإرسال الرسالة: آيفون قد يغلق التطبيق أثناءها ويعيد فتحه من «/»، فيكمل من هنا. */
+export function markCloudEntrySent(): void {
+  try {
+    const saved = JSON.parse(localStorage.getItem(entryKey) ?? "null");
+    if (saved) localStorage.setItem(entryKey, JSON.stringify({ ...saved, sent: true }));
+  } catch {
+    // بلا تخزين: يكتمل ما دامت الصفحة مفتوحة.
+  }
+}
+
+export function cloudEntrySent(): boolean {
+  try {
+    return savedCloudEntry() !== null && JSON.parse(localStorage.getItem(entryKey)!).sent === true;
+  } catch {
+    return false;
+  }
+}
+
 export function clearCloudEntry(): void {
   try {
     localStorage.removeItem(entryKey);

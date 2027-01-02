@@ -84,6 +84,33 @@ describe("central host (note 21)", () => {
     expect(screen.getByRole("button", { name: "إعادة المحاولة" })).toBeTruthy();
   });
 
+  it("after signing out offers this shop and another company by WhatsApp, and resumes a message already sent", async () => {
+    asPhone();
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify({ ...device, follower: true }));
+    stub((call) => {
+      if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: "https://app.vellpos.com", databaseName: "c", setupTokenPending: false, staffEntry: true });
+      if (call.url === "/api/central-host/devices/current") return reply(device);
+      if (call.url === "/api/central-host/auth/me") return reply({}, 401);
+      if (call.url === "/api/cloud/status") return reply({ available: true, newShops: true });
+      if (call.url === "/api/cloud/notice") return reply({ state: "Trial", daysLeft: 5, waiting: false });
+      return undefined;
+    });
+    const navigate = vi.fn();
+    const first = render(<CentralHostApp phone mobile onNavigate={navigate} />);
+    expect((await screen.findByRole("link", { name: /شركة أخرى برسالة واتساب/ })).getAttribute("href")).toBe("/start");
+    expect(screen.getByRole("button", { name: "الدخول برسالة واتساب" })).toBeTruthy();
+    first.unmount();
+    // الصفحة فُتحت ولم تُرسل رسالة: شاشة الدخول كما هي.
+    localStorage.setItem("vellpos-cloud-entry", JSON.stringify({ id: "e1", link: "https://wa.me/1", at: Date.now() }));
+    const second = render(<CentralHostApp phone mobile onNavigate={navigate} />);
+    await screen.findByRole("button", { name: "الدخول برسالة واتساب" });
+    expect(navigate).not.toHaveBeenCalled();
+    second.unmount();
+    localStorage.setItem("vellpos-cloud-entry", JSON.stringify({ id: "e1", link: "https://wa.me/1", at: Date.now(), sent: true }));
+    render(<CentralHostApp phone mobile onNavigate={navigate} />);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith("/start"));
+  });
+
   it("suggests the employees of the follower device while typing, and never completes the text itself", async () => {
     asPhone();
     localStorage.setItem("xtrapos.centralHost.device", JSON.stringify({ ...device, follower: true }));
