@@ -28,6 +28,7 @@ public static class JaafarEndpoints
     {
         app.MapGet("/api/ai/jaafar/status", StatusAsync);
         app.MapPut("/api/ai/jaafar/cap", SaveCapAsync);
+        app.MapGet("/api/ai/jaafar/plan", PlanAsync);
         app.MapGet("/api/ai/jaafar/mine", MineAsync);
         app.MapGet("/api/ai/jaafar/staff", StaffAsync);
         app.MapPut("/api/ai/jaafar/staff/{userId:guid}", SaveStaffAsync);
@@ -73,6 +74,7 @@ public static class JaafarEndpoints
             {
                 staff = true, configured, keyHint = "", spending = new JaafarSpending(grant.LimitUsd, spent), running = turn,
                 blocked, endsOn = grant.EndsOn, canCommand = grant.CanCommand, fullData = grant.FullData, waiting = 0,
+                plan = SeesPlan(grant) && await JaafarPurchasePlan.ExistsAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
             });
         }
 
@@ -80,7 +82,28 @@ public static class JaafarEndpoints
         {
             staff = false, configured, keyHint = AiAssistantEndpoints.KeyHint(settings.ApiKey), spending, running = turn,
             blocked = (string?)null, endsOn = (DateOnly?)null, canCommand = true, fullData = true, waiting = await JaafarCommands.WaitingAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
+            plan = await JaafarPurchasePlan.ExistsAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
         });
+    }
+
+    /// <summary>الخطة فيها النقد والتكلفة: للمدير، ولمن فُتحت له كل البيانات ما دامت مدته سارية (رصيد الأسئلة لا يلزمها).</summary>
+    public static bool SeesPlan(JaafarGrant? grant) => grant is null || (grant.FullData && JaafarAccess.State(grant, 0m, JaafarAccess.Today()) == "active");
+
+    private static async Task<IResult> PlanAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
+    {
+        await using var opened = await OpenAsync(http, auth, cancellationToken, manager: false);
+        if (opened.Error is not null) return opened.Error;
+        if (!SeesPlan(opened.Grant)) return AiAssistantEndpoints.Message("خطة الشراء غير متاحة لك. راجع المدير.", StatusCodes.Status403Forbidden);
+        try
+        {
+            return await JaafarPurchasePlan.ReadAsync(opened.Central, opened.Caller.BusinessId, cancellationToken) is { } plan
+                ? Results.Ok(plan)
+                : AiAssistantEndpoints.Message(JaafarPurchasePlan.None, StatusCodes.Status404NotFound);
+        }
+        catch (AiAssistantException error)
+        {
+            return AiAssistantEndpoints.Message(error.Message, StatusCodes.Status409Conflict);
+        }
     }
 
     /// <summary>للشاشة الرئيسية: هل تظهر بطاقة جعفر، وكم طلباً ينتظر المدير. ليس لي = جواب عادي لا خطأ.</summary>
