@@ -147,9 +147,10 @@ public sealed class AuthService(
     /// </summary>
     public async Task<IReadOnlyList<LoginEmployee>?> ListLoginEmployeesAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        // الجهاز التابع (والمحل السحابي): موظفوه على المركز.
         if (centralHost?.Handles(http) == true)
         {
-            return null;
+            return await centralHost.ListLoginEmployeesAsync(http, cancellationToken);
         }
 
         var access = await devices.EvaluateAccessAsync(http.Request, cancellationToken);

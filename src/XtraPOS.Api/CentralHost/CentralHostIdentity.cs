@@ -192,6 +192,54 @@ public sealed class CentralHostIdentity(
         return check == PasswordVerificationResult.Failed ? null : user;
     }
 
+    /// <summary>
+    /// قائمة الاقتراحات في شاشة دخول الجهاز التابع: النشطون الذين يُقبل دخولهم على فرعه (كشرط HasBranchAccessAsync)،
+    /// لجهاز مربوط فقط. من لا رقم له يظهر باسم المستخدم. null عند تعذر المركز أو جهاز غير مربوط.
+    /// </summary>
+    public async Task<IReadOnlyList<LoginEmployee>?> ListLoginEmployeesAsync(HttpContext http, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var central = await OpenAsync(cancellationToken);
+            var device = await ReadDeviceAsync(central, http.Request, cancellationToken);
+            if (device is null) return null;
+            await using var command = new SqlCommand(
+                """
+                SELECT COALESCE(NULLIF(LTRIM(RTRIM(u.EmployeeNumber)), N''), u.Username), u.DisplayName, u.FullName
+                FROM dbo.Users AS u
+                WHERE u.IsActive = 1
+                  AND (EXISTS (
+                        SELECT 1
+                        FROM dbo.UserBranchAccess AS access
+                        JOIN dbo.Branches AS granted ON granted.BranchID = access.BranchID
+                        JOIN dbo.Branches AS device ON device.BranchID = @branch
+                        WHERE access.UserID = u.UserID AND access.IsActive = 1
+                          AND (access.BranchID = @branch
+                               OR (granted.BranchName = device.BranchName AND granted.BusinessID = device.BusinessID)))
+                       OR EXISTS (
+                        SELECT 1
+                        FROM dbo.UserRoles AS userRole
+                        JOIN dbo.Roles AS role ON role.RoleID = userRole.RoleID AND role.IsActive = 1
+                        WHERE userRole.UserID = u.UserID AND role.RoleCode = @admin));
+                """,
+                central);
+            command.Parameters.Add("@branch", SqlDbType.UniqueIdentifier).Value = device.BranchId;
+            command.Parameters.Add("@admin", SqlDbType.NVarChar, 50).Value = RoleCodes.Admin;
+            var rows = new List<(string Number, string? DisplayName, string? FullName)>();
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                rows.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2)));
+            }
+
+            return LoginEmployeeList.Build(rows);
+        }
+        catch (Exception error) when (error is CentralHostException or SqlException)
+        {
+            return null;
+        }
+    }
+
     public static async Task<HostUser?> ReadUserAsync(SqlConnection central, Guid userId, CancellationToken cancellationToken)
     {
         await using var command = new SqlCommand(
