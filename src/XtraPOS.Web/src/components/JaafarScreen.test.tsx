@@ -6,7 +6,7 @@ import { monthLater } from "./JaafarStaffSettings";
 
 const session = { deviceId: "device", deviceToken: "token", branchName: "الفرع" } as DeviceSession;
 const spending = { capUsd: 100, spentUsd: 12.5, level: "ok" };
-const status = { configured: true, keyHint: "…abcd", spending, running: null };
+const status = { configured: true, keyHint: "…abcd", spending, running: null, canCommand: true, fullData: true };
 const question = { id: 1, author: "user", body: "كم بعنا اليوم؟", createdAt: "2026-12-27T10:00:00Z" };
 const answer = { id: 2, author: "jaafar", body: "بعنا 1500 شيكل.", createdAt: "2026-12-27T10:00:05Z" };
 
@@ -167,8 +167,8 @@ describe("شاشة جعفر", () => {
   });
 
   describe("الموظفين المسموح لهم", () => {
-    const off = { userId: "u1", name: "أحمد", branches: "الأول", enabled: false, limitUsd: null, spentUsd: 0, startsOn: null, endsOn: null, canCommand: false, state: "off" };
-    const on = { ...off, enabled: true, limitUsd: 8, spentUsd: 1.25, startsOn: "2026-12-27", endsOn: "2027-01-27", state: "active" };
+    const off = { userId: "u1", name: "أحمد", branches: "الأول", enabled: false, limitUsd: null, spentUsd: 0, startsOn: null, endsOn: null, canCommand: false, fullData: false, state: "off" };
+    const on = { ...off, enabled: true, limitUsd: 8, spentUsd: 1.25, startsOn: "2026-12-27", endsOn: "2027-01-27", fullData: true, state: "active" };
 
     it("يختار المدير موظفاً برصيد ومدة، ثم يوقفه", async () => {
       replies["GET /api/ai/jaafar/staff"] = { body: { today: "2026-12-27", staff: [off] } };
@@ -177,12 +177,13 @@ describe("شاشة جعفر", () => {
       fireEvent.click(await screen.findByRole("button", { name: "الإعدادات" }));
       fireEvent.change(await screen.findByLabelText("أضف موظفاً"), { target: { value: "u1" } });
       fireEvent.change(screen.getByLabelText("الرصيد بالدولار كل شهر"), { target: { value: "8" } });
+      fireEvent.click(screen.getByLabelText(/يشوف كل البيانات/));
       fireEvent.click(screen.getByRole("button", { name: "تفعيل" }));
       fireEvent.click(await screen.findByRole("button", { name: /أحمد/ }));
-      expect(screen.getByText("صرف $1.25 من $8 · لغاية 27/01/2027 · سؤال فقط")).toBeTruthy();
+      expect(screen.getByText("صرف $1.25 من $8 · لغاية 27/01/2027 · سؤال فقط · كل البيانات")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "إيقاف" }));
       expect(await screen.findByText("لا أحد حتى الآن.")).toBeTruthy();
-      const grant = { enabled: true, limitUsd: 8, startsOn: "2026-12-27", endsOn: "2027-01-27", canCommand: false };
+      const grant = { enabled: true, limitUsd: 8, startsOn: "2026-12-27", endsOn: "2027-01-27", canCommand: false, fullData: true };
       expect(sent("PUT /api/ai/jaafar/staff/u1")).toEqual([grant, { ...grant, enabled: false }]);
     });
 

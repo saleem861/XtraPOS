@@ -256,6 +256,9 @@ public static class AiAssistantService
         return new AiAnswer(reply, new AiUsage(input, output, AiPricing.Cost(model, input, output, 0, 0)), truncated);
     }
 
+    /// <summary>ما تنفذه RunToolAsync.</summary>
+    internal static readonly string[] ReadTools = ["item_stock", "sales_totals", "describe_table", "run_select"];
+
     public static async Task<string> RunToolAsync(
         AiCaller caller,
         string name,

@@ -26,7 +26,7 @@ public static class JaafarStore
     {
         await using var command = new SqlCommand(
             """
-            SELECT CASE WHEN OBJECT_ID(N'dbo.AiMessages', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiMemories', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.AiCommands', N'RequestedBy') IS NOT NULL AND OBJECT_ID(N'dbo.AiStaffAccess', N'U') IS NOT NULL
+            SELECT CASE WHEN OBJECT_ID(N'dbo.AiMessages', N'U') IS NOT NULL AND OBJECT_ID(N'dbo.AiMemories', N'U') IS NOT NULL AND COL_LENGTH(N'dbo.AiCommands', N'RequestedBy') IS NOT NULL AND COL_LENGTH(N'dbo.AiStaffAccess', N'FullData') IS NOT NULL
                          AND COL_LENGTH(N'dbo.AiSettings', N'MonthlyCapUsd') IS NOT NULL THEN 1 ELSE 0 END;
             """,
             central);
