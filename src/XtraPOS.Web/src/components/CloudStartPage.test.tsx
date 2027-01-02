@@ -100,6 +100,18 @@ describe("CloudStartPage", () => {
     expect(sent["/api/cloud/entries/e1/open"]).toEqual({ platform: "windows", shopId: "s9" });
   });
 
+  it("lets a linked phone go back to its sign-in screen, and forgets the unfinished message", async () => {
+    serve({ "/api/cloud/entries/e1": { status: "Pending" } });
+    localStorage.setItem("xtrapos.centralHost.device", JSON.stringify(session));
+    const navigate = vi.fn();
+    render(<CloudStartPage mobile="ios" navigate={navigate} />);
+    await userEvent.click(await screen.findByRole("link", { name: "إرسال رسالة واتساب" }));
+    expect(JSON.parse(localStorage.getItem("vellpos-cloud-entry")!).sent).toBe(true);
+    await userEvent.click(await screen.findByRole("button", { name: "رجوع إلى شاشة الدخول" }));
+    expect(navigate).toHaveBeenCalledWith("/");
+    expect(localStorage.getItem("vellpos-cloud-entry")).toBeNull();
+  });
+
   it("lists the owner's older company beside the cloud shops and returns to its point on this device", async () => {
     const sent = serve({
       "/api/cloud/entries/e1": { status: "Verified", shopId: null, shop: null, shops: [{ shopId: "s1", shop }], staffOf: [{ shopId: "c9", shopName: "شركة ألف", owner: true }] },

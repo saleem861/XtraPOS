@@ -31,7 +31,7 @@ describe("login update button", () => {
       ? new Response(JSON.stringify({ available: true }))
       : new Response("null", { status: 404 })));
     render(<LoginScreen session={{ ...session, follower: true } as DeviceSession} pending={false} error="" onSubmit={() => undefined} />);
-    expect((await screen.findByRole("link", { name: /محل آخر برسالة واتساب/ })).getAttribute("href")).toBe("/start");
+    expect((await screen.findByRole("link", { name: /شركة أخرى برسالة واتساب/ })).getAttribute("href")).toBe("/start");
   });
 
   it("names each updater stage", () => {

@@ -8,6 +8,7 @@ import {
   cloudPoints,
   cloudStatus,
   createCloudShop,
+  markCloudEntrySent,
   openCloudShop,
   rememberShopDevice,
   orderCloud,
@@ -206,6 +207,11 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     }
   }
 
+  /** التطبيق المثبت على الهاتف بلا زر رجوع من المتصفح، فلا يعلق المستخدم هنا. */
+  const leave = mobile ? (
+    <button className="mp-button is-quiet" type="button" onClick={() => { clearCloudEntry(); navigate("/"); }}>{readFollowerDevice() ? "رجوع إلى شاشة الدخول" : "رجوع"}</button>
+  ) : null;
+
   const problem = error ? <p className="cloud-error" role="alert">{error}</p> : null;
 
   /** وصلت الرسالة من واتساب آخر بالخطأ (المالك 30 ديسمبر 2026): يُنسى الرقم وتبدأ رسالة جديدة. */
@@ -228,20 +234,23 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
     return (
       <Shell tone="error" title="تعذر البدء">
         <p className="mp-text">{step.message}</p>
-        <div className="mp-actions"><button className="mp-button" type="button" onClick={() => void begin()}>إعادة المحاولة</button></div>
+        <div className="mp-actions"><button className="mp-button" type="button" onClick={() => void begin()}>إعادة المحاولة</button>{leave}</div>
       </Shell>
     );
   }
 
   if (step.kind === "send" && mobile) {
+    // جهاز مربوط جاء من شاشة الدخول: يريد حساباً أو شركة له، لا فتح محل جديد.
+    const switching = readFollowerDevice() !== null;
     return (
-      <Shell tone="welcome" title="افتح محلك على VellPOS">
-        <p className="mp-text">رقم هاتفك يكفي. أرسل لنا رسالة جاهزة على واتساب، ثم ارجع إلى هنا.</p>
+      <Shell tone="welcome" title={switching ? "الدخول بواتساب" : "افتح محلك على VellPOS"}>
+        <p className="mp-text">{switching ? "أرسل الرسالة الجاهزة من رقمك، ثم ارجع إلى هنا. تظهر لك أسماء شركاتك، فتختار ما تدخل إليه." : "رقم هاتفك يكفي. أرسل لنا رسالة جاهزة على واتساب، ثم ارجع إلى هنا."}</p>
         {problem}
         <div className="mp-actions">
-          <a className="mp-button is-whatsapp" href={step.entry.link} onClick={() => setStep({ kind: "waiting", entry: step.entry })}>إرسال رسالة واتساب</a>
+          <a className="mp-button is-whatsapp" href={step.entry.link} onClick={() => { markCloudEntrySent(); setStep({ kind: "waiting", entry: step.entry }); }}>إرسال رسالة واتساب</a>
+          {leave}
         </div>
-        <p className="cloud-hint">لك محل عندنا أو تعمل في محل؟ الرسالة نفسها تفتحه.</p>
+        {switching ? null : <p className="cloud-hint">لك محل عندنا أو تعمل في محل؟ الرسالة نفسها تفتحه.</p>}
       </Shell>
     );
   }
@@ -275,8 +284,9 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
         <p className="mp-text" role="status">أرسل الرسالة الجاهزة كما هي، ثم ارجع إلى هنا. نكمل وحدنا لحظة وصولها.</p>
         {problem}
         <div className="mp-actions">
-          <a className="mp-button is-whatsapp" href={step.entry.link}>فتح واتساب مرة أخرى</a>
+          <a className="mp-button is-whatsapp" href={step.entry.link} onClick={markCloudEntrySent}>فتح واتساب مرة أخرى</a>
           <button className="mp-button is-quiet" type="button" onClick={() => { clearCloudEntry(); void begin(); }}>البدء من جديد</button>
+          {leave}
         </div>
       </Shell>
     );
@@ -313,6 +323,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
           </div>
           <div className="mp-actions">
             <button className="mp-button is-outline" type="button" onClick={() => { setError(""); setStep({ kind: "setup", entry: step.entry, back: step }); }}>فتح محل جديد</button>
+            {leave}
           </div>
         </Shell>
       );
@@ -335,6 +346,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
         <div className="mp-actions">
           {shops.length === 1 ? <button className="mp-button" type="button" onClick={() => void open(step.entry, step.view, step, { shopId: shops[0].shopId })}>ادخل على هذا الجهاز</button> : null}
           <button className="mp-button is-quiet" type="button" onClick={() => { setError(""); setStep({ kind: "setup", entry: step.entry }); }}>أريد فتح محل خاص بي</button>
+          {leave}
         </div>
       </Shell>
     );
@@ -452,6 +464,7 @@ export function CloudStartPage({ mobile = mobilePlatform(), navigate = (url: str
         {!shop.cancelled && !permanent && !step.fresh && !stopped && step.view.cancelLink ? (
           <a className="mp-button is-quiet" href={step.view.cancelLink} target={mobile ? undefined : "_blank"} rel="noreferrer">إلغاء الاشتراك برسالة واتساب</a>
         ) : null}
+        {step.fresh ? null : leave}
       </div>
     </Shell>
   );
