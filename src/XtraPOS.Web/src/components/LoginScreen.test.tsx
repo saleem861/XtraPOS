@@ -204,3 +204,32 @@ describe("login employee number list", () => {
     expect(screen.getByText("أحمد")).toBeTruthy();
   });
 });
+
+describe("wide login screen", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the number pad, hides only the letters, and types without touching a field first", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("null", { status: 404 })));
+    const onSubmit = vi.fn();
+    render(<LoginScreen session={session} pending={false} error="" onSubmit={onSubmit} />);
+    const tap = (name: string) => {
+      const key = screen.getByRole("button", { name });
+      fireEvent.pointerDown(key);
+      fireEvent.click(key);
+    };
+    tap("مفتاح 7");
+    tap("إدخال");
+    expect(document.activeElement?.id).toBe("login-password");
+    tap("مفتاح 5");
+    fireEvent.click(screen.getByRole("button", { name: "إخفاء لوحة المفاتيح" }));
+    expect(screen.queryByLabelText("لوحة المفاتيح")).toBeNull();
+    tap("إدخال");
+    expect(onSubmit).toHaveBeenCalledWith("7", "5");
+    fireEvent.click(screen.getByRole("button", { name: "إظهار لوحة المفاتيح" }));
+    expect(screen.getByLabelText("لوحة المفاتيح")).toBeTruthy();
+  });
+});
