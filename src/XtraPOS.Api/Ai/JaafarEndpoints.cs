@@ -19,7 +19,7 @@ public static class JaafarEndpoints
     public sealed record SendRequest(Guid? ConversationId, string? Text, bool Retry = false);
     public sealed record CapRequest(decimal CapUsd);
 
-    public sealed record GrantRequest(bool Enabled, decimal LimitUsd, DateOnly? StartsOn, DateOnly? EndsOn, bool CanCommand);
+    public sealed record GrantRequest(bool Enabled, decimal LimitUsd, DateOnly? StartsOn, DateOnly? EndsOn, bool CanCommand, bool FullData = false);
 
     /// <summary>أوامر المال: بصمة الهاتف، أو كلمة المرور على جهاز بلا بصمة.</summary>
     public sealed record DecideRequest(AttendanceService.PunchPasskey? Passkey = null, string? Password = null);
@@ -72,14 +72,14 @@ public static class JaafarEndpoints
             return Results.Ok(new
             {
                 staff = true, configured, keyHint = "", spending = new JaafarSpending(grant.LimitUsd, spent), running = turn,
-                blocked, endsOn = grant.EndsOn, canCommand = grant.CanCommand, waiting = 0,
+                blocked, endsOn = grant.EndsOn, canCommand = grant.CanCommand, fullData = grant.FullData, waiting = 0,
             });
         }
 
         return Results.Ok(new
         {
             staff = false, configured, keyHint = AiAssistantEndpoints.KeyHint(settings.ApiKey), spending, running = turn,
-            blocked = (string?)null, endsOn = (DateOnly?)null, canCommand = true, waiting = await JaafarCommands.WaitingAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
+            blocked = (string?)null, endsOn = (DateOnly?)null, canCommand = true, fullData = true, waiting = await JaafarCommands.WaitingAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
         });
     }
 
@@ -104,14 +104,14 @@ public static class JaafarEndpoints
         await using var opened = await OpenAsync(http, auth, cancellationToken);
         if (opened.Error is not null) return opened.Error;
         var (central, caller) = (opened.Central, opened.Caller);
-        var grant = new JaafarGrant(request.Enabled, request.LimitUsd, request.StartsOn ?? JaafarAccess.Today(), request.EndsOn, request.CanCommand);
+        var grant = new JaafarGrant(request.Enabled, request.LimitUsd, request.StartsOn ?? JaafarAccess.Today(), request.EndsOn, request.CanCommand, request.FullData);
         var cap = (await JaafarStore.SpendingAsync(central, caller.BusinessId, cancellationToken)).CapUsd;
         if (JaafarAccess.Check(grant, cap) is { } problem) return AiAssistantEndpoints.Message(problem, StatusCodes.Status400BadRequest);
         if (!await JaafarAccess.SaveAsync(central, caller, userId, grant, cancellationToken)) return AiAssistantEndpoints.Message("الموظف غير موجود أو موقوف.", StatusCodes.Status404NotFound);
         var staff = await JaafarAccess.ListAsync(central, caller.BusinessId, cancellationToken);
         var name = staff.FirstOrDefault(member => member.UserId == userId)?.Name;
         await AiAssistantEndpoints.LogAsync(central, caller, "StaffAccess", null,
-            $"{name}: {(grant.Enabled ? "مفعّل" : "مطفي")}، {grant.LimitUsd:0.##} دولار بالشهر، من {grant.StartsOn:yyyy-MM-dd} {(grant.EndsOn is { } ends ? $"إلى {ends:yyyy-MM-dd}" : "بلا نهاية")}، {(grant.CanCommand ? "سؤال وأوامر" : "سؤال فقط")}", null, null, null, cancellationToken);
+            $"{name}: {(grant.Enabled ? "مفعّل" : "مطفي")}، {grant.LimitUsd:0.##} دولار بالشهر، من {grant.StartsOn:yyyy-MM-dd} {(grant.EndsOn is { } ends ? $"إلى {ends:yyyy-MM-dd}" : "بلا نهاية")}، {(grant.CanCommand ? "سؤال وأوامر" : "سؤال فقط")}{(grant.FullData ? "، كل البيانات" : "")}", null, null, null, cancellationToken);
         return Results.Ok(new { today = JaafarAccess.Today(), staff });
     }
 
@@ -190,7 +190,7 @@ public static class JaafarEndpoints
             var spent = await JaafarAccess.SpentAsync(central, caller, cancellationToken);
             if (JaafarAccess.Blocked(JaafarAccess.State(grant, spent, JaafarAccess.Today()), grant) is { } blocked) return AiAssistantEndpoints.Message(blocked, StatusCodes.Status409Conflict);
             left = Math.Min(left, grant.LimitUsd - spent);
-            staff = new(opened.Person.BranchId, await JaafarAccess.BranchNameAsync(central, caller, opened.Person.BranchId, cancellationToken), grant.CanCommand, opened.Person.Permissions, opened.Person.Lead);
+            staff = new(opened.Person.BranchId, await JaafarAccess.BranchNameAsync(central, caller, opened.Person.BranchId, cancellationToken), grant.CanCommand, opened.Person.Permissions, opened.Person.Lead, grant.FullData);
         }
 
         List<JaafarMessage>? conversation = null;

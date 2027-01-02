@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.DependencyInjection;
 using XtraPOS.Api.Ai;
+using XtraPOS.Api.Attendance;
 using XtraPOS.Api.Catalog;
 using XtraPOS.Api.Inventory;
 using XtraPOS.Api.Security;
@@ -66,6 +67,37 @@ public sealed class JaafarStaffRulesTests
     }
 
     [Fact]
+    public void FullData_ReadsLikeTheManager_ButOrdersStayLimited()
+    {
+        var full = Cashier with { CanCommand = true, FullData = true };
+        Assert.Equal(["item_info", "item_stock", "sales_totals", "staff_hours", "staff_tasks", "describe_table", "run_select", "propose_quantity", "propose_price"], JaafarStaffTools.For(full).Select(tool => tool.Name));
+        Assert.DoesNotContain(JaafarStaffTools.For(full with { CanCommand = false }), tool => tool.Name.StartsWith(JaafarTools.Prefix, StringComparison.Ordinal));
+        var caller = new AiCaller(Guid.NewGuid(), "طارق", Guid.NewGuid());
+        var prompt = JaafarService.StaffPrompt(caller, full, []);
+        Assert.Contains(caller.BusinessId.ToString(), prompt);
+        Assert.Contains("ولا تحله إلى المدير", prompt);
+        Assert.DoesNotContain("ويسأل المدير", prompt);
+        Assert.Contains("ويسأل المدير", JaafarService.StaffPrompt(caller, Cashier, []));
+    }
+
+    [Fact]
+    public void Hours_AreSummedHere_AndOpenShiftsAreNamed()
+    {
+        var employee = Guid.NewGuid();
+        AttendancePeriod Shift(int day, string from, string? to) => AttendanceRules.Evaluate(
+            new() { Id = Guid.NewGuid(), EmployeeId = employee, EmployeeName = "محمد", BranchName = "الأول", WorkDate = new(2026, 12, day), InAt = At(day, from), OutAt = to is null ? null : At(day, to) },
+            At(31, "12:00"), new(2026, 12, 31), true);
+        static DateTime At(int day, string time) => new DateOnly(2026, 12, day).ToDateTime(TimeOnly.Parse(time), DateTimeKind.Utc);
+
+        var days = JaafarHours.Days([Shift(24, "06:36", "20:07"), Shift(23, "06:30", "15:00"), Shift(30, "06:00", null)], new([], []), At(31, "12:00"));
+        var daily = JaafarHours.Text(new(2026, 12, 23), new(2026, 12, 31), true, days, TimeZoneInfo.Utc);
+        Assert.Contains("2026-12-23|06:30 إلى 15:00 الأول|8:30|8.50|", daily);
+        Assert.Contains("2026-12-30|06:00 إلى ؟ الأول|||بلا خروج، غير محسوب", daily);
+        Assert.Contains("المجموع (2 يوم)||22:01|22.02|أيام فيها دوام غير محسوب: 1", daily);
+        Assert.EndsWith("محمد|2|22:01|22.02|1", JaafarHours.Text(new(2026, 12, 23), new(2026, 12, 31), false, days, TimeZoneInfo.Utc));
+    }
+
+    [Fact]
     public void Orders_StayInTheBranch()
     {
         var other = Guid.NewGuid();
@@ -98,7 +130,7 @@ public sealed class JaafarStaffStoreTests
         Assert.Equal((Employee, "off", "Shop1", (decimal?)null), (before.UserId, before.State, before.Branches, before.LimitUsd));
         Assert.Null(await JaafarAccess.ReadAsync(central, Staff, None));
 
-        var grant = new JaafarGrant(true, 5m, today, today.AddDays(30), true);
+        var grant = new JaafarGrant(true, 5m, today, today.AddDays(30), true, true);
         Assert.False(await JaafarAccess.SaveAsync(central, Manager, Manager.UserId, grant, None));
         Assert.True(await JaafarAccess.SaveAsync(central, Manager, Employee, grant with { LimitUsd = 3m, EndsOn = null }, None));
         Assert.True(await JaafarAccess.SaveAsync(central, Manager, Employee, grant, None));
@@ -111,6 +143,29 @@ public sealed class JaafarStaffStoreTests
         var after = Assert.Single(await JaafarAccess.ListAsync(central, Manager.BusinessId, None));
         Assert.Equal(("spent", 5.25m, true), (after.State, after.SpentUsd, after.CanCommand));
         Assert.Equal(14.25m, (await JaafarStore.SpendingAsync(central, Manager.BusinessId, None)).SpentUsd);
+    }
+
+    [Fact]
+    public async Task Hours_CoverEveryBranch()
+    {
+        await using var database = await OpenAsync("JaafarHours");
+        if (database is null) return;
+        await using var central = await database.OpenAsync();
+        await using (var insert = new SqlCommand(
+            """
+            INSERT INTO dbo.StaffAttendance (AttendanceID, BusinessID, EmployeeID, EmployeeName, BranchID, BranchName, WorkDate, InAt, OutAt, InSource, Voided, CreatedByID, CreatedByName)
+            VALUES (NEWID(), @business, NEWID(), N'محمد حسين', NEWID(), N'الثاني', '2026-12-28', '2026-12-28T06:30:00', '2026-12-28T15:00:00', N'Punch', 0, NEWID(), N'Test'),
+                   (NEWID(), @business, NEWID(), N'محمد حسين', NEWID(), N'الثاني', '2026-12-28', '2026-12-28T05:00:00', '2026-12-28T06:00:00', N'Punch', 1, NEWID(), N'Test');
+            """, central))
+        {
+            insert.Parameters.AddWithValue("@business", Staff.BusinessId);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        var hours = await JaafarHours.RunAsync(central, Staff, Fields(new { from = "2026-12-28", to = "2026-12-28", employee = "حسين" }), None);
+        Assert.Contains("2026-12-28|08:30 إلى 17:00 الثاني|8:30|8.50|", hours);
+        Assert.EndsWith("المجموع (1 يوم)||8:30|8.50|", hours);
+        Assert.Contains("لا دوام مسجل", await JaafarHours.RunAsync(central, Staff, Fields(new { from = "2026-12-28", to = "2026-12-28", employee = "سمير" }), None));
     }
 
     [Fact]

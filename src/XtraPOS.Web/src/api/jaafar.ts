@@ -19,6 +19,8 @@ export interface JaafarStatus {
   blocked: string | null;
   endsOn: string | null;
   canCommand: boolean;
+  /** يقرأ كل بيانات المحلات، لا فرعه وحده. */
+  fullData: boolean;
   /** طلبات موظفين تنتظر مدير النظام. */
   waiting: number;
 }
@@ -33,6 +35,8 @@ export interface JaafarGrant {
   /** آخر يوم، أو null = مفتوحة. */
   endsOn: string | null;
   canCommand: boolean;
+  /** يُجاب عن كل الفروع والموظفين والتكلفة والأرباح والرواتب. */
+  fullData: boolean;
 }
 
 export interface JaafarStaffMember extends Omit<JaafarGrant, "limitUsd" | "startsOn"> {

@@ -12,9 +12,10 @@ namespace XtraPOS.Api.Ai;
 
 /// <summary>
 /// الموظف المسموح له: فرع الجهاز الذي دخل عليه (كما في الشاشات) وصلاحياته.
+/// FullData: فتح له المالك قراءة كل البيانات (2 يناير 2027)؛ الطلبات تبقى على فرعه وبموافقة المدير.
 /// Lead كما في شاشة «متابعة المهمات»: null ليس مسؤولاً، و false مشرف على الفروع المسموحة له، و true مدير يرى كل الفروع.
 /// </summary>
-public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanCommand, IReadOnlyCollection<string> Permissions, bool? Lead = null)
+public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanCommand, IReadOnlyCollection<string> Permissions, bool? Lead = null, bool FullData = false)
 {
     public bool Can(string permission) => Permissions.Contains(permission);
 
@@ -28,7 +29,7 @@ public sealed record JaafarStaff(Guid BranchId, string BranchName, bool CanComma
 
 /// <summary>
 /// أدوات «جعفر» للموظف: أسئلة محددة كتبناها نحن على فرعه وعلى نفسه، ولا تقرأ عمود تكلفة أو ربح أو راتب.
-/// لا استعلام حر: حصر جملة يكتبها النموذج بفرع واحد لا يُضمن.
+/// لا استعلام حر: حصر جملة يكتبها النموذج بفرع واحد لا يُضمن. إلا من فُتحت له كل البيانات (FullData): له أدوات القراءة التي للمدير.
 /// </summary>
 public static class JaafarStaffTools
 {
@@ -60,6 +61,13 @@ public static class JaafarStaffTools
     public static IReadOnlyList<Tool> For(JaafarStaff staff)
     {
         var tools = new List<Tool>();
+        if (staff.FullData)
+        {
+            tools.AddRange([ItemInfo, AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, StaffTasks, AiAssistantService.DescribeTable, AiAssistantService.RunSelect]);
+            if (staff.CanCommand) tools.AddRange(JaafarTools.All.Where(tool => MayAsk(staff, tool.Name)));
+            return tools;
+        }
+
         if (staff.Can(PermissionCodes.PosSell) || staff.Can(PermissionCodes.ItemsView)) tools.Add(ItemInfo);
         if (staff.Can(PermissionCodes.PosSell)) tools.Add(BranchSales);
         tools.Add(MyAttendance);
@@ -116,8 +124,8 @@ public static class JaafarStaffTools
                         cancellationToken, ("@business", caller.BusinessId), ("@user", caller.UserId), ("@branch", staff.BranchId), ("@day", Date(input, "day").ToDateTime(TimeOnly.MinValue)));
                     return tasks.EndsWith(Nothing, StringComparison.Ordinal) ? "لا مهام باسم الموظف نفسه ولا مهام جماعية لفرعه في هذا اليوم. مهام زملائه، إن وُجدت، لا تظهر هنا." : tasks;
                 }
-                case "staff_tasks" when staff.Lead is bool all:
-                    return await StaffTasksAsync(central, caller, all, Date(input, "day"), Arg(input, "employee"), Arg(input, "branch"), cancellationToken);
+                case "staff_tasks" when staff.FullData || staff.Lead is not null:
+                    return await StaffTasksAsync(central, caller, staff.FullData || staff.Lead == true, Date(input, "day"), Arg(input, "employee"), Arg(input, "branch"), cancellationToken);
                 case "branch_transfers":
                 {
                     var (from, to) = Period(input);
@@ -299,7 +307,7 @@ public static class JaafarStaffTools
     private static DateOnly Date(IReadOnlyDictionary<string, JsonElement> input, string name) =>
         DateOnly.TryParseExact(Arg(input, name), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : throw new AiAssistantException("اكتب التاريخ بصيغة yyyy-MM-dd.");
 
-    private static (DateOnly From, DateOnly To) Period(IReadOnlyDictionary<string, JsonElement> input)
+    internal static (DateOnly From, DateOnly To) Period(IReadOnlyDictionary<string, JsonElement> input)
     {
         var (from, to) = (Date(input, "from"), Date(input, "to"));
         if (from > to) (from, to) = (to, from);
