@@ -27,6 +27,9 @@ public static class SecretItemRules
     public static decimal? Excess(decimal? counted, decimal maxQuantity) =>
         counted is decimal value && value > maxQuantity ? value - maxQuantity : null;
 
+    /// <summary>الكمية التي يُبنى عليها الإنذار: رصيد الفرع الحالي على المركز، أو المعدود إن لم يصل رصيد بعد.</summary>
+    public static decimal Current(decimal counted, decimal? onHand) => onHand ?? counted;
+
     /// <summary>الحد الأقصى: صفر أو أكثر حتى مليون، بثلاث خانات عشرية على الأكثر.</summary>
     public static decimal? NormalizeMax(decimal? value)
     {
@@ -39,7 +42,8 @@ public static class SecretItemRules
 /// «تحديد جرد الأصناف السرية»: المدير يدرج الأصناف التي يجب جردها يومياً، والكمية القصوى لكل صنف في الفرع.
 /// القائمة تُحفظ على المركز كجرد مخصص خاص («الأصناف السرية») يُعيَّن تلقائياً لكل فرع بيع (ليس مخزناً)،
 /// فيجرده الموظف من «الجرد ← جرد يدوي ← الجرد المخصص»، ويظهر في «معالجة النواقص».
-/// بعد كل جرد مثبت: صنف معدود فوق حده = إنذار في هيدر ذلك الفرع وفي هيدر كل نقطة مخزن، حتى يُعاد الجرد بلا تجاوز.
+/// بعد كل جرد مثبت: صنف كميته الحالية فوق حده = إنذار في هيدر ذلك الفرع وفي هيدر كل نقطة مخزن. الكمية هي رصيد الفرع الآن
+/// (الجرد وما تلاه من بيع وتحويل)، فيتغير الإنذار ويزول وحده دون إعادة الجرد (المالك 2 يناير 2027).
 /// </summary>
 public sealed class SecretItemsService(InventoryCountService inventory, ILogger<SecretItemsService> logger)
 {
@@ -263,11 +267,14 @@ public sealed class SecretItemsService(InventoryCountService inventory, ILogger<
         return new { items, branches };
     }
 
-    public sealed record ExcessLine(Guid ItemId, string ItemNumber, string? ItemName, decimal Counted, decimal MaxQuantity, decimal Excess);
+    public sealed record ExcessLine(Guid ItemId, string ItemNumber, string? ItemName, decimal Counted, decimal Quantity, decimal MaxQuantity, decimal Excess);
 
     public sealed record ExcessBranch(Guid BranchId, string BranchName, DateTime CountedAt, string? CountedBy, List<ExcessLine> Items);
 
-    /// <summary>الأصناف المتجاوزة في آخر جرد مثبت للأصناف السرية في كل فرع (أو فرع واحد بالاسم).</summary>
+    /// <summary>
+    /// أصناف آخر جرد مثبت للأصناف السرية التي تتجاوز كميتها الحالية حدها، في كل فرع (أو فرع واحد بالاسم).
+    /// الكمية الحالية من مرجع المركز BranchStockSnapshots، لا من المعدود وقت الجرد.
+    /// </summary>
     private static async Task<List<ExcessBranch>> ExcessAsync(SqlConnection central, Guid businessId, Guid? onlyBranch, CancellationToken cancellationToken)
     {
         var result = new List<ExcessBranch>();
@@ -280,14 +287,16 @@ public sealed class SecretItemsService(InventoryCountService inventory, ILogger<
                 WHERE countSession.CustomInventoryID = @id AND countSession.Status = N'Completed' AND countSession.CompletedAt IS NOT NULL
             )
             SELECT branch.BranchID, branch.BranchName, latest.CompletedAt, latest.UserName,
-                   line.ItemID, line.ItemNumber, line.ItemName, line.CountedQuantity, limit.MaxQuantity
+                   line.ItemID, line.ItemNumber, line.ItemName, line.CountedQuantity, limit.MaxQuantity, stock.OnHandQuantity
             FROM latest
             INNER JOIN dbo.Branches AS branch ON branch.BranchID = latest.BranchID AND branch.IsActive = 1 AND branch.BusinessID = @business
             INNER JOIN dbo.InventorySessionItems AS line
                 ON line.SessionID = latest.SessionID AND line.IsCounted = 1 AND line.CountedQuantity IS NOT NULL
             INNER JOIN dbo.SecretItemLimits AS limit ON limit.BusinessID = @business AND limit.ItemID = line.ItemID
+            LEFT JOIN dbo.BranchStockSnapshots AS stock
+                ON stock.BranchID = latest.BranchID AND stock.ItemID = line.ItemID AND stock.IsQuantityInitialized = 1
             WHERE latest.Position = 1
-              AND line.CountedQuantity > limit.MaxQuantity
+              AND COALESCE(stock.OnHandQuantity, line.CountedQuantity) > limit.MaxQuantity
               AND (@only IS NULL OR LTRIM(RTRIM(branch.BranchName)) =
                    (SELECT LTRIM(RTRIM(mine.BranchName)) FROM dbo.Branches AS mine WHERE mine.BranchID = @only))
             ORDER BY branch.BranchName, line.ItemNumber;
@@ -314,13 +323,15 @@ public sealed class SecretItemsService(InventoryCountService inventory, ILogger<
 
             var counted = reader.GetDecimal(7);
             var max = reader.GetDecimal(8);
+            var quantity = SecretItemRules.Current(counted, reader.IsDBNull(9) ? null : reader.GetDecimal(9));
             branch.Items.Add(new ExcessLine(
                 reader.GetGuid(4),
                 reader.GetString(5),
                 reader.IsDBNull(6) ? null : reader.GetString(6),
                 counted,
+                quantity,
                 max,
-                SecretItemRules.Excess(counted, max) ?? 0m));
+                SecretItemRules.Excess(quantity, max) ?? 0m));
         }
 
         return result;

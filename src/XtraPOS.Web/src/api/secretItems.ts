@@ -26,7 +26,10 @@ export interface SecretExcessLine {
   itemId: string;
   itemNumber: string;
   itemName: string | null;
+  /** المعدود في آخر جرد. */
   counted: number;
+  /** كمية الفرع الآن، بعد البيع والتحويل منذ الجرد. يغيب من برنامج فرع أقدم. */
+  quantity?: number;
   maxQuantity: number;
   excess: number;
 }
@@ -96,7 +99,7 @@ export function createSecretItemsClient(session: DeviceSession) {
 
 /** نص التوصية لكل فرع متجاوز. */
 export function withdrawAdvice(branch: SecretExcessBranch): string {
-  return `يرجى سحب الكمية الزائدة من ${branch.branchName} إلى المخزن، ثم إعادة جرد الأصناف السرية في الفرع.`;
+  return `يرجى سحب الكمية الزائدة من ${branch.branchName} إلى المخزن.`;
 }
 
 export function secretAlertLabel(alerts: SecretAlerts): string {
