@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { deviceHeaders } from "../api/client";
 import { usesDesktopCustomerKeyboard } from "../customers/newCustomerForm";
 import type { DeviceSession } from "../types/setup";
-import { FullKeyboard } from "./FullKeyboard";
+import { FullKeyboard, writeFocused } from "./FullKeyboard";
+import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { Waiting } from "./Waiting";
 import { CashBudgetsScreen } from "./CashBudgetsScreen";
@@ -168,6 +169,16 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
     if (next) setFocus(fields.indexOf(next));
   }
 
+  /** لوحة الأرقام الثابتة: تكتب في الخانة المحددة، وإن لم تكن خانة محددة ففي آخر خانة كان المؤشر فيها. */
+  function pressPad(key: string) {
+    if (key === "Enter") { moveFromPad(); return; }
+    const fields = fieldOrder();
+    if (!fields.includes(document.activeElement as HTMLElement)) fields[focus]?.focus();
+    if (key === "Del") writeFocused("", true, true);
+    else if (key === "BS") writeFocused("", true);
+    else writeFocused(key);
+  }
+
   /** أي تعديل على الكميات بعد عرض نتيجة العد الثاني يلغي العرض، فيعاد التأكيد. */
   function clearReview() {
     setReview(null);
@@ -291,148 +302,154 @@ export function CashDrawerScreen({ session, onBack, start = "count", onCountType
   const result = saved ?? review;
   // الجرد المطابق المحفوظ لا خانات فيه للكتابة: تُخفى لوحة المفاتيح لتظهر إشارة «الجرد صحيح» كاملة.
   const keyboardShown = desktop && keyboardOpen && !matchedSaved;
+  // لوحة الأرقام ثابتة يميناً مثل شاشة البيع (المالك 2 يناير 2027)، وزر الإظهار والإخفاء للوحة الأحرف وحدها.
+  // بعد الحفظ لا كميات تُكتب، فيأخذ مكانها التبرير وأزرار التقرير.
+  const padShown = desktop && !saved;
   return (
-    <section className={keyboardShown ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
+    <section className={keyboardShown || padShown ? "new-customer sales-review has-keyboard" : "new-customer sales-review"} dir="rtl" aria-label="جرد الجرار" onKeyDown={move}>
       <ScreenHeader title="جرد الجرار" onBack={onBack} />
-        <div className="sales-review-body drawer-body">
+        <div className={desktop ? "sales-review-body drawer-body has-pad" : "sales-review-body drawer-body"}>
           <aside className="sales-review-actions drawer-side">
-            {/* التحويل والاستقبال والنفقات والميزانية تُختار من بطاقات زر «الجرار» قبل العد، فلا أزرار لها هنا (المالك 16 ديسمبر 2026). */}
-            {countType ? (
-              <button
-                className={`drawer-type-chip is-${countType.toLowerCase()}`}
-                type="button"
-                disabled={attempt !== 1 || saved !== null}
-                aria-label={`نوع الجرد: ${countTypeLabel(countType)}`}
-                onClick={() => setTypeDialog(true)}
-              >
-                {countTypeLabel(countType)}
-              </button>
-            ) : null}
-            {expected !== null ? (
-              <article className="drawer-expected">
-                <span>قيمة الجرار</span>
-                <strong>₪ {money(expected)}</strong>
-                {expectedReceipts !== null && expectedReceipts !== 0 ? (
-                  <small className="drawer-split">نقد ₪ {money(expected - expectedReceipts)} · {CARD_LABEL} ₪ {money(expectedReceipts)}</small>
-                ) : null}
-              </article>
-            ) : null}
-            {attempt === 2 ? (
-              <div className="drawer-counts">
-                <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(firstCounted ?? 0)}</strong></article>
-                <p className="drawer-recount">المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد.</p>
-                <article className="drawer-total"><span>العد الثاني</span><strong>₪ {money(counted)}</strong></article>
-              </div>
-            ) : (
-              <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
-            )}
-            {/* المطابق المحفوظ تكفيه إشارة «الجرد صحيح» تحت الأزرار، فلا تُكرر مربعات النتيجة (تتسع اللوحة مع لوحة المفاتيح). */}
-            {result && !(saved && saved.status === "Matched") ? (
-              <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
-                <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(result.expected ?? 0)}</strong></article>
-                <article className="drawer-result-box">
-                  <span>الفارق</span>
-                  <strong>₪ {money(Math.abs(result.difference))}</strong>
-                  {splitDifference(result) ? <small className="drawer-split">{splitDifference(result)}</small> : null}
+            <div className="drawer-side-info">
+              {/* التحويل والاستقبال والنفقات والميزانية تُختار من بطاقات زر «الجرار» قبل العد، فلا أزرار لها هنا (المالك 16 ديسمبر 2026). */}
+              {countType ? (
+                <button
+                  className={`drawer-type-chip is-${countType.toLowerCase()}`}
+                  type="button"
+                  disabled={attempt !== 1 || saved !== null}
+                  aria-label={`نوع الجرد: ${countTypeLabel(countType)}`}
+                  onClick={() => setTypeDialog(true)}
+                >
+                  {countTypeLabel(countType)}
+                </button>
+              ) : null}
+              {expected !== null ? (
+                <article className="drawer-expected">
+                  <span>قيمة الجرار</span>
+                  <strong>₪ {money(expected)}</strong>
+                  {expectedReceipts !== null && expectedReceipts !== 0 ? (
+                    <small className="drawer-split">نقد ₪ {money(expected - expectedReceipts)} · {CARD_LABEL} ₪ {money(expectedReceipts)}</small>
+                  ) : null}
                 </article>
-                <article className={`drawer-result-box is-${result.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(result.status)}</strong></article>
-                {result.status !== "Matched" ? (
-                  <label className="drawer-note">التبرير (اختياري)
-                    <textarea data-drawer-field="justification" value={justification} onChange={(event) => { setSavedNote(""); setJustification(event.target.value); }} rows={2} />
-                  </label>
-                ) : null}
-                {saved && saved.status !== "Matched" && justification.trim() ? (
-                  <button className="ghost-button drawer-justify" type="button" disabled={pending} onClick={() => void saveJustification()}>حفظ التبرير</button>
-                ) : null}
-                {savedNote ? <p className="drawer-saved-note" role="status">{savedNote}</p> : null}
-              </div>
-            ) : null}
-            {message ? <p className="form-error">{message}</p> : null}
-            {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
-            {saved ? (
-              <>
-                {isShiftType(saved.countType) && saved.countId ? (
-                  <div className="drawer-report-actions" role="group" aria-label="تقرير الشيفت">
-                    <button className="ghost-button" type="button" onClick={() => setReportOpen(true)}>استعراض التقرير</button>
-                    <button className="ghost-button" type="button" onClick={() => void printReport()}>طباعة التقرير</button>
-                  </div>
-                ) : null}
-                <button className="primary-button drawer-action" type="button" disabled={pending} onClick={onBack}>إنهاء</button>
-              </>
-            ) : review ? (
-              // استجابة قديمة (Review) من برنامج فرع لم يُحدَّث: الحفظ بزر التأكيد نفسه.
-              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(true)}>تأكيد العد</button>
-            ) : (
-              <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || !countType} onClick={() => void confirm(true)}>تأكيد العد</button>
-            )}
-            {saved && saved.status === "Matched" ? (
-              <div className="drawer-success" role="status" ref={successRef} aria-label="الجرد صحيح">
-                <svg className="drawer-success-icon" viewBox="0 0 52 52" aria-hidden="true">
-                  <circle className="drawer-success-ring" cx="26" cy="26" r="24" />
-                  <path className="drawer-success-check" d="M15 27.5l7.5 7.5L37.5 19" />
-                </svg>
-                <div className="drawer-success-text">
-                  <strong>الجرد صحيح</strong>
-                  <span>{saved.attempt === 2 ? "مطابق في التأكيد الثاني" : "مطابق من التأكيد الأول"}</span>
+              ) : null}
+              {attempt === 2 ? (
+                <div className="drawer-counts">
+                  <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(firstCounted ?? 0)}</strong></article>
+                  <p className="drawer-recount">المجموع المعدود لا يطابق الرصيد المتوقع. أعد العد.</p>
+                  <article className="drawer-total"><span>العد الثاني</span><strong>₪ {money(counted)}</strong></article>
                 </div>
-              </div>
-            ) : null}
-            {saved ? null : (
-              <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
-            )}
+              ) : (
+                <article className="drawer-total"><span>العد الأول</span><strong>₪ {money(counted)}</strong></article>
+              )}
+              {/* المطابق المحفوظ تكفيه إشارة «الجرد صحيح» تحت الأزرار، فلا تُكرر مربعات النتيجة (تتسع اللوحة مع لوحة المفاتيح). */}
+              {result && !(saved && saved.status === "Matched") ? (
+                <div className="drawer-result" role="group" aria-label="نتيجة الجرد">
+                  <article className="drawer-result-box"><span>مبلغ الجرار المفترض</span><strong>₪ {money(result.expected ?? 0)}</strong></article>
+                  <article className="drawer-result-box">
+                    <span>الفارق</span>
+                    <strong>₪ {money(Math.abs(result.difference))}</strong>
+                    {splitDifference(result) ? <small className="drawer-split">{splitDifference(result)}</small> : null}
+                  </article>
+                  <article className={`drawer-result-box is-${result.status.toLowerCase()}`}><span>الحالة</span><strong>{statusLabel(result.status)}</strong></article>
+                  {result.status !== "Matched" ? (
+                    <label className="drawer-note">التبرير (اختياري)
+                      <textarea data-drawer-field="justification" value={justification} onChange={(event) => { setSavedNote(""); setJustification(event.target.value); }} rows={2} />
+                    </label>
+                  ) : null}
+                  {saved && saved.status !== "Matched" && justification.trim() ? (
+                    <button className="ghost-button drawer-justify" type="button" disabled={pending} onClick={() => void saveJustification()}>حفظ التبرير</button>
+                  ) : null}
+                  {savedNote ? <p className="drawer-saved-note" role="status">{savedNote}</p> : null}
+                </div>
+              ) : null}
+              {message ? <p className="form-error">{message}</p> : null}
+              {!shiftOpen ? <p className="form-error">افتح الوردية قبل جرد الجرار.</p> : null}
+              {saved ? (
+                <>
+                  {isShiftType(saved.countType) && saved.countId ? (
+                    <div className="drawer-report-actions" role="group" aria-label="تقرير الشيفت">
+                      <button className="ghost-button" type="button" onClick={() => setReportOpen(true)}>استعراض التقرير</button>
+                      <button className="ghost-button" type="button" onClick={() => void printReport()}>طباعة التقرير</button>
+                    </div>
+                  ) : null}
+                  <button className="primary-button drawer-action" type="button" disabled={pending} onClick={onBack}>إنهاء</button>
+                </>
+              ) : review ? (
+                // استجابة قديمة (Review) من برنامج فرع لم يُحدَّث: الحفظ بزر التأكيد نفسه.
+                <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen} onClick={() => void confirm(true)}>تأكيد العد</button>
+              ) : (
+                <button className="primary-button drawer-action" type="button" disabled={pending || !shiftOpen || !countType} onClick={() => void confirm(true)}>تأكيد العد</button>
+              )}
+              {saved && saved.status === "Matched" ? (
+                <div className="drawer-success" role="status" ref={successRef} aria-label="الجرد صحيح">
+                  <svg className="drawer-success-icon" viewBox="0 0 52 52" aria-hidden="true">
+                    <circle className="drawer-success-ring" cx="26" cy="26" r="24" />
+                    <path className="drawer-success-check" d="M15 27.5l7.5 7.5L37.5 19" />
+                  </svg>
+                  <div className="drawer-success-text">
+                    <strong>الجرد صحيح</strong>
+                    <span>{saved.attempt === 2 ? "مطابق في التأكيد الثاني" : "مطابق من التأكيد الأول"}</span>
+                  </div>
+                </div>
+              ) : null}
+              {saved ? null : (
+                <button className="ghost-button drawer-action drawer-clear" type="button" onClick={() => { setQuantities({}); setDeferred(""); setCard(""); clearReview(); }}>مسح الكميات</button>
+              )}
+            </div>
+            {padShown ? <div className="pos-sidebar pos-pro drawer-pad"><PosPadCard onKey={pressPad} /></div> : null}
           </aside>
-          <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
-            {denominations.map((item, index) => (
-              <article key={item.denominationId} className={focus === index ? "is-focus" : undefined}>
-                <strong>{item.displayName}</strong>
-                <input
-                  data-drawer-field="qty"
-                  inputMode="numeric"
-                  aria-label={`كمية ${item.displayName}`}
-                  readOnly={saved !== null}
-                  value={quantities[item.denominationId] ?? ""}
-                  onFocus={() => setFocus(index)}
-                  onChange={(event) => { clearReview(); setQuantities((current) => ({ ...current, [item.denominationId]: event.target.value.replace(/\D/g, "") })); }}
-                />
-                <span>القيمة ₪ {money(Number(quantities[item.denominationId] || "0") * item.unitValue)}</span>
-              </article>
-            ))}
-            <article className={focus === denominations.length ? "drawer-deferred is-focus" : "drawer-deferred"}>
-              <strong>{DEFERRED_LABEL}</strong>
-              <input
-                data-drawer-field="qty"
-                inputMode="decimal"
-                aria-label={DEFERRED_LABEL}
-                placeholder="المبلغ"
-                readOnly={saved !== null}
-                value={deferred}
-                onFocus={() => setFocus(denominations.length)}
-                onChange={(event) => { clearReview(); setDeferred(cleanAmount(event.target.value)); }}
-              />
-              <span>بقيمة المبلغ ₪ {money(deferredValue)}</span>
-            </article>
-            {cardsEnabled ? (
-              <article className={focus === denominations.length + 1 ? "drawer-deferred drawer-card is-focus" : "drawer-deferred drawer-card"}>
-                <strong>{CARD_LABEL}</strong>
+          <div className="drawer-main">
+            <div className="drawer-grid" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))` }}>
+              {denominations.map((item, index) => (
+                <article key={item.denominationId} className={focus === index ? "is-focus" : undefined}>
+                  <strong>{item.displayName}</strong>
+                  <input
+                    data-drawer-field="qty"
+                    inputMode="numeric"
+                    aria-label={`كمية ${item.displayName}`}
+                    readOnly={saved !== null}
+                    value={quantities[item.denominationId] ?? ""}
+                    onFocus={() => setFocus(index)}
+                    onChange={(event) => { clearReview(); setQuantities((current) => ({ ...current, [item.denominationId]: event.target.value.replace(/\D/g, "") })); }}
+                  />
+                  <span>القيمة ₪ {money(Number(quantities[item.denominationId] || "0") * item.unitValue)}</span>
+                </article>
+              ))}
+              <article className={focus === denominations.length ? "drawer-deferred is-focus" : "drawer-deferred"}>
+                <strong>{DEFERRED_LABEL}</strong>
                 <input
                   data-drawer-field="qty"
                   inputMode="decimal"
-                  aria-label={CARD_LABEL}
-                  placeholder="المجموع"
+                  aria-label={DEFERRED_LABEL}
+                  placeholder="المبلغ"
                   readOnly={saved !== null}
-                  value={card}
-                  onFocus={() => setFocus(denominations.length + 1)}
-                  onChange={(event) => { clearReview(); setCard(cleanAmount(event.target.value)); }}
+                  value={deferred}
+                  onFocus={() => setFocus(denominations.length)}
+                  onChange={(event) => { clearReview(); setDeferred(cleanAmount(event.target.value)); }}
                 />
-                <span>بقيمة المبلغ ₪ {money(cardValue)}</span>
+                <span>القيمة ₪ {money(deferredValue)}</span>
               </article>
-            ) : null}
+              {cardsEnabled ? (
+                <article className={focus === denominations.length + 1 ? "drawer-deferred drawer-card is-focus" : "drawer-deferred drawer-card"}>
+                  <strong>{CARD_LABEL}</strong>
+                  <input
+                    data-drawer-field="qty"
+                    inputMode="decimal"
+                    aria-label={CARD_LABEL}
+                    placeholder="المجموع"
+                    readOnly={saved !== null}
+                    value={card}
+                    onFocus={() => setFocus(denominations.length + 1)}
+                    onChange={(event) => { clearReview(); setCard(cleanAmount(event.target.value)); }}
+                  />
+                  <span>القيمة ₪ {money(cardValue)}</span>
+                </article>
+              ) : null}
+            </div>
+            {desktop && !matchedSaved ? <KeyboardToggle lettersOnly /> : null}
+            {keyboardShown ? <FullKeyboard withPad={false} onEnter={moveFromPad} /> : null}
           </div>
         </div>
-      {desktop && !matchedSaved ? (
-        <KeyboardToggle />
-      ) : null}
-      {keyboardShown ? <FullKeyboard onEnter={moveFromPad} /> : null}
       {typeDialog && !saved ? (
         <CountTypeDialog
           initial={countType}

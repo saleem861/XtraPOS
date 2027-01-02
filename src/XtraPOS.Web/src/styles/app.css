@@ -7369,7 +7369,27 @@ html.pos-pro-shell .pos-topbar-slot .pos-pro-icon {
 .drawer-note, .drawer-side label, .drawer-filters label, .drawer-decision label { display: grid; gap: 4px; font-weight: 700; }
 .drawer-note textarea, .drawer-decision textarea, .drawer-side input { width: 100%; box-sizing: border-box; border: 1px solid #d5e1ee; border-radius: 12px; padding: 8px; font: inherit; }
 .drawer-clear { border-color: #b42318; color: #b42318; }
-.drawer-body > .drawer-grid { min-width: 0; min-height: 0; height: auto; align-self: stretch; }
+/* لوحة الأرقام ثابتة أسفل الشريط الأيمن بعرض لوحة شاشة البيع، ولوحة الأحرف تحت الفئات وحدها. */
+.drawer-body.has-pad { grid-template-columns: calc(var(--number-pad-width) + 14px) minmax(0, 1fr); }
+.drawer-side-info { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+.drawer-side-info > * { flex-shrink: 0; }
+.pos-sidebar.pos-pro.drawer-pad { display: contents; }
+.pos-sidebar.pos-pro.drawer-pad > .pos-side-card.pos-pad-card { flex: 0 0 auto; display: flex; flex-direction: column; margin-top: auto; padding: 0; border: 0; overflow: hidden; }
+.pos-sidebar.pos-pro.drawer-pad > .pos-pad-card .pos-side-pad { flex: 0 0 auto; height: var(--full-keyboard-height); grid-template-rows: repeat(5, minmax(0, 1fr)); }
+.drawer-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.drawer-main > .drawer-grid { flex: 1 1 0; min-width: 0; }
+.drawer-main > .sales-review-keyboard-toggle { border: 1px solid #d5e1ee; border-radius: 10px; }
+.drawer-main > .new-customer-keys.sales-keyboard { grid-template-columns: minmax(0, 1fr); }
+.drawer-body.has-pad .drawer-counts article.drawer-total { padding: 4px 8px; }
+/* اسم الفئة وقيمتها في سطر واحد والخانة تحتهما، فتتسع أربعة صفوف فوق لوحة الأحرف بلا قص. */
+.drawer-body.has-pad .drawer-grid article { height: min(100%, 130px); box-sizing: border-box; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 2px 8px; padding: 5px 8px; align-items: center; }
+.drawer-body.has-pad .drawer-grid article strong { font-size: clamp(17px, 2.4vh, 22px); }
+.drawer-body.has-pad .drawer-grid article span { grid-row: 1; grid-column: 2; text-align: end; font-size: 15px; }
+.drawer-body.has-pad .drawer-grid article input { grid-row: 2; grid-column: 1 / -1; height: 100%; }
+.drawer-body.has-pad .drawer-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.drawer-body.has-pad .drawer-recount { grid-column: 1 / -1; order: 1; }
+.drawer-body.has-pad .drawer-result .drawer-justify,
+.drawer-body.has-pad .drawer-report-actions button { min-height: 40px; }
 .drawer-grid { display: grid; gap: 6px; min-height: 0; overflow: hidden; align-content: center; }
 .drawer-grid article { min-width: 0; min-height: 0; height: auto; align-self: center; overflow: hidden; grid-template-rows: auto auto auto; padding: 8px 10px; }
 .drawer-grid article strong,

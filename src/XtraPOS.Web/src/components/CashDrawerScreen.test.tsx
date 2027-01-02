@@ -86,6 +86,32 @@ describe("cash drawer recount", () => {
     expect(grid.style.gridTemplateRows).toBe("repeat(2, minmax(0, 1fr))");
   });
 
+  it("keeps the number pad fixed while the letters keyboard shows and hides", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({
+      ok: true,
+      json: async () => ({ shiftOpen: true, denominations: [denomination] }),
+    })));
+    // jsdom بلا تخطيط: الخانة «ظاهرة» ليجدها ترتيب الحقول.
+    const rects = vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{}] as unknown as DOMRectList);
+
+    render(<CashDrawerScreen session={session} onBack={() => undefined} />);
+    await chooseType();
+    const quantity = await screen.findByLabelText("كمية شيكل") as HTMLInputElement;
+    // بلا لمس الخانة أولاً: الرقم يُكتب في الخانة المحددة.
+    fireEvent.click(screen.getByRole("button", { name: "مفتاح 7" }));
+    expect(quantity.value).toBe("7");
+
+    expect(screen.getByLabelText("لوحة المفاتيح").querySelector(".nc-pad")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "إخفاء لوحة المفاتيح" }));
+    expect(screen.queryByLabelText("لوحة المفاتيح")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "مفتاح 5" }));
+    expect(quantity.value).toBe("75");
+    fireEvent.click(screen.getByRole("button", { name: "إظهار لوحة المفاتيح" }));
+    expect(screen.getByLabelText("لوحة المفاتيح")).toBeTruthy();
+    rects.mockRestore();
+  });
+
   it("adds the deferred paper amount by value to the counted total and sends it", async () => {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const fetchMock = vi.fn((url: string, init?: RequestInit) => {

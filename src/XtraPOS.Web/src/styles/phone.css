@@ -749,7 +749,9 @@ html.is-phone .cash-expenses-grid,
 html.is-phone .cash-expenses-list { overflow: visible; flex: 0 0 auto; }
 
 /* جرد الجرار: الفئات بعمودين أولاً، ثم المجموع وأزرار التأكيد. */
-html.is-phone .drawer-body > .drawer-grid {
+html.is-phone .drawer-main { display: contents; }
+html.is-phone .drawer-main > .drawer-grid {
+  flex: 0 0 auto;
   order: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   grid-template-rows: none !important;
