@@ -7,7 +7,7 @@ import type { DeviceSession } from "../types/setup";
  * حقل رقم الموظف في شاشتي الدخول (جهاز الفرع والجهاز التابع): يقترح الموظفين أثناء الكتابة فقط.
  * لا يكمل النص وحده؛ يُختار الاقتراح بالضغط عليه أو بالأسهم ثم Enter.
  */
-export function EmployeeNumberField({ id, label, session, value, onChange, onPicked, disabled }: {
+export function EmployeeNumberField({ id, label, session, value, onChange, onPicked, disabled, inputMode }: {
   id: string;
   label: string;
   session: DeviceSession;
@@ -15,6 +15,8 @@ export function EmployeeNumberField({ id, label, session, value, onChange, onPic
   onChange: (value: string) => void;
   onPicked: () => void;
   disabled: boolean;
+  /** none: لوحة الأحرف ظاهرة في الشاشة نفسها. numeric: لوحة أرقام الهاتف. */
+  inputMode?: "none" | "numeric" | "text";
 }) {
   const [employees, setEmployees] = useState<LoginEmployee[]>([]);
   const [listOpen, setListOpen] = useState(false);
@@ -69,6 +71,7 @@ export function EmployeeNumberField({ id, label, session, value, onChange, onPic
       <input
         id={id}
         name="username"
+        inputMode={inputMode}
         role="combobox"
         aria-autocomplete="list"
         aria-expanded={suggestions.length > 0}

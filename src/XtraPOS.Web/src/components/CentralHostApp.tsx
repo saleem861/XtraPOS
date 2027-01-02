@@ -1,5 +1,5 @@
 import { leaveOnLogout } from "../attendance/autoPunch";
-import { Home, LogOut, UserRound } from "lucide-react";
+import { Home, Keyboard, LogOut, UserRound } from "lucide-react";
 import QRCode from "qrcode";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
@@ -711,10 +711,24 @@ function ChooseBranchScreen({ pairing, onBack, onRegistered }: {
   );
 }
 
+const LOGIN_LETTERS_KEY = "xtrapos.loginLetters";
+
+function readLoginLetters(): boolean {
+  try { return localStorage.getItem(LOGIN_LETTERS_KEY) === "1"; } catch { return false; }
+}
+
+function saveLoginLetters(next: boolean) {
+  try { localStorage.setItem(LOGIN_LETTERS_KEY, next ? "1" : "0"); } catch { /* بلا تخزين: الاختيار لهذه المرة فقط. */ }
+}
+
 function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, onSignedIn }: { session: DeviceSession; notice?: string; onStopped: (message: string) => void; onStaffPhone?: () => void; onSignedIn: (user: CurrentUser, withPassword: boolean) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const passwordRef = useRef<HTMLInputElement>(null);
+  // لوحة الهاتف: أرقام أولاً، وزر يبدّلها إلى الأحرف ويُحفظ على الجهاز (المالك 2 يناير 2027).
+  const [letters, setLetters] = useState(readLoginLetters);
+  const lastField = useRef<HTMLInputElement | null>(null);
+  const phoneKeys = isPhoneUi() ? (letters ? "text" : "numeric") : undefined;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(notice);
   const [fingerprint, setFingerprint] = useState<string | null>(null);
@@ -726,6 +740,18 @@ function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, on
     void fingerprintSupported().then((supported) => { if (active && supported) setFingerprint(owner); });
     return () => { active = false; };
   }, [session.deviceId]);
+
+  function toggleLetters() {
+    const next = !letters;
+    setLetters(next);
+    saveLoginLetters(next);
+    const field = lastField.current ?? document.querySelector<HTMLInputElement>("#employee-login-username");
+    if (!field) return;
+    // الهاتف يغيّر نوع لوحته عند إعادة التركيز فقط.
+    field.inputMode = next ? "text" : "numeric";
+    field.blur();
+    requestAnimationFrame(() => field.focus());
+  }
 
   async function loginWithFingerprint() {
     setPending(true);
@@ -788,12 +814,13 @@ function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, on
   }
 
   return (
-    <section className="card" data-idle-screen={pending ? undefined : "login"}>
+    <section className="card follower-login" data-idle-screen={pending ? undefined : "login"}>
       <ScreenHeader title="تسجيل الدخول" />
-      <header className="card-header">
+      <header className="card-header login-place">
+        <strong>{session.businessName}</strong>
         <p>{session.branchName} — {session.stationName} (نقطة رقم {session.stationNumber})</p>
       </header>
-      <form className="form" onSubmit={(event) => void submit(event)}>
+      <form className="form" onSubmit={(event) => void submit(event)} onFocus={(event) => { if (event.target instanceof HTMLInputElement) lastField.current = event.target; }}>
         <EmployeeNumberField
           id="employee-login-username"
           label="اسم المستخدم"
@@ -802,8 +829,14 @@ function FollowerLoginScreen({ session, notice = "", onStopped, onStaffPhone, on
           onChange={setUsername}
           onPicked={() => passwordRef.current?.focus()}
           disabled={pending}
+          inputMode={phoneKeys}
         />
-        <label className="field"><span>كلمة المرور</span><input id="employee-login-password" ref={passwordRef} name="password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
+        <label className="field"><span>كلمة المرور</span><input id="employee-login-password" ref={passwordRef} name="password" type="password" inputMode={phoneKeys} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" disabled={pending} /></label>
+        {phoneKeys ? (
+          <button className="login-keys-toggle" type="button" aria-pressed={letters} onMouseDown={(event) => event.preventDefault()} onClick={toggleLetters}>
+            <Keyboard aria-hidden="true" />{letters ? "إظهار لوحة الأرقام" : "إظهار لوحة الأحرف"}
+          </button>
+        ) : null}
         {error ? <p className="form-error" role="alert">{error}</p> : null}
         <div className="wizard-actions">
           <button className="primary-button" type="submit" disabled={pending || !username.trim() || !password}>{pending ? "جاري الدخول..." : "دخول"}</button>

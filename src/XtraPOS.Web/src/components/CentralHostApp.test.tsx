@@ -2,7 +2,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CentralHostApp, followerSells } from "./CentralHostApp";
-import { mobilePlatform, normalizeAddress } from "../centralHost/mobile";
+import { mobilePlatform, normalizeAddress, resetPhoneUi } from "../centralHost/mobile";
 
 type Call = { url: string; method: string; body: string; headers: Record<string, string> };
 
@@ -52,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetPhoneUi();
   delete (window.navigator as unknown as Record<string, unknown>).userAgent;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -86,6 +87,7 @@ describe("central host (note 21)", () => {
 
   it("suggests the employees of the follower device while typing, and never completes the text itself", async () => {
     asPhone();
+    resetPhoneUi(true);
     localStorage.setItem("xtrapos.centralHost.device", JSON.stringify({ ...device, follower: true }));
     const calls = stub((call) => {
       if (call.url === "/api/central-host/status") return reply({ mode: "CentralHost", configured: true, publicOrigin: "https://app.vellpos.com", databaseName: "c", setupTokenPending: false });
@@ -105,6 +107,10 @@ describe("central host (note 21)", () => {
     const requests = calls.filter((call) => call.url === "/api/auth/login-employees");
     expect(requests).toHaveLength(1);
     expect(requests[0].headers["x-device-kind"]).toBe("Follower");
+    await userEvent.click(screen.getByRole("button", { name: "إظهار لوحة الأحرف" }));
+    expect(field.inputMode).toBe("text");
+    await userEvent.click(screen.getByRole("button", { name: "إظهار لوحة الأرقام" }));
+    expect(field.inputMode).toBe("numeric");
   });
 
   it("first setup sends the database address and name the user entered, with the setup token", async () => {

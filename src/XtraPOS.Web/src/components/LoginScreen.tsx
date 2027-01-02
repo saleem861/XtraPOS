@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { closeCustomerDisplay } from "../customerDisplay/customerDisplay";
 import type { DeviceSession } from "../types/setup";
-import { mobilePlatform } from "../centralHost/mobile";
+import { isPhoneUi, mobilePlatform } from "../centralHost/mobile";
 import { CloudLoginLink } from "./CloudNotice";
 import { EmployeeNumberField } from "./EmployeeNumberField";
+import { FullKeyboard, writeFocused } from "./FullKeyboard";
 import { InstallAppButton } from "./InstallAppButton";
+import { KeyboardToggle, useFullKeyboardVisible } from "./keyboardVisibility";
+import { PosPadCard } from "./PosNumberPad";
 import { ScreenHeader } from "./ScreenHeader";
 import { inBackground } from "./waitingActivity";
 
@@ -18,7 +21,12 @@ interface LoginScreenProps {
 export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  // آخر خانة كان المؤشر فيها: إليها تكتب لوحتا الشاشة إن لم تكن خانة محددة.
+  const lastField = useRef<HTMLInputElement | null>(null);
+  const wide = useWideLogin();
+  const [keyboardOpen] = useFullKeyboardVisible();
   const [updateMessage, setUpdateMessageState] = useState<{ text: string; ok: boolean } | null>(null);
   const setUpdateMessage = (text: string, ok = false) => setUpdateMessageState(text ? { text, ok } : null);
   const [updating, setUpdating] = useState(false);
@@ -135,9 +143,27 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
     onSubmit(username, password);
   }
 
-  return (
-    <section className="card login-card" data-idle-screen={pending || updating ? undefined : "login"}>
-      <ScreenHeader title="تسجيل الدخول" context={session.branchName} />
+  function focusField() {
+    const fields = [...(formRef.current?.querySelectorAll("input") ?? [])];
+    if (fields.includes(document.activeElement as HTMLInputElement)) return;
+    (lastField.current ?? fields[0])?.focus();
+  }
+
+  /** «إدخال» في لوحتي الشاشة: من رقم الموظف إلى كلمة المرور، ومنها إلى الدخول. */
+  function enterFromKeys() {
+    if (document.activeElement !== passwordRef.current) passwordRef.current?.focus();
+    else if (password) formRef.current?.requestSubmit();
+  }
+
+  function pressPad(key: string) {
+    if (key === "Enter") enterFromKeys();
+    else if (key === "Del") writeFocused("", true, true);
+    else if (key === "BS") writeFocused("", true);
+    else writeFocused(key);
+  }
+
+  const info = (
+    <>
       <header className="card-header">
         <p>{session.businessName}</p>
       </header>
@@ -158,11 +184,26 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
           </dd>
         </div>
       </dl>
+    </>
+  );
+
+  const card = (
+    <section className="card login-card" data-idle-screen={pending || updating ? undefined : "login"}>
+      <ScreenHeader title="تسجيل الدخول" context={session.branchName} />
+      {/* الخطأ مكان العنوان في الشاشة العريضة: لا تزيح البطاقة لوحة الأحرف تحتها. */}
+      {!wide ? info : error ? <p className="form-error login-title" role="alert">{error}</p> : <h2 className="login-title">أدخل رقمك وكلمة المرور</h2>}
       {updateMessage ? (
         <p className={updateMessage.ok ? "update-result is-ok" : "update-result is-error"} role="status" aria-live="polite">{updateMessage.text}</p>
       ) : null}
       {/* id/name + autocomplete let the browser and password managers remember and suggest the employee number. */}
-      <form className="form" name="login" method="post" onSubmit={handleSubmit}>
+      <form
+        className="form"
+        name="login"
+        method="post"
+        ref={formRef}
+        onSubmit={handleSubmit}
+        onFocus={(event) => { if (event.target instanceof HTMLInputElement) lastField.current = event.target; }}
+      >
         <EmployeeNumberField
           id="login-username"
           label="رقم الموظف"
@@ -171,6 +212,7 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
           onChange={setUsername}
           onPicked={() => passwordRef.current?.focus()}
           disabled={pending}
+          inputMode={wide && keyboardOpen ? "none" : undefined}
         />
         <label className="field" htmlFor="login-password">
           <span>كلمة المرور</span>
@@ -179,13 +221,14 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
             ref={passwordRef}
             name="password"
             type="password"
+            inputMode={wide && keyboardOpen ? "none" : undefined}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="current-password"
             disabled={pending}
           />
         </label>
-        {error ? <p className="form-error">{error}</p> : null}
+        {error && !wide ? <p className="form-error">{error}</p> : null}
         <button className="primary-button" type="submit" disabled={pending}>
           {pending ? "جاري الدخول" : "تسجيل الدخول"}
         </button>
@@ -209,6 +252,37 @@ export function LoginScreen({ session, pending, error, onSubmit }: LoginScreenPr
       ) : null}
     </section>
   );
+
+  if (!wide) return card;
+  return (
+    <div className="login-desk">
+      <aside className="login-side" onPointerDownCapture={focusField}>
+        <div className="login-place">{info}</div>
+        <div className="pos-sidebar pos-pro login-pad"><PosPadCard onKey={pressPad} /></div>
+      </aside>
+      <div className="login-main">
+        <div className="login-center">{card}</div>
+        <KeyboardToggle lettersOnly />
+        {keyboardOpen ? <div className="login-letters" onPointerDownCapture={focusField}><FullKeyboard withPad={false} onEnter={enterFromKeys} /></div> : null}
+      </div>
+    </div>
+  );
+}
+
+const WIDE_LOGIN = "(min-width: 900px) and (min-height: 540px)";
+
+/** الحاسوب والتابلت بالعرض: لوحة الأرقام ثابتة يميناً ولوحة الأحرف تظهر وتختفي (المالك 2 يناير 2027). الهاتف له لوحته. */
+function useWideLogin() {
+  const [wide, setWide] = useState(() => typeof window.matchMedia === "function" && window.matchMedia(WIDE_LOGIN).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(WIDE_LOGIN);
+    const update = () => setWide(media.matches);
+    update();
+    media.addEventListener?.("change", update);
+    return () => media.removeEventListener?.("change", update);
+  }, []);
+  return wide && !isPhoneUi();
 }
 
 // The updater may take up to 5 minutes on a slow line; the screen shows stages, not this limit.
