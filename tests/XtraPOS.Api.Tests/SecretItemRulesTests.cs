@@ -38,6 +38,15 @@ public sealed class SecretItemRulesTests
     }
 
     [Fact]
+    public void AlertFollowsTheCurrentQuantityNotTheOldCount()
+    {
+        // جُرد 8 والحد 2، ثم بيع 7: بقي 1، فلا إنذار.
+        Assert.Null(SecretItemRules.Excess(SecretItemRules.Current(8m, 1m), 2m));
+        Assert.Equal(1m, SecretItemRules.Excess(SecretItemRules.Current(8m, 3m), 2m));
+        Assert.Equal(6m, SecretItemRules.Excess(SecretItemRules.Current(8m, null), 2m));
+    }
+
+    [Fact]
     public void MaximumMustBeZeroOrMore()
     {
         Assert.Equal(0m, SecretItemRules.NormalizeMax(0m));

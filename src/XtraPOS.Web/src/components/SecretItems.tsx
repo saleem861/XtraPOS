@@ -24,7 +24,7 @@ const POLL_MS = 60000;
 
 /**
  * إنذار «الأصناف السرية» في الهيدر (المالك 19 ديسمبر 2026): يظهر في كل الشاشات لجهاز الفرع الذي فيه فائض،
- * ولكل نقطة مخزن (كل الفروع). يومض ولا يُخفى بالنقر؛ يزول فقط حين يُعاد جرد الفرع بلا تجاوز.
+ * ولكل نقطة مخزن (كل الفروع). يومض ولا يُخفى بالنقر؛ يتبع كمية الفرع الحالية ويزول وحده حين تعود ضمن الحد (المالك 2 يناير 2027).
  * النقر يفتح تقرير الفرع وتوصية السحب. طلب خلفي واحد كل دقيقة، يتوقف والنافذة مخفية.
  */
 export function SecretItemsAlarm({ session }: { session: DeviceSession }) {
@@ -75,7 +75,7 @@ export function SecretItemsAlarm({ session }: { session: DeviceSession }) {
   );
 }
 
-/** تقرير التجاوز: لكل فرع آخر جرد، والأصناف المتجاوزة (المعدود، الحد، الزائد)، وتوصية السحب. */
+/** تقرير التجاوز: لكل فرع آخر جرد، والأصناف المتجاوزة (الكمية الآن، الحد، الزائد)، وتوصية السحب. */
 export function SecretAlertsReport({ alerts, onClose }: { alerts: SecretAlerts; onClose: () => void }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
@@ -101,7 +101,7 @@ export function SecretAlertsReport({ alerts, onClose }: { alerts: SecretAlerts; 
               <small>آخر جرد: {formatDateTime(branch.countedAt)}{branch.countedBy ? ` · ${branch.countedBy}` : ""}</small>
               <div className="secret-report-lines">
                 <div className="secret-report-line is-head" aria-hidden="true">
-                  <span>الصنف</span><span>المعدود</span><span>الحد</span><span>الزائد</span>
+                  <span>الصنف</span><span>الكمية الآن</span><span>الحد</span><span>الزائد</span>
                 </div>
                 {branch.items.map((line) => (
                   <div key={line.itemId} className="secret-report-line">
@@ -109,7 +109,7 @@ export function SecretAlertsReport({ alerts, onClose }: { alerts: SecretAlerts; 
                       <b>{line.itemNumber}</b>
                       <em>{line.itemName || "صنف بدون اسم"}</em>
                     </span>
-                    <span data-label="المعدود">{formatQuantity(line.counted)}</span>
+                    <span data-label="الكمية الآن">{formatQuantity(line.quantity ?? line.counted)}</span>
                     <span data-label="الحد">{formatQuantity(line.maxQuantity)}</span>
                     <span data-label="الزائد" className="secret-report-excess">{formatQuantity(line.excess)}</span>
                   </div>
@@ -120,7 +120,7 @@ export function SecretAlertsReport({ alerts, onClose }: { alerts: SecretAlerts; 
           ))}
         </div>
         <footer className="secret-report-foot">
-          <small>يبقى الإنذار حتى يُعاد جرد الأصناف السرية في الفرع بكميات ضمن الحد.</small>
+          <small>يتحدث الإنذار مع كل بيع أو تحويل أو جرد، ويزول وحده حين تعود الكمية ضمن الحد.</small>
           <button type="button" className="primary-button" onClick={onClose}>إغلاق</button>
         </footer>
       </section>
@@ -229,7 +229,7 @@ export function SecretItemsPanel({ session, shortageClient, onMessage, onBusy }:
   return (
     <div className="secret-panel">
       <p className="secret-panel-intro">
-        أصناف يجب جردها يومياً في كل فرع، ولكل صنف الكمية القصوى المسموحة في الفرع. إذا تجاوز المعدود الحد يظهر إنذار في الفرع وفي المخزن.
+        أصناف يجب جردها يومياً في كل فرع، ولكل صنف الكمية القصوى المسموحة في الفرع. إذا تجاوزت كمية الفرع الحد يظهر إنذار في الفرع وفي المخزن، ويزول وحده حين تعود ضمن الحد.
       </p>
       {notice ? <p className="inventory-notice" role="status">{notice}</p> : null}
 

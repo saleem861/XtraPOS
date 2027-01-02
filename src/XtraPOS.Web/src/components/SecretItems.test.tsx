@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SecretItemsAlarm, SecretItemsPanel } from "./SecretItems";
+import { SECRET_ITEMS_CHANGED, SecretItemsAlarm, SecretItemsPanel } from "./SecretItems";
 import { createShortageClient } from "../api/shortages";
 import { withdrawAdvice } from "../api/secretItems";
 import type { DeviceSession } from "../types/setup";
@@ -18,7 +18,7 @@ const alerts = {
     countedAt: "2026-12-19T10:00:00Z",
     countedBy: "طارق",
     items: [
-      { itemId: "i1", itemNumber: "1001", itemName: "صنف أ", counted: 8, maxQuantity: 5, excess: 3 },
+      { itemId: "i1", itemNumber: "1001", itemName: "صنف أ", counted: 8, quantity: 7, maxQuantity: 5, excess: 2 },
       { itemId: "i2", itemNumber: "1002", itemName: "صنف ب", counted: 2.5, maxQuantity: 0, excess: 2.5 },
     ],
   }],
@@ -48,10 +48,13 @@ describe("SecretItemsAlarm", () => {
     const report = await screen.findByRole("dialog", { name: "تقرير الأصناف السرية" });
     expect(within(report).getByText("تجاوزت الأصناف السرية الحد الأقصى في الفرع الاول")).toBeTruthy();
     expect(within(report).getByText("1001")).toBeTruthy();
+    // الكمية الحالية (7) لا المعدود القديم (8).
+    expect(within(report).getByText("7")).toBeTruthy();
+    expect(within(report).queryByText("8")).toBeNull();
     expect(within(report).getByText(/يرجى سحب الكمية الزائدة من الفرع الاول/)).toBeTruthy();
     await userEvent.click(within(report).getAllByRole("button", { name: "إغلاق" }).at(-1)!);
     expect(screen.queryByRole("dialog")).toBeNull();
-    // لا يختفي بالنقر: يبقى حتى يُعاد الجرد ضمن الحد.
+    // لا يختفي بالنقر: يبقى ما دامت الكمية فوق الحد.
     expect(screen.getByRole("button", { name: /إنذار/ })).toBeTruthy();
   });
 
@@ -61,6 +64,16 @@ describe("SecretItemsAlarm", () => {
     render(<SecretItemsAlarm session={session} />);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("disappears by itself when the quantity comes back within the maximum", async () => {
+    let body: unknown = alerts;
+    vi.stubGlobal("fetch", vi.fn(() => reply(body)));
+    render(<SecretItemsAlarm session={session} />);
+    await screen.findByRole("button", { name: /إنذار/ });
+    body = { ...alerts, count: 0, branches: [] };
+    window.dispatchEvent(new Event(SECRET_ITEMS_CHANGED));
+    await vi.waitFor(() => expect(screen.queryByRole("button")).toBeNull());
   });
 
   it("stops asking on an older branch program without the route", async () => {
@@ -78,7 +91,7 @@ describe("SecretItemsAlarm", () => {
   });
 
   it("names the branch in the advice", () => {
-    expect(withdrawAdvice(alerts.branches[0])).toBe("يرجى سحب الكمية الزائدة من الفرع الاول إلى المخزن، ثم إعادة جرد الأصناف السرية في الفرع.");
+    expect(withdrawAdvice(alerts.branches[0])).toBe("يرجى سحب الكمية الزائدة من الفرع الاول إلى المخزن.");
   });
 });
 
