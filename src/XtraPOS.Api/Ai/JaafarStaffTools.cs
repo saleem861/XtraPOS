@@ -63,7 +63,7 @@ public static class JaafarStaffTools
         var tools = new List<Tool>();
         if (staff.FullData)
         {
-            tools.AddRange([ItemInfo, AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, JaafarPurchasePlan.Tool, StaffTasks, AiAssistantService.DescribeTable, AiAssistantService.RunSelect]);
+            tools.AddRange([ItemInfo, AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, JaafarPurchasePlan.Tool, JaafarBriefings.Tool, StaffTasks, AiAssistantService.DescribeTable, AiAssistantService.RunSelect]);
             if (staff.CanCommand) tools.AddRange(JaafarTools.All.Where(tool => MayAsk(staff, tool.Name)));
             return tools;
         }

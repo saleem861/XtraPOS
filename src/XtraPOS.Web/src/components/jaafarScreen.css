@@ -114,29 +114,6 @@
 .jaafar-meter.is-warning span { background: #d18a12; }
 .jaafar-meter.is-stopped span { background: var(--danger); }
 
-/* خطة الشراء: كل يوم بطاقة تُفتح، واليوم مفتوح. */
-.jaafar-panel.jaafar-plan { max-width: none; }
-.jaafar-plan h3 { margin: 8px 0 0; font-size: 18px; }
-.jaafar-plan h4 { display: flex; justify-content: space-between; gap: 12px; margin: 14px 0 4px; font-size: 16px; }
-.jaafar-plan ul, .jaafar-plan dl { list-style: none; margin: 0; padding: 0; }
-.jaafar-plan dd { margin: 0; font-weight: 700; }
-.jaafar-plan dd.is-short { color: var(--danger); }
-.jaafar-plan-suppliers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); gap: 8px; }
-.jaafar-plan-suppliers li { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
-.jaafar-plan-suppliers dl { display: flex; flex-wrap: wrap; gap: 2px 18px; }
-.jaafar-plan-suppliers dl div { display: flex; gap: 6px; }
-.jaafar-plan-suppliers dt { color: var(--muted); }
-.jaafar-plan-days { display: grid; gap: 8px; }
-.jaafar-plan-day { padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; }
-.jaafar-plan-day.is-today { border: 2px solid var(--teal); }
-.jaafar-plan-day[open] { padding-bottom: 12px; }
-.jaafar-plan-day summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-height: 52px; cursor: pointer; }
-.jaafar-plan-day summary strong { flex: 1 1 130px; }
-.jaafar-plan-day dl div, .jaafar-plan-day li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid var(--line); }
-.jaafar-plan-day dt, .jaafar-plan-day li span { min-width: 0; overflow-wrap: anywhere; }
-.jaafar-plan-day small { display: block; color: var(--muted); font-size: 14px; }
-.jaafar-plan-day li b { flex: none; }
-
 @media (max-width: 860px) {
   .jaafar-only-narrow { display: inline-flex; }
   .jaafar-side { display: none; }

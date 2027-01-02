@@ -28,7 +28,6 @@ public static class JaafarEndpoints
     {
         app.MapGet("/api/ai/jaafar/status", StatusAsync);
         app.MapPut("/api/ai/jaafar/cap", SaveCapAsync);
-        app.MapGet("/api/ai/jaafar/plan", PlanAsync);
         app.MapGet("/api/ai/jaafar/mine", MineAsync);
         app.MapGet("/api/ai/jaafar/staff", StaffAsync);
         app.MapPut("/api/ai/jaafar/staff/{userId:guid}", SaveStaffAsync);
@@ -74,7 +73,6 @@ public static class JaafarEndpoints
             {
                 staff = true, configured, keyHint = "", spending = new JaafarSpending(grant.LimitUsd, spent), running = turn,
                 blocked, endsOn = grant.EndsOn, canCommand = grant.CanCommand, fullData = grant.FullData, waiting = 0,
-                plan = SeesPlan(grant) && await JaafarPurchasePlan.ExistsAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
             });
         }
 
@@ -82,28 +80,7 @@ public static class JaafarEndpoints
         {
             staff = false, configured, keyHint = AiAssistantEndpoints.KeyHint(settings.ApiKey), spending, running = turn,
             blocked = (string?)null, endsOn = (DateOnly?)null, canCommand = true, fullData = true, waiting = await JaafarCommands.WaitingAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
-            plan = await JaafarPurchasePlan.ExistsAsync(opened.Central, opened.Caller.BusinessId, cancellationToken),
         });
-    }
-
-    /// <summary>الخطة فيها النقد والتكلفة: للمدير، ولمن فُتحت له كل البيانات ما دامت مدته سارية (رصيد الأسئلة لا يلزمها).</summary>
-    public static bool SeesPlan(JaafarGrant? grant) => grant is null || (grant.FullData && JaafarAccess.State(grant, 0m, JaafarAccess.Today()) == "active");
-
-    private static async Task<IResult> PlanAsync(HttpContext http, AuthService auth, CancellationToken cancellationToken)
-    {
-        await using var opened = await OpenAsync(http, auth, cancellationToken, manager: false);
-        if (opened.Error is not null) return opened.Error;
-        if (!SeesPlan(opened.Grant)) return AiAssistantEndpoints.Message("خطة الشراء غير متاحة لك. راجع المدير.", StatusCodes.Status403Forbidden);
-        try
-        {
-            return await JaafarPurchasePlan.ReadAsync(opened.Central, opened.Caller.BusinessId, cancellationToken) is { } plan
-                ? Results.Ok(plan)
-                : AiAssistantEndpoints.Message(JaafarPurchasePlan.None, StatusCodes.Status404NotFound);
-        }
-        catch (AiAssistantException error)
-        {
-            return AiAssistantEndpoints.Message(error.Message, StatusCodes.Status409Conflict);
-        }
     }
 
     /// <summary>للشاشة الرئيسية: هل تظهر بطاقة جعفر، وكم طلباً ينتظر المدير. ليس لي = جواب عادي لا خطأ.</summary>
@@ -237,10 +214,11 @@ public static class JaafarEndpoints
             conversation = await JaafarStore.MessagesAsync(central, caller, conversationId, cancellationToken) ?? [];
             var commands = await JaafarCommands.OfConversationAsync(central, caller, conversationId, cancellationToken);
             var memories = await JaafarStore.MemoriesAsync(central, caller, cancellationToken);
+            IReadOnlyList<JaafarBriefing> topics = staff is null or { FullData: true } ? await JaafarBriefings.TopicsAsync(central, caller.BusinessId, cancellationToken) : [];
             var connectionString = await AiAssistantEndpoints.CentralConnectionStringAsync(http, cancellationToken) ?? throw new AiAssistantException(AiAssistantEndpoints.CentralMissing);
             var model = configuration["Ai:JaafarModel"] is { Length: > 0 } configured ? configured : AiPricing.JaafarModel;
             // لا شيء من الطلب نفسه يدخل الخلفية (خدماته تُغلق مع نهايته): النصوص والاتصال فقط.
-            var work = new Work(caller, settings.ApiKey, model, conversation, commands, memories, left, connectionString, staff);
+            var work = new Work(caller, settings.ApiKey, model, conversation, commands, memories, left, connectionString, staff, topics);
             _ = Task.Run(() => RunAsync(turn, work, logger), CancellationToken.None);
         }
         catch
@@ -252,7 +230,7 @@ public static class JaafarEndpoints
         return Results.Ok(new { conversationId, turnId = turn.Id });
     }
 
-    private sealed record Work(AiCaller Caller, string ApiKey, string Model, IReadOnlyList<JaafarMessage> Conversation, IReadOnlyList<JaafarCommand> Commands, IReadOnlyList<JaafarMemory> Memories, decimal BudgetLeft, string ConnectionString, JaafarStaff? Staff);
+    private sealed record Work(AiCaller Caller, string ApiKey, string Model, IReadOnlyList<JaafarMessage> Conversation, IReadOnlyList<JaafarCommand> Commands, IReadOnlyList<JaafarMemory> Memories, decimal BudgetLeft, string ConnectionString, JaafarStaff? Staff, IReadOnlyList<JaafarBriefing> Topics);
 
     private static async Task RunAsync(JaafarTurn turn, Work work, ILogger logger)
     {
@@ -269,7 +247,8 @@ public static class JaafarEndpoints
                 total => usage = total,
                 proposed.Add,
                 timeout.Token,
-                work.Staff);
+                work.Staff,
+                work.Topics);
             await using var central = await AiAssistantEndpoints.OpenAsync(work.ConnectionString, CancellationToken.None);
             var id = await JaafarStore.AddMessageAsync(central, turn.ConversationId, "jaafar", answer, CancellationToken.None);
             var commands = await JaafarCommands.AttachAsync(central, work.Caller, proposed, id, CancellationToken.None);

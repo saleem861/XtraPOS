@@ -70,7 +70,7 @@ public sealed class JaafarStaffRulesTests
     public void FullData_ReadsLikeTheManager_ButOrdersStayLimited()
     {
         var full = Cashier with { CanCommand = true, FullData = true };
-        Assert.Equal(["item_info", "item_stock", "sales_totals", "staff_hours", "purchase_plan", "staff_tasks", "describe_table", "run_select", "propose_quantity", "propose_price"], JaafarStaffTools.For(full).Select(tool => tool.Name));
+        Assert.Equal(["item_info", "item_stock", "sales_totals", "staff_hours", "purchase_plan", "briefing", "staff_tasks", "describe_table", "run_select", "propose_quantity", "propose_price"], JaafarStaffTools.For(full).Select(tool => tool.Name));
         Assert.DoesNotContain(JaafarStaffTools.For(full with { CanCommand = false }), tool => tool.Name.StartsWith(JaafarTools.Prefix, StringComparison.Ordinal));
         var caller = new AiCaller(Guid.NewGuid(), "طارق", Guid.NewGuid());
         var prompt = JaafarService.StaffPrompt(caller, full, []);

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace XtraPOS.Api.Tests;
 
-/// <summary>خطة الشراء داخل «جعفر»: حساب النقد، ومقارنة المخطط بالمسجل، ومن يراها.</summary>
+/// <summary>خطة الشراء داخل «جعفر»: حساب النقد، ومقارنة المخطط بالمسجل.</summary>
 public sealed class JaafarPurchasePlanRulesTests
 {
     internal const string Body =
@@ -50,16 +50,6 @@ public sealed class JaafarPurchasePlanRulesTests
     [InlineData("""{"title":"خطة","openingCash":1,"days":[],"orders":[]}""")]
     [InlineData("""{"title":5}""")]
     public void BadBody_IsRefused(string body) => Assert.Throws<AiAssistantException>(() => JaafarPurchasePlan.Parse(body));
-
-    [Fact]
-    public void OnlyTheManagerAndFullData_SeeIt()
-    {
-        var today = JaafarAccess.Today();
-        Assert.True(JaafarEndpoints.SeesPlan(null));
-        Assert.True(JaafarEndpoints.SeesPlan(new(true, 5m, today, null, false, true)));
-        Assert.False(JaafarEndpoints.SeesPlan(new(true, 5m, today, null, true)));
-        Assert.False(JaafarEndpoints.SeesPlan(new(true, 5m, today.AddDays(-5), today.AddDays(-1), false, true)));
-    }
 }
 
 /// <summary>على قاعدة مركز حقيقية (تُتخطى بلا SQL Server).</summary>
@@ -73,7 +63,6 @@ public sealed class JaafarPurchasePlanStoreTests
         await using var central = await database.OpenAsync();
         var caller = new AiCaller(FollowerCentralDatabase.User, "المدير", FollowerCentralDatabase.Business);
         Assert.Equal(JaafarPurchasePlan.None, await JaafarPurchasePlan.RunAsync(central, caller, CancellationToken.None));
-        Assert.False(await JaafarPurchasePlan.ExistsAsync(central, caller.BusinessId, CancellationToken.None));
 
         await using (var insert = new SqlCommand(
             """
@@ -90,7 +79,6 @@ public sealed class JaafarPurchasePlanStoreTests
             await insert.ExecuteNonQueryAsync();
         }
 
-        Assert.True(await JaafarPurchasePlan.ExistsAsync(central, caller.BusinessId, CancellationToken.None));
         Assert.Contains("الغول|683|390|300", await JaafarPurchasePlan.RunAsync(central, caller, CancellationToken.None));
     }
 }
