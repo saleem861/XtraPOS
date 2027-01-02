@@ -311,8 +311,8 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
               {messages.length === 0 && !loading && !answering && status ? (
                 <div className="jaafar-welcome">
                   <strong>أهلاً، أنا جعفر</strong>
-                  <p>{!staff ? "اسألني عن المحلات والموظفين والمبيعات، أو اطلب تعديلاً وأنت توافق عليه." : status.canCommand ? "اسألني عن فرعك ومهامك، أو اطلب تعديلاً والمدير يوافق عليه." : "اسألني عن فرعك ومهامك."}</p>
-                  {(staff ? staffExamples : examples).map((example) => <button key={example} type="button" onClick={() => setDraft(example)}>{example}</button>)}
+                  <p>{!staff ? "اسألني عن المحلات والموظفين والمبيعات، أو اطلب تعديلاً وأنت توافق عليه." : `اسألني عن ${status.fullData ? "المحلات والموظفين والمبيعات" : "فرعك ومهامك"}${status.canCommand ? "، أو اطلب تعديلاً والمدير يوافق عليه." : "."}`}</p>
+                  {(staff && !status.fullData ? staffExamples : status.canCommand ? examples : examples.slice(0, -1)).map((example) => <button key={example} type="button" onClick={() => setDraft(example)}>{example}</button>)}
                 </div>
               ) : null}
               {messages.map((message) => (

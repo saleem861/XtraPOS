@@ -28,12 +28,13 @@ function startGrant(member: JaafarStaffMember, today: string): JaafarGrant {
     startsOn: over ? today : member.startsOn!,
     endsOn: over ? monthLater(today) : member.endsOn,
     canCommand: member.canCommand,
+    fullData: member.fullData,
   };
 }
 
 function summary(member: JaafarStaffMember): string {
   const period = member.endsOn ? `لغاية ${displayIsoDate(member.endsOn)}` : "مدة مفتوحة";
-  return `صرف $${member.spentUsd.toFixed(2)} من $${member.limitUsd ?? 0} · ${period} · ${member.canCommand ? "سؤال وأوامر" : "سؤال فقط"}`;
+  return `صرف $${member.spentUsd.toFixed(2)} من $${member.limitUsd ?? 0} · ${period} · ${member.canCommand ? "سؤال وأوامر" : "سؤال فقط"}${member.fullData ? " · كل البيانات" : ""}`;
 }
 
 /** «الموظفين المسموح لهم»: الكل مطفي حتى يختاره المدير، ولكل موظف رصيد شهري ومدة وصلاحية. */
@@ -66,7 +67,7 @@ export function JaafarStaffSettings({ api, capUsd }: { api: ReturnType<typeof ja
   return (
     <>
       <h2>الموظفين المسموح لهم</h2>
-      <p className="jaafar-hint">الموظف يسأل عن فرعه ومهامه فقط، بدون تكلفة وأرباح ورواتب. والمشرف يشوف كمان مهمات موظفي فروعه. وأي تعديل يطلبه يستنى موافقتك.</p>
+      <p className="jaafar-hint">الموظف يسأل عن فرعه ومهامه فقط، بدون تكلفة وأرباح ورواتب. والمشرف يشوف كمان مهمات موظفي فروعه. ومن تفتح له «كل البيانات» يجاوبه جعفر مثل ما بجاوبك. وأي تعديل يطلبه يستنى موافقتك.</p>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       {list === null && !error ? <WaitingText className="jaafar-hint">جاري القراءة…</WaitingText> : null}
       {list ? (
@@ -121,7 +122,7 @@ function StaffEditor({ member, today, onSave, onClose }: { member: JaafarStaffMe
   }
 
   /** الإيقاف يبقي الإعداد كما كان محفوظاً، لا ما كُتب في الخانات. */
-  const stop = () => void save({ enabled: false, limitUsd: member.limitUsd ?? 5, startsOn: member.startsOn ?? today, endsOn: member.endsOn, canCommand: member.canCommand });
+  const stop = () => void save({ enabled: false, limitUsd: member.limitUsd ?? 5, startsOn: member.startsOn ?? today, endsOn: member.endsOn, canCommand: member.canCommand, fullData: member.fullData });
 
   return (
     <form className="jaafar-staff-editor" aria-label={`إعداد جعفر لـ${member.name}`} onSubmit={(event: FormEvent) => { event.preventDefault(); void save({ ...grant, limitUsd: Number(limit) }); }}>
@@ -140,6 +141,10 @@ function StaffEditor({ member, today, onSave, onClose }: { member: JaafarStaffMe
       <label className="jaafar-check">
         <input type="checkbox" checked={grant.canCommand} onChange={(event) => change({ canCommand: event.target.checked })} />
         <span>يقدر يطلب تعديلات (تستنى موافقتك)</span>
+      </label>
+      <label className="jaafar-check">
+        <input type="checkbox" checked={grant.fullData} onChange={(event) => change({ fullData: event.target.checked })} />
+        <span>يشوف كل البيانات: كل الفروع والموظفين ودوامهم، والتكلفة والأرباح والرواتب</span>
       </label>
       {error ? <p className="form-error" role="alert">{error}</p> : null}
       <div className="jaafar-card-actions">

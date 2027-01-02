@@ -316,6 +316,9 @@ public sealed class CentralMigrationRunner
     // سجل «طباعة الباركود» للأجهزة التابعة. نفس ملف الفرع (102). Additive.
     public const string LabelPrintJobsMigrationId = "110_CentralLabelPrintJobs";
     public const string LabelPrintJobsMigrationName = "Barcode label print log";
+    // «جعفر» يقرأ كل البيانات لموظف يختاره المالك. Central only. Additive.
+    public const string JaafarFullDataMigrationId = "111_CentralJaafarFullData";
+    public const string JaafarFullDataMigrationName = "Jaafar assistant full data reading for chosen staff";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -430,6 +433,7 @@ public sealed class CentralMigrationRunner
         (StaffPushMigrationId, StaffPushMigrationName, "XtraPOS.Api.Data.Shared.StaffPush.sql"),
         (PurchaseMirrorMigrationId, PurchaseMirrorMigrationName, "XtraPOS.Api.Data.Central.Migrations.109_CentralPurchaseMirror.sql"),
         (LabelPrintJobsMigrationId, LabelPrintJobsMigrationName, "XtraPOS.Api.Data.Shared.LabelPrintJobs.sql"),
+        (JaafarFullDataMigrationId, JaafarFullDataMigrationName, "XtraPOS.Api.Data.Central.Migrations.111_CentralJaafarFullData.sql"),
     ];
 
     private static readonly string ApplicationVersion =
