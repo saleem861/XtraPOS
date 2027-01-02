@@ -319,6 +319,9 @@ public sealed class CentralMigrationRunner
     // «جعفر» يقرأ كل البيانات لموظف يختاره المالك. Central only. Additive.
     public const string JaafarFullDataMigrationId = "111_CentralJaafarFullData";
     public const string JaafarFullDataMigrationName = "Jaafar assistant full data reading for chosen staff";
+    // خطة الشراء التي يعرضها «جعفر». Central only. Additive.
+    public const string PurchasePlansMigrationId = "112_CentralPurchasePlans";
+    public const string PurchasePlansMigrationName = "Purchase plans shown by the Jaafar assistant";
 
     private static readonly (string Id, string Name, string Resource)[] Migrations =
     [
@@ -434,6 +437,7 @@ public sealed class CentralMigrationRunner
         (PurchaseMirrorMigrationId, PurchaseMirrorMigrationName, "XtraPOS.Api.Data.Central.Migrations.109_CentralPurchaseMirror.sql"),
         (LabelPrintJobsMigrationId, LabelPrintJobsMigrationName, "XtraPOS.Api.Data.Shared.LabelPrintJobs.sql"),
         (JaafarFullDataMigrationId, JaafarFullDataMigrationName, "XtraPOS.Api.Data.Central.Migrations.111_CentralJaafarFullData.sql"),
+        (PurchasePlansMigrationId, PurchasePlansMigrationName, "XtraPOS.Api.Data.Central.Migrations.112_CentralPurchasePlans.sql"),
     ];
 
     private static readonly string ApplicationVersion =

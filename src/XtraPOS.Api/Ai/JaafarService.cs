@@ -66,6 +66,7 @@ public static class JaafarService
         - مجموع المبيعات والربح لفترة: أداة sales_totals (تشمل النظام القديم).
         - المبيعات: Sales + SaleItems من 2026-12-11، وقبلها LegacySalesInvoices و LegacySalesLines (SaleDate محلي). سؤال عن فترة أقدم أو عن «كل الوقت» يشمل الاثنين. الأرشيف كبير: صفِّ دائماً بالتاريخ.
         - طلبات الموازنة بين الفروع: ShortageTasks (TaskType = 'Balance'، و Note فيها من أي فرع إلى أي فرع). ما نُقل فعلاً في StockTransfers و StockTransferLines. المهمة قد تبقى Open رغم تنفيذها، فقارن بالتحويلات.
+        - خطة الشراء (شو نطلب، من مين، كم ندفع وأي يوم، وشو انشرى منها): أداة purchase_plan. الخطة للقراءة: لا تعدلها ولا تحسب غيرها.
         - لغير ذلك run_select: جملة SELECT واحدة بأسماء الأعمدة لا «*»، والنتيجة تُقص عند 50 صفاً فاستعمل GROUP BY و TOP. اعرف الأعمدة بـ describe_table قبل الاستعلام ولا تخمن أسماءها. اطلب ما لا يعتمد بعضه على بعض في خطوة واحدة.
         - {ReadFirst}
         - أرقام الهواتف وكلمات المرور لا تصلك. إن سُئلت عنها فقل إنها تظهر في شاشتها فقط.
@@ -153,6 +154,7 @@ public static class JaafarService
     {
         "item_stock" => "أقرأ الكميات…",
         JaafarHours.Name => "أحسب الساعات…",
+        JaafarPurchasePlan.Name => "أقرأ خطة الشراء…",
         "sales_totals" or "branch_sales" => "أجمع المبيعات…",
         "remember" => "أحفظ المعلومة…",
         "forget" => "أمسح المعلومة…",
@@ -180,7 +182,7 @@ public static class JaafarService
         JaafarStaff? staff = null)
     {
         IReadOnlyList<Tool> tools = staff is null
-            ? [AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, AiAssistantService.DescribeTable, AiAssistantService.RunSelect, Remember, Forget, .. JaafarTools.All]
+            ? [AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, JaafarPurchasePlan.Tool, AiAssistantService.DescribeTable, AiAssistantService.RunSelect, Remember, Forget, .. JaafarTools.All]
             : [.. JaafarStaffTools.For(staff), Remember, Forget];
         var messages = History(conversation, commands, Endpoints.SalesInquiryEndpoints.BusinessZone())
             .Select(item => item.FromUser ? (MessageParam)new UserMessageParam { Content = item.Text } : new AssistantMessageParam { Content = item.Text })
@@ -268,6 +270,11 @@ public static class JaafarService
                 {
                     await using var central = await openCentral(cancellationToken);
                     return (await JaafarHours.RunAsync(central, caller, use.Input, cancellationToken), false);
+                }
+                case JaafarPurchasePlan.Name:
+                {
+                    await using var central = await openCentral(cancellationToken);
+                    return (await JaafarPurchasePlan.RunAsync(central, caller, cancellationToken), false);
                 }
                 // أدوات الموظف فُحصت قبل الوصول إلى هنا (tools): أدوات المدير للقراءة لا تصل إلا لمن فُتحت له كل البيانات.
                 case var name when staff is not null && !AiAssistantService.ReadTools.Contains(name):

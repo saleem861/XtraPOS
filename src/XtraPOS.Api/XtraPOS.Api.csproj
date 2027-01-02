@@ -468,6 +468,9 @@
     <EmbeddedResource Include="Data\Central\Migrations\111_CentralJaafarFullData.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.111_CentralJaafarFullData.sql</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="Data\Central\Migrations\112_CentralPurchasePlans.sql">
+      <LogicalName>XtraPOS.Api.Data.Central.Migrations.112_CentralPurchasePlans.sql</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="Data\Central\Migrations\109_CentralPurchaseMirror.sql">
       <LogicalName>XtraPOS.Api.Data.Central.Migrations.109_CentralPurchaseMirror.sql</LogicalName>
     </EmbeddedResource>
