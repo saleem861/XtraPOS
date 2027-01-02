@@ -57,7 +57,7 @@ public static class JaafarService
     private const string ReadFirst = "اقرأ بالأداة قبل كل جواب عن البيانات، ومنه «ما في» و«لا يوجد»: لا تذكر رقماً أو نتيجة لم تقرأها لهذا السؤال، حتى لو بدا الجواب معروفاً.";
 
     /// <summary>أين البيانات وكيف تُقرأ: للمدير، ولموظف فُتحت له كل البيانات.</summary>
-    private static string DataText(AiCaller caller) =>
+    private static string DataText(AiCaller caller, IReadOnlyList<JaafarBriefing> topics) =>
         $"""
         البيانات: SQL Server، قاعدة المركز لكل الفروع. BusinessID = '{caller.BusinessId}' وصفِّ بها حين يوجد العمود. الأوقات في القاعدة UTC، وأجب بالتوقيت المحلي (Asia/Hebron). وقت كل رسالة من السائل مكتوب في أولها بالتوقيت المحلي: منه تعرف «اليوم» و«أمس».
         الجداول: {AiAssistantService.TableHint}, {MoreTables}.
@@ -66,13 +66,13 @@ public static class JaafarService
         - مجموع المبيعات والربح لفترة: أداة sales_totals (تشمل النظام القديم).
         - المبيعات: Sales + SaleItems من 2026-12-11، وقبلها LegacySalesInvoices و LegacySalesLines (SaleDate محلي). سؤال عن فترة أقدم أو عن «كل الوقت» يشمل الاثنين. الأرشيف كبير: صفِّ دائماً بالتاريخ.
         - طلبات الموازنة بين الفروع: ShortageTasks (TaskType = 'Balance'، و Note فيها من أي فرع إلى أي فرع). ما نُقل فعلاً في StockTransfers و StockTransferLines. المهمة قد تبقى Open رغم تنفيذها، فقارن بالتحويلات.
-        - خطة الشراء (شو نطلب، من مين، كم ندفع وأي يوم، وشو انشرى منها): أداة purchase_plan. الخطة للقراءة: لا تعدلها ولا تحسب غيرها.
+        - خطة الشراء (شو نطلب، من مين، كم ندفع وأي يوم، وشو انشرى منها): أداة purchase_plan. الخطة للقراءة: لا تعدلها ولا تحسب غيرها.{JaafarBriefings.PromptText(topics)}
         - لغير ذلك run_select: جملة SELECT واحدة بأسماء الأعمدة لا «*»، والنتيجة تُقص عند 50 صفاً فاستعمل GROUP BY و TOP. اعرف الأعمدة بـ describe_table قبل الاستعلام ولا تخمن أسماءها. اطلب ما لا يعتمد بعضه على بعض في خطوة واحدة.
         - {ReadFirst}
         - أرقام الهواتف وكلمات المرور لا تصلك. إن سُئلت عنها فقل إنها تظهر في شاشتها فقط.
         """;
 
-    public static string SystemPrompt(AiCaller caller, IReadOnlyList<JaafarMemory> memories)
+    public static string SystemPrompt(AiCaller caller, IReadOnlyList<JaafarMemory> memories, IReadOnlyList<JaafarBriefing>? topics = null)
     {
         var memory = memories.Count == 0
             ? "(فارغة)"
@@ -83,7 +83,7 @@ public static class JaafarService
             الأسلوب: عربية بسيطة قريبة من لهجته الفلسطينية، مختصرة. ابدأ بالجواب ثم الأرقام التي تسنده. نص عادي بلا جداول ولا علامات تنسيق؛ القوائم القصيرة بشرطة في أول السطر. المبالغ بالشيكل. قل ما لم تجده بصراحة، ولا تخمن رقماً لم تقرأه.
             عند الحكم على موظف اذكر الأرقام والفترة، وفرّق بين ما تثبته البيانات وما هو احتمال.
 
-            {DataText(caller)}
+            {DataText(caller, topics ?? [])}
 
             الأوامر: ستة أنواع لها أدوات propose_ (تصحيح كمية، سعر لكل الفروع، موازنة بين فرعين، سعر خاص أو سقف دين لزبون، عكس نفقة أو ميزانية، مهمة مستعجلة لموظف). الأداة تعرض على المدير بطاقة قبل وبعد، ولا يتغير شيء حتى يوافق هو من البطاقة.
             - جهّز البطاقة فقط حين يطلب المدير التعديل بوضوح. إن كان الصنف أو الزبون أو الرقم غير واضح فاسأله أولاً ولا تخمن. كلامه قد يكون مكتوباً من صوت، فالأسماء والأرقام قد تُسمع خطأ.
@@ -98,7 +98,7 @@ public static class JaafarService
     }
 
     /// <summary>للموظف المسموح له: أدوات محددة على فرعه، بلا استعلام حر، فالحصر في الأدوات نفسها لا في التعليمات. ومن فُتحت له كل البيانات يقرأ كالمدير.</summary>
-    public static string StaffPrompt(AiCaller caller, JaafarStaff staff, IReadOnlyList<JaafarMemory> memories)
+    public static string StaffPrompt(AiCaller caller, JaafarStaff staff, IReadOnlyList<JaafarMemory> memories, IReadOnlyList<JaafarBriefing>? topics = null)
     {
         var memory = memories.Count == 0 ? "(فارغة)" : string.Join('\n', memories.Select(item => $"- [{item.Id}] {item.Body}"));
         var orders = staff.CanCommand
@@ -112,7 +112,7 @@ public static class JaafarService
         var lead = staff.Lead is null ? "" : "، إلا staff_tasks: مهام كل الموظفين في الفروع التي يشرف عليها (سؤاله عن «مهمات الموظفين» أو عن موظف أو فرع آخر يُجاب منها، قراءة فقط)";
         var data = staff.FullData
             ? $"""
-               {DataText(caller)}
+               {DataText(caller, topics ?? [])}
                - فتح المالك لهذا الموظف قراءة كل بيانات المحلات: كل الفروع والموظفين ودوامهم ومهامهم، والمبيعات والتكلفة والأرباح والرواتب. أجب عنها مباشرة من البيانات ولا تحله إلى المدير. إن قلت قبل ذلك في المحادثة إنك لا ترى شيئاً منها فقد تغيّر هذا: اقرأ الآن وأجب.
                - إن لم تجد المعلومة فقل أين بحثت وما الناقص.
                """
@@ -155,6 +155,7 @@ public static class JaafarService
         "item_stock" => "أقرأ الكميات…",
         JaafarHours.Name => "أحسب الساعات…",
         JaafarPurchasePlan.Name => "أقرأ خطة الشراء…",
+        JaafarBriefings.Name => "أراجع ما اتفقنا عليه…",
         "sales_totals" or "branch_sales" => "أجمع المبيعات…",
         "remember" => "أحفظ المعلومة…",
         "forget" => "أمسح المعلومة…",
@@ -179,15 +180,16 @@ public static class JaafarService
         Action<AiUsage> onUsage,
         Action<Guid> onProposed,
         CancellationToken cancellationToken,
-        JaafarStaff? staff = null)
+        JaafarStaff? staff = null,
+        IReadOnlyList<JaafarBriefing>? topics = null)
     {
         IReadOnlyList<Tool> tools = staff is null
-            ? [AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, JaafarPurchasePlan.Tool, AiAssistantService.DescribeTable, AiAssistantService.RunSelect, Remember, Forget, .. JaafarTools.All]
+            ? [AiAssistantService.ItemStock, AiAssistantService.SalesTotals, JaafarHours.Tool, JaafarPurchasePlan.Tool, JaafarBriefings.Tool, AiAssistantService.DescribeTable, AiAssistantService.RunSelect, Remember, Forget, .. JaafarTools.All]
             : [.. JaafarStaffTools.For(staff), Remember, Forget];
         var messages = History(conversation, commands, Endpoints.SalesInquiryEndpoints.BusinessZone())
             .Select(item => item.FromUser ? (MessageParam)new UserMessageParam { Content = item.Text } : new AssistantMessageParam { Content = item.Text })
             .ToList();
-        var system = new List<TextBlockParam> { new() { Text = staff is null ? SystemPrompt(caller, memories) : StaffPrompt(caller, staff, memories), CacheControl = new CacheControlEphemeral() } };
+        var system = new List<TextBlockParam> { new() { Text = staff is null ? SystemPrompt(caller, memories, topics) : StaffPrompt(caller, staff, memories, topics), CacheControl = new CacheControlEphemeral() } };
         var total = new AiUsage(0, 0, 0m);
 
         for (var step = 0; step < MaxSteps; step++)
@@ -275,6 +277,11 @@ public static class JaafarService
                 {
                     await using var central = await openCentral(cancellationToken);
                     return (await JaafarPurchasePlan.RunAsync(central, caller, cancellationToken), false);
+                }
+                case JaafarBriefings.Name:
+                {
+                    await using var central = await openCentral(cancellationToken);
+                    return (await JaafarBriefings.RunAsync(central, caller, AiAssistantService.Arg(use.Input, "topic"), cancellationToken), false);
                 }
                 // أدوات الموظف فُحصت قبل الوصول إلى هنا (tools): أدوات المدير للقراءة لا تصل إلا لمن فُتحت له كل البيانات.
                 case var name when staff is not null && !AiAssistantService.ReadTools.Contains(name):

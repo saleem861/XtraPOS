@@ -55,13 +55,6 @@ public static class JaafarPurchasePlan
         InputSchema = new() { Properties = new Dictionary<string, JsonElement>() },
     };
 
-    public static async Task<bool> ExistsAsync(SqlConnection central, Guid businessId, CancellationToken cancellationToken)
-    {
-        await using var command = new SqlCommand("SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.PurchasePlans WHERE BusinessID = @business) THEN 1 ELSE 0 END;", central);
-        command.Parameters.Add("@business", SqlDbType.UniqueIdentifier).Value = businessId;
-        return Convert.ToInt32(await command.ExecuteScalarAsync(cancellationToken)) == 1;
-    }
-
     public static async Task<PurchasePlanView?> ReadAsync(SqlConnection central, Guid businessId, CancellationToken cancellationToken)
     {
         PurchasePlan plan;

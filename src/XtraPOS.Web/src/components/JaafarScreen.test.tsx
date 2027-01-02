@@ -241,34 +241,4 @@ describe("شاشة جعفر", () => {
     await waitFor(() => expect(screen.queryByText("الجمعة إجازة")).toBeNull());
     expect(screen.getByText("الذاكرة فارغة.")).toBeTruthy();
   });
-
-  it("خطة الشراء: اليوم مفتوح، وبجانب المخطط ما سُجّل فعلاً", async () => {
-    replies["GET /api/ai/jaafar/status"] = { body: { ...status, plan: true } };
-    replies["GET /api/ai/jaafar/plan"] = {
-      body: {
-        title: "خطة الأسبوع", notes: null, from: "2027-01-02", to: "2027-01-03", today: "2027-01-03", updatedAt: "2027-01-02T12:00:00Z",
-        days: [
-          { date: "2027-01-02", opening: 1000, due: 0, purchases: 410, income: 400, target: 700, closing: 590, sales: 620, dues: [] },
-          { date: "2027-01-03", opening: 990, due: 200, purchases: 0, income: 500, target: null, closing: 790, sales: 150, dues: [{ label: "دفعة الغول", amount: 200, paid: 120 }] },
-        ],
-        orders: [{ date: "2027-01-02", supplier: "الغول", amount: 410, lines: [{ item: "ال ام أحمر", number: "0285", quantity: 1.5, unit: "كروز", amount: 410, stock: 0, dailySales: 1.8 }] }],
-        suppliers: [{ supplier: "الغول", planned: 410, invoiced: 390, paid: 300 }, { supplier: "شراء نقدي", planned: 40, invoiced: null, paid: null }],
-      },
-    };
-    show();
-    fireEvent.click(await screen.findByRole("button", { name: "خطة الشراء" }));
-    expect(await screen.findByText("خطة الأسبوع")).toBeTruthy();
-    expect(screen.getByText("390")).toBeTruthy();
-    expect(screen.getByText(/لا يُتابع/)).toBeTruthy();
-    expect((screen.getByText("الأحد 03/01 (اليوم)").closest("details") as HTMLDetailsElement).open).toBe(true);
-    expect((screen.getByText("السبت 02/01").closest("details") as HTMLDetailsElement).open).toBe(false);
-    expect(screen.getByText("المدفوع منذ بداية الخطة: 120")).toBeTruthy();
-    expect(screen.getByText("1.5 كروز")).toBeTruthy();
-  });
-
-  it("بلا خطة أو بلا إذن لا يظهر زرها", async () => {
-    show();
-    await screen.findByText("أهلاً، أنا جعفر");
-    expect(screen.queryByRole("button", { name: "خطة الشراء" })).toBeNull();
-  });
 });

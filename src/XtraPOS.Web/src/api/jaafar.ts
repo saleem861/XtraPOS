@@ -23,44 +23,6 @@ export interface JaafarStatus {
   fullData: boolean;
   /** طلبات موظفين تنتظر مدير النظام. */
   waiting: number;
-  /** توجد خطة شراء وله أن يراها. */
-  plan?: boolean;
-}
-
-export interface JaafarPlanDay {
-  date: string;
-  opening: number;
-  due: number;
-  purchases: number;
-  /** ما يُتوقع أن يدخل السيولة بعد اليوم. */
-  income: number;
-  /** مبيعات اليوم المتوقعة كلها، أو null إن لم تُحدد. */
-  target: number | null;
-  closing: number;
-  /** المبيعات الفعلية، أو null ليوم لم يأت. */
-  sales: number | null;
-  /** paid: ما دُفع فعلاً، أو null إن كان لا يُتابع. */
-  dues: { label: string; amount: number; paid: number | null }[];
-}
-
-export interface JaafarPlanOrder {
-  date: string;
-  supplier: string;
-  amount: number;
-  lines: { item: string; number: string | null; quantity: number; unit: string; amount: number; stock: number | null; dailySales: number | null }[];
-}
-
-export interface JaafarPlan {
-  title: string;
-  notes: string | null;
-  from: string;
-  to: string;
-  today: string;
-  updatedAt: string;
-  days: JaafarPlanDay[];
-  orders: JaafarPlanOrder[];
-  /** invoiced و paid منذ أول يوم في الخطة، أو null إن كان لا يُتابع. */
-  suppliers: { supplier: string; planned: number; invoiced: number | null; paid: number | null }[];
 }
 
 /** off: مطفي، waiting: لم تبدأ مدته، expired: انتهت، spent: خلص رصيد الشهر. */
@@ -183,7 +145,6 @@ export function jaafarApi(session: DeviceSession) {
     mine: () => call<{ allowed: boolean; waiting: number }>(session, "GET", "jaafar/mine"),
     staff: () => call<JaafarStaffList>(session, "GET", "jaafar/staff"),
     saveStaff: (userId: string, grant: JaafarGrant) => call<JaafarStaffList>(session, "PUT", `jaafar/staff/${userId}`, grant),
-    plan: () => call<JaafarPlan>(session, "GET", "jaafar/plan"),
     status: () => call<JaafarStatus>(session, "GET", "jaafar/status"),
     conversations: async () => (await call<{ conversations: JaafarConversation[] }>(session, "GET", "jaafar/conversations")).conversations,
     messages: (id: string) => call<{ messages: JaafarMessage[]; commands: JaafarCommand[] }>(session, "GET", `jaafar/conversations/${id}`),

@@ -1,18 +1,17 @@
-import { ArrowUp, Brain, ClipboardList, History, List, Plus, Settings, Trash2 } from "lucide-react";
+import { ArrowUp, Brain, History, List, Plus, Settings, Trash2 } from "lucide-react";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { jaafarApi, JaafarError, type JaafarCommand, type JaafarConversation, type JaafarMemory, type JaafarMessage, type JaafarSpending, type JaafarStatus } from "../api/jaafar";
 import { isPhoneUi } from "../centralHost/mobile";
 import { displayIsoDate, formatDateTime } from "../dateFormat";
 import type { DeviceSession } from "../types/setup";
 import { JaafarCard } from "./JaafarCard";
-import { JaafarPlanView } from "./JaafarPlanView";
 import { JaafarStaffSettings } from "./JaafarStaffSettings";
 import { ScreenHeader } from "./ScreenHeader";
 import "./jaafarScreen.css";
 import { inBackground } from "./waitingActivity";
 import { WaitingText } from "./Waiting";
 
-type View = "chat" | "list" | "memory" | "log" | "plan" | "settings";
+type View = "chat" | "list" | "memory" | "log" | "settings";
 
 const MAX_MESSAGE = 4000;
 /** أخطاء اتصال متتالية يتحملها الانتظار قبل أن يتوقف (الجواب نفسه يكمل على الخادم). */
@@ -252,9 +251,6 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
       <nav className="jaafar-bar" aria-label="جعفر">
         <button type="button" className="jaafar-tool jaafar-only-narrow" aria-pressed={view === "list"} onClick={() => show("list")}><List aria-hidden="true" /><span>المحادثات</span></button>
         <button type="button" className="jaafar-tool" onClick={() => void open(null)}><Plus aria-hidden="true" /><span>محادثة جديدة</span></button>
-        {status?.plan ? (
-          <button type="button" className="jaafar-tool" aria-pressed={view === "plan"} onClick={() => show("plan")}><ClipboardList aria-hidden="true" /><span>خطة الشراء</span></button>
-        ) : null}
         <button type="button" className="jaafar-tool" aria-pressed={view === "memory"} onClick={() => show("memory")}><Brain aria-hidden="true" /><span>الذاكرة</span></button>
         {staff && !status.canCommand ? null : (
           <button type="button" className="jaafar-tool" aria-pressed={view === "log"} onClick={() => show("log")}><History aria-hidden="true" /><span>{staff ? "طلباتي" : "السجل"}</span></button>
@@ -307,8 +303,6 @@ export function JaafarScreen({ session, onBack, pollMs = 1500 }: { session: Devi
               {log?.length === 0 ? <p className="jaafar-hint">{staff ? "لا طلبات بعد. اطلب من جعفر تعديلاً، فيصل للمدير ليوافق عليه." : "لا أوامر بعد. اطلب من جعفر تعديلاً، فيعرض عليك بطاقة قبل وبعد لتوافق عليها."}</p> : null}
             </div>
           ) : null}
-
-          {view === "plan" ? <JaafarPlanView api={api} /> : null}
 
           {view === "settings" && status && !staff ? <JaafarSettings api={api} status={status} onSaved={setStatus} /> : null}
 
